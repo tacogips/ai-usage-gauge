@@ -73,7 +73,14 @@ fn resolve(table: &HashMap<String, ModelPricingRates>, model: &str) -> Option<Mo
         if let Some(r) = table.get(key) {
             return Some(r.clone());
         }
-        for prefix in ["anthropic/", "openai/", "google/", "gemini/"] {
+        for prefix in [
+            "anthropic/",
+            "openai/",
+            "google/",
+            "gemini/",
+            "vertex_ai/",
+            "bedrock/",
+        ] {
             if let Some(r) = table.get(&format!("{prefix}{key}")) {
                 return Some(r.clone());
             }

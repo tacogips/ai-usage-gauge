@@ -1,3 +1,5 @@
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
 
@@ -106,12 +108,19 @@ impl TrayViewModel {
             has_warnings: has_error,
         };
 
+        let cycle_label = match state.reset_cycle {
+            ai_usage_core::types::ResetCycle::Hourly => "Hourly".to_owned(),
+            ai_usage_core::types::ResetCycle::Daily => "Daily".to_owned(),
+            ai_usage_core::types::ResetCycle::Weekly => "Weekly".to_owned(),
+            ai_usage_core::types::ResetCycle::Monthly => "Monthly".to_owned(),
+            ai_usage_core::types::ResetCycle::CustomHours(h) => format!("{h}h"),
+        };
         let budget_summary_line = match snapshot {
             Some(s) => match s.budget.budget_usd {
-                Some(b) => format!("Spent ${:.2} / ${:.2}", s.cost_since_reset_usd, b),
-                None => format!("Spent ${:.2} (no budget set)", s.cost_since_reset_usd),
+                Some(b) => format!("{cycle_label} spent ${:.2} / ${:.2}", s.cost_since_reset_usd, b),
+                None => format!("{cycle_label} spent ${:.2} (no budget set)", s.cost_since_reset_usd),
             },
-            None => "Usage unavailable".into(),
+            None => format!("{cycle_label} usage unavailable"),
         };
 
         let mut rate_limit_lines = Vec::new();
@@ -238,4 +247,102 @@ fn pie_chart_label(id: PieChartId) -> &'static str {
         PieChartId::Gemini5h => "Gemini 5h",
         PieChartId::GeminiWeekly => "Gemini Weekly",
     }
+}
+
+/// Format a relative duration until `resets_at` (e.g. `5d 3h`, `2h 15m`, `45m`, `<1m`, `now`).
+pub fn format_reset_countdown(resets_at: DateTime<Utc>, now: DateTime<Utc>) -> String {
+    let secs = (resets_at - now).num_seconds();
+    if secs <= 0 {
+        return "now".into();
+    }
+    if secs < 60 {
+        return "<1m".into();
+    }
+    if secs < 3_600 {
+        return format!("{}m", secs / 60);
+    }
+    if secs < 86_400 {
+        let hours = secs / 3_600;
+        let mins = (secs % 3_600) / 60;
+        return if mins == 0 {
+            format!("{hours}h")
+        } else {
+            format!("{hours}h {mins}m")
+        };
+    }
+    let days = secs / 86_400;
+    let hours = (secs % 86_400) / 3_600;
+    if hours == 0 {
+        format!("{days}d")
+    } else {
+        format!("{days}d {hours}h")
+    }
+}
+
+/// Format `resets_at` in the local timezone: `HH:MM` when same local date as `now`, otherwise `MM/DD HH:MM`.
+pub fn format_reset_datetime(resets_at: DateTime<Utc>, now: DateTime<Utc>, tz: Tz) -> String {
+    let local_reset = resets_at.with_timezone(&tz);
+    let local_now = now.with_timezone(&tz);
+    if local_reset.date_naive() == local_now.date_naive() {
+        local_reset.format("%H:%M").to_string()
+    } else {
+        local_reset.format("%m/%d %H:%M").to_string()
+    }
+}
+
+/// Format a vendor's tray menu into two aligned lines so reset timestamps never shift usage columns:
+/// - Line 1: `<Vendor>: 5h <pct>% | Weekly <pct>% | Credit <pct>%`
+/// - Line 2: `  Reset: 5h in <rel> (<dt>) | Weekly in <rel> (<dt>)`
+pub fn format_provider_menu_lines(
+    rl: Option<&RateLimitsResponse>,
+    provider: RateLimitProvider,
+    label: &str,
+    now: DateTime<Utc>,
+    tz: Tz,
+) -> (String, String) {
+    let Some(p) = rl.and_then(|r| r.providers.iter().find(|p| p.provider == provider)) else {
+        return (format!("{label}: unavailable"), "  Reset: -".into());
+    };
+    let mut usage_parts = Vec::new();
+    let mut reset_parts = Vec::new();
+    if let Some(w) = &p.five_hour {
+        usage_parts.push(format!("5h {:.0}%", w.used_percent));
+        if let Some(resets_at) = w.resets_at {
+            reset_parts.push(format!(
+                "5h {} ({})",
+                format_reset_datetime(resets_at, now, tz),
+                format_reset_countdown(resets_at, now),
+            ));
+        }
+    }
+    if let Some(w) = &p.weekly {
+        usage_parts.push(format!("Weekly {:.0}%", w.used_percent));
+        if let Some(resets_at) = w.resets_at {
+            reset_parts.push(format!(
+                "Weekly {} ({})",
+                format_reset_datetime(resets_at, now, tz),
+                format_reset_countdown(resets_at, now),
+            ));
+        }
+    }
+    if let Some(c) = &p.credits {
+        if c.enabled {
+            if let Some(pct) = c.used_percent {
+                usage_parts.push(format!("Credit {:.0}%", pct));
+            } else if let Some(bal) = c.balance {
+                usage_parts.push(format!("Credit {:.0}", bal));
+            }
+        }
+    }
+    let usage_line = if usage_parts.is_empty() {
+        format!("{label}: {:?}", p.status)
+    } else {
+        format!("{label}: {}", usage_parts.join(" | "))
+    };
+    let reset_line = if reset_parts.is_empty() {
+        "  Reset: -".into()
+    } else {
+        format!("  Reset: {}", reset_parts.join(" | "))
+    };
+    (usage_line, reset_line)
 }

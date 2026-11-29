@@ -532,4 +532,96 @@ theorem disjoint_15m_partition_no_double_count (dayStart watermark ts : Nat) :
     ¬ (dayStart ≤ ts ∧ ts < watermark ∧ watermark ≤ ts) := by
   omega
 
+/-! ## 14. Watermarked Live-Day Rolling Cost & Dashboard `today` Agreement -/
+
+/-- Buggy rolling calculation that ignored cached `[todayStart, wm)` sessions when `is_today`. -/
+def buggyRollingTodayCost (_cachedBeforeWm liveFromWm : Nat) : Nat :=
+  liveFromWm
+
+/-- Fixed rolling calculation combining cached `[todayStart, wm)` sessions and live `[wm, todayEnd)` events. -/
+def fixedRollingTodayCost (cachedBeforeWm liveFromWm : Nat) : Nat :=
+  cachedBeforeWm + liveFromWm
+
+/-- Dashboard `today` cost from merged `[todayStart, wm) ⊔ [wm, todayEnd)` sessions. -/
+def dashboardTodayCost (cachedBeforeWm liveFromWm : Nat) : Nat :=
+  cachedBeforeWm + liveFromWm
+
+theorem buggy_rolling_underreports_when_watermarked (cachedBeforeWm liveFromWm : Nat)
+    (h : cachedBeforeWm > 0) :
+    buggyRollingTodayCost cachedBeforeWm liveFromWm <
+      dashboardTodayCost cachedBeforeWm liveFromWm := by
+  unfold buggyRollingTodayCost dashboardTodayCost
+  omega
+
+theorem fixed_rolling_equals_dashboard_today (cachedBeforeWm liveFromWm : Nat) :
+    fixedRollingTodayCost cachedBeforeWm liveFromWm =
+      dashboardTodayCost cachedBeforeWm liveFromWm := by
+  rfl
+
+/-- Pricing resolution precedence: LiteLLM live/cached table overrides static & family fallbacks,
+    while synthetic markers always remain unpriced (0). -/
+def resolveEffectivePrice (isSynthetic : Bool) (litellmRate fallbackRate familyRate : Option Nat) : Nat :=
+  if isSynthetic then 0
+  else match litellmRate with
+    | some r => r
+    | none => match fallbackRate with
+      | some r => r
+      | none => familyRate.getD 0
+
+theorem litellm_pricing_takes_precedence (r : Nat) (fb fam : Option Nat) :
+    resolveEffectivePrice false (some r) fb fam = r := by
+  rfl
+
+theorem synthetic_always_zero_even_with_litellm (l fb fam : Option Nat) :
+    resolveEffectivePrice true l fb fam = 0 := by
+  rfl
+
+/-! ## 15. Tray Menu -> Fetcher ResetCycle Synchronization -/
+
+inductive ResetCycleModel where
+  | hourly
+  | daily
+  | weekly
+  | monthly
+  deriving DecidableEq
+
+structure RuntimeCycleState where
+  routerCycle  : ResetCycleModel
+  fetcherCycle : ResetCycleModel
+  deriving DecidableEq
+
+def cyclesSynchronized (s : RuntimeCycleState) : Prop :=
+  s.routerCycle = s.fetcherCycle
+
+/-- Watermark optimization is only safe for calendar-day or longer cycles, never hourly. -/
+def canUseLiveWatermark (c : ResetCycleModel) : Bool :=
+  c != .hourly
+
+/-- Previous buggy implementation: updated `router.state` only, leaving `LocalTrayFetcher.state` stale. -/
+def switchCycleBuggy (s : RuntimeCycleState) (next : ResetCycleModel) : RuntimeCycleState :=
+  { s with routerCycle := next }
+
+/-- Fixed implementation: updates both `router.state` and `fetcher_state` together. -/
+def switchCycleFixed (_s : RuntimeCycleState) (next : ResetCycleModel) : RuntimeCycleState :=
+  { routerCycle := next, fetcherCycle := next }
+
+theorem buggy_switch_violates_sync (s : RuntimeCycleState) (next : ResetCycleModel)
+    (hdiff : next ≠ s.fetcherCycle) :
+    ¬ cyclesSynchronized (switchCycleBuggy s next) := by
+  unfold cyclesSynchronized switchCycleBuggy
+  exact hdiff
+
+theorem buggy_hourly_switch_wrongly_uses_watermark :
+    let init : RuntimeCycleState := { routerCycle := .daily, fetcherCycle := .daily }
+    canUseLiveWatermark (switchCycleBuggy init .hourly).fetcherCycle = true := by
+  rfl
+
+theorem fixed_switch_preserves_sync (s : RuntimeCycleState) (next : ResetCycleModel) :
+    cyclesSynchronized (switchCycleFixed s next) := by
+  rfl
+
+theorem fixed_hourly_switch_disables_watermark (s : RuntimeCycleState) :
+    canUseLiveWatermark (switchCycleFixed s .hourly).fetcherCycle = false := by
+  rfl
+
 end AiUsageGaugeAudit

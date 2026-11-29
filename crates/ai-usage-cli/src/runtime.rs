@@ -17,7 +17,7 @@ use ai_usage_core::dashboard::{
     resolve_desktop_executable, DashboardHTTPServer, MachineDashboardRouter, StaticAssetResolver,
 };
 use ai_usage_core::paths::AppPaths;
-use ai_usage_core::pricing::PricingEngine;
+use ai_usage_core::pricing::{LiteLlmPricingCache, ReqwestPricingTransport};
 use ai_usage_core::rate_limits::service::RateLimitUsageService;
 use ai_usage_core::remote::registry::MachineRegistryStore;
 use ai_usage_core::state::StateStore;
@@ -144,9 +144,10 @@ pub fn run_usage_snapshot(paths: &AppPaths, json: bool) -> Result<(), i32> {
             return Err(1);
         }
     };
+    let pricing = LiteLlmPricingCache::new(paths.litellm_pricing_cache_file.clone()).engine();
     let mut service = SnapshotService::new(
         cache_path,
-        PricingEngine::default(),
+        pricing,
         antigravity_root_from_env(&env),
         env,
     );
@@ -298,10 +299,14 @@ pub async fn run_serve(
             1
         })?;
     let tz = local_timezone();
+    let mut pricing_cache = LiteLlmPricingCache::new(paths.litellm_pricing_cache_file.clone());
+    let pricing = pricing_cache
+        .refresh(&ReqwestPricingTransport::default(), std::time::SystemTime::now())
+        .await;
     let fetcher = Arc::new(LiveLocalFetcher {
         service: Arc::new(std::sync::Mutex::new(SnapshotService::new(
             cache_path,
-            PricingEngine::default(),
+            pricing,
             antigravity_root_from_env(&env),
             env,
         ))),

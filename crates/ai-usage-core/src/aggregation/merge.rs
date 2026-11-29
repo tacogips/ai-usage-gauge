@@ -53,6 +53,7 @@ impl CostSnapshotMerge {
         let mut metrics: Vec<MetricRecord> = Vec::new();
         let mut sessions: Vec<SessionMetricRecord> = Vec::new();
         let mut rolling_events = Vec::new();
+        let mut local_live_day_watermark: Option<DateTime<Utc>> = None;
         let mut latest_generated_at: Option<DateTime<Utc>> = None;
 
         let one_hour_ago = now - Duration::hours(1);
@@ -139,6 +140,7 @@ impl CostSnapshotMerge {
                     }
                     if id == "local" {
                         rolling_events.extend(snap.rolling_events.clone());
+                        local_live_day_watermark = snap.live_day_watermark;
                     }
                 }
             }
@@ -179,6 +181,7 @@ impl CostSnapshotMerge {
                 legacy_local_days: &empty_legacy,
                 today: &today,
                 retention_floor: &floor,
+                live_day_watermark: local_live_day_watermark,
             };
             selected_period_cost_ref(&state.reset_cycle, interval, &rolling_inputs, &[], tz)
                 .unwrap_or(Decimal::ZERO)
@@ -193,12 +196,12 @@ impl CostSnapshotMerge {
                 .filter(|m| state.budget_machine_ids.contains(&m.machine))
                 .cloned()
                 .collect();
-            let budget_rolling: &[crate::types::PricedUsageEvent] =
-                if state.budget_machine_ids.iter().any(|m| m == "local") {
-                    &rolling_events
-                } else {
-                    &[]
-                };
+            let includes_local = state.budget_machine_ids.iter().any(|m| m == "local");
+            let budget_rolling: &[crate::types::PricedUsageEvent] = if includes_local {
+                &rolling_events
+            } else {
+                &[]
+            };
             let rolling_inputs = RollingInputsRef {
                 local_raw_events: budget_rolling,
                 daily_metrics: &budget_metrics,
@@ -206,6 +209,11 @@ impl CostSnapshotMerge {
                 legacy_local_days: &empty_legacy,
                 today: &today,
                 retention_floor: &floor,
+                live_day_watermark: if includes_local {
+                    local_live_day_watermark
+                } else {
+                    None
+                },
             };
             selected_period_cost_ref(&state.reset_cycle, interval, &rolling_inputs, &[], tz)
                 .unwrap_or(Decimal::ZERO)
@@ -223,6 +231,7 @@ impl CostSnapshotMerge {
             dashboard_metrics: metrics,
             dashboard_sessions: sessions,
             rolling_events,
+            live_day_watermark: local_live_day_watermark,
         };
 
         let scope = DashboardScope {

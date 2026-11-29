@@ -378,6 +378,8 @@ pub struct CostSnapshot {
     pub dashboard_sessions: Vec<SessionMetricRecord>,
     #[serde(skip)]
     pub rolling_events: Vec<PricedUsageEvent>,
+    #[serde(skip)]
+    pub live_day_watermark: Option<DateTime<Utc>>,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

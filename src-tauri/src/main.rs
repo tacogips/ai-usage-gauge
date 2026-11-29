@@ -19,7 +19,7 @@ use ai_usage_core::cache::DashboardDirectoryNameStore;
 use ai_usage_core::config::{BootstrapLogger, ConfigStore};
 use ai_usage_core::dashboard::MachineDashboardRouter;
 use ai_usage_core::paths::AppPaths;
-use ai_usage_core::pricing::PricingEngine;
+use ai_usage_core::pricing::{LiteLlmPricingCache, ReqwestPricingTransport};
 use ai_usage_core::rate_limits::service::RateLimitUsageService;
 use ai_usage_core::remote::registry::MachineRegistryStore;
 use ai_usage_core::state::{
@@ -35,11 +35,14 @@ use ai_usage_gauge_app::dialogs::render_dialog_html;
 use ai_usage_gauge_app::ipc::{dispatch_ipc_request, DashboardIpcRequest, DashboardIpcResponse};
 use ai_usage_gauge_app::launch_at_login::{LaunchAtLoginController, LaunchAtLoginState};
 use ai_usage_gauge_app::tray_icons::{TrayIconRenderer, TrayPresentationDedup};
-use ai_usage_gauge_app::tray_menu::TrayViewModel;
+use ai_usage_gauge_app::tray_menu::{format_provider_menu_lines, TrayViewModel};
 
 struct AppRuntime {
     router: Arc<MachineDashboardRouter>,
     collector: Arc<MachineCollector>,
+    fetcher_state: Arc<tokio::sync::RwLock<AppState>>,
+    snapshot_service: Arc<std::sync::Mutex<SnapshotService>>,
+    pricing_cache_path: PathBuf,
     rate_limits: Option<Arc<RateLimitUsageService>>,
     state_store: StateStore,
     config: AppConfiguration,
@@ -63,7 +66,7 @@ struct LocalTrayFetcher {
     service: Arc<std::sync::Mutex<SnapshotService>>,
     store: MachineSnapshotStore,
     wake_render: Arc<Notify>,
-    state: AppState,
+    state: Arc<tokio::sync::RwLock<AppState>>,
     config: AppConfiguration,
     tz: Tz,
 }
@@ -89,7 +92,7 @@ impl MachineSnapshotFetcher for LocalTrayFetcher {
             let wake = self.wake_render.clone();
             let rt_handle = tokio::runtime::Handle::current();
             let descriptor = descriptor.clone();
-            let state = self.state.clone();
+            let state = self.state.read().await.clone();
             let config = self.config.clone();
             let tz = self.tz;
             tokio::task::spawn_blocking(move || {
@@ -232,9 +235,11 @@ fn build_runtime(paths: &AppPaths) -> Result<Arc<AppRuntime>, String> {
     let tz = local_timezone();
     let store = MachineSnapshotStore::new();
     let wake_render = Arc::new(Notify::new());
+    let initial_pricing =
+        LiteLlmPricingCache::new(paths.litellm_pricing_cache_file.clone()).engine();
     let snapshot_service = Arc::new(std::sync::Mutex::new(SnapshotService::new(
         cache_path,
-        PricingEngine::default(),
+        initial_pricing,
         antigravity_root_from_env(&env),
         env,
     )));
@@ -249,11 +254,12 @@ fn build_runtime(paths: &AppPaths) -> Result<Arc<AppRuntime>, String> {
                 .ok()?
                 .load_cached_snapshot(local_desc, &state, &config, Utc::now(), tz)
         });
+    let fetcher_state = Arc::new(tokio::sync::RwLock::new(state.clone()));
     let fetcher = Arc::new(LocalTrayFetcher {
-        service: snapshot_service,
+        service: snapshot_service.clone(),
         store: store.clone(),
         wake_render: wake_render.clone(),
-        state: state.clone(),
+        state: fetcher_state.clone(),
         config: config.clone(),
         tz,
     });
@@ -285,12 +291,33 @@ fn build_runtime(paths: &AppPaths) -> Result<Arc<AppRuntime>, String> {
     Ok(Arc::new(AppRuntime {
         router,
         collector,
+        fetcher_state,
+        snapshot_service,
+        pricing_cache_path: paths.litellm_pricing_cache_file.clone(),
         rate_limits,
         state_store,
         config,
         tz,
         wake_render,
     }))
+}
+
+fn show_dashboard_window(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+    }
+}
+
+fn hide_dashboard_window(app: &tauri::AppHandle) {
+    if let Some(win) = app.get_webview_window("main") {
+        let _ = win.hide();
+    }
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 }
 
 fn main() {
@@ -329,25 +356,52 @@ fn main() {
         .setup(move |app| {
             app.manage(runtime_for_setup.clone());
 
-            #[cfg(target_os = "macos")]
-            if !dashboard_only {
+            if dashboard_only || autostart {
+                show_dashboard_window(app.handle());
+            } else {
+                #[cfg(target_os = "macos")]
                 app.set_activation_policy(tauri::ActivationPolicy::Accessory);
             }
 
             if let Some(window) = app.get_webview_window("main") {
-                if dashboard_only || autostart {
-                    let _ = window.show();
-                    let _ = window.set_focus();
-                }
                 if !dashboard_only {
-                    let win_clone = window.clone();
+                    let app_handle_close = app.handle().clone();
                     window.on_window_event(move |event| {
                         if let WindowEvent::CloseRequested { api, .. } = event {
                             api.prevent_close();
-                            let _ = win_clone.hide();
+                            hide_dashboard_window(&app_handle_close);
                         }
                     });
                 }
+            }
+
+            // Refresh LiteLLM model unit prices in the background (ccusage-compatible, 24h cache TTL).
+            {
+                let pricing_path = runtime_for_setup.pricing_cache_path.clone();
+                let svc_ref = runtime_for_setup.snapshot_service.clone();
+                let col_ref = runtime_for_setup.collector.clone();
+                let wake_ref = runtime_for_setup.wake_render.clone();
+                tauri::async_runtime::spawn(async move {
+                    let mut pricing_cache = LiteLlmPricingCache::new(pricing_path);
+                    let transport = ReqwestPricingTransport::default();
+                    let fresh = pricing_cache
+                        .refresh(&transport, std::time::SystemTime::now())
+                        .await;
+                    if !fresh.rates.is_empty() {
+                        let changed = svc_ref
+                            .lock()
+                            .map(|mut svc| {
+                                let diff = svc.pricing.rates.len() != fresh.rates.len();
+                                svc.pricing = fresh;
+                                diff
+                            })
+                            .unwrap_or(false);
+                        if changed {
+                            col_ref.refresh_all(None, Utc::now()).await;
+                            wake_ref.notify_one();
+                        }
+                    }
+                });
             }
 
             if !dashboard_only {
@@ -362,8 +416,15 @@ fn main() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![dashboard_request])
-        .run(tauri::generate_context!())
-        .expect("Unable to run AI Usage Gauge");
+        .build(tauri::generate_context!())
+        .expect("Unable to build AI Usage Gauge")
+        .run(|app_handle, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::RunEvent::Reopen { .. } = event {
+                show_dashboard_window(app_handle);
+            }
+            let _ = (app_handle, event);
+        });
 }
 
 fn pie_chart_id_key(id: PieChartId) -> &'static str {
@@ -407,39 +468,35 @@ fn pie_chart_menu_label(id: PieChartId) -> &'static str {
     }
 }
 
-fn format_provider_line(
-    rl: Option<&ai_usage_core::types::RateLimitsResponse>,
-    provider: RateLimitProvider,
-    label: &str,
-) -> String {
-    let Some(p) = rl.and_then(|r| r.providers.iter().find(|p| p.provider == provider)) else {
-        return format!("{label}: unavailable");
-    };
-    let mut parts = Vec::new();
-    if let Some(w) = &p.five_hour {
-        parts.push(format!("5h {:.0}%", w.used_percent));
-    }
-    if let Some(w) = &p.weekly {
-        parts.push(format!("Weekly {:.0}%", w.used_percent));
-    }
-    if let Some(c) = &p.credits {
-        if c.enabled {
-            if let Some(pct) = c.used_percent {
-                parts.push(format!("Credit {:.0}%", pct));
-            } else if let Some(bal) = c.balance {
-                parts.push(format!("Credit {:.0}", bal));
-            }
-        }
-    }
-    if parts.is_empty() {
-        format!("{label}: {:?}", p.status)
-    } else {
-        format!("{label}: {}", parts.join(" | "))
-    }
-}
-
 fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<()> {
     let initial_state = runtime.router.state.blocking_read().clone();
+    let startup_now = Utc::now();
+    // Load cached rate limits synchronously (< 1ms) so vendor fill gauges and menu lines appear on frame 0.
+    let initial_rl = runtime
+        .rate_limits
+        .as_ref()
+        .and_then(|svc| svc.cached_snapshot(startup_now));
+    let (init_claude_usage, init_claude_reset) = format_provider_menu_lines(
+        initial_rl.as_ref(),
+        RateLimitProvider::Claude,
+        "Claude Code",
+        startup_now,
+        runtime.tz,
+    );
+    let (init_codex_usage, init_codex_reset) = format_provider_menu_lines(
+        initial_rl.as_ref(),
+        RateLimitProvider::Codex,
+        "Codex",
+        startup_now,
+        runtime.tz,
+    );
+    let (init_gemini_usage, init_gemini_reset) = format_provider_menu_lines(
+        initial_rl.as_ref(),
+        RateLimitProvider::Gemini,
+        "Gemini",
+        startup_now,
+        runtime.tz,
+    );
 
     let summary_item = MenuItem::with_id(
         app,
@@ -451,21 +508,42 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
     let claude_item = MenuItem::with_id(
         app,
         "provider_claude",
-        "Claude Code: loading...",
+        &init_claude_usage,
+        false,
+        None::<&str>,
+    )?;
+    let claude_reset_item = MenuItem::with_id(
+        app,
+        "provider_claude_reset",
+        &init_claude_reset,
         false,
         None::<&str>,
     )?;
     let codex_item = MenuItem::with_id(
         app,
         "provider_codex",
-        "Codex: loading...",
+        &init_codex_usage,
+        false,
+        None::<&str>,
+    )?;
+    let codex_reset_item = MenuItem::with_id(
+        app,
+        "provider_codex_reset",
+        &init_codex_reset,
         false,
         None::<&str>,
     )?;
     let gemini_item = MenuItem::with_id(
         app,
         "provider_gemini",
-        "Gemini: loading...",
+        &init_gemini_usage,
+        false,
+        None::<&str>,
+    )?;
+    let gemini_reset_item = MenuItem::with_id(
+        app,
+        "provider_gemini_reset",
+        &init_gemini_reset,
         false,
         None::<&str>,
     )?;
@@ -598,19 +676,17 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
             &sep2,
             &summary_item,
             &claude_item,
+            &claude_reset_item,
             &codex_item,
+            &codex_reset_item,
             &gemini_item,
+            &gemini_reset_item,
             &sep3,
             &quit_item,
         ],
     )?;
 
     let renderer = TrayIconRenderer::new();
-    // Load cached rate limits synchronously (< 1ms) so vendor fill gauges appear on frame 0.
-    let initial_rl = runtime
-        .rate_limits
-        .as_ref()
-        .and_then(|svc| svc.cached_snapshot(Utc::now()));
     let initial_vm = TrayViewModel::build(
         &initial_state,
         None,
@@ -757,10 +833,11 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
                 if let Some(cycle) = next_cycle {
                     let rt = rt_menu.clone();
                     let wake = wake_render_menu.clone();
+                    let wake_col = wake_refresh_menu.clone();
                     let (ch, cd, cw, cm) = cycle_items_menu.clone();
                     let handle = app_handle.clone();
                     tauri::async_runtime::spawn(async move {
-                        {
+                        let updated_state = {
                             let mut st = rt.router.state.write().await;
                             if let Ok(next_state) = ResetWindowCalculator::new(rt.tz)
                                 .changing(&st, cycle.clone(), Utc::now())
@@ -771,7 +848,9 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
                                 st.baseline = None;
                             }
                             let _ = rt.state_store.save(&st);
-                        }
+                            st.clone()
+                        };
+                        *rt.fetcher_state.write().await = updated_state;
                         let _ = handle.run_on_main_thread(move || {
                             let _ = ch.set_checked(matches!(cycle, ResetCycle::Hourly));
                             let _ = cd.set_checked(matches!(cycle, ResetCycle::Daily));
@@ -779,17 +858,14 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
                             let _ = cm.set_checked(matches!(cycle, ResetCycle::Monthly));
                         });
                         wake.notify_one();
+                        wake_col.notify_one();
                     });
                 }
                 return;
             }
             match id_str {
                 "open_dashboard" => {
-                    if let Some(win) = app_handle.get_webview_window("main") {
-                        let _ = win.unminimize();
-                        let _ = win.show();
-                        let _ = win.set_focus();
-                    }
+                    show_dashboard_window(app_handle);
                 }
                 "refresh" => {
                     wake_refresh_menu.notify_one();
@@ -879,11 +955,27 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
                 runtime.config.poll_interval_seconds,
                 LaunchAtLoginController::status() == LaunchAtLoginState::RequiresApproval,
             );
-            let claude_line =
-                format_provider_line(rl.as_ref(), RateLimitProvider::Claude, "Claude Code");
-            let codex_line = format_provider_line(rl.as_ref(), RateLimitProvider::Codex, "Codex");
-            let gemini_line =
-                format_provider_line(rl.as_ref(), RateLimitProvider::Gemini, "Gemini");
+            let (claude_line, claude_reset_line) = format_provider_menu_lines(
+                rl.as_ref(),
+                RateLimitProvider::Claude,
+                "Claude Code",
+                now,
+                runtime.tz,
+            );
+            let (codex_line, codex_reset_line) = format_provider_menu_lines(
+                rl.as_ref(),
+                RateLimitProvider::Codex,
+                "Codex",
+                now,
+                runtime.tz,
+            );
+            let (gemini_line, gemini_reset_line) = format_provider_menu_lines(
+                rl.as_ref(),
+                RateLimitProvider::Gemini,
+                "Gemini",
+                now,
+                runtime.tz,
+            );
 
             let update_icon = dedup.update_icon(&vm.render_state);
             let update_title = dedup.update_title(&vm.status_title);
@@ -891,8 +983,11 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
             let tray_ref = tray.clone();
             let summary_ref = summary_item.clone();
             let claude_ref = claude_item.clone();
+            let claude_reset_ref = claude_reset_item.clone();
             let codex_ref = codex_item.clone();
+            let codex_reset_ref = codex_reset_item.clone();
             let gemini_ref = gemini_item.clone();
+            let gemini_reset_ref = gemini_reset_item.clone();
             let rendered_opt = if update_icon {
                 renderer.render_strip(&vm.render_state)
             } else {
@@ -911,8 +1006,11 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
                 }
                 let _ = summary_ref.set_text(&vm.budget_summary_line);
                 let _ = claude_ref.set_text(&claude_line);
+                let _ = claude_reset_ref.set_text(&claude_reset_line);
                 let _ = codex_ref.set_text(&codex_line);
+                let _ = codex_reset_ref.set_text(&codex_reset_line);
                 let _ = gemini_ref.set_text(&gemini_line);
+                let _ = gemini_reset_ref.set_text(&gemini_reset_line);
             });
 
             wake_render.notified().await;

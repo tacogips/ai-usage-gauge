@@ -36,6 +36,8 @@ pub struct SnapshotService {
     pub antigravity_root: Option<PathBuf>,
     pub env: HashMap<String, String>,
     cache: Option<UsageAggregationCache>,
+    full_scanned_today: Option<String>,
+    watermarked_today: Option<(String, DateTime<Utc>)>,
 }
 
 impl SnapshotService {
@@ -53,6 +55,8 @@ impl SnapshotService {
             antigravity_root,
             env,
             cache: None,
+            full_scanned_today: None,
+            watermarked_today: None,
         }
     }
 
@@ -70,6 +74,8 @@ impl SnapshotService {
         self.cache = None;
         self.scanner = LocalUsageScanner::new();
         self.block_builder = BlockBuilder::new();
+        self.full_scanned_today = None;
+        self.watermarked_today = None;
     }
 
     fn ensure_cache(&mut self) -> Result<&mut UsageAggregationCache, String> {
@@ -111,6 +117,7 @@ impl SnapshotService {
             legacy_local_days: &empty_legacy,
             today: &today_str,
             retention_floor: &today_str,
+            live_day_watermark: None,
         };
         let spent = selected_period_cost_ref(&state.reset_cycle, interval, &rolling_inputs, &[], tz)
             .unwrap_or(Decimal::ZERO);
@@ -127,6 +134,7 @@ impl SnapshotService {
             dashboard_metrics: loaded.metrics,
             dashboard_sessions: loaded.sessions,
             rolling_events: vec![],
+            live_day_watermark: None,
         })
     }
 
@@ -254,26 +262,51 @@ impl SnapshotService {
         .min()
         .unwrap_or(today);
         let (today_start, today_end) = local_day_bounds(today, tz);
-        // When `live_scan_floor == today` and we have a persisted 15-minute watermark for today
-        // (and no sub-day rolling cycle requiring earlier raw events), only scan files modified
-        // at or after `live_watermark_ts` and reuse SQLite's finalized `[today_start, watermark)` buckets.
-        let cached_today_watermark: Option<DateTime<Utc>> = if live_scan_floor == today
-            && !matches!(
-                state.reset_cycle,
-                ResetCycle::Hourly | ResetCycle::CustomHours(_)
-            )
-            && old_days.is_empty()
-            && boundary_day_opt.is_none()
-            && points_from >= today
-        {
-            self.cache
-                .as_ref()
-                .and_then(|c| c.live_day_watermark(&today_str))
-                .and_then(|ts| DateTime::from_timestamp(ts, 0))
-                .filter(|wm| *wm > today_start && *wm <= now)
+        // When `live_scan_floor == today` and we haven't already full-scanned today into `self.scanner`,
+        // reuse SQLite's finalized `[today_start, watermark)` 15-minute buckets and only scan files
+        // modified at or after `watermark`. Once a process starts watermarked at `wm`, keep `wm`
+        // fixed for subsequent in-process incremental resumes so no events are skipped.
+        let cached_today_watermark: Option<DateTime<Utc>> =
+            if self.full_scanned_today.as_deref() == Some(today_str.as_str()) {
+                None
+            } else if let Some((day, wm)) = &self.watermarked_today {
+                if day == &today_str
+                    && live_scan_floor == today
+                    && !matches!(
+                        state.reset_cycle,
+                        ResetCycle::Hourly | ResetCycle::CustomHours(_)
+                    )
+                    && old_days.is_empty()
+                    && boundary_day_opt.is_none()
+                    && points_from >= today
+                {
+                    Some(*wm)
+                } else {
+                    None
+                }
+            } else if live_scan_floor == today
+                && !matches!(
+                    state.reset_cycle,
+                    ResetCycle::Hourly | ResetCycle::CustomHours(_)
+                )
+                && old_days.is_empty()
+                && boundary_day_opt.is_none()
+                && points_from >= today
+            {
+                self.cache
+                    .as_ref()
+                    .and_then(|c| c.live_day_watermark(&today_str))
+                    .and_then(|ts| DateTime::from_timestamp(ts, 0))
+                    .filter(|wm| *wm > today_start && *wm <= now)
+            } else {
+                None
+            };
+        if let Some(wm) = cached_today_watermark {
+            self.watermarked_today = Some((today_str.clone(), wm));
         } else {
-            None
-        };
+            self.full_scanned_today = Some(today_str.clone());
+            self.watermarked_today = None;
+        }
 
         let discover_mtime_cutoff = if let Some(wm) = cached_today_watermark {
             wm.timestamp()
@@ -348,12 +381,13 @@ impl SnapshotService {
                         })
                         .unwrap_or_default();
                     partial_all_daily.extend(p_daily);
+                    let p_replace_from = cached_today_watermark.unwrap_or(today_start);
                     let mut partial_all_sessions: Vec<SessionMetricRecord> = pre_load
                         .as_ref()
                         .map(|p| {
                             p.sessions
                                 .iter()
-                                .filter(|s| s.timestamp < today_start)
+                                .filter(|s| s.timestamp < p_replace_from)
                                 .cloned()
                                 .collect()
                         })
@@ -366,6 +400,7 @@ impl SnapshotService {
                         legacy_local_days: &legacy_local_days,
                         today: &today_str,
                         retention_floor: &live_scan_floor_str,
+                        live_day_watermark: cached_today_watermark,
                     };
                     let partial_cost = selected_period_cost_ref(
                         &state.reset_cycle,
@@ -388,6 +423,7 @@ impl SnapshotService {
                         dashboard_metrics: partial_all_daily,
                         dashboard_sessions: partial_all_sessions,
                         rolling_events: partial_priced,
+                        live_day_watermark: cached_today_watermark,
                     });
                 }
             },
@@ -668,6 +704,7 @@ impl SnapshotService {
             legacy_local_days: &legacy_local_days,
             today: &today_str,
             retention_floor: &live_scan_floor_str,
+            live_day_watermark: cached_today_watermark,
         };
         let cost_since_reset =
             selected_period_cost_ref(&state.reset_cycle, interval, &rolling_inputs, &[], tz)
@@ -687,6 +724,7 @@ impl SnapshotService {
             dashboard_metrics: all_daily,
             dashboard_sessions: all_sessions,
             rolling_events,
+            live_day_watermark: cached_today_watermark,
         })
     }
 }
@@ -712,6 +750,7 @@ impl CostSnapshot {
             legacy_local_days: &empty_legacy,
             today: &today_str,
             retention_floor: &floor_str,
+            live_day_watermark: self.live_day_watermark,
         };
         let spent = selected_period_cost_ref(&state.reset_cycle, interval, &inputs, &[], tz)
             .unwrap_or(Decimal::ZERO);
@@ -729,6 +768,7 @@ impl CostSnapshot {
             dashboard_metrics: self.dashboard_metrics.clone(),
             dashboard_sessions: self.dashboard_sessions.clone(),
             rolling_events: self.rolling_events.clone(),
+            live_day_watermark: self.live_day_watermark,
         }
     }
 }

@@ -102,6 +102,7 @@ impl MachineSnapshotFetcher for DummyFetcher {
                 dashboard_metrics: vec![],
                 dashboard_sessions: vec![],
                 rolling_events: vec![],
+                live_day_watermark: None,
             })
         })
     }
@@ -205,6 +206,7 @@ fn tray_view_model_formats_titles_tooltips_and_sole_icon_invariant() {
         dashboard_metrics: vec![],
         dashboard_sessions: vec![],
         rolling_events: vec![],
+        live_day_watermark: None,
     };
     let rl = RateLimitsResponse {
         generated_at: now,
@@ -309,4 +311,53 @@ fn dialog_validation_and_persistence() {
     let s3 = apply_refresh_interval_update(&store, &s2, Some(15)).unwrap();
     assert_eq!(s3.refresh_interval_seconds, Some(15));
     let _unused: BTreeMap<String, String> = BTreeMap::new();
+}
+
+#[test]
+fn provider_menu_lines_format_usage_and_reset_countdown_and_datetime_on_two_lines() {
+    use ai_usage_core::types::{RateLimitWindow, RateLimitWindowKind};
+    use ai_usage_gauge_app::tray_menu::format_provider_menu_lines;
+    use chrono::Duration;
+
+    let now = DateTime::parse_from_rfc3339("2026-11-28T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let tz: chrono_tz::Tz = "Asia/Tokyo".parse().unwrap(); // 09:00 JST
+    let rl = RateLimitsResponse {
+        generated_at: now,
+        scope: "local".into(),
+        providers: vec![ProviderRateLimits {
+            provider: RateLimitProvider::Claude,
+            status: RateLimitStatus::Ok,
+            error_code: None,
+            message: None,
+            plan_type: Some("max".into()),
+            fetched_at: Some(now),
+            stale: false,
+            five_hour: Some(RateLimitWindow {
+                kind: RateLimitWindowKind::FiveHour,
+                window_seconds: 18_000,
+                used_percent: 12.0,
+                remaining_percent: 88.0,
+                resets_at: Some(now + Duration::hours(2) + Duration::minutes(15)),
+            }),
+            weekly: Some(RateLimitWindow {
+                kind: RateLimitWindowKind::Weekly,
+                window_seconds: 604_800,
+                used_percent: 45.0,
+                remaining_percent: 55.0,
+                resets_at: Some(now + Duration::days(5) + Duration::hours(3)),
+            }),
+            other_windows: vec![],
+            credits: None,
+        }],
+    };
+
+    let (usage_line, reset_line) =
+        format_provider_menu_lines(Some(&rl), RateLimitProvider::Claude, "Claude Code", now, tz);
+    assert_eq!(usage_line, "Claude Code: 5h 12% | Weekly 45%");
+    assert_eq!(
+        reset_line,
+        "  Reset: 5h 11:15 (2h 15m) | Weekly 12/03 12:00 (5d 3h)"
+    );
 }

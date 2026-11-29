@@ -136,6 +136,7 @@ impl MachineSnapshotFetcher for MockFetcher {
                     dashboard_metrics: vec![],
                     dashboard_sessions: vec![],
                     rolling_events: vec![],
+                    live_day_watermark: None,
                 })
             } else {
                 Err(SanitizedCollectionError {

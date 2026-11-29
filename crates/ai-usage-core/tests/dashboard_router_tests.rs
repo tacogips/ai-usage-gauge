@@ -150,6 +150,7 @@ async fn build_test_router(temp: &TempDir, cycle: ResetCycle) -> Arc<MachineDash
             },
         ],
         rolling_events: vec![e1, e2],
+        live_day_watermark: None,
     };
 
     let mut snaps = BTreeMap::new();
@@ -624,6 +625,7 @@ fn cost_series_6hour_aligns_to_local_timezone_not_utc() {
             effort: None,
         }],
         rolling_events: vec![],
+        live_day_watermark: None,
     };
     let resp = DashboardQueryService::cost_series(
         &snap,

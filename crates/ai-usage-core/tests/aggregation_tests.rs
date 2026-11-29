@@ -518,6 +518,7 @@ fn selected_period_cost_matches_applying_on_snapshot() {
         dashboard_metrics: daily.clone(),
         dashboard_sessions: sessions.clone(),
         rolling_events: vec![ev.clone()],
+        live_day_watermark: None,
     };
     let new_state = default_state(ResetCycle::Hourly);
     let applied = snap.applying(&new_state, now, chrono_tz::UTC);
@@ -531,6 +532,7 @@ fn selected_period_cost_matches_applying_on_snapshot() {
             legacy_local_days: Default::default(),
             today: "2026-11-25".into(),
             retention_floor: "2026-11-17".into(),
+            live_day_watermark: None,
         },
         &[],
         chrono_tz::UTC,
@@ -617,7 +619,63 @@ fn stub_snapshot(
             effort: None,
         }],
         rolling_events: vec![],
+        live_day_watermark: None,
     }
+}
+
+#[test]
+fn watermarked_today_rolling_cost_matches_dashboard_today() {
+    let today_start = at("2026-11-28T00:00:00Z");
+    let wm = at("2026-11-28T08:00:00Z");
+    let today_end = at("2026-11-29T00:00:00Z");
+
+    // Morning events (before watermark) live only in cached 15-minute sessions.
+    let morning_ev = event("2026-11-28T03:10:00Z", "claude-opus-5-5", 40);
+    // Recent events (at/after watermark) live in both live raw events and merged sessions.
+    let recent_ev = event("2026-11-28T08:05:00Z", "claude-opus-5-5", 15);
+
+    let (all_daily, all_sessions) =
+        aggregate_events(&[morning_ev, recent_ev.clone()], chrono_tz::UTC).unwrap();
+    let dashboard_today_total: Decimal = all_sessions.iter().map(|s| s.cost_usd).sum();
+    assert_eq!(dashboard_today_total, Decimal::from(55));
+
+    // Menu (daily) rolling cost with watermarked raw events (only `[wm, now)`) MUST equal $55.
+    let menu_daily_cost = selected_period_cost(
+        &ResetCycle::Daily,
+        (today_start, today_end),
+        &RollingInputs {
+            local_raw_events: vec![recent_ev],
+            daily_metrics: all_daily.clone(),
+            session_metrics: all_sessions.clone(),
+            legacy_local_days: Default::default(),
+            today: "2026-11-28".into(),
+            retention_floor: "2026-11-20".into(),
+            live_day_watermark: Some(wm),
+        },
+        &[],
+        chrono_tz::UTC,
+    )
+    .unwrap();
+    assert_eq!(menu_daily_cost, dashboard_today_total);
+
+    // Startup SQLite pre-seed (no raw events yet) MUST also equal $55.
+    let preseed_daily_cost = selected_period_cost(
+        &ResetCycle::Daily,
+        (today_start, today_end),
+        &RollingInputs {
+            local_raw_events: vec![],
+            daily_metrics: all_daily,
+            session_metrics: all_sessions,
+            legacy_local_days: Default::default(),
+            today: "2026-11-28".into(),
+            retention_floor: "2026-11-28".into(),
+            live_day_watermark: None,
+        },
+        &[],
+        chrono_tz::UTC,
+    )
+    .unwrap();
+    assert_eq!(preseed_daily_cost, dashboard_today_total);
 }
 
 #[tokio::test]

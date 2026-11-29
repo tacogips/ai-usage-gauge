@@ -448,6 +448,7 @@ impl DashboardQueryService {
                 legacy_local_days,
                 today: &today_str,
                 retention_floor: &floor_str,
+                live_day_watermark: snapshot.live_day_watermark,
             };
             selected_period_cost_ref(&state.reset_cycle, interval, &inputs, &local_dirs, tz)
                 .unwrap_or(Decimal::ZERO)
@@ -480,6 +481,11 @@ impl DashboardQueryService {
                 legacy_local_days,
                 today: &today_str,
                 retention_floor: &floor_str,
+                live_day_watermark: if include_local {
+                    snapshot.live_day_watermark
+                } else {
+                    None
+                },
             };
             selected_period_cost_ref(&state.reset_cycle, interval, &inputs, &local_dirs, tz)
                 .unwrap_or(Decimal::ZERO)

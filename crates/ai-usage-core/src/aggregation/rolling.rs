@@ -147,6 +147,9 @@ pub struct RollingInputs {
     pub today: String,
     /// Scan retention floor (`YYYY-MM-DD`); interior days strictly before this use cached totals.
     pub retention_floor: String,
+    /// Optional 15-minute aligned live-day watermark: cached sessions cover `[today_start, wm)`
+    /// while `local_raw_events` covers `[wm, now)`.
+    pub live_day_watermark: Option<DateTime<Utc>>,
 }
 
 /// Borrowed inputs for `selected_period_cost_ref`, avoiding snapshot vector clones on hot paths.
@@ -157,6 +160,7 @@ pub struct RollingInputsRef<'a> {
     pub legacy_local_days: &'a BTreeSet<String>,
     pub today: &'a str,
     pub retention_floor: &'a str,
+    pub live_day_watermark: Option<DateTime<Utc>>,
 }
 
 /// Compute the exact cost for `(cycle, interval)` using unified per-partition precedence.
@@ -174,6 +178,7 @@ pub fn selected_period_cost(
         legacy_local_days: &inputs.legacy_local_days,
         today: &inputs.today,
         retention_floor: &inputs.retention_floor,
+        live_day_watermark: inputs.live_day_watermark,
     };
     selected_period_cost_ref(cycle, interval, &borrowed, directories, tz)
 }
@@ -326,7 +331,71 @@ pub fn selected_period_cost_ref(
                     .unwrap_or(&[]);
                 let sessions = sess_by_day_part.get(&key).map(Vec::as_slice).unwrap_or(&[]);
 
-                let part_cost = if is_today || (!is_legacy_day && !raw.is_empty()) {
+                let part_cost = if is_today {
+                    if let Some(wm) = inputs.live_day_watermark {
+                        // Combine disjoint cached `[today_start, wm)` sessions with live `[wm, end)` raw events
+                        // so Menu `(daily)` / `/api/budget` always agrees with Dashboard `today`.
+                        let cached_before_wm = sessions
+                            .iter()
+                            .filter(|r| {
+                                r.timestamp < wm
+                                    && r.timestamp >= start
+                                    && r.timestamp < end
+                                    && (directories.is_empty()
+                                        || r.directory
+                                            .as_ref()
+                                            .is_some_and(|dir| directories.contains(dir)))
+                            })
+                            .try_fold(Decimal::ZERO, |sum, r| {
+                                sum.checked_add(r.cost_usd).ok_or("cost overflow")
+                            })?;
+                        let live_from_wm = raw
+                            .iter()
+                            .filter(|p| {
+                                p.event.timestamp >= wm
+                                    && p.event.timestamp >= start
+                                    && p.event.timestamp < end
+                                    && (directories.is_empty()
+                                        || p.event
+                                            .directory
+                                            .as_ref()
+                                            .is_some_and(|dir| directories.contains(dir)))
+                            })
+                            .try_fold(Decimal::ZERO, |sum, p| {
+                                sum.checked_add(p.cost_usd).ok_or("cost overflow")
+                            })?;
+                        cached_before_wm
+                            .checked_add(live_from_wm)
+                            .ok_or("cost overflow")?
+                    } else if raw.is_empty() && !sessions.is_empty() {
+                        // Startup pre-seed (SQLite-only snapshot before live scan completes).
+                        sessions
+                            .iter()
+                            .filter(|r| {
+                                r.timestamp >= start
+                                    && r.timestamp < end
+                                    && (directories.is_empty()
+                                        || r.directory
+                                            .as_ref()
+                                            .is_some_and(|dir| directories.contains(dir)))
+                            })
+                            .try_fold(Decimal::ZERO, |sum, r| {
+                                sum.checked_add(r.cost_usd).ok_or("cost overflow")
+                            })?
+                    } else {
+                        partition_cost(
+                            RollingPartition {
+                                raw,
+                                cached_daily: daily,
+                                cached_sessions: sessions,
+                                native_or_today: true,
+                            },
+                            start,
+                            end,
+                            directories,
+                        )?
+                    }
+                } else if !is_legacy_day && inputs.live_day_watermark.is_none() && !raw.is_empty() {
                     partition_cost(
                         RollingPartition {
                             raw,
@@ -338,9 +407,9 @@ pub fn selected_period_cost_ref(
                         end,
                         directories,
                     )?
-                } else if !is_legacy_day && raw.is_empty() {
-                    // Non-legacy historical day with no raw events loaded (e.g. older cached day):
-                    // sum cached sessions in [start, end) matching directory.
+                } else if !is_legacy_day {
+                    // Non-legacy historical day with cached sessions (or watermarked live scan that
+                    // did not re-scan full historical days): sum cached sessions in [start, end).
                     sessions
                         .iter()
                         .filter(|r| {
