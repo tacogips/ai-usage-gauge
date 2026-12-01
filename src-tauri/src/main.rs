@@ -64,7 +64,6 @@ async fn dashboard_request(
 
 struct LocalTrayFetcher {
     service: Arc<std::sync::Mutex<SnapshotService>>,
-    store: MachineSnapshotStore,
     wake_render: Arc<Notify>,
     state: Arc<tokio::sync::RwLock<AppState>>,
     config: AppConfiguration,
@@ -88,9 +87,6 @@ impl MachineSnapshotFetcher for LocalTrayFetcher {
                 });
             }
             let service = self.service.clone();
-            let store = self.store.clone();
-            let wake = self.wake_render.clone();
-            let rt_handle = tokio::runtime::Handle::current();
             let descriptor = descriptor.clone();
             let state = self.state.read().await.clone();
             let config = self.config.clone();
@@ -99,22 +95,7 @@ impl MachineSnapshotFetcher for LocalTrayFetcher {
                 let mut svc = service
                     .lock()
                     .map_err(|_| "local snapshot service lock poisoned".to_owned())?;
-                svc.refresh_local_with_progress(
-                    &descriptor,
-                    &state,
-                    &config,
-                    now,
-                    tz,
-                    desired_from,
-                    &mut |partial| {
-                        let store_clone = store.clone();
-                        let wake_clone = wake.clone();
-                        rt_handle.spawn(async move {
-                            store_clone.publish_progress("local", partial, now).await;
-                            wake_clone.notify_one();
-                        });
-                    },
-                )
+                svc.refresh_local(&descriptor, &state, &config, now, tz, desired_from)
             })
             .await
             .map_err(|e| SanitizedCollectionError {
@@ -257,7 +238,6 @@ fn build_runtime(paths: &AppPaths) -> Result<Arc<AppRuntime>, String> {
     let fetcher_state = Arc::new(tokio::sync::RwLock::new(state.clone()));
     let fetcher = Arc::new(LocalTrayFetcher {
         service: snapshot_service.clone(),
-        store: store.clone(),
         wake_render: wake_render.clone(),
         state: fetcher_state.clone(),
         config: config.clone(),
@@ -905,8 +885,8 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
         });
     }
 
-    // Task B: Independent usage collector poller — runs progressive 5-worker JSONL scan
-    // in the background and wakes tray render on each slice and on final completion.
+    // Task B: Independent usage collector poller — aggregates all vendors asynchronously in the
+    // background and wakes tray render only once the full snapshot has been committed.
     {
         let col = runtime.collector.clone();
         let wake_r = wake_render.clone();
@@ -924,7 +904,7 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
     }
 
     // Task C: Non-blocking tray renderer — never awaits I/O or network; renders immediately
-    // whenever cached rate limits, fresh rate limits, progressive scan slices, or menu toggles fire.
+    // whenever cached rate limits, fresh rate limits, completed usage snapshots, or menu toggles fire.
     tauri::async_runtime::spawn(async move {
         let mut dedup = TrayPresentationDedup::default();
         let renderer = TrayIconRenderer::new();
@@ -946,9 +926,11 @@ fn setup_tray(app: &mut tauri::App, runtime: Arc<AppRuntime>) -> tauri::Result<(
                 .get_webview_window("main")
                 .and_then(|w| w.is_visible().ok())
                 .unwrap_or(false);
+            let snapshot_opt =
+                (!merged.scope.included_machine_ids.is_empty()).then_some(&merged.snapshot);
             let vm = TrayViewModel::build(
                 &state,
-                Some(&merged.snapshot),
+                snapshot_opt,
                 rl.as_ref(),
                 None,
                 dash_open,

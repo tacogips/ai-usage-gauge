@@ -135,6 +135,26 @@ build_target() {
   cp "$bin_dir/ai-usage-gauge-app" "$work_dir/bin/ai-usage-gauge-app"
   chmod 0755 "$work_dir/bin/$product" "$work_dir/bin/ai-usage-gauge-app"
   verify_staged_binary "$work_dir/bin/$product" "$target" "$version"
+
+  if [[ -n "${APPLE_SIGNING_IDENTITY:-}" ]]; then
+    codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$work_dir/bin/$product"
+    codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$work_dir/bin/ai-usage-gauge-app"
+    codesign --verify --strict --verbose=2 "$work_dir/bin/$product"
+    codesign --verify --strict --verbose=2 "$work_dir/bin/ai-usage-gauge-app"
+    if [[ -n "${APPLE_ID:-}" && -n "${APPLE_PASSWORD:-}" && -n "${APPLE_TEAM_ID:-}" ]]; then
+      local notarytool="${NOTARYTOOL:-/Applications/Xcode.app/Contents/Developer/usr/bin/notarytool}"
+      local bin_zip="$release_dir/$artifact_name-$version-$target-bins.zip"
+      rm -f "$bin_zip"
+      ditto -c -k "$work_dir/bin" "$bin_zip"
+      "$notarytool" submit "$bin_zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+      rm -f "$bin_zip"
+    else
+      printf 'warning: signed formula binaries without notarization (APPLE_ID/APPLE_PASSWORD/APPLE_TEAM_ID not all set)\n' >&2
+    fi
+  else
+    printf 'warning: building unsigned formula archive (APPLE_SIGNING_IDENTITY not set)\n' >&2
+  fi
+
   cp -R "$repo_root/frontend/dist/." "$work_dir/share/ai-usage-gauge/web/"
   cp "$repo_root/README.md" "$repo_root/LICENSE" "$work_dir/"
 

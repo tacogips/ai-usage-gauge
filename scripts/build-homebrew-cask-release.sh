@@ -154,6 +154,15 @@ build_target() {
   codesign --force --options runtime --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$staged_app"
   codesign --verify --deep --strict --verbose=2 "$staged_app"
 
+  local app_zip="$release_dir/$artifact_name-$version-$target-app.zip"
+  rm -f "$app_zip"
+  ditto -c -k --keepParent "$staged_app" "$app_zip"
+  "$notarytool" submit "$app_zip" --apple-id "$APPLE_ID" --password "$APPLE_PASSWORD" --team-id "$APPLE_TEAM_ID" --wait
+  rm -f "$app_zip"
+  "$stapler" staple "$staged_app"
+  "$stapler" validate "$staged_app"
+  spctl --assess --type execute --verbose=4 "$staged_app"
+
   hdiutil create -quiet -fs HFS+ -format UDZO -volname "$product" -srcfolder "$work_dir" "$dmg_path"
   codesign --force --timestamp --sign "$APPLE_SIGNING_IDENTITY" "$dmg_path"
   codesign --verify --strict --verbose=2 "$dmg_path"

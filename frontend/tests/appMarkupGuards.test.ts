@@ -54,4 +54,9 @@ describe("dashboard app markup contract", () => {
     expect(app).toContain('aria-label="Clear cache and reload"');
     expect(app).toContain('classList={{ "clear-cache-icon": true, clearing: isClearingCache() }}');
   });
+
+  test("waits for full background aggregation instead of polling intermediate waves", () => {
+    expect(app).not.toContain("Stream progressive newest-first backend waves");
+    expect(app).not.toContain("750");
+  });
 });

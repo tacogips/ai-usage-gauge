@@ -845,3 +845,102 @@ async fn single_flight_waiter_propagates_leader_failure() {
     assert!(!a && !b);
     assert_eq!(fetcher.calls.load(Ordering::SeqCst), 1);
 }
+
+#[tokio::test]
+async fn background_refresh_preserves_previous_total_until_complete() {
+    let now = at("2026-11-25T12:00:00Z");
+    let local_desc = MachineDescriptor {
+        id: "local".into(),
+        display_name: "Local".into(),
+        kind: MachineKind::Local,
+        enabled: true,
+        ssh: None,
+        codex_session_dirs: vec![],
+        claude_config_dirs: vec![],
+        include_default_codex_dir: false,
+        include_default_claude_dir: false,
+    };
+    let registry = MachineRegistry {
+        schema_version: 2,
+        local_session_sources: LocalSessionSources {
+            codex_session_dirs: vec![],
+            claude_config_dirs: vec![],
+            include_default_codex_dir: false,
+            include_default_claude_dir: false,
+        },
+        machines: vec![local_desc],
+    };
+
+    let make_snap = |cost: i64| CostSnapshot {
+        generated_at: now,
+        active_boundary_at: at("2026-11-25T00:00:00Z"),
+        cost_since_reset_usd: Decimal::from(cost),
+        budget: BudgetSummary::new(Decimal::from(cost), Some(Decimal::from(1000))),
+        reset_cycle: ResetCycle::Daily,
+        refresh_interval_seconds: 30,
+        points: vec![],
+        dashboard_metrics: vec![MetricRecord {
+            date: "2026-11-25".into(),
+            agent: "claude".into(),
+            model: "test-model".into(),
+            cost_usd: Decimal::from(cost),
+            input_tokens: 1,
+            output_tokens: 0,
+            cache_creation_tokens: 0,
+            cache_read_tokens: 0,
+            total_tokens: 1,
+            machine: "local".into(),
+            directory: None,
+            effort: None,
+        }],
+        dashboard_sessions: vec![],
+        rolling_events: vec![event("2026-11-25T11:00:00Z", "test-model", cost)],
+        live_day_watermark: None,
+    };
+
+    let mut snaps = BTreeMap::new();
+    snaps.insert("local".into(), Ok(make_snap(700)));
+    let fetcher = Arc::new(MockFetcher {
+        calls: AtomicUsize::new(0),
+        delay_ms: 50,
+        snapshots: snaps,
+    });
+    let store = MachineSnapshotStore::new();
+    let collector = Arc::new(MachineCollector::new(store.clone(), fetcher, 30));
+    collector.reconcile_registry(&registry, 1).await.unwrap();
+
+    // Seed initial complete snapshot ($500) before background refresh starts.
+    store.publish_progress("local", make_snap(500), now).await;
+
+    let state = default_state(ResetCycle::Daily);
+    let refresh_handle = {
+        let col = collector.clone();
+        tokio::spawn(async move { col.refresh_all(None, now).await })
+    };
+
+    // Mid-refresh: merged snapshot must retain the previous complete total ($500).
+    tokio::time::sleep(std::time::Duration::from_millis(15)).await;
+    let during = collector
+        .merged_snapshot(
+            &state,
+            "all",
+            DashboardDataDisposition::Current,
+            now,
+            chrono_tz::UTC,
+        )
+        .await;
+    assert_eq!(during.snapshot.cost_since_reset_usd, Decimal::from(500));
+
+    // After completion: merged snapshot updates atomically to the new total ($700).
+    refresh_handle.await.unwrap();
+    let after = collector
+        .merged_snapshot(
+            &state,
+            "all",
+            DashboardDataDisposition::Current,
+            now,
+            chrono_tz::UTC,
+        )
+        .await;
+    assert_eq!(after.snapshot.cost_since_reset_usd, Decimal::from(700));
+}

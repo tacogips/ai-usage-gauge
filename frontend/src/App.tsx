@@ -792,7 +792,7 @@ export default function App() {
   let lastVisibleRangeProgress = "";
   createEffect(() => {
     const status = loadStatus();
-    if (!status || !status.machines.some((machine) => machine.requestedCoverageStart != null)) return;
+    if (!status || status.isLoading || !status.machines.some((machine) => machine.requestedCoverageStart != null)) return;
     const key = `${loadStatusPath()}:${status.completed}/${status.total}:${status.isLoading}`;
     if (key === lastVisibleRangeProgress) return;
     lastVisibleRangeProgress = key;
@@ -852,18 +852,13 @@ export default function App() {
     const timer = window.setInterval(refreshLoadStatus, isPollingFast() ? 250 : 2_000);
     onCleanup(() => window.clearInterval(timer));
   });
-  // Stream progressive newest-first backend waves into the chart while initial/background loading is active.
+  // Wait for background aggregation to complete before refreshing dashboard figures so
+  // numeric totals and charts update atomically instead of stepping through partial waves.
   let wasLoadingWaves = false;
   createEffect(() => {
     const loading = Boolean(loadStatus()?.isLoading);
     if (loading) {
       wasLoadingWaves = true;
-      const timer = window.setInterval(() => {
-        if (!costSeries.loading) void refreshCostSeries();
-        if (!period.loading) void refreshPeriod();
-        if (!budget.loading) void refreshBudget();
-      }, 750);
-      onCleanup(() => window.clearInterval(timer));
     } else if (wasLoadingWaves) {
       wasLoadingWaves = false;
       void Promise.all([refreshCostSeries(), refreshPeriod(), refreshBudget(), refreshSubdirectories()]);

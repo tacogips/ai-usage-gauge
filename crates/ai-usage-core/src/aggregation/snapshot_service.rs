@@ -139,6 +139,8 @@ impl SnapshotService {
     }
 
     /// Refresh local usage natively in Rust with zero local `ccusage` CLI invocations.
+    /// Aggregates all vendors concurrently in the background and returns only the final
+    /// complete snapshot without computing or publishing intermediate partial totals.
     pub fn refresh_local(
         &mut self,
         descriptor: &MachineDescriptor,
@@ -148,7 +150,7 @@ impl SnapshotService {
         tz: Tz,
         desired_from: Option<NaiveDate>,
     ) -> Result<CostSnapshot, String> {
-        self.refresh_local_with_progress(descriptor, state, config, now, tz, desired_from, &mut |_| {})
+        self.refresh_local_inner(descriptor, state, config, now, tz, desired_from, None)
     }
 
     /// Refresh local usage newest-first using concurrent worker threads, invoking `on_progress`
@@ -163,6 +165,28 @@ impl SnapshotService {
         tz: Tz,
         desired_from: Option<NaiveDate>,
         on_progress: &mut dyn FnMut(CostSnapshot),
+    ) -> Result<CostSnapshot, String> {
+        self.refresh_local_inner(
+            descriptor,
+            state,
+            config,
+            now,
+            tz,
+            desired_from,
+            Some(on_progress),
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn refresh_local_inner(
+        &mut self,
+        descriptor: &MachineDescriptor,
+        state: &AppState,
+        config: &AppConfiguration,
+        now: DateTime<Utc>,
+        tz: Tz,
+        desired_from: Option<NaiveDate>,
+        mut on_progress: Option<&mut dyn FnMut(CostSnapshot)>,
     ) -> Result<CostSnapshot, String> {
         let plan = MachineSessionSourcePlan::resolve_local(descriptor, &self.env);
         let fingerprint = plan.fingerprint().to_owned();
@@ -356,6 +380,9 @@ impl SnapshotService {
             &mut contributors,
             &mut |recent_map| {
                 completed_slices += 1;
+                let Some(cb) = on_progress.as_deref_mut() else {
+                    return;
+                };
                 if completed_slices >= total_slices {
                     return;
                 }
@@ -410,7 +437,7 @@ impl SnapshotService {
                         tz,
                     )
                     .unwrap_or(Decimal::ZERO);
-                    on_progress(CostSnapshot {
+                    cb(CostSnapshot {
                         generated_at: now,
                         active_boundary_at: interval.0,
                         cost_since_reset_usd: partial_cost,
