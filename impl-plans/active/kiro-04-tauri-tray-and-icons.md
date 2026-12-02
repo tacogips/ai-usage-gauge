@@ -90,7 +90,7 @@ Existing repository code to imitate:
 ## Verification Commands and Acceptance Criteria
 
 ```bash
-rustfmt --check src-tauri/src/main.rs src-tauri/src/tray_runtime.rs src-tauri/src/tray_icons.rs src-tauri/src/tray_menu.rs src-tauri/tests/tray_icons_tests.rs src-tauri/tests/ipc_and_menu_tests.rs
+rustfmt --edition 2021 --check src-tauri/src/main.rs src-tauri/src/tray_runtime.rs src-tauri/src/tray_icons.rs src-tauri/src/tray_menu.rs src-tauri/tests/tray_icons_tests.rs src-tauri/tests/ipc_and_menu_tests.rs
 cargo test --locked -p ai-usage-gauge-app
 cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings
 wc -l src-tauri/src/*.rs
@@ -106,6 +106,11 @@ Done when:
 - Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-04-tauri-tray-and-icons`.
 - Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`.
 - Added `kiro-03-cli-rate-limits` to `dependsOn` so `kiro-04-tauri-tray-and-icons` runs in its own wave with sole ownership of `target` (preventing same-wave write clashes). Never stage or commit `target/`.
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 2)
+
+- Amended the standalone `rustfmt` verification command to pass `--edition 2021` (`rustfmt --edition 2021 --check ...`), matching `[workspace.package] edition = "2021"` in `Cargo.toml`, so existing `async` code in `src-tauri/src/main.rs` and `src-tauri/src/tray_runtime.rs` parses cleanly without hitting the Rust 2015 default blocker.
+- Note: formatting the 6 owned `src-tauri` files with `rustfmt --edition 2021` resolves all pre-existing `cargo fmt -p ai-usage-gauge-app` diffs in `src-tauri`.
 
 ## Progress Log
 

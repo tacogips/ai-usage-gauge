@@ -17,6 +17,12 @@
       "planPath": "impl-plans/active/kiro-02-frontend-dashboard.md",
       "commit": "45bce0d0492993c64c128d2a7722e337e7648282",
       "provides": "Kiro wire types, credit-only provider display and reset countdown, credit formatting, chart selection, labels, inline SVG icon, unit tests, and rebuilt frontend/dist assets."
+    },
+    {
+      "planId": "kiro-01-core-types-and-fetcher",
+      "planPath": "impl-plans/active/kiro-01-core-types-and-fetcher.md",
+      "commit": "80283b91aeda85688a9629002a436d8374d984ae",
+      "provides": "RateLimitProvider::Kiro, PieChartId::KiroCredit, RateLimitCredits.resets_at, kiro-cli fetcher/parser/subprocess runner, uniform Kiro credit expiry in RateLimitUsageService, flock-serialized RateLimitObservationFileStore::upsert, formatting helpers, and passing paths_types_tests and rate_limits_tests."
     }
   ],
   "reviewContext": {
@@ -67,10 +73,14 @@
       {
         "decision": "Amendment 2026-12-02 round 1: Authorize default Cargo target/ directory as artifactRoot and serialize pending Rust waves",
         "rationale": "Blocked plan kiro-01-core-types-and-fetcher hit a contract conflict between CARGO_TARGET_DIR redirection and Step 6 build-output rules. Updated all 5 pending plans (kiro-01-core-types-and-fetcher, kiro-03-cli-rate-limits, kiro-04-tauri-tray-and-icons, kiro-06-core-file-length-splits, kiro-05-docs-and-full-gate) to declare target in writePaths and artifactRoots, removed CARGO_TARGET_DIR redirection from verification commands, serialized kiro-04-tauri-tray-and-icons after kiro-03-cli-rate-limits to eliminate same-wave target clashes, and recorded kiro-02-frontend-dashboard in acceptedDependencies."
+      },
+      {
+        "decision": "Amendment 2026-12-02 round 2: Pass --edition 2021 to standalone rustfmt checks, record accepted kiro-01-core-types-and-fetcher in acceptedDependencies, and authorize formatting-only alignment of 10 baseline ai-usage-core files in kiro-06-core-file-length-splits",
+        "rationale": "Blocked plan kiro-03-cli-rate-limits failed standalone rustfmt --check because standalone rustfmt defaults to Rust 2015 without rustfmt.toml and cannot parse existing async code, and kiro-04 and kiro-06 contain async files with the same behavior. Added --edition 2021 to all standalone rustfmt --check commands across kiro-03, kiro-04, and kiro-06 matching Cargo.toml edition = \"2021\", moved completed kiro-01-core-types-and-fetcher to acceptedDependencies, and authorized formatting-only rustfmt alignment of the 10 pre-existing unformatted ai-usage-core files in kiro-06-core-file-length-splits so kiro-05-docs-and-full-gate's workspace cargo fmt --all -- --check gate exits 0 without touching Rust files."
       }
     ],
     "intentionalTradeoffs": [
-      "Unit and integration tests use fake fixture scripts and mock fetchers rather than invoking live kiro-cli so CI and sandboxes remain deterministic; live kiro-cli 3.8.0 verification runs in the final Wave 4 gate on the local machine.",
+      "Unit and integration tests use fake fixture scripts and mock fetchers rather than invoking live kiro-cli so CI and sandboxes remain deterministic; live kiro-cli 3.8.0 verification runs in the final gate on the local machine.",
       "RateLimitObservationFileStore preserves existing load() and save() signatures for backward compatibility alongside the new locked upsert() method."
     ],
     "supportedEdgeCases": [
@@ -92,8 +102,14 @@
       "crates/ai-usage-core/src/rate_limits",
       "crates/ai-usage-core/src/aggregation",
       "crates/ai-usage-core/src/dashboard",
+      "crates/ai-usage-core/src/pricing/fallback_table.rs",
+      "crates/ai-usage-core/src/scanner/claude.rs",
+      "crates/ai-usage-core/src/scanner/codex.rs",
       "crates/ai-usage-core/tests/paths_types_tests.rs",
       "crates/ai-usage-core/tests/rate_limits_tests.rs",
+      "crates/ai-usage-core/tests/dashboard_router_tests.rs",
+      "crates/ai-usage-core/tests/scanner_tests.rs",
+      "crates/ai-usage-core/tests/sqlite_stores_tests.rs",
       "crates/ai-usage-cli/src",
       "crates/ai-usage-cli/tests/cli_tests.rs",
       "src-tauri/src",
@@ -110,43 +126,9 @@
   },
   "plans": [
     {
-      "planId": "kiro-01-core-types-and-fetcher",
-      "planPath": "impl-plans/active/kiro-01-core-types-and-fetcher.md",
-      "wave": 1,
-      "dependsOn": [],
-      "writePaths": [
-        "crates/ai-usage-core/src/types.rs",
-        "crates/ai-usage-core/src/rate_limits/mod.rs",
-        "crates/ai-usage-core/src/rate_limits/kiro.rs",
-        "crates/ai-usage-core/src/rate_limits/claude.rs",
-        "crates/ai-usage-core/src/rate_limits/codex.rs",
-        "crates/ai-usage-core/src/rate_limits/store.rs",
-        "crates/ai-usage-core/src/rate_limits/service.rs",
-        "crates/ai-usage-core/src/rate_limits/formatting.rs",
-        "crates/ai-usage-core/tests/paths_types_tests.rs",
-        "crates/ai-usage-core/tests/rate_limits_tests.rs",
-        "target"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [
-        "target"
-      ],
-      "acceptanceCriteria": [
-        "rustfmt --check, cargo test --locked -p ai-usage-core --test paths_types_tests --test rate_limits_tests, cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings, and wc -l all exit 0.",
-        "Every paths_types_tests and rate_limits_tests case (including kiro-cli 3.8.0 parsing, --v2 fallback, inherited-pipe helper timeout cleanup, oversized output draining, exact reset boundary on startup/backoff/fallback, and concurrent flock store upsert) passes.",
-        "Every .rs file in types.rs and rate_limits/*.rs is strictly under 1000 lines."
-      ],
-      "verification": [
-        "rustfmt --check crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/rate_limits/mod.rs crates/ai-usage-core/src/rate_limits/kiro.rs crates/ai-usage-core/src/rate_limits/claude.rs crates/ai-usage-core/src/rate_limits/codex.rs crates/ai-usage-core/src/rate_limits/store.rs crates/ai-usage-core/src/rate_limits/service.rs crates/ai-usage-core/src/rate_limits/formatting.rs crates/ai-usage-core/tests/paths_types_tests.rs crates/ai-usage-core/tests/rate_limits_tests.rs",
-        "cargo test --locked -p ai-usage-core --test paths_types_tests --test rate_limits_tests",
-        "cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings",
-        "wc -l crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/rate_limits/*.rs"
-      ]
-    },
-    {
       "planId": "kiro-03-cli-rate-limits",
       "planPath": "impl-plans/active/kiro-03-cli-rate-limits.md",
-      "wave": 2,
+      "wave": 1,
       "dependsOn": [
         "kiro-01-core-types-and-fetcher"
       ],
@@ -164,12 +146,12 @@
         "target"
       ],
       "acceptanceCriteria": [
-        "rustfmt --check, cargo test --locked -p ai-usage-cli, cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings, and wc -l all exit 0.",
+        "rustfmt --edition 2021 --check, cargo test --locked -p ai-usage-cli, cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings, and wc -l all exit 0.",
         "All CLI unit and integration tests pass, including client dashboard rate-limits (JSON and human-readable) and rate-limits --json without side effects on --help/--version.",
         "Every .rs file in crates/ai-usage-cli/src/ is strictly under 1000 lines."
       ],
       "verification": [
-        "rustfmt --check crates/ai-usage-cli/src/cli.rs crates/ai-usage-cli/src/main.rs crates/ai-usage-cli/src/runtime.rs crates/ai-usage-cli/src/client.rs crates/ai-usage-cli/src/rendering.rs crates/ai-usage-cli/tests/cli_tests.rs",
+        "rustfmt --edition 2021 --check crates/ai-usage-cli/src/cli.rs crates/ai-usage-cli/src/main.rs crates/ai-usage-cli/src/runtime.rs crates/ai-usage-cli/src/client.rs crates/ai-usage-cli/src/rendering.rs crates/ai-usage-cli/tests/cli_tests.rs",
         "cargo test --locked -p ai-usage-cli",
         "cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings",
         "wc -l crates/ai-usage-cli/src/*.rs"
@@ -178,7 +160,7 @@
     {
       "planId": "kiro-04-tauri-tray-and-icons",
       "planPath": "impl-plans/active/kiro-04-tauri-tray-and-icons.md",
-      "wave": 3,
+      "wave": 2,
       "dependsOn": [
         "kiro-01-core-types-and-fetcher",
         "kiro-02-frontend-dashboard",
@@ -198,12 +180,12 @@
         "target"
       ],
       "acceptanceCriteria": [
-        "rustfmt --check, cargo test --locked -p ai-usage-gauge-app, cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings, and wc -l all exit 0.",
+        "rustfmt --edition 2021 --check, cargo test --locked -p ai-usage-gauge-app, cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings, and wc -l all exit 0.",
         "All tray_icons_tests and ipc_and_menu_tests pass, covering Kiro template artwork/fill/slash, TrayViewModel, format_provider_menu_lines with credit reset datetime/countdown, and Usage icons / Ratio text submenu wiring.",
         "Every .rs file in src-tauri/src/ (including main.rs and tray_runtime.rs) is strictly under 1000 lines."
       ],
       "verification": [
-        "rustfmt --check src-tauri/src/main.rs src-tauri/src/tray_runtime.rs src-tauri/src/tray_icons.rs src-tauri/src/tray_menu.rs src-tauri/tests/tray_icons_tests.rs src-tauri/tests/ipc_and_menu_tests.rs",
+        "rustfmt --edition 2021 --check src-tauri/src/main.rs src-tauri/src/tray_runtime.rs src-tauri/src/tray_icons.rs src-tauri/src/tray_menu.rs src-tauri/tests/tray_icons_tests.rs src-tauri/tests/ipc_and_menu_tests.rs",
         "cargo test --locked -p ai-usage-gauge-app",
         "cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings",
         "wc -l src-tauri/src/*.rs"
@@ -212,7 +194,7 @@
     {
       "planId": "kiro-06-core-file-length-splits",
       "planPath": "impl-plans/active/kiro-06-core-file-length-splits.md",
-      "wave": 4,
+      "wave": 3,
       "dependsOn": [
         "kiro-01-core-types-and-fetcher",
         "kiro-03-cli-rate-limits",
@@ -222,9 +204,19 @@
         "crates/ai-usage-core/src/aggregation/mod.rs",
         "crates/ai-usage-core/src/aggregation/snapshot_service.rs",
         "crates/ai-usage-core/src/aggregation/snapshot_scan.rs",
+        "crates/ai-usage-core/src/aggregation/collector.rs",
+        "crates/ai-usage-core/src/aggregation/merge.rs",
         "crates/ai-usage-core/src/dashboard/mod.rs",
         "crates/ai-usage-core/src/dashboard/router.rs",
         "crates/ai-usage-core/src/dashboard/router_helpers.rs",
+        "crates/ai-usage-core/src/dashboard/assets.rs",
+        "crates/ai-usage-core/src/dashboard/machine_routes.rs",
+        "crates/ai-usage-core/src/pricing/fallback_table.rs",
+        "crates/ai-usage-core/src/scanner/claude.rs",
+        "crates/ai-usage-core/src/scanner/codex.rs",
+        "crates/ai-usage-core/tests/dashboard_router_tests.rs",
+        "crates/ai-usage-core/tests/scanner_tests.rs",
+        "crates/ai-usage-core/tests/sqlite_stores_tests.rs",
         "target"
       ],
       "sharedPaths": [],
@@ -232,21 +224,22 @@
         "target"
       ],
       "acceptanceCriteria": [
-        "rustfmt --check, cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests, cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings, and wc -l all exit 0.",
-        "All aggregation_tests and dashboard_router_tests pass with zero behavior regressions and exact re-exports preserved for local_day_bounds and QueryParams.",
-        "snapshot_service.rs, snapshot_scan.rs, router.rs, and router_helpers.rs are all strictly under 1000 lines."
+        "rustfmt --edition 2021 --check, cargo fmt -p ai-usage-core -- --check, cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests --test scanner_tests --test sqlite_stores_tests, cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings, and wc -l all exit 0.",
+        "All aggregation_tests, dashboard_router_tests, scanner_tests, and sqlite_stores_tests pass with zero behavior regressions and exact re-exports preserved for local_day_bounds and QueryParams.",
+        "snapshot_service.rs, snapshot_scan.rs, router.rs, router_helpers.rs, and all 10 formatting-only baseline files are strictly under 1000 lines."
       ],
       "verification": [
-        "rustfmt --check crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs",
-        "cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests",
+        "rustfmt --edition 2021 --check crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/aggregation/collector.rs crates/ai-usage-core/src/aggregation/merge.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs crates/ai-usage-core/src/dashboard/assets.rs crates/ai-usage-core/src/dashboard/machine_routes.rs crates/ai-usage-core/src/pricing/fallback_table.rs crates/ai-usage-core/src/scanner/claude.rs crates/ai-usage-core/src/scanner/codex.rs crates/ai-usage-core/tests/dashboard_router_tests.rs crates/ai-usage-core/tests/scanner_tests.rs crates/ai-usage-core/tests/sqlite_stores_tests.rs",
+        "cargo fmt -p ai-usage-core -- --check",
+        "cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests --test scanner_tests --test sqlite_stores_tests",
         "cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings",
-        "wc -l crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs"
+        "wc -l crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/aggregation/collector.rs crates/ai-usage-core/src/aggregation/merge.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs crates/ai-usage-core/src/dashboard/assets.rs crates/ai-usage-core/src/dashboard/machine_routes.rs crates/ai-usage-core/src/pricing/fallback_table.rs crates/ai-usage-core/src/scanner/claude.rs crates/ai-usage-core/src/scanner/codex.rs crates/ai-usage-core/tests/dashboard_router_tests.rs crates/ai-usage-core/tests/scanner_tests.rs crates/ai-usage-core/tests/sqlite_stores_tests.rs"
       ]
     },
     {
       "planId": "kiro-05-docs-and-full-gate",
       "planPath": "impl-plans/active/kiro-05-docs-and-full-gate.md",
-      "wave": 5,
+      "wave": 4,
       "dependsOn": [
         "kiro-01-core-types-and-fetcher",
         "kiro-02-frontend-dashboard",

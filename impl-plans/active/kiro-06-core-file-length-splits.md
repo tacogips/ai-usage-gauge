@@ -6,9 +6,19 @@
   - `crates/ai-usage-core/src/aggregation/mod.rs`
   - `crates/ai-usage-core/src/aggregation/snapshot_service.rs`
   - `crates/ai-usage-core/src/aggregation/snapshot_scan.rs`
+  - `crates/ai-usage-core/src/aggregation/collector.rs`
+  - `crates/ai-usage-core/src/aggregation/merge.rs`
   - `crates/ai-usage-core/src/dashboard/mod.rs`
   - `crates/ai-usage-core/src/dashboard/router.rs`
   - `crates/ai-usage-core/src/dashboard/router_helpers.rs`
+  - `crates/ai-usage-core/src/dashboard/assets.rs`
+  - `crates/ai-usage-core/src/dashboard/machine_routes.rs`
+  - `crates/ai-usage-core/src/pricing/fallback_table.rs`
+  - `crates/ai-usage-core/src/scanner/claude.rs`
+  - `crates/ai-usage-core/src/scanner/codex.rs`
+  - `crates/ai-usage-core/tests/dashboard_router_tests.rs`
+  - `crates/ai-usage-core/tests/scanner_tests.rs`
+  - `crates/ai-usage-core/tests/sqlite_stores_tests.rs`
   - `target`
 - **sharedPaths**: `[]`
 - **artifactRoots**:
@@ -56,36 +66,58 @@ Existing repository code to imitate:
      - Pure query/range/loopback helpers: `pub struct QueryParams` + `impl QueryParams`, `pub(super) fn parse_query(...)`, `pub(super) fn resolve_range_bounds(...)`, `pub(super) fn is_valid_loopback_host(...)`, `pub(super) fn is_valid_loopback_origin(...)`.
    - `crates/ai-usage-core/src/dashboard/router.rs` (~790 lines): adjust field/helper visibility on `MachineDashboardRouter` to `pub(super)` where needed by `router_helpers` (matching `machine_routes.rs`), import helpers from `super::router_helpers`, and re-export `pub use super::router_helpers::QueryParams;` so `ai_usage_core::dashboard::router::QueryParams` remains unchanged.
 
+3. **Formatting-only `rustfmt --edition 2021` alignment for baseline `ai-usage-core` files**:
+   - Run `rustfmt --edition 2021` (formatting-only, zero logic or behavior edits) on the 10 pre-existing unformatted `crates/ai-usage-core` files so `cargo fmt -p ai-usage-core -- --check` and the downstream `cargo fmt --all -- --check` workspace gate exit `0`:
+     - `crates/ai-usage-core/src/aggregation/collector.rs`
+     - `crates/ai-usage-core/src/aggregation/merge.rs`
+     - `crates/ai-usage-core/src/dashboard/assets.rs`
+     - `crates/ai-usage-core/src/dashboard/machine_routes.rs`
+     - `crates/ai-usage-core/src/pricing/fallback_table.rs`
+     - `crates/ai-usage-core/src/scanner/claude.rs`
+     - `crates/ai-usage-core/src/scanner/codex.rs`
+     - `crates/ai-usage-core/tests/dashboard_router_tests.rs`
+     - `crates/ai-usage-core/tests/scanner_tests.rs`
+     - `crates/ai-usage-core/tests/sqlite_stores_tests.rs`
+
 ## Key Invariants and Pitfalls
 
 - **Preserve exact re-exports**: callers may import `ai_usage_core::aggregation::snapshot_service::local_day_bounds` or `ai_usage_core::dashboard::router::QueryParams`. Re-exporting both from their original modules guarantees 100% API compatibility.
+- **Formatting-only on baseline files**: do NOT make any semantic, logic, or test-assertion changes in the 10 baseline formatting-only files; apply `rustfmt --edition 2021` only.
 - **Zero dead-code / clippy warnings**: keep `pub(super)` / `pub(crate)` visibility tight so `cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings` passes with zero warnings.
-- **Keep all 6 owned `.rs` files strictly under 1000 lines**.
+- **Keep all 16 owned `.rs` files strictly under 1000 lines**.
 
 ## Test Cases
 
 Existing integration suites verify exact behavioral preservation without modification:
 - `aggregation_tests` -> all local scan, recency partition, parallel time-slice, historical range, and cache persistence tests pass unchanged.
 - `dashboard_router_tests` -> all query parsing, range resolution, loopback host/origin mutation gate, subdirectory listing/rename, and cache-clear route tests pass unchanged.
+- `scanner_tests` and `sqlite_stores_tests` -> all scanner and SQLite cache/store tests pass unchanged after formatting-only alignment.
 
 ## Verification Commands and Acceptance Criteria
 
 ```bash
-rustfmt --check crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs
-cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests
+rustfmt --edition 2021 --check crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/aggregation/collector.rs crates/ai-usage-core/src/aggregation/merge.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs crates/ai-usage-core/src/dashboard/assets.rs crates/ai-usage-core/src/dashboard/machine_routes.rs crates/ai-usage-core/src/pricing/fallback_table.rs crates/ai-usage-core/src/scanner/claude.rs crates/ai-usage-core/src/scanner/codex.rs crates/ai-usage-core/tests/dashboard_router_tests.rs crates/ai-usage-core/tests/scanner_tests.rs crates/ai-usage-core/tests/sqlite_stores_tests.rs
+cargo fmt -p ai-usage-core -- --check
+cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests --test scanner_tests --test sqlite_stores_tests
 cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings
-wc -l crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs
+wc -l crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/aggregation/collector.rs crates/ai-usage-core/src/aggregation/merge.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs crates/ai-usage-core/src/dashboard/assets.rs crates/ai-usage-core/src/dashboard/machine_routes.rs crates/ai-usage-core/src/pricing/fallback_table.rs crates/ai-usage-core/src/scanner/claude.rs crates/ai-usage-core/src/scanner/codex.rs crates/ai-usage-core/tests/dashboard_router_tests.rs crates/ai-usage-core/tests/scanner_tests.rs crates/ai-usage-core/tests/sqlite_stores_tests.rs
 ```
 
 Done when:
-- All four commands exit `0`.
-- All `aggregation_tests` and `dashboard_router_tests` pass with zero behavior regressions.
-- Every owned `.rs` file is strictly under 1000 lines (`snapshot_service.rs` < 1000, `snapshot_scan.rs` < 1000, `router.rs` < 1000, `router_helpers.rs` < 1000).
+- All five commands exit `0`.
+- All `aggregation_tests`, `dashboard_router_tests`, `scanner_tests`, and `sqlite_stores_tests` pass with zero behavior regressions.
+- `cargo fmt -p ai-usage-core -- --check` exits `0`.
+- Every owned `.rs` file is strictly under 1000 lines (`snapshot_service.rs` < 1000, `snapshot_scan.rs` < 1000, `router.rs` < 1000, `router_helpers.rs` < 1000, and all formatted baseline files < 1000).
 
 ## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 1)
 
 - Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-06-core-file-length-splits`.
 - Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`. Never stage or commit `target/`.
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 2)
+
+- Amended the standalone `rustfmt` verification command to pass `--edition 2021` (`rustfmt --edition 2021 --check ...`), matching `[workspace.package] edition = "2021"` in `Cargo.toml`, so existing `async` code in `crates/ai-usage-core/src/dashboard/router.rs` and `router_helpers.rs` parses cleanly.
+- Authorized the 10 exact pre-existing unformatted `crates/ai-usage-core` files in `writePaths` strictly for formatting-only `rustfmt --edition 2021` alignment, with `cargo fmt -p ai-usage-core -- --check` and `--test scanner_tests --test sqlite_stores_tests` added to verification, so downstream `kiro-05-docs-and-full-gate`'s `cargo fmt --all -- --check` workspace gate exits `0` without modifying Rust files during the docs/gate wave.
 
 ## Progress Log
 

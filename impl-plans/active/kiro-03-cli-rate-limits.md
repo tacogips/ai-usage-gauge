@@ -86,7 +86,7 @@ Existing repository code to imitate:
 ## Verification Commands and Acceptance Criteria
 
 ```bash
-rustfmt --check crates/ai-usage-cli/src/cli.rs crates/ai-usage-cli/src/main.rs crates/ai-usage-cli/src/runtime.rs crates/ai-usage-cli/src/client.rs crates/ai-usage-cli/src/rendering.rs crates/ai-usage-cli/tests/cli_tests.rs
+rustfmt --edition 2021 --check crates/ai-usage-cli/src/cli.rs crates/ai-usage-cli/src/main.rs crates/ai-usage-cli/src/runtime.rs crates/ai-usage-cli/src/client.rs crates/ai-usage-cli/src/rendering.rs crates/ai-usage-cli/tests/cli_tests.rs
 cargo test --locked -p ai-usage-cli
 cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings
 wc -l crates/ai-usage-cli/src/*.rs
@@ -103,6 +103,18 @@ Done when:
 - Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`.
 - Ordered `kiro-04-tauri-tray-and-icons` after `kiro-03-cli-rate-limits` via `dependsOn` so no two same-wave plans share `target`. Never stage or commit `target/`.
 
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 2)
+
+- Amended the standalone `rustfmt` verification command to pass `--edition 2021` (`rustfmt --edition 2021 --check ...`), matching `[workspace.package] edition = "2021"` in `Cargo.toml`, because standalone `rustfmt` defaults to Rust 2015 without a repository `rustfmt.toml` and cannot parse existing `async` syntax.
+- Kept `writePaths`, `sharedPaths`, `artifactRoots`, and `dependsOn` unchanged (`kiro-01-core-types-and-fetcher` is now recorded in `acceptedDependencies`).
+
 ## Progress Log
 
 Record progress only in this worker's own progress note; read each target file fresh before editing, verify pre/post content hashes to detect drift, never modify `impl-plans/active/` or run concurrent git operations, and keep all edits strictly within `writePaths`.
+
+### Implementation progress 2026-12-02
+
+- Implemented direct and dashboard rate-limits commands, JSON output, and human-readable provider, window, credit and reset output using core formatting.
+- Added isolated standalone JSON and mock-backed dashboard JSON/text coverage; help/version remain side-effect free. `cargo test --locked -p ai-usage-cli` passed 6 tests; CLI clippy and file-length checks passed.
+- The exact standalone `rustfmt --check` command fails because it defaults to Rust 2015 and cannot parse existing async code. The same file list passes with `--edition 2021`, matching the workspace edition. An amendment to the exact gate or authorized rustfmt configuration is needed.
+- Test-integrity, adversarial and integration review and final commit remain downstream.
