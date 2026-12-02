@@ -1,7 +1,7 @@
 # Plan kiro-04-tauri-tray-and-icons: Tauri Tray Icons, Menu Integration, and Main Modularization
 
 - **planId**: `kiro-04-tauri-tray-and-icons`
-- **dependsOn**: `["kiro-01-core-types-and-fetcher", "kiro-02-frontend-dashboard"]`
+- **dependsOn**: `["kiro-01-core-types-and-fetcher", "kiro-02-frontend-dashboard", "kiro-03-cli-rate-limits"]`
 - **writePaths**:
   - `src-tauri/src/main.rs`
   - `src-tauri/src/tray_runtime.rs`
@@ -9,10 +9,10 @@
   - `src-tauri/src/tray_menu.rs`
   - `src-tauri/tests/tray_icons_tests.rs`
   - `src-tauri/tests/ipc_and_menu_tests.rs`
-  - `tmp/cargo-target/kiro-04-tauri-tray-and-icons`
+  - `target`
 - **sharedPaths**: `[]`
 - **artifactRoots**:
-  - `tmp/cargo-target/kiro-04-tauri-tray-and-icons`
+  - `target`
 - **designReferences**:
   - `design-docs/specs/design-subscription-rate-limits.md` ("Tauri Tray App Integration and Modularization")
 
@@ -91,8 +91,8 @@ Existing repository code to imitate:
 
 ```bash
 rustfmt --check src-tauri/src/main.rs src-tauri/src/tray_runtime.rs src-tauri/src/tray_icons.rs src-tauri/src/tray_menu.rs src-tauri/tests/tray_icons_tests.rs src-tauri/tests/ipc_and_menu_tests.rs
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-04-tauri-tray-and-icons cargo test --locked -p ai-usage-gauge-app
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-04-tauri-tray-and-icons cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings
+cargo test --locked -p ai-usage-gauge-app
+cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings
 wc -l src-tauri/src/*.rs
 ```
 
@@ -100,6 +100,12 @@ Done when:
 - All commands exit `0`.
 - All `tray_icons_tests` and `ipc_and_menu_tests` pass.
 - Every `.rs` file in `src-tauri/src/` is strictly under 1000 lines.
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 1)
+
+- Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-04-tauri-tray-and-icons`.
+- Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`.
+- Added `kiro-03-cli-rate-limits` to `dependsOn` so `kiro-04-tauri-tray-and-icons` runs in its own wave with sole ownership of `target` (preventing same-wave write clashes). Never stage or commit `target/`.
 
 ## Progress Log
 

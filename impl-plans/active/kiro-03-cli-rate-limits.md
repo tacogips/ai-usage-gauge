@@ -9,10 +9,10 @@
   - `crates/ai-usage-cli/src/client.rs`
   - `crates/ai-usage-cli/src/rendering.rs`
   - `crates/ai-usage-cli/tests/cli_tests.rs`
-  - `tmp/cargo-target/kiro-03-cli-rate-limits`
+  - `target`
 - **sharedPaths**: `[]`
 - **artifactRoots**:
-  - `tmp/cargo-target/kiro-03-cli-rate-limits`
+  - `target`
 - **designReferences**:
   - `design-docs/specs/design-subscription-rate-limits.md` ("CLI Integration")
   - `design-docs/specs/command.md`
@@ -87,8 +87,8 @@ Existing repository code to imitate:
 
 ```bash
 rustfmt --check crates/ai-usage-cli/src/cli.rs crates/ai-usage-cli/src/main.rs crates/ai-usage-cli/src/runtime.rs crates/ai-usage-cli/src/client.rs crates/ai-usage-cli/src/rendering.rs crates/ai-usage-cli/tests/cli_tests.rs
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-03-cli-rate-limits cargo test --locked -p ai-usage-cli
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-03-cli-rate-limits cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings
+cargo test --locked -p ai-usage-cli
+cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings
 wc -l crates/ai-usage-cli/src/*.rs
 ```
 
@@ -96,6 +96,12 @@ Done when:
 - All commands exit `0`.
 - All CLI unit and integration tests pass, including Kiro JSON and human-readable rate-limits output.
 - Every `.rs` file in `crates/ai-usage-cli/src/` is strictly under 1000 lines.
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 1)
+
+- Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-03-cli-rate-limits`.
+- Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`.
+- Ordered `kiro-04-tauri-tray-and-icons` after `kiro-03-cli-rate-limits` via `dependsOn` so no two same-wave plans share `target`. Never stage or commit `target/`.
 
 ## Progress Log
 

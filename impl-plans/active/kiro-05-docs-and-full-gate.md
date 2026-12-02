@@ -6,11 +6,11 @@
   - `README.md`
   - `llms.txt`
   - `frontend/dist`
-  - `tmp/cargo-target/kiro-05-docs-and-full-gate`
+  - `target`
 - **sharedPaths**: `[]`
 - **artifactRoots**:
   - `frontend/dist`
-  - `tmp/cargo-target/kiro-05-docs-and-full-gate`
+  - `target`
 - **designReferences**:
   - `design-docs/specs/design-subscription-rate-limits.md` ("Verification and Rollout Contract (Amazon Kiro)")
   - `design-docs/specs/architecture.md`
@@ -62,10 +62,10 @@ Run all verification commands in the foreground:
 
 ```bash
 cargo fmt --all -- --check
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-05-docs-and-full-gate cargo clippy --locked --workspace --all-targets -- -D warnings
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-05-docs-and-full-gate cargo test --locked --workspace
+cargo clippy --locked --workspace --all-targets -- -D warnings
+cargo test --locked --workspace
 cd frontend && bun run check && bun test && bun run build
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-05-docs-and-full-gate cargo run --locked -p ai-usage-cli -- rate-limits --json
+cargo run --locked -p ai-usage-cli -- rate-limits --json
 git ls-files --cached --others --exclude-standard -z -- '*.rs' | xargs -0 wc -l | awk '$2 != "total" && $1 >= 1000 { print; failed = 1 } END { exit failed }'
 rg -n '[\p{Extended_Pictographic}]' README.md llms.txt design-docs/specs/design-subscription-rate-limits.md design-docs/specs/architecture.md design-docs/specs/command.md crates/ai-usage-core/src/rate_limits/kiro.rs src-tauri/src/tray_runtime.rs; test $? -eq 1
 git status --short
@@ -78,6 +78,11 @@ Done when:
 - The workspace-wide Rust file-length scan (`git ls-files --cached --others --exclude-standard -z -- '*.rs' | xargs -0 wc -l | awk '$2 != "total" && $1 >= 1000 { print; failed = 1 } END { exit failed }'`) exits `0` with zero violations across all Rust files in the repository.
 - Emoji scan returns exit `1` (zero matches).
 - `git status --short` shows only intended feature/doc/plan files plus the two untouched pre-existing modified skill files.
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 1)
+
+- Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-05-docs-and-full-gate`.
+- Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`. Never stage or commit `target/`.
 
 ## Progress Log
 

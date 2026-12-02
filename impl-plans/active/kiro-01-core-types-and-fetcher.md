@@ -13,10 +13,10 @@
   - `crates/ai-usage-core/src/rate_limits/formatting.rs`
   - `crates/ai-usage-core/tests/paths_types_tests.rs`
   - `crates/ai-usage-core/tests/rate_limits_tests.rs`
-  - `tmp/cargo-target/kiro-01-core-types-and-fetcher`
+  - `target`
 - **sharedPaths**: `[]`
 - **artifactRoots**:
-  - `tmp/cargo-target/kiro-01-core-types-and-fetcher`
+  - `target`
 - **designReferences**:
   - `design-docs/specs/design-subscription-rate-limits.md` ("Amazon Kiro Usage Support (Rust + Tauri v2)")
   - `design-docs/specs/architecture.md`
@@ -163,8 +163,8 @@ Existing repository code to imitate:
 
 ```bash
 rustfmt --check crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/rate_limits/mod.rs crates/ai-usage-core/src/rate_limits/kiro.rs crates/ai-usage-core/src/rate_limits/claude.rs crates/ai-usage-core/src/rate_limits/codex.rs crates/ai-usage-core/src/rate_limits/store.rs crates/ai-usage-core/src/rate_limits/service.rs crates/ai-usage-core/src/rate_limits/formatting.rs crates/ai-usage-core/tests/paths_types_tests.rs crates/ai-usage-core/tests/rate_limits_tests.rs
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-01-core-types-and-fetcher cargo test --locked -p ai-usage-core --test paths_types_tests --test rate_limits_tests
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-01-core-types-and-fetcher cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings
+cargo test --locked -p ai-usage-core --test paths_types_tests --test rate_limits_tests
+cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings
 wc -l crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/rate_limits/*.rs
 ```
 
@@ -172,6 +172,12 @@ Done when:
 - All four commands exit `0`.
 - Every `paths_types_tests` and `rate_limits_tests` case (including inherited-pipe helper, oversized output, exact reset boundary on startup/backoff/fallback, and concurrent store upsert) passes.
 - Every `.rs` file checked by `wc -l` is strictly under 1000 lines.
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 1)
+
+- Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-01-core-types-and-fetcher`.
+- Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target` without redirecting build output.
+- Pending Rust plans are ordered serially via `dependsOn` so no two same-wave plans share `target`. Never stage or commit `target/`.
 
 ## Progress Log
 

@@ -9,10 +9,10 @@
   - `crates/ai-usage-core/src/dashboard/mod.rs`
   - `crates/ai-usage-core/src/dashboard/router.rs`
   - `crates/ai-usage-core/src/dashboard/router_helpers.rs`
-  - `tmp/cargo-target/kiro-06-core-file-length-splits`
+  - `target`
 - **sharedPaths**: `[]`
 - **artifactRoots**:
-  - `tmp/cargo-target/kiro-06-core-file-length-splits`
+  - `target`
 - **designReferences**:
   - `design-docs/specs/design-subscription-rate-limits.md` ("Workspace Rust file-length compliance (< 1000 lines)")
 
@@ -72,8 +72,8 @@ Existing integration suites verify exact behavioral preservation without modific
 
 ```bash
 rustfmt --check crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-06-core-file-length-splits cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests
-CARGO_TARGET_DIR=tmp/cargo-target/kiro-06-core-file-length-splits cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings
+cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests
+cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings
 wc -l crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs
 ```
 
@@ -81,6 +81,11 @@ Done when:
 - All four commands exit `0`.
 - All `aggregation_tests` and `dashboard_router_tests` pass with zero behavior regressions.
 - Every owned `.rs` file is strictly under 1000 lines (`snapshot_service.rs` < 1000, `snapshot_scan.rs` < 1000, `router.rs` < 1000, `router_helpers.rs` < 1000).
+
+## Amendment 2026-12-02 (blocked-wave-scope-or-contract, round 1)
+
+- Authorized the repository's configured default Cargo output directory `target` (gitignored via `.gitignore`) in `writePaths` and `artifactRoots`, replacing `tmp/cargo-target/kiro-06-core-file-length-splits`.
+- Removed `CARGO_TARGET_DIR` redirection from the verification commands so Cargo writes directly to `target`. Never stage or commit `target/`.
 
 ## Progress Log
 
