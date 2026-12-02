@@ -24,12 +24,13 @@ inductive PieChartId where
   | codexCredit
   | gemini5h
   | geminiWeekly
+  | kiroCredit
   deriving DecidableEq, Repr
 
 def allCharts : List PieChartId :=
   [ .budget, .claude5h, .claudeWeekly, .claudeCredit
   , .codex5h, .codexWeekly, .codexCredit
-  , .gemini5h, .geminiWeekly ]
+  , .gemini5h, .geminiWeekly, .kiroCredit ]
 
 def orderedCharts (ids : List PieChartId) : List PieChartId :=
   allCharts.filter (fun c => ids.contains c)
@@ -623,5 +624,109 @@ theorem fixed_switch_preserves_sync (s : RuntimeCycleState) (next : ResetCycleMo
 theorem fixed_hourly_switch_disables_watermark (s : RuntimeCycleState) :
     canUseLiveWatermark (switchCycleFixed s .hourly).fetcherCycle = false := by
   rfl
+
+/-! ## 16. Amazon Kiro Credit Accounting, Cycle Reset Expiry, & Store Upsert Invariants -/
+
+structure KiroCreditCalc where
+  used               : Nat
+  limit              : Nat
+  balance            : Nat
+  overage            : Nat
+  usedPercentClamped : Nat
+
+/-- Models `rate_limits/kiro.rs:credits` in scaled non-negative credit units. -/
+def computeKiroCredits (used limit : Nat) : KiroCreditCalc :=
+  { used               := used
+    limit              := limit
+    balance            := limit - used
+    overage            := used - limit
+    usedPercentClamped := if limit == 0 then 0 else min ((used * 100) / limit) 100 }
+
+theorem kiro_credit_conservation (used limit : Nat) :
+    let c := computeKiroCredits used limit
+    c.balance + c.used = c.limit + c.overage := by
+  simp [computeKiroCredits]
+  omega
+
+theorem kiro_balance_or_overage_zero (used limit : Nat) :
+    let c := computeKiroCredits used limit
+    c.balance = 0 ∨ c.overage = 0 := by
+  simp [computeKiroCredits]
+  omega
+
+theorem kiro_balance_le_limit (used limit : Nat) :
+    (computeKiroCredits used limit).balance ≤ limit := by
+  simp [computeKiroCredits]
+
+theorem kiro_used_percent_bounded (used limit : Nat) :
+    (computeKiroCredits used limit).usedPercentClamped ≤ 100 := by
+  simp only [computeKiroCredits]
+  split
+  · omega
+  · exact Nat.min_le_right _ _
+
+/-- Models `rate_limits/service.rs:kiro_valid`: a Kiro observation is valid iff its reset
+    timestamp (when present) is strictly in the future (`now < reset`). -/
+def kiroCreditValid (resetsAt : Option Nat) (now : Nat) : Bool :=
+  match resetsAt with
+  | none => true
+  | some reset => decide (now < reset)
+
+/-- Startup `cached_snapshot` status for Kiro. -/
+def kiroStartupStatus (hasCached : Bool) (resetsAt : Option Nat) (now : Nat) : RateLimitStatus :=
+  if hasCached && kiroCreditValid resetsAt now then .ok else .unavailable
+
+/-- Throttled cached `entry` status for Kiro (clears expired cycle credits). -/
+def kiroThrottledStatus (prevStatus : RateLimitStatus) (resetsAt : Option Nat) (now : Nat) :
+    RateLimitStatus :=
+  if !kiroCreditValid resetsAt now then .unavailable else prevStatus
+
+/-- Fetch-error fallback status for Kiro (reuses `last_good` only when unexpired). -/
+def kiroErrorFallbackStatus (hasLastGood : Bool) (resetsAt : Option Nat) (now : Nat)
+    (isAuthError : Bool) : RateLimitStatus :=
+  failureStatus (hasLastGood && kiroCreditValid resetsAt now) isAuthError
+
+theorem kiro_expired_never_ok_on_startup (hasCached : Bool) (reset now : Nat)
+    (hexp : reset ≤ now) :
+    kiroStartupStatus hasCached (some reset) now = .unavailable := by
+  have hlt : ¬ (now < reset) := by omega
+  simp [kiroStartupStatus, kiroCreditValid, hlt]
+
+theorem kiro_expired_never_reused_when_throttled (prevStatus : RateLimitStatus) (reset now : Nat)
+    (hexp : reset ≤ now) :
+    kiroThrottledStatus prevStatus (some reset) now = .unavailable := by
+  have hlt : ¬ (now < reset) := by omega
+  simp [kiroThrottledStatus, kiroCreditValid, hlt]
+
+theorem kiro_expired_never_stale_on_error (hasLastGood isAuthError : Bool) (reset now : Nat)
+    (hexp : reset ≤ now) :
+    kiroErrorFallbackStatus hasLastGood (some reset) now isAuthError ≠ .stale := by
+  have hlt : ¬ (now < reset) := by omega
+  unfold kiroErrorFallbackStatus failureStatus
+  cases isAuthError <;> simp [kiroCreditValid, hlt]
+
+inductive RateLimitProviderModel where
+  | claude
+  | codex
+  | gemini
+  | kiro
+  deriving DecidableEq
+
+/-- Models `RateLimitObservationFileStore::upsert` per-provider map update under lock. -/
+def upsertProvider (m : RateLimitProviderModel → Option Nat)
+    (target : RateLimitProviderModel) (obs : Nat) : RateLimitProviderModel → Option Nat :=
+  fun p => if p == target then some obs else m p
+
+theorem upsert_preserves_other_providers (m : RateLimitProviderModel → Option Nat)
+    (target other : RateLimitProviderModel) (obs : Nat) (hne : other ≠ target) :
+    upsertProvider m target obs other = m other := by
+  unfold upsertProvider
+  have hbeq : (other == target) = false := by simp [hne]
+  simp [hbeq]
+
+theorem upsert_updates_target_provider (m : RateLimitProviderModel → Option Nat)
+    (target : RateLimitProviderModel) (obs : Nat) :
+    upsertProvider m target obs target = some obs := by
+  simp [upsertProvider]
 
 end AiUsageGaugeAudit
