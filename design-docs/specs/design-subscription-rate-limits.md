@@ -19,6 +19,14 @@ section "Configurable Ratio Text" adds a menu-bar ratio-text selection and a
 dashboard per-pie ratio visibility. Its decisions are recorded in
 `design-docs/user-qa/2026-10-31-ratio-text-decisions.md`.
 
+Update (2026-12-02): the codebase has since migrated to the pure Rust + Tauri v2
+workspace (`crates/ai-usage-core`, `crates/ai-usage-cli`, `src-tauri`,
+`frontend/`) and added Gemini (`agy`) and credit charts (`claudeCredit`,
+`codexCredit`). The section "Amazon Kiro Usage Support (Rust + Tauri v2)" below
+is the authoritative contract for adding Amazon Kiro (`kiro-cli`) subscription
+usage across all workspace crates, the Tauri tray app, the CLI, and the SolidJS
+dashboard.
+
 ## Scope
 
 In scope:
@@ -725,3 +733,458 @@ the runner cannot do them:
   through `grep -c`, and record only the count and the status values;
 - a manual menu-bar check that the glyph updates right after a rate-limit pie
   is toggled, which needs an interactive GUI session.
+
+## Amazon Kiro Usage Support (Rust + Tauri v2)
+
+Source: workflow request `tacogips/ai-usage-gauge: Support fetching Amazon Kiro usage`
+(no GitHub issue number). This section extends the current pure Rust + Tauri v2
+subscription rate-limit subsystem (`crates/ai-usage-core/src/rate_limits/`,
+`crates/ai-usage-cli/`, `src-tauri/`, and `frontend/`) to support Amazon Kiro
+alongside Claude Code, Codex, and Gemini.
+
+### Scope and Non-Goals
+
+In scope:
+
+- Add `RateLimitProvider::Kiro` (serialized as `"kiro"`) and a dedicated
+  fetcher module `crates/ai-usage-core/src/rate_limits/kiro.rs`.
+- Discover `kiro-cli`, invoke its `/usage` slash command safely with bounded
+  timeout and ANSI stripping, parse real `kiro-cli 3.8.0` output (plus
+  bonus/trial and overage/add-on variations), and map failures to structured
+  `RateLimitErrorCode` values.
+- Integrate Kiro into `RateLimitUsageService`, `RateLimitObservationFileStore`
+  stale cache fallback, `PieChartId` / `PieChartSelection` /
+  `RatioTextSelection`, and `rate_limits::formatting`.
+- Integrate Kiro into `crates/ai-usage-cli` rate-limits output (`rate-limits`
+  and `client dashboard rate-limits`).
+- Integrate Kiro into `src-tauri` (template tray icon artwork with
+  area-proportional fill, tray menu lines, `Usage icons` and `Ratio text`
+  submenus, and modularization of `src-tauri/src/main.rs`), and split the two
+  pre-existing >1000-line Rust files in `crates/ai-usage-core`
+  (`snapshot_service.rs` and `router.rs`) with zero behavior change so all
+  Rust source files in the workspace stay strictly under 1000 lines.
+- Integrate Kiro into `frontend/` (`api.ts`, `rateLimits.ts`,
+  `RateLimitPanel.tsx`, `PieChartPanel.tsx`) and rebuild `frontend/dist/`
+  embedded assets.
+- Add unit and integration tests for fixtures, variations, and error cases,
+  verify live `kiro-cli 3.8.0` fetching without exposing credentials, and
+  update user-facing documentation (`README.md`, `llms.txt`).
+
+Out of scope:
+
+- Local JSONL cost/token scanning for Kiro or remote SSH collection of Kiro
+  usage. Subscription rate limits remain local account data only.
+- Reading, modifying, refreshing, logging, or exposing credentials/tokens from
+  `~/.kiro` or `~/Library/Application Support/kiro-cli`. All authentication is
+  owned exclusively by `kiro-cli`.
+
+### Core Types and Wire Contracts (`crates/ai-usage-core/src/types.rs`)
+
+- **`RateLimitProvider`**: add `Kiro` after `Gemini`, serialized as `"kiro"`
+  under `#[serde(rename_all = "camelCase")]`.
+- **`RateLimitCredits`**: add an optional, backward-compatible field:
+  - `#[serde(default, skip_serializing_if = "Option::is_none")] pub resets_at: Option<DateTime<Utc>>`
+  - Existing Claude and Codex observations leave `resets_at: None` (omitted on
+    the wire), and pre-existing `rate-limits.json` files without `resetsAt`
+    deserialize cleanly as `None`.
+  - Carrying `resets_at` directly on `RateLimitCredits` avoids fabricating a
+    synthetic fixed-second rolling window for Kiro's calendar-date reset cycle.
+- **`PieChartId`**:
+  - Add `KiroCredit` (serialized as `"kiroCredit"`) at the end of
+    `PieChartId::ALL` (10 total entries in canonical order: `Budget`,
+    `Claude5h`, `ClaudeWeekly`, `ClaudeCredit`, `Codex5h`, `CodexWeekly`,
+    `CodexCredit`, `Gemini5h`, `GeminiWeekly`, `KiroCredit`).
+  - `PieChartId::is_credit(self)` returns `true` for `ClaudeCredit`,
+    `CodexCredit`, and `KiroCredit`.
+  - `PieChartId::provider(self)` maps `KiroCredit` to
+    `Some(RateLimitProvider::Kiro)`.
+  - `PieChartId::menu_bar_cases()` returns the 8 menu-bar-eligible meters:
+    every variant in `PieChartId::ALL` except `ClaudeCredit` and `CodexCredit`.
+    Unlike Claude and Codex (whose primary menu-bar indicators are 5h/weekly
+    windows and whose credit meters are secondary add-ons), covered plan
+    credits are Kiro's primary subscription meter with a finite `used_percent`
+    suitable for bottom-to-top tray icon fill and ratio text.
+- `DashboardUIState` validation (`crates/ai-usage-core/src/cache/dashboard_state_store.rs`)
+  already derives its upper bound from `PieChartId::ALL.len()`, so 10 entries
+  are accepted automatically while existing persisted selections normalize
+  without breaking compatibility.
+
+### Discovery and Subprocess Boundary (`crates/ai-usage-core/src/rate_limits/kiro.rs`)
+
+- **Binary discovery (`kiro::discover()`)**:
+  - Searches executable regular files named `kiro-cli` (Unix mode `& 0o111 != 0`)
+    in order:
+    1. Absolute directories from `PATH`
+    2. `$HOME/.local/bin`
+    3. `/opt/homebrew/bin`, `/usr/local/bin`, `/usr/bin`
+  - Absence returns `None`, which `RateLimitUsageService` maps to
+    `RateLimitErrorCode::CliMissing`.
+- **Command invocation (`kiro::fetch(binary: &Path, timeout: Duration)`)**:
+  - Invokes `binary` directly via `std::process::Command::new(binary)` with a
+    fixed argument array (no shell interpolation):
+    `["chat", "--v2", "--no-interactive", "/usage"]`.
+  - **Why `--v2` is required on `kiro-cli 3.8.0`**: live verification on
+    `kiro-cli 3.8.0` showed that invoking `kiro-cli chat --no-interactive "/usage"`
+    without `--v2` when the user's Kiro configuration uses the V3 agent engine
+    treats `"/usage"` as an LLM prompt instead of executing the built-in client
+    slash command, consuming credits and returning conversational text.
+    Passing `--v2` executes the built-in `/usage` slash command directly without
+    making an LLM call and prints the structured usage summary to stdout.
+  - **Backward-compatibility fallback**: if invoking with `--v2` fails with a
+    non-zero exit and stripped output indicating `--v2` is an unrecognized flag
+    (for example `unexpected argument '--v2'` on an older `kiro-cli` build),
+    the fetcher retries once with `["chat", "--no-interactive", "/usage"]`
+    against the **same overall fetch deadline** (never granting a fresh timeout
+    budget). If no time remains on the deadline, the retry is skipped and the
+    fetch returns `Err(RateLimitErrorCode::Timeout)`.
+  - **Process isolation, bounded draining, and cleanup**:
+    - One overall deadline (`Instant::now() + timeout`, default 15 seconds;
+      live `kiro-cli 3.8.0` completes in roughly 5 seconds) governs command
+      execution, pipe draining, and any compatibility retry, followed by a
+      bounded cleanup interval (at most 250 ms total for termination and
+      reaping).
+    - Runs with `current_dir` set to a private `0700` temporary directory
+      (created via `tempfile::Builder` and removed on drop) so `kiro-cli` never
+      loads workspace `AGENTS.md` or repository `.kiro/` hooks.
+    - On Unix, spawns the child in its own process group (`process_group(0)` /
+      `pgid == child.id()`) so CLI-owned descendants (such as local MCP helper
+      servers) belong to one controllable process group `-pgid`.
+    - Sets `stdin(Stdio::null())`, `stdout(Stdio::piped())`,
+      `stderr(Stdio::piped())`, and `NO_COLOR=1`.
+    - Drains stdout and stderr using cancellable non-blocking reads (Unix
+      `O_NONBLOCK` + `poll` bounded by remaining time until the single
+      deadline, never unbounded blocking `read_to_end` or unbounded reader
+      `join` calls waiting for EOF). Captures up to 64 KiB per stream in memory
+      and continues draining and discarding any bytes beyond the 64 KiB cap so
+      oversized output cannot fill the OS pipe buffer or deadlock the child.
+    - If the direct child exits early while a CLI-owned descendant still holds
+      stdout or stderr open (preventing pipe EOF), the loop reaps the exited
+      child via `try_wait()`, keeps draining available bytes only until EOF or
+      the overall deadline, and on deadline immediately stops waiting on
+      inherited descriptors, signals the entire CLI-owned process group
+      (`kill(-pgid, SIGKILL)` on Unix, plus `child.kill()` if the direct child
+      is still alive), completes `child.wait()` within the bounded cleanup
+      interval, closes both read descriptors, and returns
+      `Err(RateLimitErrorCode::Timeout)` with no surviving child, helper, or
+      zombie process. On normal exit and pipe EOF, a cleanup guard ensures no
+      residual member of the CLI-owned process group survives.
+    - Raw stdout and stderr are never logged, persisted, or exposed in
+      `ProviderRateLimits.message`.
+
+### ANSI Stripping, Parsing, and Error Classification
+
+- **ANSI stripping (`strip_ansi(input: &str) -> String`)**:
+  - Removes ANSI CSI sequences (`ESC [ ... 0x40..=0x7E`), OSC sequences
+    (`ESC ] ...` terminated by BEL or `ESC \`), and 2-byte escape sequences,
+    and normalizes `\r\n` / `\r` to `\n`.
+- **Parsing (`parse(raw: &str, now: DateTime<Utc>) -> Result<RateLimitObservation, RateLimitErrorCode>`)**:
+  - Strips ANSI escapes and trims lines.
+  - **Header line**: matches the `|`-delimited `Estimated Usage` line, e.g.:
+    `Estimated Usage | resets on 2027-01-01 | KIRO PRO+`
+    - `plan_type`: trimmed non-empty third segment (handles `KIRO PRO+`,
+      `KIRO FREE`, `KIRO PRO`, `KIRO PRO MAX`, `KIRO POWER`, or any other plan
+      name emitted by `kiro-cli`).
+    - `resets_at`: parses `resets on YYYY-MM-DD` (case-insensitive prefix) into
+      `YYYY-MM-DDT00:00:00Z` (`DateTime<Utc>`). Missing or unparseable reset
+      dates yield `None` rather than aborting a valid credits parse.
+  - **Covered plan credits (primary source)**: matches lines such as
+    `Credits (0.00 of 1928 covered in plan), 0.0%` (supporting integer or
+    decimal values, optional thousands commas, and optional trailing `, <pct>%`):
+    - Rejects non-finite or negative numbers with `InvalidResponse`.
+    - Produces `RateLimitCredits`:
+      - `unit: RateLimitCreditUnit::Credits`
+      - `enabled: true`
+      - `unlimited: false`
+      - `used: Some(used)`
+      - `limit: Some(limit)`
+      - `balance: Some((limit - used).max(0.0))`
+      - `used_percent`: parsed percentage if present and finite/non-negative,
+        otherwise `(limit > 0.0).then(|| used / limit * 100.0)`
+      - `resets_at`: parsed UTC reset timestamp
+  - **Bonus/trial and overage/add-on variations**:
+    - Coexisting lines such as `Bonus credits`,
+      `Trial credits: 0.00/500 credits used, expires in 364 days`,
+      `Additional credits:`, `Add-on credits available for purchase`,
+      `Overage: ...`, and footer URLs are tolerated and must not overwrite the
+      covered plan credits line.
+    - When no covered-plan `Credits (... covered in plan)` line is present
+      (such as a free/trial-only account), the parser falls back to extracting
+      `used` and `limit` from `Trial credits: <used>/<limit>` or
+      `Bonus credits: <used>/<limit>`, deriving `balance = (limit - used).max(0.0)`
+      and `used_percent = (limit > 0.0).then(|| used / limit * 100.0)`.
+    - Returns `Err(RateLimitErrorCode::InvalidResponse)` if no valid credit
+      usage line can be parsed.
+  - Resulting `RateLimitObservation` has `windows: vec![]`, `plan_type`,
+    `observed_at: now`, and `credits: Some(...)`.
+- **Error classification**:
+  - Missing binary or spawn `NotFound` -> `RateLimitErrorCode::CliMissing`.
+  - Timeout -> `RateLimitErrorCode::Timeout`.
+  - Combined stripped stdout/stderr auth detection (case-insensitive, checked
+    on non-zero exit or unparseable output):
+    - `"not logged in"`, `"kiro-cli login"`, `"kiro_api_key"`, `"no credentials"`
+      -> `RateLimitErrorCode::CredentialsMissing`.
+    - `"unauthorized"`, `"token expired"`, `"session expired"`, `"invalid token"`,
+      `"authentication failed"`, `"401"`, `"403"` ->
+      `RateLimitErrorCode::Unauthorized`.
+    - `"rate limit"`, `"too many requests"`, `"429"`, `"throttl"` ->
+      `RateLimitErrorCode::RateLimited`.
+  - Any other non-zero exit or unparseable output ->
+    `RateLimitErrorCode::InvalidResponse`.
+
+### Service, Store, and Formatting Integration (`crates/ai-usage-core`)
+
+- **`RateLimitUsageService`** (`crates/ai-usage-core/src/rate_limits/service.rs`):
+  - Adds slot 3 (`Provider::Kiro`, persistence key `"kiro"`, default throttle
+    interval `60` seconds) via `KiroFetcher` running `kiro::discover()` +
+    `tokio::task::spawn_blocking` around `kiro::fetch(&path, Duration::from_secs(15))`.
+  - `RateLimitUsageService::new(claude, codex, gemini, kiro, store)` accepts
+    the fourth fetcher; `production(paths)` wires `Arc::new(KiroFetcher)`.
+  - `cached_snapshot(now)` loads `(Provider::Kiro, "kiro")` alongside Claude,
+    Codex, and Gemini from `RateLimitObservationFileStore`. Before returning a
+    loaded Kiro observation as `Status::Ok`, it enforces the Kiro credit expiry
+    rule below against `now` (so expired persisted credits are never displayed
+    as current on tray launch or frame-0 rendering).
+  - `current()` executes all four provider slots concurrently via `tokio::join!`.
+  - **Uniform Kiro credit expiry across all cached paths**:
+    - Whenever a cached Kiro observation or `ProviderRateLimits` is evaluated
+      against a read time `now`—at startup (`cached_snapshot(now)`), on
+      throttled or rate-limit backoff reuse (`entry(index, now)` early return
+      while `now - last_attempt < interval` or `now < retry_at`), and on
+      fetch-error stale fallback (`entry(index, now)` error branch)—any
+      `credits` entry with `resets_at <= now` is removed (`credits = None`).
+    - Because Kiro observations are credit-only (`windows` is empty), removing
+      expired credits leaves no usable data:
+      - In `cached_snapshot(now)`: the expired Kiro observation is omitted and
+        mapped to `Status::Unavailable` (`credits: None`, `fetched_at: None`,
+        `plan_type: None`, `stale: false`, `error_code: None`).
+      - In `entry(index, now)` throttled/backoff reuse: the returned clone
+        clears `credits`, `fetched_at`, and `plan_type` to `None`, sets
+        `stale: false`, and transitions status to `Status::Unavailable` (or
+        `Status::Unauthorized` when the cached `error_code` is
+        `Unauthorized | TokenExpired`), while preserving the cached
+        `error_code`, `message`, `last_attempt`, `throttles`, and `retry_at`
+        backoff timing unchanged.
+      - In `entry(index, now)` fetch-error fallback: `Code::Unauthorized |
+        Code::TokenExpired` skips stale fallback (matching Claude so expired
+        Kiro sessions report `Status::Unauthorized` immediately). For other
+        Kiro failures (`Timeout`, `RateLimited`, `InvalidResponse`,
+        `CredentialsMissing`, `CliMissing`), `state.last_good` (including
+        observations restored from `rate-limits.json`) is checked against
+        `now`; if `credits.resets_at <= now`, `credits` is cleared and no
+        fallback candidate survives (yielding `Status::Unavailable` with
+        `stale: false` and the live failure's `error_code`). Non-expired Kiro
+        credit observations are retained as `Status::Stale` even though
+        `o.windows` is empty.
+    - Existing Claude, Codex, and Gemini expiry rules and retry backoff remain
+      unchanged.
+  - **Provider-aware `CliMissing` message**:
+    - `Provider::Gemini` -> `"Install the Google Antigravity CLI (agy)"`
+    - `Provider::Kiro` -> `"Install the Kiro CLI (kiro-cli)"`
+    - Any other provider -> `"Required CLI was not found"`
+- **Cross-process serialized persistence (`RateLimitObservationFileStore`)**
+  (`crates/ai-usage-core/src/rate_limits/store.rs`):
+  - Because `ai-usage-gauge rate-limits`, `ai-usage-gauge serve`, and
+    `ai-usage-gauge-app` (tray) can run concurrently as independent processes
+    against the same `~/.local/ai-usage-gauge/rate-limits.json` cache,
+    `RateLimitObservationFileStore` exposes a serialized per-provider update
+    operation (e.g. `upsert(&self, key: &str, observation: &RateLimitObservation)`)
+    used by `RateLimitUsageService::entry()` on successful fetches.
+  - All vendor HTTP and CLI subprocess fetches run strictly **outside** the
+    store lock; the lock is acquired only after a provider fetch succeeds and
+    only for the local read-merge-write disk transaction.
+  - `upsert` serializes both in-process callers and independent processes using
+    an exclusive advisory OS file lock (`flock(LOCK_EX)` on Unix) on a
+    companion lock file in the same `0700` state directory (for example
+    `rate-limits.json.lock`, mode `0600`), alongside in-process locking so
+    concurrent tasks within the same process also serialize cleanly.
+  - While holding the lock, `upsert` reads the latest on-disk map from
+    `rate-limits.json` (treating `NotFound` as empty), updates only the single
+    provider `key`, and atomically replaces `rate-limits.json` via
+    `NamedTempFile` (`0600`) + `flush()` + `persist()`, then releases the lock.
+  - Existing cache file location, JSON schema (`BTreeMap<String,
+    RateLimitObservation>`), directory/file permissions (`0700`/`0600`), and
+    CLI response formats remain unchanged.
+- **Formatting** (`crates/ai-usage-core/src/rate_limits/formatting.rs`):
+  - `title(PieChartId::KiroCredit)` returns `"Kiro credit"`.
+  - `credit_summary(c)` for `RateLimitCreditUnit::Credits`:
+    - When both `used` and `limit` are `Some`, formats
+      `"{used} / {limit} credits"` plus `" ({pct:.0}%)"` when `used_percent` is
+      present (e.g. `"0.25 / 1,928 credits (0%)"`).
+    - Otherwise retains `"{balance} credits left"` / `"available"` so Codex's
+      balance-only display is unchanged.
+  - `credit_lines()` includes `PieChartId::KiroCredit`.
+
+### CLI Integration (`crates/ai-usage-cli`)
+
+- Update CLI `about` text in `crates/ai-usage-cli/src/cli.rs` to include Kiro.
+- Add `ai-usage-gauge rate-limits [--json]` (`Commands::RateLimits { json: bool }`):
+  - Runs `RateLimitUsageService::production(paths)` directly (no server
+    required) and outputs either pretty JSON (`--json`) or a concise
+    human-readable summary per provider (`Claude Code`, `Codex`, `Gemini`,
+    `Kiro`) showing status, plan type, windows, credits, reset timing, and
+    stale marker.
+- Add `ai-usage-gauge client [--port <port>] [--json] dashboard rate-limits`
+  (`DashboardActions::RateLimits`):
+  - Fetches `GET /api/rate-limits` from the running loopback dashboard server
+    and renders JSON (`--json`) or human-readable output via `rendering.rs`.
+- `ai-usage-gauge serve` automatically exposes `"kiro"` in `GET /api/rate-limits`
+  through `RateLimitUsageService::production(paths)`.
+
+### Tauri Tray App Integration and Modularization (`src-tauri`)
+
+- **Workspace Rust file-length compliance (< 1000 lines)**:
+  - The effective workflow constraints and `AGENTS.md` require all Rust source
+    files in the workspace to remain strictly under 1000 lines.
+  - Measured baseline scan
+    (`git ls-files --cached --others --exclude-standard -z -- '*.rs' | xargs -0 wc -l | awk '$2 != "total" && $1 >= 1000 { print; failed = 1 } END { exit failed }'`)
+    currently exits `1` with three baseline violations:
+    1. `src-tauri/src/main.rs` (1003 lines): extract `setup_tray` and pie-chart
+       key/label helpers into `src-tauri/src/tray_runtime.rs` before/while
+       adding Kiro tray wiring.
+    2. `crates/ai-usage-core/src/aggregation/snapshot_service.rs` (1123 lines):
+       extract pure local file-discovery, recency-partitioning, and parallel
+       time-slice/historical-range scan helpers (`local_day_bounds`,
+       `discover_local_files`, `file_mtime_unix_secs`, `collect_jsonl`,
+       `partition_files_by_recency`, `SliceJob`, `run_time_slice_workers`,
+       `scan_historical_range`, `insert_dedup`) into a sibling module
+       `crates/ai-usage-core/src/aggregation/snapshot_scan.rs` (wired in
+       `crates/ai-usage-core/src/aggregation/mod.rs` and re-exporting
+       `pub use super::snapshot_scan::local_day_bounds;` in
+       `snapshot_service.rs` so all public paths and behavior remain identical).
+    3. `crates/ai-usage-core/src/dashboard/router.rs` (1155 lines): extract
+       query/range/loopback helpers (`QueryParams`, `parse_query`,
+       `resolve_range_bounds`, `is_valid_loopback_host`,
+       `is_valid_loopback_origin`) and subdirectory/cache-clear handlers
+       (`handle_subdirectories`, `handle_set_directory_name`,
+       `handle_clear_cache`) into a sibling module
+       `crates/ai-usage-core/src/dashboard/router_helpers.rs` (following the
+       existing `dashboard/machine_routes.rs` pattern, wired in
+       `crates/ai-usage-core/src/dashboard/mod.rs` and re-exporting
+       `pub use super::router_helpers::QueryParams;` in `router.rs` so all
+       public paths and behavior remain identical).
+  - The two `ai-usage-core` splits are strictly structural zero-behavior-change
+    extractions owned by a dedicated, disjoint implementation plan in Step 4,
+    verified by existing `aggregation_tests` and `dashboard_router_tests`, so
+    the final workspace-wide scan exits `0` with zero violations.
+- **Template tray artwork (`src-tauri/src/tray_icons.rs`)**:
+  - Add `pub kiro: Artwork` to `TrayIconRenderer`, rendered at 36x36 with
+    `tiny_skia` using a clean, recognizable Kiro silhouette with substantial
+    solid interior area so bottom-to-top area-proportional fill (`0.0..=1.0`)
+    and the unavailable diagonal slash (`None`) are legible at 18pt template
+    scale.
+  - Route `Some(RateLimitProvider::Kiro)` in `render_strip` to `&self.kiro`.
+- **Tray view model and menu formatting (`src-tauri/src/tray_menu.rs`)**:
+  - Map `RateLimitProvider::Kiro => "Kiro"` in tooltip and menu builders.
+  - Map `PieChartId::KiroCredit` in `rate_limit_fraction` (using
+    `credits.used_percent / 100.0`) and `pie_chart_label` (`"Kiro Credit"`).
+  - Extend `format_provider_menu_lines` so that when `p.credits` has
+    `resets_at: Some(dt)`, the second line includes
+    `Credit <datetime> (<countdown>)` alongside any window resets.
+- **Native tray menu (`src-tauri/src/tray_runtime.rs`)**:
+  - Add `provider_kiro` and `provider_kiro_reset` menu items below Gemini,
+    seeded from `cached_snapshot(startup_now)` on frame 0 (which omits expired
+    Kiro credits where `resets_at <= startup_now`) and updated on each render
+    tick.
+  - Wire `"kiroCredit"` in `pie_chart_id_key`, `pie_chart_from_key`, and
+    `pie_chart_menu_label` so **Usage icons** and **Ratio text** submenus
+    expose Kiro toggles and persist through `StateStore`.
+
+### SolidJS Dashboard Integration (`frontend/`)
+
+- `frontend/src/api.ts`:
+  - Add `"kiroCredit"` to `PieChartID`.
+  - Add `"kiro"` to `ProviderRateLimits["provider"]`.
+  - Add optional `resetsAt?: string | null` to `RateLimitCredits`.
+- `frontend/src/rateLimits.ts`:
+  - Add `"kiroCredit"` to `pieChartIds` and `isCreditChart`.
+  - Update `formatCredits` for `unit === "credits"` with `used != null && limit != null`
+    to format `"{used} / {limit} credits"` with optional `" ({pct}%)"`, keeping
+    Codex's balance-only `"{balance} credits left"` behavior unchanged.
+- `frontend/src/RateLimitPanel.tsx`:
+  - Support providers with credit-only entries and add Kiro (`[["Credit", "kiroCredit"]]`).
+  - Render compact reset countdown (`formatResetCompact`) from `credits.resetsAt`
+    for credit items when present (in addition to `window.resetsAt` for window
+    items).
+- `frontend/src/PieChartPanel.tsx`:
+  - Add `kiroCredit: "Kiro credit"` to `labels` and `kiroCredit: "Credit"` to
+    `shortLabels`.
+  - Add a Kiro inline SVG branch (`props.id.startsWith("kiro")`) in
+    `VendorIcon` matching the tray template mark.
+- Rebuild `frontend/dist/` via `mise run frontend:build` so Tauri embeds the
+  updated dashboard assets in `src-tauri`.
+
+### Verification and Rollout Contract (Amazon Kiro)
+
+- **Rust unit and integration tests**:
+  - `crates/ai-usage-core/tests/rate_limits_tests.rs`:
+    - Real `kiro-cli 3.8.0` `/usage` fixture (`KIRO PRO+`, `resets on 2027-01-01`,
+      bonus/trial credits, covered plan credits, additional credits).
+    - Plan variations (`KIRO FREE`, `KIRO PRO`, `KIRO PRO MAX`, `KIRO POWER`),
+      comma-formatted numbers, overage/add-on lines, trial-only fallback without
+      a covered-plan line, and ANSI-colored input.
+    - Error classification (`CliMissing`, `CredentialsMissing` on `"Not logged in"`,
+      `Unauthorized`, `RateLimited`, `Timeout` with process-group kill/reap
+      verification, `InvalidResponse`), plus `--v2` unrecognized-flag fallback
+      to `chat --no-interactive "/usage"` sharing the same overall deadline.
+    - Subprocess edge-case fixtures:
+      - Inherited-pipe helper fixture where a fake CLI spawns a background
+        helper holding stdout/stderr open and then exits early (and a variant
+        that hangs), verifying `kiro::fetch` returns `Timeout` within the
+        deadline plus bounded cleanup interval and leaves no test helper
+        process alive.
+      - Oversized-output fixture emitting more than the 64 KiB stream cap,
+        verifying `kiro::fetch` drains without deadlocking, bounds captured
+        bytes to the cap, and completes cleanly.
+    - `RateLimitUsageService` 4-slot fetch, throttle, and uniform Kiro credit
+      expiry at exact boundaries (`resets_at - 1s` vs `resets_at == now`):
+      - Startup `cached_snapshot(now)` returns Kiro `Status::Ok` with credits
+        before reset and `Status::Unavailable` with `credits: None` at reset.
+      - Throttled and rate-limit backoff cached returns in `entry(index, now)`
+        omit expired Kiro credits at reset (`Status::Unavailable`, `stale: false`,
+        `credits: None`) while preserving the cached error code and backoff
+        `retry_at` timing.
+      - Fetch-error fallback retains non-expired credit-only Kiro observations
+        as `Status::Stale`, drops them at reset (`resets_at <= now`), and skips
+        stale fallback on `Unauthorized`.
+    - Cross-process / independent-owner concurrent-writer regression test on
+      `RateLimitObservationFileStore` using a temporary state directory where
+      independent store/service owners concurrently persist different providers
+      (e.g. `"kiro"` and `"claude"`), verifying both provider entries survive
+      in one valid JSON file with mode `0600` and no lost updates.
+    - `formatting` tests for `PieChartId::KiroCredit`, `credit_summary` (both
+      Kiro `used/limit` and Codex `balance`-only), and `credit_lines`.
+  - `crates/ai-usage-core/tests/paths_types_tests.rs`: update `PieChartId::ALL`
+    (10 entries) and `PieChartId::menu_bar_cases()` (8 entries including
+    `KiroCredit` and excluding `ClaudeCredit` / `CodexCredit`).
+  - `crates/ai-usage-cli/tests/cli_tests.rs`: test `client dashboard rate-limits`
+    against loopback server and `rate-limits --json` contract.
+  - `src-tauri/tests/tray_icons_tests.rs` and `src-tauri/tests/ipc_and_menu_tests.rs`:
+    verify `TrayIconRenderer.kiro` mask/fill/unavailable slash and Kiro tray
+    menu lines (including credit reset datetime and countdown).
+- **Frontend tests**:
+  - `frontend/tests/rateLimits.test.ts`: verify `"kiroCredit"` normalization,
+    `isCreditChart`, `rateLimitCreditsFor`, `formatCredits` (Kiro `used/limit`
+    and Codex `balance`), and `creditFraction`.
+- **Live verification on local machine**:
+  - Run `cargo run -p ai-usage-cli -- rate-limits --json` on this machine where
+    `kiro-cli 3.8.0` is installed and logged in, verifying `"provider": "kiro"`
+    returns `"status": "ok"` with parsed `planType` and `credits`, without
+    printing or inspecting any credential or token files.
+- **Full quality gates**:
+  - `cargo fmt --all -- --check`
+  - `cargo clippy --locked --workspace --all-targets -- -D warnings`
+  - `cargo test --locked --workspace`
+  - `mise run frontend:check`, `mise run frontend:test`, `mise run frontend:build`
+  - Workspace-wide Rust file-length gate (all Rust files strictly under 1000
+    lines; current pre-implementation baseline exits `1` on `main.rs`,
+    `snapshot_service.rs`, and `router.rs`; final gate must exit `0` with zero
+    violations):
+    `git ls-files --cached --others --exclude-standard -z -- '*.rs' | xargs -0 wc -l | awk '$2 != "total" && $1 >= 1000 { print; failed = 1 } END { exit failed }'`
+- **Rollout and git constraints**:
+  - Update `README.md` and `llms.txt` to document Amazon Kiro support, `kiro-cli`
+    data source, `kiroCredit` chart/tray controls, and CLI rate-limits command.
+  - Local commit on `main` only (`gitPush: false`), staging explicit feature
+    paths only; never touch, revert, stage, or commit the pre-existing unstaged
+    changes in `.agents/skills/apple-notarization-setup/SKILL.md` and
+    `.agents/skills/macos-cask-release/SKILL.md`, and never commit `.riela/`,
+    `tmp/`, or `target/`.

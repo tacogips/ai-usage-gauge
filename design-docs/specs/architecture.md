@@ -20,9 +20,10 @@ continue to invoke remote `ccusage` v20.0.17+ over SSH as their aggregate usage
 source. Per-machine source-root selection follows
 `design-machine-session-source-directories.md`. Static configuration and
 mutable user state have separate ownership and storage locations.
-Subscription rate limits for the local Claude Code, Codex, and Gemini (`agy`)
-accounts are a separate, cost-independent data source defined in
-`design-subscription-rate-limits.md` and `design-rust-tauri-migration.md`.
+Subscription rate limits for the local Claude Code, Codex, Gemini (`agy`),
+and Amazon Kiro (`kiro-cli`) accounts are a separate, cost-independent data
+source defined in `design-subscription-rate-limits.md` and
+`design-rust-tauri-migration.md`.
 
 ## Target Boundaries
 

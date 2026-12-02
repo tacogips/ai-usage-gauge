@@ -1,0 +1,299 @@
+{
+  "taskId": "kiro-usage-20261202",
+  "workflowMode": "issue-resolution",
+  "implementationBranch": "main",
+  "baseBranch": "main",
+  "remote": "origin",
+  "originalHead": "61f7b4fc2a5575060cca8c22b342d6290c484ba1",
+  "designDocPaths": [
+    "design-docs/specs/design-subscription-rate-limits.md",
+    "design-docs/specs/architecture.md",
+    "design-docs/specs/command.md"
+  ],
+  "evidenceRoot": "tmp/kiro-usage-20261202",
+  "reviewContext": {
+    "issueReference": "tacogips/ai-usage-gauge: Support fetching Amazon Kiro usage (workflowExecutionId gemini-neon-terra-design-and-implement-review-loop-session-1011)",
+    "userProblem": "Add end-to-end support for fetching and displaying Amazon Kiro subscription usage in ai-usage-gauge across crates/ai-usage-core, crates/ai-usage-cli, src-tauri, and frontend/, using local kiro-cli (/usage) without reading or exposing credentials, while keeping all workspace Rust source files under 1000 lines.",
+    "requiredOutcomes": [
+      "Add RateLimitProvider::Kiro (serialized as \"kiro\"), PieChartId::KiroCredit (serialized as \"kiroCredit\", menu-bar eligible), and optional RateLimitCredits.resets_at (resetsAt) in crates/ai-usage-core.",
+      "Implement crates/ai-usage-core/src/rate_limits/kiro.rs with ordered kiro-cli discovery, ANSI CSI/OSC stripping, kiro-cli 3.8.0 /usage parsing (plan_type, reset date to UTC midnight, covered plan credits used/limit/balance/used_percent, plus bonus/trial fallback and overage tolerance), structured error classification, and bounded single-deadline subprocess execution with Unix process-group SIGKILL cleanup and --v2 compatibility fallback.",
+      "Integrate Kiro into RateLimitUsageService (4th concurrent slot with 60s throttle, provider-aware CliMissing messages, and uniform resets_at <= now credit expiry across cached_snapshot, throttled/backoff reuse, and fetch-error fallback), cross-process flock-serialized RateLimitObservationFileStore::upsert, and rate_limits::formatting.",
+      "Expose subscription rate limits in crates/ai-usage-cli via `ai-usage-gauge rate-limits [--json]` and `ai-usage-gauge client [--port <port>] [--json] dashboard rate-limits` with concise human-readable and JSON output.",
+      "Integrate Kiro into src-tauri with 36x36 template artwork (TrayIconRenderer.kiro) and area-proportional fill, TrayViewModel and format_provider_menu_lines (including credit reset datetime/countdown), tray menu provider rows, and Usage icons / Ratio text submenus, while extracting tray setup from src-tauri/src/main.rs into src-tauri/src/tray_runtime.rs.",
+      "Integrate Kiro into the SolidJS dashboard (frontend/src/api.ts, rateLimits.ts, RateLimitPanel.tsx, PieChartPanel.tsx) with Kiro credit formatting, reset countdown, and inline Kiro SVG icon, and rebuild frontend/dist.",
+      "Split pre-existing >1000-line core files (crates/ai-usage-core/src/aggregation/snapshot_service.rs and crates/ai-usage-core/src/dashboard/router.rs) with zero behavior change so the workspace-wide Rust <1000-line gate exits 0.",
+      "Update README.md and llms.txt, verify live kiro-cli 3.8.0 usage fetching on this machine without exposing credentials, and pass full workspace rustfmt, clippy, cargo test, and frontend check/test/build gates."
+    ],
+    "nonGoals": [
+      "Do not read, log, store, or inspect any credentials or token files under ~/.kiro or ~/Library/Application Support/kiro-cli.",
+      "Do not add local Kiro JSONL token/cost history scanning or remote SSH Kiro collection.",
+      "Do not modify Cargo.toml, Cargo.lock, Claude/Codex/Gemini expiry rules, Codex balance-only credit formatting, or cache JSON schema/permissions.",
+      "Do not touch, revert, stage, or commit pre-existing unstaged modifications in .agents/skills/apple-notarization-setup/SKILL.md and .agents/skills/macos-cask-release/SKILL.md.",
+      "Do not push to origin (gitPush: false) and do not commit .riela/, tmp/, or target/ artifacts."
+    ],
+    "constraints": [
+      "Local-only run (gitPush: false): commit locally on main when done, never push to origin.",
+      "Preserve pre-existing unstaged edits in .agents/skills/apple-notarization-setup/SKILL.md and .agents/skills/macos-cask-release/SKILL.md untouched.",
+      "Keep all Rust source files in the workspace strictly under 1000 lines, rustfmt clean, and cargo clippy --locked --workspace --all-targets -- -D warnings clean.",
+      "Run cargo test --locked --workspace and frontend bun run check, bun test, and bun run build end-to-end.",
+      "Follow AGENTS.md: no emojis in output, code, or docs, and no AI tool attribution or co-authorship in commit messages.",
+      "Never print, log, or expose any credentials or tokens from ~/.kiro or ~/Library/Application Support/kiro-cli."
+    ],
+    "designDecisionsAndRationale": [
+      {
+        "decision": "Invoke local kiro-cli with fixed argv [\"chat\", \"--v2\", \"--no-interactive\", \"/usage\"] (with single-deadline fallback to [\"chat\", \"--no-interactive\", \"/usage\"]) inside a private 0700 temp directory, using Unix process_group(0), non-blocking O_NONBLOCK + libc::poll pipe draining capped at 64 KiB capture (continuing discard to EOF), and process-group SIGKILL cleanup on timeout.",
+        "rationale": "Avoids reading Kiro credential files directly, prevents shell injection, prevents descendant helper processes (such as MCP servers) holding inherited pipes from hanging timeout cleanup, and avoids pipe-buffer deadlocks on chatty output."
+      },
+      {
+        "decision": "Add optional resets_at (camelCase resetsAt) on RateLimitCredits and enforce uniform Kiro credit expiry (resets_at <= now) across cached_snapshot, throttled/backoff reuse, and fetch-error stale fallback.",
+        "rationale": "Kiro observations are credit-only with empty windows; uniform expiry ensures expired monthly credits are never shown as current on frame-0 startup, during backoff/throttle windows, or as stale fallback while keeping RateLimitCredits backward-compatible for Claude and Codex."
+      },
+      {
+        "decision": "Add RateLimitObservationFileStore::upsert serialized with in-process locking and Unix flock(LOCK_EX) on a 0600 companion lock file, acquired strictly after vendor fetch I/O completes.",
+        "rationale": "Prevents concurrent ai-usage-gauge rate-limits, serve, and tray processes from clobbering each other's provider observations in rate-limits.json while keeping slow network/CLI calls outside the lock."
+      },
+      {
+        "decision": "Schedule zero-behavior-change splits of crates/ai-usage-core/src/aggregation/snapshot_service.rs and crates/ai-usage-core/src/dashboard/router.rs in dedicated serial Wave 3 plan kiro-06-core-file-length-splits, alongside kiro-04's split of src-tauri/src/main.rs.",
+        "rationale": "Resolves all three baseline >=1000-line Rust files cleanly while isolating core module moves from parallel Wave 1 and Wave 2 Rust builds and preserving exact public re-exports (local_day_bounds and QueryParams)."
+      }
+    ],
+    "intentionalTradeoffs": [
+      "Unit and integration tests use fake fixture scripts and mock fetchers rather than invoking live kiro-cli so CI and sandboxes remain deterministic; live kiro-cli 3.8.0 verification runs in the final Wave 4 gate on the local machine.",
+      "RateLimitObservationFileStore preserves existing load() and save() signatures for backward compatibility alongside the new locked upsert() method."
+    ],
+    "supportedEdgeCases": [
+      "kiro-cli 3.8.0 output with coexisting Bonus credits, Trial credits, covered plan Credits, Additional/Add-on credits, Overage lines, thousands commas, decimals, and ANSI CSI/OSC escape sequences.",
+      "Trial/bonus-only Kiro accounts lacking a covered-plan Credits line fall back to parsing Trial credits or Bonus credits.",
+      "Older kiro-cli versions rejecting --v2 fall back once to chat --no-interactive /usage within the same overall 15-second deadline.",
+      "Descendant helper processes spawned by kiro-cli inheriting stdout/stderr are terminated via process-group SIGKILL upon timeout without hanging pipe readers.",
+      "Oversized CLI output (>64 KiB) is drained past the capture cap without stalling the child process.",
+      "Exact reset boundary resets_at == now is treated as expired across startup cached_snapshot, throttled/backoff returns, and error fallback; Unauthorized skips stale fallback for Kiro.",
+      "Concurrent independent processes updating rate-limits.json preserve both providers' entries in valid 0600 JSON."
+    ],
+    "outOfScopeEdgeCases": [
+      "Local Kiro conversation/token/cost JSONL history scanning.",
+      "Remote SSH Kiro usage collection.",
+      "Direct OAuth or token reading from ~/.kiro or ~/Library/Application Support/kiro-cli."
+    ],
+    "sourcePaths": [
+      "crates/ai-usage-core/src/types.rs",
+      "crates/ai-usage-core/src/rate_limits",
+      "crates/ai-usage-core/src/aggregation",
+      "crates/ai-usage-core/src/dashboard",
+      "crates/ai-usage-core/tests/paths_types_tests.rs",
+      "crates/ai-usage-core/tests/rate_limits_tests.rs",
+      "crates/ai-usage-cli/src",
+      "crates/ai-usage-cli/tests/cli_tests.rs",
+      "src-tauri/src",
+      "src-tauri/tests/tray_icons_tests.rs",
+      "src-tauri/tests/ipc_and_menu_tests.rs",
+      "frontend/src/api.ts",
+      "frontend/src/rateLimits.ts",
+      "frontend/src/RateLimitPanel.tsx",
+      "frontend/src/PieChartPanel.tsx",
+      "frontend/tests/rateLimits.test.ts",
+      "README.md",
+      "llms.txt"
+    ]
+  },
+  "plans": [
+    {
+      "planId": "kiro-01-core-types-and-fetcher",
+      "planPath": "impl-plans/active/kiro-01-core-types-and-fetcher.md",
+      "wave": 1,
+      "dependsOn": [],
+      "writePaths": [
+        "crates/ai-usage-core/src/types.rs",
+        "crates/ai-usage-core/src/rate_limits/mod.rs",
+        "crates/ai-usage-core/src/rate_limits/kiro.rs",
+        "crates/ai-usage-core/src/rate_limits/claude.rs",
+        "crates/ai-usage-core/src/rate_limits/codex.rs",
+        "crates/ai-usage-core/src/rate_limits/store.rs",
+        "crates/ai-usage-core/src/rate_limits/service.rs",
+        "crates/ai-usage-core/src/rate_limits/formatting.rs",
+        "crates/ai-usage-core/tests/paths_types_tests.rs",
+        "crates/ai-usage-core/tests/rate_limits_tests.rs",
+        "tmp/cargo-target/kiro-01-core-types-and-fetcher"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "tmp/cargo-target/kiro-01-core-types-and-fetcher"
+      ],
+      "acceptanceCriteria": [
+        "rustfmt --check, cargo test --locked -p ai-usage-core --test paths_types_tests --test rate_limits_tests, cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings, and wc -l all exit 0.",
+        "Every paths_types_tests and rate_limits_tests case (including kiro-cli 3.8.0 parsing, --v2 fallback, inherited-pipe helper timeout cleanup, oversized output draining, exact reset boundary on startup/backoff/fallback, and concurrent flock store upsert) passes.",
+        "Every .rs file in types.rs and rate_limits/*.rs is strictly under 1000 lines."
+      ],
+      "verification": [
+        "rustfmt --check crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/rate_limits/mod.rs crates/ai-usage-core/src/rate_limits/kiro.rs crates/ai-usage-core/src/rate_limits/claude.rs crates/ai-usage-core/src/rate_limits/codex.rs crates/ai-usage-core/src/rate_limits/store.rs crates/ai-usage-core/src/rate_limits/service.rs crates/ai-usage-core/src/rate_limits/formatting.rs crates/ai-usage-core/tests/paths_types_tests.rs crates/ai-usage-core/tests/rate_limits_tests.rs",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-01-core-types-and-fetcher cargo test --locked -p ai-usage-core --test paths_types_tests --test rate_limits_tests",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-01-core-types-and-fetcher cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings",
+        "wc -l crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/rate_limits/*.rs"
+      ]
+    },
+    {
+      "planId": "kiro-02-frontend-dashboard",
+      "planPath": "impl-plans/active/kiro-02-frontend-dashboard.md",
+      "wave": 1,
+      "dependsOn": [],
+      "writePaths": [
+        "frontend/src/api.ts",
+        "frontend/src/rateLimits.ts",
+        "frontend/src/RateLimitPanel.tsx",
+        "frontend/src/PieChartPanel.tsx",
+        "frontend/tests/rateLimits.test.ts",
+        "frontend/dist"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "frontend/dist"
+      ],
+      "acceptanceCriteria": [
+        "cd frontend && bun run check, bun test, and bun run build all exit 0 with zero TypeScript errors and all unit tests (including appMarkupGuards.test.ts and new Kiro tests) passing.",
+        "frontend/dist/index.html and compiled JS assets are regenerated cleanly with Kiro support."
+      ],
+      "verification": [
+        "cd frontend && bun run check",
+        "cd frontend && bun test",
+        "cd frontend && bun run build"
+      ]
+    },
+    {
+      "planId": "kiro-03-cli-rate-limits",
+      "planPath": "impl-plans/active/kiro-03-cli-rate-limits.md",
+      "wave": 2,
+      "dependsOn": [
+        "kiro-01-core-types-and-fetcher"
+      ],
+      "writePaths": [
+        "crates/ai-usage-cli/src/cli.rs",
+        "crates/ai-usage-cli/src/main.rs",
+        "crates/ai-usage-cli/src/runtime.rs",
+        "crates/ai-usage-cli/src/client.rs",
+        "crates/ai-usage-cli/src/rendering.rs",
+        "crates/ai-usage-cli/tests/cli_tests.rs",
+        "tmp/cargo-target/kiro-03-cli-rate-limits"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "tmp/cargo-target/kiro-03-cli-rate-limits"
+      ],
+      "acceptanceCriteria": [
+        "rustfmt --check, cargo test --locked -p ai-usage-cli, cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings, and wc -l all exit 0.",
+        "All CLI unit and integration tests pass, including client dashboard rate-limits (JSON and human-readable) and rate-limits --json without side effects on --help/--version.",
+        "Every .rs file in crates/ai-usage-cli/src/ is strictly under 1000 lines."
+      ],
+      "verification": [
+        "rustfmt --check crates/ai-usage-cli/src/cli.rs crates/ai-usage-cli/src/main.rs crates/ai-usage-cli/src/runtime.rs crates/ai-usage-cli/src/client.rs crates/ai-usage-cli/src/rendering.rs crates/ai-usage-cli/tests/cli_tests.rs",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-03-cli-rate-limits cargo test --locked -p ai-usage-cli",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-03-cli-rate-limits cargo clippy --locked -p ai-usage-cli --all-targets -- -D warnings",
+        "wc -l crates/ai-usage-cli/src/*.rs"
+      ]
+    },
+    {
+      "planId": "kiro-04-tauri-tray-and-icons",
+      "planPath": "impl-plans/active/kiro-04-tauri-tray-and-icons.md",
+      "wave": 2,
+      "dependsOn": [
+        "kiro-01-core-types-and-fetcher",
+        "kiro-02-frontend-dashboard"
+      ],
+      "writePaths": [
+        "src-tauri/src/main.rs",
+        "src-tauri/src/tray_runtime.rs",
+        "src-tauri/src/tray_icons.rs",
+        "src-tauri/src/tray_menu.rs",
+        "src-tauri/tests/tray_icons_tests.rs",
+        "src-tauri/tests/ipc_and_menu_tests.rs",
+        "tmp/cargo-target/kiro-04-tauri-tray-and-icons"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "tmp/cargo-target/kiro-04-tauri-tray-and-icons"
+      ],
+      "acceptanceCriteria": [
+        "rustfmt --check, cargo test --locked -p ai-usage-gauge-app, cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings, and wc -l all exit 0.",
+        "All tray_icons_tests and ipc_and_menu_tests pass, covering Kiro template artwork/fill/slash, TrayViewModel, format_provider_menu_lines with credit reset datetime/countdown, and Usage icons / Ratio text submenu wiring.",
+        "Every .rs file in src-tauri/src/ (including main.rs and tray_runtime.rs) is strictly under 1000 lines."
+      ],
+      "verification": [
+        "rustfmt --check src-tauri/src/main.rs src-tauri/src/tray_runtime.rs src-tauri/src/tray_icons.rs src-tauri/src/tray_menu.rs src-tauri/tests/tray_icons_tests.rs src-tauri/tests/ipc_and_menu_tests.rs",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-04-tauri-tray-and-icons cargo test --locked -p ai-usage-gauge-app",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-04-tauri-tray-and-icons cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings",
+        "wc -l src-tauri/src/*.rs"
+      ]
+    },
+    {
+      "planId": "kiro-06-core-file-length-splits",
+      "planPath": "impl-plans/active/kiro-06-core-file-length-splits.md",
+      "wave": 3,
+      "dependsOn": [
+        "kiro-01-core-types-and-fetcher",
+        "kiro-03-cli-rate-limits",
+        "kiro-04-tauri-tray-and-icons"
+      ],
+      "writePaths": [
+        "crates/ai-usage-core/src/aggregation/mod.rs",
+        "crates/ai-usage-core/src/aggregation/snapshot_service.rs",
+        "crates/ai-usage-core/src/aggregation/snapshot_scan.rs",
+        "crates/ai-usage-core/src/dashboard/mod.rs",
+        "crates/ai-usage-core/src/dashboard/router.rs",
+        "crates/ai-usage-core/src/dashboard/router_helpers.rs",
+        "tmp/cargo-target/kiro-06-core-file-length-splits"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "tmp/cargo-target/kiro-06-core-file-length-splits"
+      ],
+      "acceptanceCriteria": [
+        "rustfmt --check, cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests, cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings, and wc -l all exit 0.",
+        "All aggregation_tests and dashboard_router_tests pass with zero behavior regressions and exact re-exports preserved for local_day_bounds and QueryParams.",
+        "snapshot_service.rs, snapshot_scan.rs, router.rs, and router_helpers.rs are all strictly under 1000 lines."
+      ],
+      "verification": [
+        "rustfmt --check crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-06-core-file-length-splits cargo test --locked -p ai-usage-core --test aggregation_tests --test dashboard_router_tests",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-06-core-file-length-splits cargo clippy --locked -p ai-usage-core --all-targets -- -D warnings",
+        "wc -l crates/ai-usage-core/src/aggregation/mod.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/snapshot_scan.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/src/dashboard/router_helpers.rs"
+      ]
+    },
+    {
+      "planId": "kiro-05-docs-and-full-gate",
+      "planPath": "impl-plans/active/kiro-05-docs-and-full-gate.md",
+      "wave": 4,
+      "dependsOn": [
+        "kiro-01-core-types-and-fetcher",
+        "kiro-02-frontend-dashboard",
+        "kiro-03-cli-rate-limits",
+        "kiro-04-tauri-tray-and-icons",
+        "kiro-06-core-file-length-splits"
+      ],
+      "writePaths": [
+        "README.md",
+        "llms.txt",
+        "frontend/dist",
+        "tmp/cargo-target/kiro-05-docs-and-full-gate"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "frontend/dist",
+        "tmp/cargo-target/kiro-05-docs-and-full-gate"
+      ],
+      "acceptanceCriteria": [
+        "cargo fmt --all -- --check, cargo clippy --locked --workspace --all-targets -- -D warnings, cargo test --locked --workspace, and frontend check/test/build all exit 0.",
+        "Live ai-usage-gauge rate-limits --json exits 0 and includes provider \"kiro\" with status \"ok\", parsed planType, credits (unit \"credits\"), and resetsAt, with zero credentials or tokens emitted.",
+        "Workspace-wide Rust file-length scan exits 0 with zero >=1000-line Rust files, emoji scan returns exit 1 (zero matches), and pre-existing .agents/skills/ modifications remain untouched."
+      ],
+      "verification": [
+        "cargo fmt --all -- --check",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-05-docs-and-full-gate cargo clippy --locked --workspace --all-targets -- -D warnings",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-05-docs-and-full-gate cargo test --locked --workspace",
+        "cd frontend && bun run check && bun test && bun run build",
+        "CARGO_TARGET_DIR=tmp/cargo-target/kiro-05-docs-and-full-gate cargo run --locked -p ai-usage-cli -- rate-limits --json",
+        "git ls-files --cached --others --exclude-standard -z -- '*.rs' | xargs -0 wc -l | awk '$2 != \"total\" && $1 >= 1000 { print; failed = 1 } END { exit failed }'",
+        "rg -n '[\\p{Extended_Pictographic}]' README.md llms.txt design-docs/specs/design-subscription-rate-limits.md design-docs/specs/architecture.md design-docs/specs/command.md crates/ai-usage-core/src/rate_limits/kiro.rs src-tauri/src/tray_runtime.rs; test $? -eq 1",
+        "git status --short"
+      ]
+    }
+  ]
+}

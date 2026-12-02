@@ -8,13 +8,14 @@ Updated for the pure Rust + Tauri v2 workspace (see
 ## Public Commands
 
 ```text
-ccusage-gauge --help
-ccusage-gauge --version
-ccusage-gauge config-check
-ccusage-gauge usage-snapshot [--json]
-ccusage-gauge serve [--port <port>] [--assets <directory>]
-ccusage-gauge dashboard
-ccusage-gauge client ...
+ai-usage-gauge --help
+ai-usage-gauge --version
+ai-usage-gauge config-check
+ai-usage-gauge usage-snapshot [--json]
+ai-usage-gauge rate-limits [--json]
+ai-usage-gauge serve [--port <port>] [--assets <directory>]
+ai-usage-gauge dashboard
+ai-usage-gauge client ...
 ```
 
 `--help` documents commands without creating configuration or state. `--version`
@@ -61,6 +62,14 @@ legacy partitions—while retaining 15-minute chart buckets in
 `usage-snapshot` remains a local-only compatibility command. Multi-machine
 collection is owned by `serve` and `ccusage-gauge-app`; this avoids turning a
 one-shot diagnostic into a second collector lifecycle.
+
+`rate-limits` fetches local subscription rate-limit observations across Claude
+Code, Codex, Gemini (`agy`), and Amazon Kiro (`kiro-cli`) through
+`RateLimitUsageService::production(paths)` without requiring a running `serve`
+process, printing a concise human-readable summary or (`--json`) the exact
+`RateLimitsResponse` JSON object. `client [--port <port>] [--json] dashboard
+rate-limits` queries `GET /api/rate-limits` from a running loopback server.
+Neither command prints, persists, or returns credentials or raw upstream output.
 
 `dashboard` launches `ccusage-gauge-app --dashboard-only` to open one tray-free
 native Tauri window backed by the in-process `MachineCollector` and
