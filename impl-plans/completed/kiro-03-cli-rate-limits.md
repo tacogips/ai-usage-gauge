@@ -118,3 +118,9 @@ Record progress only in this worker's own progress note; read each target file f
 - Added isolated standalone JSON and mock-backed dashboard JSON/text coverage; help/version remain side-effect free. `cargo test --locked -p ai-usage-cli` passed 6 tests; CLI clippy and file-length checks passed.
 - The exact standalone `rustfmt --check` command fails because it defaults to Rust 2015 and cannot parse existing async code. The same file list passes with `--edition 2021`, matching the workspace edition. An amendment to the exact gate or authorized rustfmt configuration is needed.
 - Test-integrity, adversarial and integration review and final commit remain downstream.
+
+### Implementation rerun 2026-12-02
+
+- The round 2 amendment resolves the standalone rustfmt edition blocker. The amended rustfmt check, CLI tests (6 passed), CLI clippy, and source line count all passed on the current tree; the longest CLI source file is 398 lines. Final logs are in `tmp/kiro-usage-20261202/kiro-03-cli-rate-limits/` with the `-final.log` suffix.
+- Updated the mock Kiro reset to 30 days after fetch time and checked its serialized future timestamp, avoiding calendar-dependent dashboard test failures.
+- Implementation acceptance criteria are satisfied. Formal reviews and final integration/commit remain downstream.

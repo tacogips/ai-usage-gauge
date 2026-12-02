@@ -15,6 +15,7 @@ pub fn title(id: Id) -> &'static str {
         Id::CodexCredit => "Codex credit",
         Id::Gemini5h => "Gemini 5h",
         Id::GeminiWeekly => "Gemini weekly",
+        Id::KiroCredit => "Kiro credit",
     }
 }
 fn entry(
@@ -91,10 +92,20 @@ pub fn credit_summary(c: &RateLimitCredits) -> String {
             (_, _, Some(p)) => format!("{p:.0}% used"),
             _ => "enabled".into(),
         },
-        RateLimitCreditUnit::Credits => c
-            .balance
-            .map(|v| format!("{} credits left", number(v)))
-            .unwrap_or_else(|| "available".into()),
+        RateLimitCreditUnit::Credits => match (c.used, c.limit) {
+            (Some(u), Some(l)) => format!(
+                "{} / {} credits{}",
+                number(u),
+                number(l),
+                c.used_percent
+                    .map(|p| format!(" ({p:.0}%)"))
+                    .unwrap_or_default()
+            ),
+            _ => c
+                .balance
+                .map(|v| format!("{} credits left", number(v)))
+                .unwrap_or_else(|| "available".into()),
+        },
     }
 }
 fn number(value: f64) -> String {
@@ -165,7 +176,7 @@ pub fn compact_menu_line(
     )
 }
 pub fn credit_lines(response: Option<&RateLimitsResponse>) -> Vec<String> {
-    [Id::ClaudeCredit, Id::CodexCredit]
+    [Id::ClaudeCredit, Id::CodexCredit, Id::KiroCredit]
         .into_iter()
         .filter_map(|id| {
             let (p, _) = entry(id, response);

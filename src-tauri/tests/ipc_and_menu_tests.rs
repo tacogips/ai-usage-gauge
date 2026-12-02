@@ -230,6 +230,7 @@ fn tray_view_model_formats_titles_tooltips_and_sole_icon_invariant() {
                 limit: Some(20.0),
                 balance: None,
                 used_percent: Some(50.0),
+                resets_at: None,
             }),
         }],
     };
@@ -266,15 +267,26 @@ fn tray_view_model_formats_titles_tooltips_and_sole_icon_invariant() {
         PieChartId::GeminiWeekly,
     ];
     cost_only_state.menu_bar_ratio_labels = vec![PieChartId::Budget, PieChartId::ClaudeWeekly];
-    let vm_cost_only =
-        TrayViewModel::build(&cost_only_state, Some(&snap), Some(&rl), None, false, 20, false);
+    let vm_cost_only = TrayViewModel::build(
+        &cost_only_state,
+        Some(&snap),
+        Some(&rl),
+        None,
+        false,
+        20,
+        false,
+    );
     assert!(vm_cost_only
         .render_state
         .entries
         .iter()
         .all(|e| e.id != PieChartId::Budget));
     assert_eq!(vm_cost_only.render_state.entries.len(), 3);
-    assert!(vm_cost_only.render_state.entries.iter().all(|e| e.show_icon));
+    assert!(vm_cost_only
+        .render_state
+        .entries
+        .iter()
+        .all(|e| e.show_icon));
 }
 
 #[test]
@@ -359,5 +371,71 @@ fn provider_menu_lines_format_usage_and_reset_countdown_and_datetime_on_two_line
     assert_eq!(
         reset_line,
         "  Reset: 5h 11:15 (2h 15m) | Weekly 12/03 12:00 (5d 3h)"
+    );
+}
+
+#[test]
+fn kiro_credit_tray_and_menu_display() {
+    use ai_usage_gauge_app::tray_menu::format_provider_menu_lines;
+    let now = DateTime::parse_from_rfc3339("2026-11-28T00:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let mut state = sample_state();
+    state.menu_bar_pie_charts = vec![PieChartId::KiroCredit];
+    state.menu_bar_ratio_labels = vec![PieChartId::KiroCredit];
+    let mut rl = RateLimitsResponse {
+        generated_at: now,
+        scope: "local".into(),
+        providers: vec![ProviderRateLimits {
+            provider: RateLimitProvider::Kiro,
+            status: RateLimitStatus::Ok,
+            error_code: None,
+            message: None,
+            plan_type: Some("KIRO PRO+".into()),
+            fetched_at: Some(now),
+            stale: false,
+            five_hour: None,
+            weekly: None,
+            other_windows: vec![],
+            credits: Some(RateLimitCredits {
+                unit: RateLimitCreditUnit::Credits,
+                enabled: true,
+                unlimited: false,
+                used: Some(25.0),
+                limit: Some(100.0),
+                balance: Some(75.0),
+                used_percent: Some(25.0),
+                resets_at: Some(now + chrono::Duration::days(5)),
+            }),
+        }],
+    };
+    let vm = TrayViewModel::build(&state, None, Some(&rl), None, false, 20, false);
+    let entry = vm
+        .render_state
+        .entries
+        .iter()
+        .find(|e| e.id == PieChartId::KiroCredit)
+        .unwrap();
+    assert_eq!(entry.fraction, Some(0.25));
+    assert!(entry.show_icon);
+    assert_eq!(entry.ratio_label.as_deref(), Some("25%"));
+    assert!(vm.tooltip.contains("Kiro credit: 25%"));
+    assert!(vm
+        .usage_icon_items
+        .iter()
+        .any(|item| item.id == PieChartId::KiroCredit));
+    let tz = chrono_tz::Asia::Tokyo;
+    assert_eq!(
+        format_provider_menu_lines(Some(&rl), RateLimitProvider::Kiro, "Kiro", now, tz),
+        (
+            "Kiro: Credit 25%".into(),
+            "  Reset: Credit 12/03 09:00 (5d)".into()
+        )
+    );
+    rl.providers[0].status = RateLimitStatus::Unavailable;
+    rl.providers[0].credits = None;
+    assert_eq!(
+        format_provider_menu_lines(Some(&rl), RateLimitProvider::Kiro, "Kiro", now, tz),
+        ("Kiro: Unavailable".into(), "  Reset: -".into())
     );
 }

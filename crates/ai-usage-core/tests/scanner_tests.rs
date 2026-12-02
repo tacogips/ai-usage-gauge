@@ -635,7 +635,10 @@ fn claude_binary_search_skips_old_prefix_without_reading_full_file() {
     // Write ~600 KB of old entries from 2026-01-01..2026-01-09.
     for i in 0..2500 {
         let day = 1 + (i / 300);
-        content.push_str(&claude(&format!("2026-01-{day:02}T10:00:00Z"), &format!("old-{i}")));
+        content.push_str(&claude(
+            &format!("2026-01-{day:02}T10:00:00Z"),
+            &format!("old-{i}"),
+        ));
         content.push('\n');
     }
     // Append 2 target entries on 2026-01-20.

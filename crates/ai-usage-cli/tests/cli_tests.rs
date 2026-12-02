@@ -8,14 +8,19 @@ use ai_usage_core::aggregation::collector::{
 };
 use ai_usage_core::dashboard::{DashboardHTTPServer, MachineDashboardRouter, StaticAssetResolver};
 use ai_usage_core::paths::AppPaths;
+use ai_usage_core::rate_limits::service::{RateLimitFetcher, RateLimitUsageService};
 use ai_usage_core::types::{
     AppConfiguration, AppState, BudgetSummary, ChartColors, CostSnapshot, LocalSessionSources,
     MachineDescriptor, MachineKind, MachineRegistry, MachineRuntimeReconciler, PieChartId,
     ResetCycle, SanitizedCollectionError,
 };
+use ai_usage_core::types::{
+    RateLimitCreditUnit, RateLimitCredits, RateLimitErrorCode, RateLimitObservation,
+};
 use chrono::{DateTime, NaiveDate, Utc};
 use rust_decimal::Decimal;
 use serde_json::Value;
+use std::{future::Future, pin::Pin};
 use tempfile::TempDir;
 
 fn cli_bin() -> &'static str {
@@ -32,6 +37,9 @@ fn help_and_version_create_zero_files_in_isolated_home() {
             .output()
             .unwrap();
         assert!(out.status.success(), "flag {flag} failed");
+        if flag == "--help" {
+            assert!(String::from_utf8_lossy(&out.stdout).contains("rate-limits"));
+        }
         assert_eq!(fs::read_dir(temp.path()).unwrap().count(), 0);
     }
 }
@@ -112,6 +120,60 @@ fn dashboard_command_honors_override_without_fallback() {
         .unwrap();
     assert_eq!(missing.status.code(), Some(1));
     assert!(String::from_utf8_lossy(&missing.stderr).contains("AI_USAGE_GAUGE_DESKTOP_EXECUTABLE"));
+}
+
+#[test]
+fn rate_limits_json_has_all_providers() {
+    let temp = TempDir::new().unwrap();
+    let out = Command::new(cli_bin())
+        .args(["rate-limits", "--json"])
+        .env("CCUSAGE_GAUGE_HOME", temp.path())
+        .env("HOME", temp.path())
+        .env("PATH", "")
+        .output()
+        .unwrap();
+    assert!(
+        out.status.success(),
+        "stderr: {}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+    assert_eq!(value["scope"], "local");
+    let providers = value["providers"].as_array().unwrap();
+    assert_eq!(providers.len(), 4);
+    for name in ["claude", "codex", "gemini", "kiro"] {
+        assert!(providers.iter().any(|p| p["provider"] == name));
+    }
+}
+
+struct MockRateFetcher(bool);
+impl RateLimitFetcher for MockRateFetcher {
+    fn fetch(
+        &self,
+        now: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, RateLimitErrorCode>> + Send + '_>>
+    {
+        Box::pin(async move {
+            if !self.0 {
+                return Err(RateLimitErrorCode::CliMissing);
+            }
+            Ok(RateLimitObservation {
+                plan_type: Some("KIRO PRO+".into()),
+                observed_at: now,
+                windows: vec![],
+                credits: Some(RateLimitCredits {
+                    unit: RateLimitCreditUnit::Credits,
+                    enabled: true,
+                    unlimited: false,
+                    used: Some(10.0),
+                    limit: Some(1928.0),
+                    balance: Some(1918.0),
+                    used_percent: Some(10.0 / 1928.0 * 100.0),
+                    resets_at: Some(now + chrono::Duration::days(30)),
+                }),
+            })
+        })
+    }
 }
 
 struct MockFetcher;
@@ -212,7 +274,13 @@ async fn client_subcommands_round_trip_and_map_exit_codes() {
         config,
         state,
         collector,
-        None,
+        Some(Arc::new(RateLimitUsageService::new(
+            Arc::new(MockRateFetcher(false)),
+            Arc::new(MockRateFetcher(false)),
+            Arc::new(MockRateFetcher(false)),
+            Arc::new(MockRateFetcher(true)),
+            None,
+        ))),
         chrono_tz::UTC,
     ));
     let handle =
@@ -237,6 +305,49 @@ async fn client_subcommands_round_trip_and_map_exit_codes() {
     assert!(health.status.success());
     let val: Value = serde_json::from_slice(&health.stdout).unwrap();
     assert_eq!(val["status"], "ok");
+
+    for json in [true, false] {
+        let mut command = Command::new(cli_bin());
+        command.args(["client", "--port", &port.to_string()]);
+        if json {
+            command.arg("--json");
+        }
+        let out = command
+            .args(["dashboard", "rate-limits"])
+            .env("CCUSAGE_GAUGE_HOME", temp.path())
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+        if json {
+            let value: Value = serde_json::from_slice(&out.stdout).unwrap();
+            let kiro = value["providers"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .find(|p| p["provider"] == "kiro")
+                .unwrap();
+            assert_eq!(kiro["status"], "ok");
+            assert_eq!(kiro["planType"], "KIRO PRO+");
+            assert_eq!(kiro["credits"]["unit"], "credits");
+            let reset = DateTime::parse_from_rfc3339(kiro["credits"]["resetsAt"].as_str().unwrap())
+                .unwrap()
+                .with_timezone(&Utc);
+            assert!(reset > Utc::now());
+            assert!(reset < Utc::now() + chrono::Duration::days(31));
+        } else {
+            let text = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                text.contains("Kiro")
+                    && text.contains("KIRO PRO+")
+                    && text.contains("10 / 1,928 credits"),
+                "{text}"
+            );
+        }
+    }
 
     // Unknown machine -> exit 4.
     let not_found = Command::new(cli_bin())

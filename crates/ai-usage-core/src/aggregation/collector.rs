@@ -152,7 +152,12 @@ impl MachineSnapshotStore {
     }
 
     /// Publish an intermediate progressive snapshot while `collection_in_progress` remains true.
-    pub async fn publish_progress(&self, machine_id: &str, snapshot: CostSnapshot, now: DateTime<Utc>) {
+    pub async fn publish_progress(
+        &self,
+        machine_id: &str,
+        snapshot: CostSnapshot,
+        now: DateTime<Utc>,
+    ) {
         let mut guard = self.inner.write().await;
         let Some(entry) = guard.machines.get_mut(machine_id) else {
             return;
@@ -398,15 +403,9 @@ impl MachineCollector {
             let fetcher = self.fetcher.clone();
             let in_flight = self.in_flight.clone();
             join_set.spawn(async move {
-                let ok = refresh_machine_inner(
-                    store,
-                    fetcher,
-                    in_flight,
-                    id.clone(),
-                    desired_from,
-                    now,
-                )
-                .await;
+                let ok =
+                    refresh_machine_inner(store, fetcher, in_flight, id.clone(), desired_from, now)
+                        .await;
                 (id, ok)
             });
         }

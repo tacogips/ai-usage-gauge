@@ -1,6 +1,6 @@
 import type { PieChartID, ProviderRateLimits, RateLimitCredits, RateLimitsResponse, RateLimitWindow } from "./api";
 
-export const pieChartIds: PieChartID[] = ["budget", "claude5h", "claudeWeekly", "claudeCredit", "codex5h", "codexWeekly", "codexCredit", "gemini5h", "geminiWeekly"];
+export const pieChartIds: PieChartID[] = ["budget", "claude5h", "claudeWeekly", "claudeCredit", "codex5h", "codexWeekly", "codexCredit", "gemini5h", "geminiWeekly", "kiroCredit"];
 export function normalizePieCharts(value: unknown): PieChartID[] {
   const values = Array.isArray(value) ? value : [];
   const selected = pieChartIds.filter((id) => values.includes(id));
@@ -18,7 +18,7 @@ export function normalizeHiddenPieRatios(value: unknown): PieChartID[] {
 export function toggleHiddenPieRatio(id: PieChartID, hidden: PieChartID[]): PieChartID[] {
   return normalizeHiddenPieRatios(hidden.includes(id) ? hidden.filter((item) => item !== id) : [...hidden, id]);
 }
-export function isCreditChart(id: PieChartID): boolean { return id === "claudeCredit" || id === "codexCredit"; }
+export function isCreditChart(id: PieChartID): boolean { return id === "claudeCredit" || id === "codexCredit" || id === "kiroCredit"; }
 export function rateLimitWindowFor(id: PieChartID, response?: RateLimitsResponse): { provider?: ProviderRateLimits; window?: RateLimitWindow | null } {
   if (id === "budget") return {};
   const provider = response?.providers.find((item) => item.provider === id.replace(/(5h|Weekly|Credit)$/, ""));
@@ -41,7 +41,10 @@ export function formatCredits(credits: RateLimitCredits): string {
   if (credits.unlimited) return "unlimited";
   if (!credits.enabled) return credits.unit === "usd" ? "not enabled" : "no credits";
   const percent = credits.usedPercent == null ? undefined : `${Math.round(credits.usedPercent)}%`;
-  if (credits.unit === "credits") return credits.balance == null ? "available" : `${credits.balance.toLocaleString("en-US", { maximumFractionDigits: 2 })} credits left`;
+  if (credits.unit === "credits") {
+    if (credits.used != null && credits.limit != null) return `${credits.used.toLocaleString("en-US", { maximumFractionDigits: 2 })} / ${credits.limit.toLocaleString("en-US", { maximumFractionDigits: 2 })} credits${percent ? ` (${percent})` : ""}`;
+    return credits.balance == null ? "available" : `${credits.balance.toLocaleString("en-US", { maximumFractionDigits: 2 })} credits left`;
+  }
   if (credits.used != null && credits.limit != null) return `${formatUSD(credits.used)} / ${formatUSD(credits.limit)} used${percent ? ` (${percent})` : ""}`;
   if (credits.used != null) return `${formatUSD(credits.used)} used`;
   return percent ? `${percent} used` : "enabled";

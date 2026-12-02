@@ -115,3 +115,10 @@ Done when:
 ## Progress Log
 
 Record progress only in this worker's own progress note; read each target file fresh before editing, verify pre/post content hashes to detect drift, never modify `impl-plans/active/` or run concurrent git operations, and keep all edits strictly within `writePaths`.
+
+### Implementation progress 2026-12-02
+
+- Extracted tray setup and chart key helpers into `src-tauri/src/tray_runtime.rs`; Kiro rows initialize from the cached snapshot and refresh on render, with both submenu key mappings.
+- Added Kiro template artwork, credit fraction and reset formatting, and focused artwork, menu, view-model and key-roundtrip tests.
+- Verification evidence is recorded under `tmp/kiro-usage-20261202/kiro-04-tauri-tray-and-icons/`; formal review and downstream workspace gates remain separate workflow steps.
+- Assigned completion criteria met: rustfmt, app tests (13 passed), app clippy, and source line counts all exit 0; the largest Tauri source is `tray_runtime.rs` at 650 lines.

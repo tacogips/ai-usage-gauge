@@ -4,6 +4,42 @@ use ai_usage_core::types::RateLimitObservation;
 use std::collections::BTreeMap;
 
 #[test]
+fn independent_stores_preserve_concurrent_upserts() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("rate-limits.json");
+    let observation = RateLimitObservation {
+        plan_type: None,
+        observed_at: chrono::Utc::now(),
+        windows: vec![],
+        credits: None,
+    };
+    std::thread::scope(|scope| {
+        for key in ["claude", "kiro"] {
+            let path = &path;
+            let observation = &observation;
+            scope.spawn(move || {
+                let store = RateLimitObservationFileStore::new(path);
+                for _ in 0..30 {
+                    store.upsert(key, observation).unwrap();
+                }
+            });
+        }
+    });
+    let values = RateLimitObservationFileStore::new(&path).load().unwrap();
+    assert_eq!(values.len(), 2);
+    assert_eq!(values.get("claude"), Some(&observation));
+    assert_eq!(values.get("kiro"), Some(&observation));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            std::fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+}
+
+#[test]
 fn secret_formats_are_redacted() {
     let secret = RedactedSecret::new("test-secret".into());
     assert_eq!(format!("{secret}"), "[REDACTED]");
@@ -193,7 +229,7 @@ impl RateLimitFetcher for CountingFetcher {
 async fn service_coalesces_throttles_and_preserves_stale() {
     let fetcher = Arc::new(CountingFetcher(AtomicUsize::new(0)));
     let service =
-        RateLimitUsageService::new(fetcher.clone(), fetcher.clone(), fetcher.clone(), None);
+        RateLimitUsageService::new(fetcher.clone(), fetcher.clone(), fetcher.clone(), fetcher.clone(), None);
     let now = Utc::now();
     let (a, b) = tokio::join!(service.entry(0, now), service.entry(0, now));
     assert_eq!(a.status, RateLimitStatus::Ok);
@@ -270,7 +306,7 @@ async fn codex_and_gemini_throttle_for_one_minute() {
     let a = Arc::new(CountingFetcher(AtomicUsize::new(0)));
     let b = Arc::new(CountingFetcher(AtomicUsize::new(0)));
     let c = Arc::new(CountingFetcher(AtomicUsize::new(0)));
-    let service = RateLimitUsageService::new(a, b.clone(), c.clone(), None);
+    let service = RateLimitUsageService::new(a, b.clone(), c.clone(), c.clone(), None);
     let now = Utc::now();
     for index in [1, 2] {
         assert_eq!(service.entry(index, now).await.status, RateLimitStatus::Ok);
@@ -320,4 +356,372 @@ fn gemini_removes_private_working_directory() {
     assert!(!std::path::Path::new(working.trim()).exists());
     assert!(std::fs::read_to_string(marker.with_extension("mode")).unwrap().starts_with("drwx------"));
 }
+}
+
+#[test]
+fn kiro_parse_usage_variants_and_errors() {
+    use ai_usage_core::rate_limits::kiro;
+    use ai_usage_core::types::{RateLimitCreditUnit, RateLimitErrorCode as Code};
+    let now = chrono::Utc::now();
+    let fixture = "Estimated Usage | resets on 2027-01-01 | KIRO PRO+\nBonus credits\nTrial credits: 0.00/500 credits used, expires in 364 days\nCredits (0.25 of 1928 covered in plan), 0.0%\nAdditional credits:\n Add-on credits available\nOverage: 3\n";
+    let obs = kiro::parse(fixture, now).unwrap();
+    assert_eq!(obs.plan_type.as_deref(), Some("KIRO PRO+"));
+    assert!(obs.windows.is_empty());
+    let c = obs.credits.unwrap();
+    assert_eq!(c.unit, RateLimitCreditUnit::Credits);
+    assert_eq!(
+        (c.used, c.limit, c.balance, c.used_percent),
+        (Some(0.25), Some(1928.0), Some(1927.75), Some(0.0))
+    );
+    assert_eq!(
+        c.resets_at.unwrap().to_rfc3339(),
+        "2027-01-01T00:00:00+00:00"
+    );
+    for plan in ["KIRO FREE", "KIRO PRO", "KIRO PRO MAX", "KIRO POWER"] {
+        let text = format!("\x1b[32mEstimated Usage\x1b[0m | resets on 2027-01-01 | {plan}\r\n\x1b]8;;https://example.com\x07Credits (1,250.50 of 2,000 covered in plan), 62.5%\x1b]8;;\x1b\\\n");
+        let obs = kiro::parse(&text, now).unwrap();
+        assert_eq!(obs.plan_type.as_deref(), Some(plan));
+        let c = obs.credits.unwrap();
+        assert_eq!(
+            (c.used, c.limit, c.used_percent),
+            (Some(1250.5), Some(2000.0), Some(62.5))
+        );
+    }
+    for kind in ["Trial", "Bonus"] {
+        let text = format!("Estimated Usage | resets on 2027-01-01 | KIRO FREE\n{kind} credits: 100.00/500 credits used\n");
+        let c = kiro::parse(&text, now).unwrap().credits.unwrap();
+        assert_eq!(
+            (c.used, c.limit, c.balance, c.used_percent),
+            (Some(100.0), Some(500.0), Some(400.0), Some(20.0))
+        );
+    }
+    for text in [
+        "nothing",
+        "Credits (-1 of 500 covered in plan)",
+        "Credits (bad of 500 covered in plan)",
+        "Credits (NaN of 500 covered in plan)",
+    ] {
+        assert_eq!(kiro::parse(text, now).unwrap_err(), Code::InvalidResponse);
+    }
+    for (text, code) in [
+        ("Not logged in. Set KIRO_API_KEY", Code::CredentialsMissing),
+        ("401 Unauthorized", Code::Unauthorized),
+        ("Session expired", Code::Unauthorized),
+        ("429 Too Many Requests", Code::RateLimited),
+        ("unknown failure", Code::InvalidResponse),
+    ] {
+        assert_eq!(kiro::classify_error(text), code);
+    }
+}
+
+#[cfg(unix)]
+#[test]
+fn kiro_subprocess_fallback_and_oversized_output() {
+    use ai_usage_core::rate_limits::kiro;
+    use std::{os::unix::fs::PermissionsExt, time::Duration};
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("kiro-cli");
+    std::fs::write(&script, "#!/bin/sh\nif [ \"$2\" = '--v2' ]; then echo \"unexpected argument --v2\" >&2; exit 2; fi\necho 'Estimated Usage | resets on 2027-01-01 | KIRO PRO+'\necho 'Credits (1 of 10 covered in plan), 10%'\nhead -c 140000 /dev/zero | tr '\\000' x\n").unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let obs = kiro::fetch(&script, Duration::from_secs(5)).unwrap();
+    assert_eq!(obs.credits.unwrap().used, Some(1.0));
+}
+
+#[cfg(unix)]
+#[test]
+fn kiro_timeout_kills_inherited_pipe_helpers() {
+    use ai_usage_core::rate_limits::kiro;
+    use ai_usage_core::types::RateLimitErrorCode;
+    use std::{
+        os::unix::fs::PermissionsExt,
+        time::{Duration, Instant},
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("kiro-cli");
+    let pidfile = dir.path().join("helper.pid");
+    for parent_exit in [true, false] {
+        if pidfile.exists() {
+            std::fs::remove_file(&pidfile).unwrap();
+        }
+        let body = format!(
+            "#!/bin/sh\nif [ \"${{KIRO_TEST_WARMUP:-}}\" = \"1\" ]; then exit 0; fi\n/bin/sleep 30 &\necho $! > {:?}\n{}\n",
+            pidfile.to_str().unwrap(),
+            if parent_exit {
+                "exit 0"
+            } else {
+                "exec /bin/sleep 30"
+            }
+        );
+        std::fs::write(&script, body).unwrap();
+        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+        assert!(std::process::Command::new(&script)
+            .env("KIRO_TEST_WARMUP", "1")
+            .status()
+            .unwrap()
+            .success());
+        let start = Instant::now();
+        assert_eq!(
+            kiro::fetch(&script, Duration::from_millis(500)).unwrap_err(),
+            RateLimitErrorCode::Timeout
+        );
+        assert!(start.elapsed() < Duration::from_secs(2));
+        let pid: i32 = std::fs::read_to_string(&pidfile)
+            .unwrap()
+            .trim()
+            .parse()
+            .unwrap();
+        let wait_end = Instant::now() + Duration::from_secs(1);
+        while unsafe { libc::kill(pid, 0) } == 0 && Instant::now() < wait_end {
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(unsafe { libc::kill(pid, 0) }, -1);
+    }
+}
+
+#[test]
+fn kiro_credit_formatting() {
+    use ai_usage_core::{
+        rate_limits::{formatting, kiro},
+        types::{
+            PieChartId, ProviderRateLimits, RateLimitProvider, RateLimitStatus, RateLimitsResponse,
+        },
+    };
+    let now = chrono::Utc::now();
+    let c = kiro::parse("Credits (500 of 1,928 covered in plan), 26%", now)
+        .unwrap()
+        .credits
+        .unwrap();
+    assert_eq!(formatting::title(PieChartId::KiroCredit), "Kiro credit");
+    assert_eq!(formatting::credit_summary(&c), "500 / 1,928 credits (26%)");
+    let p = ProviderRateLimits {
+        provider: RateLimitProvider::Kiro,
+        status: RateLimitStatus::Ok,
+        error_code: None,
+        message: None,
+        plan_type: None,
+        fetched_at: Some(now),
+        stale: false,
+        five_hour: None,
+        weekly: None,
+        other_windows: vec![],
+        credits: Some(c.clone()),
+    };
+    let response = RateLimitsResponse {
+        generated_at: now,
+        scope: "local".into(),
+        providers: vec![p],
+    };
+    assert_eq!(
+        formatting::ratio_label(PieChartId::KiroCredit, Some(&response)),
+        "26%"
+    );
+    assert_eq!(
+        formatting::credit_lines(Some(&response)),
+        vec!["Kiro credit: 500 / 1,928 credits (26%)"]
+    );
+    let mut codex = c;
+    codex.used = None;
+    codex.limit = None;
+    codex.balance = Some(62500.0);
+    assert_eq!(formatting::credit_summary(&codex), "62,500 credits left");
+}
+
+#[rustfmt::skip]
+async_fixtures! {
+#[tokio::test]
+async fn kiro_cache_expiry_and_error_boundaries() {
+    use ai_usage_core::{
+        rate_limits::{
+            kiro,
+            service::{RateLimitFetcher, RateLimitUsageService},
+        },
+        types::{RateLimitErrorCode as Code, RateLimitObservation, RateLimitStatus as Status},
+    };
+    use std::{
+        future::Future,
+        pin::Pin,
+        sync::{
+            atomic::{AtomicUsize, Ordering},
+            Arc,
+        },
+    };
+    struct Fetch {
+        outcomes: std::sync::Mutex<std::collections::VecDeque<Result<RateLimitObservation, Code>>>,
+        calls: AtomicUsize,
+    }
+    impl RateLimitFetcher for Fetch {
+        fn fetch(
+            &self,
+            _: chrono::DateTime<chrono::Utc>,
+        ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
+            self.calls.fetch_add(1, Ordering::SeqCst);
+            Box::pin(std::future::ready(
+                self.outcomes
+                    .lock()
+                    .unwrap()
+                    .pop_front()
+                    .unwrap_or(Err(Code::NetworkError)),
+            ))
+        }
+    }
+    let reset = chrono::DateTime::parse_from_rfc3339("2027-01-01T00:00:00Z")
+        .unwrap()
+        .with_timezone(&chrono::Utc);
+    let obs = kiro::parse("Estimated Usage | resets on 2027-01-01 | KIRO PRO+\nCredits (5 of 10 covered in plan), 50%", reset - chrono::Duration::seconds(300)).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rate-limits.json");
+    RateLimitObservationFileStore::new(&path)
+        .upsert("kiro", &obs)
+        .unwrap();
+    let fetch = Arc::new(Fetch {
+        outcomes: std::sync::Mutex::new(std::collections::VecDeque::new()),
+        calls: AtomicUsize::new(0),
+    });
+    let service = RateLimitUsageService::new(
+        fetch.clone(),
+        fetch.clone(),
+        fetch.clone(),
+        fetch.clone(),
+        Some(RateLimitObservationFileStore::new(&path)),
+    );
+    let before = service
+        .cached_snapshot(reset - chrono::Duration::seconds(1))
+        .unwrap()
+        .providers
+        .remove(3);
+    assert_eq!(before.status, Status::Ok);
+    assert!(before.credits.is_some());
+    let at = service.cached_snapshot(reset).unwrap().providers.remove(3);
+    assert_eq!(at.status, Status::Unavailable);
+    assert!(at.credits.is_none());
+    let stale = service.entry(3, reset - chrono::Duration::seconds(1)).await;
+    assert_eq!(stale.status, Status::Stale);
+    assert!(stale.credits.is_some());
+    let expired = service.entry(3, reset).await;
+    assert_eq!(expired.status, Status::Unavailable);
+    assert!(!expired.stale);
+    assert!(expired.credits.is_none());
+    assert_eq!(fetch.calls.load(Ordering::SeqCst), 1);
+    let queue = vec![Ok(obs.clone()), Err(Code::RateLimited)]
+        .into_iter()
+        .collect();
+    let fetch = Arc::new(Fetch {
+        outcomes: std::sync::Mutex::new(queue),
+        calls: AtomicUsize::new(0),
+    });
+    let service = RateLimitUsageService::new(
+        fetch.clone(),
+        fetch.clone(),
+        fetch.clone(),
+        fetch.clone(),
+        None,
+    );
+    let initial = service
+        .entry(3, reset - chrono::Duration::seconds(61))
+        .await;
+    assert_eq!(initial.status, Status::Ok);
+    let backoff = service.entry(3, reset - chrono::Duration::seconds(1)).await;
+    assert_eq!(backoff.status, Status::Stale);
+    assert_eq!(backoff.error_code, Some(Code::RateLimited));
+    let expired = service.entry(3, reset).await;
+    assert_eq!(expired.status, Status::Unavailable);
+    assert_eq!(expired.error_code, Some(Code::RateLimited));
+    assert!(!expired.stale);
+    assert!(expired.credits.is_none());
+    assert_eq!(fetch.calls.load(Ordering::SeqCst), 2);
+    for (code, expected) in [
+        (Code::NetworkError, Status::Unavailable),
+        (Code::Unauthorized, Status::Unauthorized),
+    ] {
+        let fetch = Arc::new(Fetch {
+            outcomes: std::sync::Mutex::new(vec![Err(code)].into_iter().collect()),
+            calls: AtomicUsize::new(0),
+        });
+        let service = RateLimitUsageService::new(
+            fetch.clone(),
+            fetch.clone(),
+            fetch.clone(),
+            fetch,
+            Some(RateLimitObservationFileStore::new(&path)),
+        );
+        let actual = service
+            .entry(
+                3,
+                if code == Code::Unauthorized {
+                    reset - chrono::Duration::seconds(1)
+                } else {
+                    reset
+                },
+            )
+            .await;
+        assert_eq!(actual.status, expected);
+        assert!(actual.credits.is_none());
+    }
+    let missing = Arc::new(Fetch {
+        outcomes: std::sync::Mutex::new(
+            vec![Err(Code::CliMissing), Err(Code::CliMissing)]
+                .into_iter()
+                .collect(),
+        ),
+        calls: AtomicUsize::new(0),
+    });
+    let service = RateLimitUsageService::new(
+        missing.clone(),
+        missing.clone(),
+        missing.clone(),
+        missing,
+        None,
+    );
+    assert_eq!(
+        service.entry(2, reset).await.message.as_deref(),
+        Some("Install the Google Antigravity CLI (agy)")
+    );
+    assert_eq!(
+        service.entry(3, reset).await.message.as_deref(),
+        Some("Install the Kiro CLI (kiro-cli)")
+    );
+}
+}
+
+#[cfg(unix)]
+#[test]
+fn observation_store_cross_process_upsert() {
+    use std::{os::unix::fs::PermissionsExt, process::Command};
+    if let Some(path) = std::env::var_os("AI_USAGE_UPSERT_TEST_PATH") {
+        let key = std::env::var("AI_USAGE_UPSERT_TEST_KEY").unwrap();
+        let observation = RateLimitObservation {
+            plan_type: None,
+            observed_at: chrono::Utc::now(),
+            windows: vec![],
+            credits: None,
+        };
+        let store = RateLimitObservationFileStore::new(path);
+        for _ in 0..30 {
+            store.upsert(&key, &observation).unwrap();
+        }
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("rate-limits.json");
+    let mut children: Vec<_> = ["claude", "kiro"]
+        .into_iter()
+        .map(|key| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "observation_store_cross_process_upsert"])
+                .env("AI_USAGE_UPSERT_TEST_PATH", &path)
+                .env("AI_USAGE_UPSERT_TEST_KEY", key)
+                .spawn()
+                .unwrap()
+        })
+        .collect();
+    for child in &mut children {
+        assert!(child.wait().unwrap().success());
+    }
+    let map = RateLimitObservationFileStore::new(&path).load().unwrap();
+    assert_eq!(map.len(), 2);
+    assert!(map.contains_key("claude") && map.contains_key("kiro"));
+    assert_eq!(
+        std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+        0o600
+    );
 }

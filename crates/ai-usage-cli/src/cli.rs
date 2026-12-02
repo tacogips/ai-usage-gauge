@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "ai-usage-gauge",
     version = ai_usage_core::version::APP_VERSION,
-    about = "Native Rust usage & subscription monitor for Claude Code, Codex, and Antigravity"
+    about = "Native Rust usage & subscription monitor for Claude Code, Codex, Gemini, and Kiro"
 )]
 pub struct Cli {
     #[command(subcommand)]
@@ -20,6 +20,11 @@ pub enum Commands {
     /// Compute and print a local usage snapshot
     UsageSnapshot {
         /// Output machine-readable JSON
+        #[arg(long)]
+        json: bool,
+    },
+    /// Fetch subscription rate limits
+    RateLimits {
         #[arg(long)]
         json: bool,
     },
@@ -130,6 +135,7 @@ pub struct UpdateMachineArgs {
 #[derive(Debug, Subcommand)]
 pub enum DashboardActions {
     Health,
+    RateLimits,
     Budget {
         #[arg(long)]
         machine: Vec<String>,

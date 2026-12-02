@@ -106,6 +106,7 @@ fn credits(value: &Value) -> Option<RateLimitCredits> {
         limit: None,
         balance,
         used_percent: None,
+        resets_at: None,
     })
 }
 fn live_window(

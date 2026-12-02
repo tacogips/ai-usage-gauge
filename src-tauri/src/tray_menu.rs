@@ -117,8 +117,14 @@ impl TrayViewModel {
         };
         let budget_summary_line = match snapshot {
             Some(s) => match s.budget.budget_usd {
-                Some(b) => format!("{cycle_label} spent ${:.2} / ${:.2}", s.cost_since_reset_usd, b),
-                None => format!("{cycle_label} spent ${:.2} (no budget set)", s.cost_since_reset_usd),
+                Some(b) => format!(
+                    "{cycle_label} spent ${:.2} / ${:.2}",
+                    s.cost_since_reset_usd, b
+                ),
+                None => format!(
+                    "{cycle_label} spent ${:.2} (no budget set)",
+                    s.cost_since_reset_usd
+                ),
             },
             None => format!("{cycle_label} usage unavailable"),
         };
@@ -131,6 +137,7 @@ impl TrayViewModel {
                     RateLimitProvider::Claude => "Claude Code",
                     RateLimitProvider::Codex => "Codex",
                     RateLimitProvider::Gemini => "Gemini",
+                    RateLimitProvider::Kiro => "Kiro",
                 };
                 if let Some(w) = &p.five_hour {
                     rate_limit_lines.push(format!("{name} 5h: {:.0}%", w.used_percent));
@@ -226,7 +233,7 @@ fn rate_limit_fraction(rl: Option<&RateLimitsResponse>, id: PieChartId) -> Optio
         PieChartId::ClaudeWeekly | PieChartId::CodexWeekly | PieChartId::GeminiWeekly => {
             p.weekly.as_ref().map(|w| w.used_percent / 100.0)
         }
-        PieChartId::ClaudeCredit | PieChartId::CodexCredit => p
+        PieChartId::ClaudeCredit | PieChartId::CodexCredit | PieChartId::KiroCredit => p
             .credits
             .as_ref()
             .and_then(|c| c.used_percent)
@@ -246,6 +253,7 @@ fn pie_chart_label(id: PieChartId) -> &'static str {
         PieChartId::CodexCredit => "Codex Credit",
         PieChartId::Gemini5h => "Gemini 5h",
         PieChartId::GeminiWeekly => "Gemini Weekly",
+        PieChartId::KiroCredit => "Kiro Credit",
     }
 }
 
@@ -327,6 +335,13 @@ pub fn format_provider_menu_lines(
     }
     if let Some(c) = &p.credits {
         if c.enabled {
+            if let Some(resets_at) = c.resets_at {
+                reset_parts.push(format!(
+                    "Credit {} ({})",
+                    format_reset_datetime(resets_at, now, tz),
+                    format_reset_countdown(resets_at, now)
+                ));
+            }
             if let Some(pct) = c.used_percent {
                 usage_parts.push(format!("Credit {:.0}%", pct));
             } else if let Some(bal) = c.balance {

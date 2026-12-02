@@ -61,7 +61,9 @@ async fn run_dashboard_action(
     action: DashboardActions,
     json_out: bool,
 ) -> Result<(), i32> {
+    let is_rate_limits = matches!(action, DashboardActions::RateLimits);
     let result: Result<Value, ai_usage_core::dashboard::ApiClientError> = match action {
+        DashboardActions::RateLimits => client.get_json("/api/rate-limits").await,
         DashboardActions::Health => client.get_json("/api/health").await,
         DashboardActions::MachineStatus => client.get_json("/api/machine-status").await,
         DashboardActions::LoadStatus => client.get_json("/api/load-status").await,
@@ -194,7 +196,16 @@ async fn run_dashboard_action(
 
     match result {
         Ok(val) => {
-            println!("{}", render_value(&val, json_out));
+            let output = if is_rate_limits && !json_out {
+                serde_json::from_value::<ai_usage_core::types::RateLimitsResponse>(val.clone())
+                    .map(|response| {
+                        crate::rendering::render_rate_limits(&response, chrono::Utc::now())
+                    })
+                    .unwrap_or_else(|_| render_value(&val, false))
+            } else {
+                render_value(&val, json_out)
+            };
+            println!("{output}");
             Ok(())
         }
         Err(e) => {

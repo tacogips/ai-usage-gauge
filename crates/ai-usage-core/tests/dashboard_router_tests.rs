@@ -336,7 +336,9 @@ async fn all_read_routes_and_validation_work() {
     assert!(m_val["rows"].is_array());
     assert!(m_val["totals"]["costUSD"].is_number());
 
-    let ok_subdirs = router.route(get("/api/subdirectories", "machine=all")).await;
+    let ok_subdirs = router
+        .route(get("/api/subdirectories", "machine=all"))
+        .await;
     assert_eq!(ok_subdirs.status, 200);
     let sd_val: Value = serde_json::from_slice(&ok_subdirs.body).unwrap();
     assert!(sd_val["machines"].is_array());

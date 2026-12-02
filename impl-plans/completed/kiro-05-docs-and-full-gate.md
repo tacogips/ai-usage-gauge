@@ -87,3 +87,7 @@ Done when:
 ## Progress Log
 
 Record progress only in this worker's own progress note; read each target file fresh before editing, verify pre/post content hashes to detect drift, never modify `impl-plans/active/` or run concurrent git operations, and keep all edits strictly within `writePaths`.
+
+- 2026-12-02: Updated README.md and llms.txt for Kiro subscription credits, local CLI collection, expiry, display controls, and CLI commands. Rebuilt frontend/dist.
+- Implementation gates passed: workspace fmt, clippy, 167 Rust tests, frontend check, 147 tests and build, live Kiro JSON schema check, workspace Rust length scan, and emoji scan. Sanitized evidence is under `tmp/kiro-usage-20261202/kiro-05-docs-and-full-gate/`.
+- Formal integrity and adversarial reviews, integration review, and local commit remain downstream.

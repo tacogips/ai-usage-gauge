@@ -122,3 +122,12 @@ Done when:
 ## Progress Log
 
 Record progress only in this worker's own progress note; read each target file fresh before editing, verify pre/post content hashes to detect drift, never modify `impl-plans/active/` or run concurrent git operations, and keep all edits strictly within `writePaths`.
+
+### Implementation progress
+
+- Extracted scan and dashboard helpers into sibling modules; retained the original public re-exports.
+- Applied formatting-only alignment to the ten authorized baseline files.
+- Required verification and author self-check are recorded in the plan-local evidence directory; formal reviews and final integration remain downstream.
+
+- Verification: standalone rustfmt, package cargo fmt, four targeted integration suites (62 passed), package clippy, line counts, workspace clippy, and workspace tests all exited 0. Logs: `tmp/kiro-usage-20261202/kiro-06-core-file-length-splits/`.
+- Completion criteria met for this implementation: all 16 owned Rust files are below 1000 lines (maximum 966), and both original public re-exports remain available.

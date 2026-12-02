@@ -15,6 +15,7 @@ const labels: Record<PieChartID, string> = {
   codexCredit: "Codex credit",
   gemini5h: "Gemini 5h",
   geminiWeekly: "Gemini weekly",
+  kiroCredit: "Kiro credit",
 };
 
 const shortLabels: Record<PieChartID, string> = {
@@ -27,6 +28,7 @@ const shortLabels: Record<PieChartID, string> = {
   codexCredit: "Credit",
   gemini5h: "5h",
   geminiWeekly: "Weekly",
+  kiroCredit: "Credit",
 };
 
 function VendorIcon(props: { id: PieChartID }) {
@@ -61,6 +63,9 @@ function VendorIcon(props: { id: PieChartID }) {
         }}
       />
     );
+  }
+  if (props.id.startsWith("kiro")) {
+    return <svg class="pie-toggle-icon" viewBox="0 0 36 36" aria-hidden="true"><path fill="currentColor" d="M18 3C10.8 3 5 8.8 5 16v13c0 2 2.2 3.2 3.9 2.1L12 29l3.1 2.1a5.2 5.2 0 0 0 5.8 0L24 29l3.1 2.1C28.8 32.2 31 31 31 29V16C31 8.8 25.2 3 18 3Z" /></svg>;
   }
   return (
     <svg class="pie-toggle-icon" viewBox="0 0 36 36" aria-hidden="true">

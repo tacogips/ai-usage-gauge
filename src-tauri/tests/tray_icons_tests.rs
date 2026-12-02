@@ -35,7 +35,7 @@ fn assets_and_masks() {
         assert_eq!((reader.info().width, reader.info().height), (size, size));
     }
     let r = TrayIconRenderer::new();
-    for a in [&r.claude, &r.codex, &r.gemini] {
+    for a in [&r.claude, &r.codex, &r.gemini, &r.kiro] {
         assert!(a.solid.iter().any(|v| *v > 0));
         assert!(a.interior.iter().any(|v| *v > 0));
         assert!(a.outline.iter().any(|v| *v > 0));
@@ -51,30 +51,29 @@ fn area_fill_and_unavailable() {
     assert!(r.gemini.fill_height_fraction(0.05) > 0.15);
     assert_eq!(r.gemini.fill_height_fraction(0.0), 0.0);
     assert_eq!(r.gemini.fill_height_fraction(1.0), 1.0);
-    let draw = |f| {
-        r.render_strip(&state(vec![entry(PieChartId::Gemini5h, f)]))
-            .unwrap()
-    };
-    let mut prev = 0;
-    for f in [0.0, 0.05, 0.5, 1.0] {
-        let img = draw(Some(f));
-        assert!(img
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .all(|p| p[..3] == [0, 0, 0]));
-        let sum: usize = img
-            .rgba
-            .as_chunks::<4>()
-            .0
-            .iter()
-            .map(|p| p[3] as usize)
-            .sum();
-        assert!(sum >= prev);
-        prev = sum;
+    for id in [PieChartId::Gemini5h, PieChartId::KiroCredit] {
+        let draw = |f| r.render_strip(&state(vec![entry(id, f)])).unwrap();
+        let mut prev = 0;
+        for f in [0.0, 0.05, 0.5, 1.0] {
+            let img = draw(Some(f));
+            assert!(img
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .all(|p| p[..3] == [0, 0, 0]));
+            let sum: usize = img
+                .rgba
+                .as_chunks::<4>()
+                .0
+                .iter()
+                .map(|p| p[3] as usize)
+                .sum();
+            assert!(sum >= prev);
+            prev = sum;
+        }
+        assert_ne!(draw(None), draw(Some(0.0)));
     }
-    assert_ne!(draw(None), draw(Some(0.0)));
 }
 #[test]
 fn budget_variants_and_warning() {

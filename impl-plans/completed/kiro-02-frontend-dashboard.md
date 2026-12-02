@@ -106,3 +106,10 @@ Done when:
 ## Progress Log
 
 Record progress only in this worker's own progress note; read each target file fresh before editing, verify pre/post content hashes to detect drift, never modify `impl-plans/active/` or run concurrent git operations, and keep all edits strictly within `writePaths`.
+
+### Implementation progress (2026-12-02)
+
+- Implemented Kiro wire types, credit-only provider display and reset countdown, credit formatting, chart selection, labels, and SVG icon.
+- Added deterministic Kiro credit tests; retained existing Codex and Claude formatting coverage.
+- `cd frontend && bun run check`: exit 0; `cd frontend && bun test`: exit 0, 147 passed; `cd frontend && bun run build`: exit 0 and regenerated `frontend/dist`. Complete logs are in `tmp/kiro-usage-20261202/kiro-02-frontend-dashboard/`.
+- Implementation acceptance criteria met on the shared working tree. Independent review and final integration remain downstream.

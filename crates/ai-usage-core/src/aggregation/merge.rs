@@ -197,11 +197,8 @@ impl CostSnapshotMerge {
                 .cloned()
                 .collect();
             let includes_local = state.budget_machine_ids.iter().any(|m| m == "local");
-            let budget_rolling: &[crate::types::PricedUsageEvent] = if includes_local {
-                &rolling_events
-            } else {
-                &[]
-            };
+            let budget_rolling: &[crate::types::PricedUsageEvent] =
+                if includes_local { &rolling_events } else { &[] };
             let rolling_inputs = RollingInputsRef {
                 local_raw_events: budget_rolling,
                 daily_metrics: &budget_metrics,

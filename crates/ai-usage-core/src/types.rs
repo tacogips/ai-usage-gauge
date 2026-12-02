@@ -61,6 +61,7 @@ pub enum RateLimitProvider {
     Claude,
     Codex,
     Gemini,
+    Kiro,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -125,6 +126,8 @@ pub struct RateLimitCredits {
     pub limit: Option<f64>,
     pub balance: Option<f64>,
     pub used_percent: Option<f64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resets_at: Option<DateTime<Utc>>,
 }
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -472,9 +475,10 @@ pub enum PieChartId {
     CodexCredit,
     Gemini5h,
     GeminiWeekly,
+    KiroCredit,
 }
 impl PieChartId {
-    pub const ALL: [Self; 9] = [
+    pub const ALL: [Self; 10] = [
         Self::Budget,
         Self::Claude5h,
         Self::ClaudeWeekly,
@@ -484,12 +488,19 @@ impl PieChartId {
         Self::CodexCredit,
         Self::Gemini5h,
         Self::GeminiWeekly,
+        Self::KiroCredit,
     ];
     pub fn menu_bar_cases() -> Vec<Self> {
-        Self::ALL.into_iter().filter(|id| !id.is_credit()).collect()
+        Self::ALL
+            .into_iter()
+            .filter(|id| !matches!(id, Self::ClaudeCredit | Self::CodexCredit))
+            .collect()
     }
     pub fn is_credit(self) -> bool {
-        matches!(self, Self::ClaudeCredit | Self::CodexCredit)
+        matches!(
+            self,
+            Self::ClaudeCredit | Self::CodexCredit | Self::KiroCredit
+        )
     }
     pub fn provider(self) -> Option<RateLimitProvider> {
         match self {
@@ -499,6 +510,7 @@ impl PieChartId {
             }
             Self::Codex5h | Self::CodexWeekly | Self::CodexCredit => Some(RateLimitProvider::Codex),
             Self::Gemini5h | Self::GeminiWeekly => Some(RateLimitProvider::Gemini),
+            Self::KiroCredit => Some(RateLimitProvider::Kiro),
         }
     }
 }

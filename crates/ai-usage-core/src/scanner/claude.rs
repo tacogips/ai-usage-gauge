@@ -20,7 +20,11 @@ struct Envelope {
     cwd: Option<String>,
     #[serde(default, deserialize_with = "optional_string")]
     effort: Option<String>,
-    #[serde(rename = "perTurnEffort", default, deserialize_with = "optional_string")]
+    #[serde(
+        rename = "perTurnEffort",
+        default,
+        deserialize_with = "optional_string"
+    )]
     per_turn_effort: Option<String>,
     message: Message,
 }
@@ -90,11 +94,17 @@ fn optional_string<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Option<
         fn visit_f64<E: serde::de::Error>(self, _: f64) -> Result<Self::Value, E> {
             Ok(None)
         }
-        fn visit_seq<A: serde::de::SeqAccess<'de>>(self, mut seq: A) -> Result<Self::Value, A::Error> {
+        fn visit_seq<A: serde::de::SeqAccess<'de>>(
+            self,
+            mut seq: A,
+        ) -> Result<Self::Value, A::Error> {
             while seq.next_element::<serde::de::IgnoredAny>()?.is_some() {}
             Ok(None)
         }
-        fn visit_map<A: serde::de::MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+        fn visit_map<A: serde::de::MapAccess<'de>>(
+            self,
+            mut map: A,
+        ) -> Result<Self::Value, A::Error> {
             while map
                 .next_entry::<serde::de::IgnoredAny, serde::de::IgnoredAny>()?
                 .is_some()

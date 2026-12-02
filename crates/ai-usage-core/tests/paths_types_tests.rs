@@ -155,14 +155,16 @@ fn reset_pie_and_chart_color_wire_contracts() {
         "codexCredit",
         "gemini5h",
         "geminiWeekly",
+        "kiroCredit",
     ];
+    assert_eq!(PieChartId::ALL.len(), 10);
     for (id, label) in PieChartId::ALL.iter().zip(labels) {
         assert_eq!(serde_json::to_value(id).unwrap(), json!(label));
     }
-    assert_eq!(PieChartId::menu_bar_cases().len(), 7);
-    assert!(PieChartId::menu_bar_cases()
-        .iter()
-        .all(|id| !id.is_credit()));
+    assert_eq!(PieChartId::menu_bar_cases().len(), 8);
+    assert!(PieChartId::menu_bar_cases().contains(&PieChartId::KiroCredit));
+    assert!(!PieChartId::menu_bar_cases().contains(&PieChartId::ClaudeCredit));
+    assert!(!PieChartId::menu_bar_cases().contains(&PieChartId::CodexCredit));
     let colors: ChartColors =
         serde_json::from_value(json!({"machines":{"local":"red"},"models":{}})).unwrap();
     assert_eq!(colors.light, colors.dark);
@@ -220,10 +222,31 @@ fn ssh_and_machine_wire_contracts() {
 
 #[test]
 fn rate_limit_wire_round_trips_and_explicit_nulls() {
-    use ai_usage_core::types::{ProviderRateLimits, RateLimitObservation, RateLimitsResponse};
+    use ai_usage_core::types::{
+        ProviderRateLimits, RateLimitCredits, RateLimitObservation, RateLimitProvider,
+        RateLimitsResponse,
+    };
     use serde_json::json;
     let window = json!({"kind":"fiveHour","windowSeconds":18000,"usedPercent":25.0,"remainingPercent":75.0,"resetsAt":null});
     let credits = json!({"unit":"usd","enabled":true,"unlimited":false,"used":null,"limit":null,"balance":null,"usedPercent":null});
+    assert_eq!(
+        serde_json::to_value(RateLimitProvider::Kiro).unwrap(),
+        json!("kiro")
+    );
+    assert_eq!(
+        serde_json::from_value::<RateLimitProvider>(json!("kiro")).unwrap(),
+        RateLimitProvider::Kiro
+    );
+    let legacy: RateLimitCredits = serde_json::from_value(credits.clone()).unwrap();
+    assert_eq!(legacy.resets_at, None);
+    assert!(serde_json::to_value(&legacy)
+        .unwrap()
+        .get("resetsAt")
+        .is_none());
+    let mut with_reset = credits.clone();
+    with_reset["resetsAt"] = json!("2027-01-01T00:00:00Z");
+    let parsed: RateLimitCredits = serde_json::from_value(with_reset.clone()).unwrap();
+    assert_eq!(serde_json::to_value(parsed).unwrap(), with_reset);
     let observation = json!({"planType":"pro","observedAt":"2026-11-26T00:00:00Z","windows":[window.clone()],"credits":credits.clone()});
     let parsed: RateLimitObservation = serde_json::from_value(observation.clone()).unwrap();
     assert_eq!(serde_json::to_value(parsed).unwrap(), observation);

@@ -41,9 +41,7 @@ impl StaticAssetResolver {
                     let legacy_formula = prefix.join("share/ai-usage-gauge/web");
                     if legacy_formula.join("index.html").is_file() {
                         return Self {
-                            root: Some(
-                                fs::canonicalize(&legacy_formula).unwrap_or(legacy_formula),
-                            ),
+                            root: Some(fs::canonicalize(&legacy_formula).unwrap_or(legacy_formula)),
                         };
                     }
                     let cask = prefix.join("Resources/Web");

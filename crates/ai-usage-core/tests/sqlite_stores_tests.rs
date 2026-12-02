@@ -109,12 +109,13 @@ fn legacy_backfill_preserves_partial_history_and_retries_atomically() {
         cache.classify_day("2026-01-01").unwrap(),
         CoverageClassification::AggregateCoveredProvenanceUnscanned
     );
-    let raw: ai_usage_core::types::SessionMetricRecord = serde_json::from_value(serde_json::json!({
-        "timestamp":"1970-01-01T00:00:11Z", "agent":"claude", "model":"m", "costUSD":4,
-        "inputTokens":4, "outputTokens":0, "cacheCreationTokens":0, "cacheReadTokens":0,
-        "dataQuality":"timestamped", "directory":"/partial"
-    }))
-    .unwrap();
+    let raw: ai_usage_core::types::SessionMetricRecord =
+        serde_json::from_value(serde_json::json!({
+            "timestamp":"1970-01-01T00:00:11Z", "agent":"claude", "model":"m", "costUSD":4,
+            "inputTokens":4, "outputTokens":0, "cacheCreationTokens":0, "cacheReadTokens":0,
+            "dataQuality":"timestamped", "directory":"/partial"
+        }))
+        .unwrap();
     db.execute_batch("CREATE TRIGGER fail_marker BEFORE INSERT ON antigravity_coverage_ranges BEGIN SELECT RAISE(ABORT, 'failure'); END;").unwrap();
     assert!(cache
         .merge_day(

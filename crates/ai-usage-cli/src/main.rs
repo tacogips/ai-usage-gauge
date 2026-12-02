@@ -23,6 +23,10 @@ fn main() {
     let result = match parsed.command {
         Commands::ConfigCheck => runtime::run_config_check(&paths),
         Commands::UsageSnapshot { json } => runtime::run_usage_snapshot(&paths, json),
+        Commands::RateLimits { json } => {
+            let rt = tokio::runtime::Runtime::new().expect("tokio runtime");
+            rt.block_on(runtime::run_rate_limits(&paths, json))
+        }
         Commands::Dashboard => runtime::run_dashboard(&paths),
         Commands::Serve { port, assets } => {
             let rt = tokio::runtime::Runtime::new().expect("tokio runtime");

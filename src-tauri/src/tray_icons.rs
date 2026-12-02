@@ -182,10 +182,34 @@ fn gemini_art() -> Artwork {
     );
     Artwork::new(pix.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect())
 }
+fn kiro_art() -> Artwork {
+    let mut p = PathBuilder::new();
+    p.move_to(4.0, 31.0);
+    p.line_to(4.0, 17.0);
+    p.cubic_to(4.0, 0.0, 32.0, 0.0, 32.0, 17.0);
+    p.line_to(32.0, 31.0);
+    p.cubic_to(32.0, 34.0, 28.0, 34.0, 26.0, 31.0);
+    p.cubic_to(24.0, 34.0, 21.0, 34.0, 18.0, 31.0);
+    p.cubic_to(15.0, 34.0, 12.0, 34.0, 10.0, 31.0);
+    p.cubic_to(8.0, 34.0, 4.0, 34.0, 4.0, 31.0);
+    p.close();
+    let mut pix = Pixmap::new(36, 36).unwrap();
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(0, 0, 0, 255);
+    pix.fill_path(
+        &p.finish().unwrap(),
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    Artwork::new(pix.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect())
+}
 pub struct TrayIconRenderer {
     pub claude: Artwork,
     pub codex: Artwork,
     pub gemini: Artwork,
+    pub kiro: Artwork,
     warning_mask: Vec<u8>,
 }
 impl Default for TrayIconRenderer {
@@ -199,6 +223,7 @@ impl TrayIconRenderer {
             claude: png_art(include_bytes!("../assets/claude-template.png")),
             codex: png_art(include_bytes!("../assets/chatgpt-template.png")),
             gemini: gemini_art(),
+            kiro: kiro_art(),
             warning_mask: render_warning_mask(),
         }
     }
@@ -238,6 +263,7 @@ impl TrayIconRenderer {
                     alpha_owned = match e.id.provider() {
                         Some(RateLimitProvider::Claude) => &self.claude,
                         Some(RateLimitProvider::Gemini) => &self.gemini,
+                        Some(RateLimitProvider::Kiro) => &self.kiro,
                         _ => &self.codex,
                     }
                     .render(e.fraction);
@@ -317,9 +343,10 @@ fn budget(e: &MenuBarStatusEntry) -> Vec<u8> {
                     let dx = px - 18.0;
                     let dy = py - 18.0;
                     if dx * dx + dy * dy <= 196.0 {
-                        let angle = dx.atan2(-dy).rem_euclid(std::f64::consts::TAU)
-                            / std::f64::consts::TAU;
-                        sum += if angle < f || e.is_budget_unset && dx.abs() < 1.5 && dy.abs() < 10.0
+                        let angle =
+                            dx.atan2(-dy).rem_euclid(std::f64::consts::TAU) / std::f64::consts::TAU;
+                        sum += if angle < f
+                            || e.is_budget_unset && dx.abs() < 1.5 && dy.abs() < 10.0
                         {
                             1.0
                         } else {

@@ -5,6 +5,7 @@ pub mod http_server;
 mod machine_routes;
 pub mod query;
 pub mod router;
+mod router_helpers;
 
 pub use api_client::{ApiClientError, DashboardAPIClient};
 pub use assets::{AssetResponse, StaticAssetResolver};

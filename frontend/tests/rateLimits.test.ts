@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import type { ProviderRateLimits, RateLimitsResponse, RateLimitWindow } from "../src/api";
-import { creditFraction, formatCredits, formatResetCompact, formatResetIn, normalizeHiddenPieRatios, normalizePieCharts, pieFraction, rateLimitCreditsFor, rateLimitStatusLabel, rateLimitWindowFor, toggleHiddenPieRatio, togglePieChart } from "../src/rateLimits";
+import { creditFraction, formatCredits, formatResetCompact, formatResetIn, isCreditChart, normalizeHiddenPieRatios, normalizePieCharts, pieFraction, rateLimitCreditsFor, rateLimitStatusLabel, rateLimitWindowFor, toggleHiddenPieRatio, togglePieChart } from "../src/rateLimits";
 const window: RateLimitWindow = { kind: "weekly", windowSeconds: 604800, usedPercent: 47, remainingPercent: 53 };
 const provider: ProviderRateLimits = { provider: "codex", status: "ok", stale: false, weekly: window, otherWindows: [] };
 const sample: RateLimitsResponse = { generatedAt: "2026-10-31T12:00:00Z", scope: "local", providers: [provider] };
@@ -45,6 +45,19 @@ describe("rate limits", () => {
     expect(formatCredits({ unit: "usd", enabled: true, unlimited: false, usedPercent: 10 })).toBe("10% used");
     expect(creditFraction({ unit: "usd", enabled: true, unlimited: false, usedPercent: 140 })).toBe(1);
     expect(creditFraction(credits)).toBeUndefined();
+  });
+  test("maps Kiro credits and formats usage", () => {
+    const credits = { unit: "credits" as const, enabled: true, unlimited: false, used: 0.25, limit: 1928, balance: 1927.75, usedPercent: 0, resetsAt: "2027-01-01T00:00:00Z" };
+    const kiro: ProviderRateLimits = { provider: "kiro", status: "ok", stale: false, otherWindows: [], credits };
+    const response = { ...sample, providers: [kiro] };
+    expect(normalizePieCharts(["kiroCredit", "claude5h", "kiroCredit"])).toEqual(["claude5h", "kiroCredit"]);
+    expect(isCreditChart("kiroCredit")).toBe(true);
+    expect(rateLimitCreditsFor("kiroCredit", response)).toEqual({ provider: kiro, credits });
+    expect(formatCredits(credits)).toBe("0.25 / 1,928 credits (0%)");
+    const used = { ...credits, used: 500, balance: 1428, usedPercent: 25.93 };
+    expect(formatCredits(used)).toBe("500 / 1,928 credits (26%)");
+    expect(creditFraction(used)).toBe(0.2593);
+    expect(formatResetCompact(credits.resetsAt, now)).toBe("reset in 61d");
   });
   test("formats reset times", () => {
     expect(formatResetIn("2026-10-31T14:13:00Z", now)).toBe("resets in 2h 13m");

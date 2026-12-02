@@ -179,6 +179,7 @@ pub fn parse(
             limit,
             balance: None,
             used_percent: percent,
+            resets_at: None,
         }
     });
     Ok(RateLimitObservation {

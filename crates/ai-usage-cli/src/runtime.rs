@@ -145,12 +145,8 @@ pub fn run_usage_snapshot(paths: &AppPaths, json: bool) -> Result<(), i32> {
         }
     };
     let pricing = LiteLlmPricingCache::new(paths.litellm_pricing_cache_file.clone()).engine();
-    let mut service = SnapshotService::new(
-        cache_path,
-        pricing,
-        antigravity_root_from_env(&env),
-        env,
-    );
+    let mut service =
+        SnapshotService::new(cache_path, pricing, antigravity_root_from_env(&env), env);
     let desc = local_descriptor_from_registry(&registry);
     let tz = local_timezone();
     let now = Utc::now();
@@ -301,7 +297,10 @@ pub async fn run_serve(
     let tz = local_timezone();
     let mut pricing_cache = LiteLlmPricingCache::new(paths.litellm_pricing_cache_file.clone());
     let pricing = pricing_cache
-        .refresh(&ReqwestPricingTransport::default(), std::time::SystemTime::now())
+        .refresh(
+            &ReqwestPricingTransport::default(),
+            std::time::SystemTime::now(),
+        )
         .await;
     let fetcher = Arc::new(LiveLocalFetcher {
         service: Arc::new(std::sync::Mutex::new(SnapshotService::new(
@@ -377,3 +376,23 @@ pub fn run_dashboard(paths: &AppPaths) -> Result<(), i32> {
 
 #[allow(dead_code)]
 fn _snapshot_type_check(_: &CostSnapshot) {}
+
+pub async fn run_rate_limits(paths: &AppPaths, json: bool) -> Result<(), i32> {
+    paths.migrate_legacy_if_needed();
+    let _logger = activate_bootstrap_logger(paths);
+    let service = RateLimitUsageService::production(paths).map_err(|_| {
+        eprintln!("error: could not initialize rate limits");
+        1
+    })?;
+    let response = service.current().await;
+    if json {
+        let output = serde_json::to_string_pretty(&response).map_err(|_| 1)?;
+        println!("{output}");
+    } else {
+        println!(
+            "{}",
+            crate::rendering::render_rate_limits(&response, chrono::Utc::now())
+        );
+    }
+    Ok(())
+}

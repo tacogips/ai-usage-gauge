@@ -2,7 +2,9 @@ use chrono::{DateTime, Utc};
 use serde_json::{json, Value};
 
 use crate::remote::registry::MachineValidation;
-use crate::types::{DirectoryNameLifecycle, MachineDescriptor, MachineKind, MachineRuntimeReconciler};
+use crate::types::{
+    DirectoryNameLifecycle, MachineDescriptor, MachineKind, MachineRuntimeReconciler,
+};
 
 use super::router::{MachineDashboardRouter, RouterResponse};
 

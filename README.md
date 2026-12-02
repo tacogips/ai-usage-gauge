@@ -1,8 +1,8 @@
 # ai-usage-gauge
 
-**ai-usage-gauge shows how much of your Claude Code, Codex (ChatGPT), and Gemini
-(Antigravity CLI) subscription limits you have used — the 5-hour and weekly windows as used and
-remaining percentages with reset countdowns, plus extra-usage credits — together
+**ai-usage-gauge shows how much of your Claude Code, Codex (ChatGPT), Gemini
+(Antigravity CLI), and Amazon Kiro subscription limits you have used — the 5-hour and weekly windows as used and
+remaining percentages with reset countdowns, plus extra-usage and Kiro monthly credits — together
 with token counts and API-equivalent cost history.** It runs as a macOS menu-bar
 app, a native or browser dashboard, a CLI, and a local HTTP API.
 
@@ -12,7 +12,7 @@ ai-usage-gauge displays two different kinds of information and keeps them apart:
 
 | Information | Meaning | Source |
 | --- | --- | --- |
-| Subscription limit usage: used/remaining % of the 5-hour and weekly windows, reset time | How much of your plan's allowance is left right now | Provider usage endpoints for Claude Code and Codex, and the local Antigravity CLI status line for Gemini |
+| Subscription limit usage: window percentages and Kiro monthly credits, with reset times | How much of your plan's allowance is left right now | Provider usage endpoints for Claude Code and Codex, the local Antigravity CLI status line for Gemini, and local `kiro-cli` for Kiro monthly credits |
 | Extended usage ("credit") | Claude extra-usage spend against its monthly limit; Codex credit balance | Same usage endpoints |
 | Token counts and API-equivalent cost | What you have consumed, priced at API rates | Native Rust scanner over local Claude Code JSONL logs, Codex JSONL logs, and Antigravity CLI transcripts (no local `ccusage` CLI required); remote machines over SSH |
 
@@ -21,7 +21,7 @@ values the providers report for your account.
 
 Where it appears:
 
-- **macOS menu bar**: Claude, ChatGPT/Codex, and Gemini icons that fill from bottom to
+- **macOS menu bar**: Claude, ChatGPT/Codex, Gemini, and Kiro icons that fill from bottom to
   top as subscription usage rises, optional percentages, spend or budget
   progress, and a hover tooltip with credits.
 - **Dashboard** (native window or `ai-usage-gauge serve` in a browser): a
@@ -38,6 +38,7 @@ Where it appears:
   percentages with reset countdowns when the provider reports them.
 - **Does it support Codex / ChatGPT plans?** Yes, alongside Claude Code
   subscriptions. Codex credits and Claude extra usage are shown as "credit".
+- **Does it support Kiro?** Yes. Kiro monthly covered plan credits and their reset date are reported by `kiro-cli`; Kiro token and cost history is not scanned.
 - **Is the remaining percentage derived from ccusage cost?** No. Cost and tokens
   come from local usage logs. Limits come from the providers.
 - **Which platforms?** The menu-bar app is macOS (Apple silicon and Intel). The
@@ -57,7 +58,7 @@ binary.
 
 By default, the status item shows a budget-progress pie and cost for the selected
 aggregation period. You can instead show the spending amount and Claude Code,
-Codex, or Gemini usage icons that fill from bottom to top as subscription usage rises.
+Codex, Gemini, or Kiro usage icons that fill from bottom to top as subscription usage rises.
 Percentages beside the icons are optional; see
 [Subscription usage and display controls](#subscription-usage-and-display-controls).
 Its menu supports budget editing, hourly/daily/weekly/
@@ -117,10 +118,11 @@ The SolidJS dashboard provides:
   controls at the upper right and percentages always visible;
 - one compact line per provider, showing only enabled windows and their reset
   countdowns; disabling Codex 5h, for example, hides it from both chart and text;
-- optional **Claude Code credit** and **Codex credit** charts for extended usage
-  (Claude extra usage spend and Codex credit balance);
-- independent subscription refresh (Codex and Gemini every 60 seconds, Claude
-  Code every 5 minutes) and countdown updates every 30 seconds;
+- optional **Claude Code credit**, **Codex credit**, and **Kiro credit** charts
+  for extended usage and monthly credits (Claude extra usage spend, Codex credit
+  balance, and Kiro monthly covered plan credits);
+- independent subscription refresh (Codex, Gemini, and Kiro every 60 seconds,
+  Claude Code every 5 minutes) and countdown updates every 30 seconds;
 - compact chevron controls for collapsing sections and individual metric cards,
   with section choices remembered locally;
 - left-side model and agent filters;
@@ -389,7 +391,7 @@ cost-history loading does not delay their updates.
 
 ## Subscription usage and display controls
 
-The dashboard shows Claude Code, Codex, and Gemini subscription usage for the local
+The dashboard shows Claude Code, Codex, Gemini, and Kiro subscription usage for the local
 machine's accounts. Enabled 5-hour and weekly windows show the percentage used
 and a compact reset countdown, such as `reset in 3d` or `reset in 2h`. Exact
 reset dates and times are omitted to keep the panel small. Dashboard pies show
@@ -404,6 +406,10 @@ Extended usage ("credit") is reported alongside the windows:
 - Codex reads `credits` from the usage response (or the session fallback) and
   shows the remaining balance, for example `62,500 credits left`. Codex reports
   no credit limit, so its pie stays empty and only the text carries the value.
+
+- Kiro shows covered plan credits used and the limit, percentage, and reset date,
+  for example `0.25 / 1,928 credits (0%)`. Trial or bonus credits are used
+  when covered credits are absent; add-on and overage lines are handled gracefully.
 
 Data comes from the following sources:
 
@@ -420,6 +426,11 @@ Data comes from the following sources:
   Install `agy` and sign in normally. The gauge starts a short-lived CLI
   session with a temporary status line command. It sends no model prompts.
 
+- Kiro invokes local `kiro-cli chat --v2 --no-interactive "/usage"` in an
+  isolated temporary directory with a bounded timeout, falling back to the
+  older CLI syntax when needed. It sends no LLM prompts and does not read or
+  store credentials from `~/.kiro` or `~/Library/Application Support/kiro-cli`.
+
 Local Antigravity token history is collected from
 `~/.gemini/antigravity-cli/brain/*/.system_generated/logs/transcript.jsonl`.
 It appears under the `agy` agent in usage snapshots and dashboard filters.
@@ -431,14 +442,15 @@ Credentials are read-only and held in memory only for a fetch attempt. Tokens
 are never refreshed, logged, stored, or returned by the app. The
 `GET /api/rate-limits` response contains derived usage numbers, statuses, plan
 types, and timestamps, not credentials or account IDs. Requests are limited to
-at most one attempt every 60 seconds for Codex and Gemini and every 5 minutes
+at most one attempt every 60 seconds for Codex, Gemini, and Kiro and every 5 minutes
 for Claude Code, whose usage endpoint throttles frequent callers. The limits include
 failures. When a provider answers HTTP 429, the next attempt is delayed
 exponentially (one interval, then double, up to 30 minutes) and resets after a
 success. The last successful observation per provider is saved to
 `~/.local/ai-usage-gauge/rate-limits.json` (derived numbers only, mode `0600`),
 so after a restart or while throttled the app shows that data as stale with its
-"as of" time instead of an error. Opening
+"as of" time instead of an error. Updates are locked across processes. Kiro
+credits expire at their reset boundary on startup, throttled reuse, and fallback. Opening
 the dashboard triggers rate-limit requests; the menu bar requests them only when
 a subscription usage icon or subscription percentage is selected.
 
@@ -449,7 +461,7 @@ expired or authorization fails, run the relevant CLI to refresh its login.
 
 In the dashboard's **Subscription usage** panel, use the upper-right buttons to
 select budget, Claude Code 5h, Claude Code weekly, Claude Code credit, Codex 5h,
-Codex weekly, Codex credit, Gemini 5h, and Gemini weekly.
+Codex weekly, Codex credit, Gemini 5h, Gemini weekly, and Kiro credit (`kiroCredit`).
 The selection controls both the charts and the provider summary text and is
 saved in dashboard state.
 
@@ -464,7 +476,7 @@ you edit usage icons and ratio text together, with changes saved immediately.
   period, even without a configured budget. **Budget percentage** independently
   shows the budget usage percentage. Each subscription switch shows its usage
   percentage beside the provider icon.
-- Subscription icons use Claude's burst or the ChatGPT knot for Codex. They fill
+- Subscription icons include Claude's burst, the ChatGPT knot for Codex, and a template Kiro icon. Kiro credit is available under both **Usage icons** and **Ratio text**. They fill
   from bottom to top as usage increases, with an outline at 0% and full fill at
   100%. Unavailable values show an outlined icon with a diagonal slash.
 
@@ -477,8 +489,7 @@ the tooltip, accessibility label, and selected budget pie.
 Hovering over the menu-bar item shows a tooltip with the selected indicators
 and, when subscription data has been fetched, one line for each active credit,
 such as `Claude Code credit: $12.34 / $50 used (25%)` or
-`Codex credit: 62,500 credits left`. Credits are not offered as menu-bar icons
-or ratio text.
+`Codex credit: 62,500 credits left`. Claude and Codex credits are not offered as menu-bar icons or ratio text.
 
 To show today's spending amount with only the two weekly usage icons:
 
@@ -540,10 +551,20 @@ An illustrative response with synthetic values is:
       "weekly": {"kind": "weekly", "windowSeconds": 604800, "usedPercent": 82, "remainingPercent": 18, "resetsAt": "2026-11-01T12:00:00Z"},
       "otherWindows": [],
       "credits": {"unit": "credits", "enabled": true, "unlimited": false, "used": null, "limit": null, "balance": 62500, "usedPercent": null}
+    },
+    {
+      "provider": "kiro", "status": "ok", "errorCode": null,
+      "message": null, "planType": "KIRO PRO+", "fetchedAt": "2026-10-31T12:00:00Z",
+      "stale": false, "fiveHour": null, "weekly": null, "otherWindows": [],
+      "credits": {"unit": "credits", "enabled": true, "unlimited": false, "used": 0.25, "limit": 1928, "balance": 1927.75, "usedPercent": 0.013, "resetsAt": "2026-11-01T00:00:00Z"}
     }
   ]
 }
 ```
+
+The CLI exposes the same subscription data with `ai-usage-gauge rate-limits`
+(or `ai-usage-gauge rate-limits --json`) and through a running server with
+`ai-usage-gauge client dashboard rate-limits`.
 
 ## Remote machines
 
@@ -651,7 +672,7 @@ the client issues plain HTTP requests to it.
 
 Every client subcommand accepts:
 
-- `--api-port <port>`: loopback dashboard port. When omitted, the configured
+- `--port <port>`: loopback dashboard port. When omitted, the configured
   `dashboardPort` is used (default `18081`).
 - `--json`: emit the server's JSON response verbatim, preserving `scope` and any
   additive fields for scripting. Without `--json`, a compact text summary is
@@ -713,6 +734,7 @@ option is repeatable.
 ### Dashboard reads
 
 ```bash
+ai-usage-gauge client dashboard rate-limits
 ai-usage-gauge client dashboard budget [--machine <id|all>]
 ai-usage-gauge client dashboard recent [--machine <id|all>] [--limit <1...500>]
 ai-usage-gauge client dashboard day --date YYYY-MM-DD [--machine <id|all>]

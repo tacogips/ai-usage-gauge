@@ -2,6 +2,7 @@ pub mod claude;
 pub mod codex;
 pub mod formatting;
 pub mod gemini;
+pub mod kiro;
 pub mod service;
 pub mod store;
 pub mod transport;

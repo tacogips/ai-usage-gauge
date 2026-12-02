@@ -57,7 +57,9 @@ pub fn rates() -> HashMap<String, ModelPricingRates> {
 /// in the static/LiteLLM table. Synthetic/unknown markers stay unpriced ($0).
 pub fn family_fallback(model: &str) -> Option<ModelPricingRates> {
     let lower = model.to_lowercase();
-    let name = lower.split_once('/').map_or(lower.as_str(), |(_, tail)| tail);
+    let name = lower
+        .split_once('/')
+        .map_or(lower.as_str(), |(_, tail)| tail);
     if name.starts_with('<') || name == "unknown" {
         return None;
     }
