@@ -83,14 +83,27 @@ deployment is complete.
 
 ## Validation After Acceptance
 
+Validate both the outer `.dmg` and the inner `AIUsageGauge.app` bundle (which must have its own stapled notarization ticket before DMG packaging):
+
 ```bash
 version="$(tr -d '[:space:]' < VERSION)"
-/Applications/Xcode.app/Contents/Developer/usr/bin/stapler validate "dist/homebrew-cask/ccusage-gauge-${version}-darwin-arm64.dmg"
-/Applications/Xcode.app/Contents/Developer/usr/bin/stapler validate "dist/homebrew-cask/ccusage-gauge-${version}-darwin-x64.dmg"
-spctl --assess --type open --context context:primary-signature --verbose=4 "dist/homebrew-cask/ccusage-gauge-${version}-darwin-arm64.dmg"
-spctl --assess --type open --context context:primary-signature --verbose=4 "dist/homebrew-cask/ccusage-gauge-${version}-darwin-x64.dmg"
+for arch in darwin-arm64 darwin-x64; do
+  dmg="dist/homebrew-cask/ai-usage-gauge-${version}-${arch}.dmg"
+  /Applications/Xcode.app/Contents/Developer/usr/bin/stapler validate "$dmg"
+  spctl --assess --type open --context context:primary-signature --verbose=4 "$dmg"
+  mnt="$(mktemp -d)"
+  hdiutil attach -nobrowse -readonly -mountpoint "$mnt" "$dmg" >/dev/null
+  /Applications/Xcode.app/Contents/Developer/usr/bin/stapler validate "$mnt/AIUsageGauge.app"
+  spctl --assess --type execute --verbose=4 "$mnt/AIUsageGauge.app"
+  syspolicy_check distribution "$mnt/AIUsageGauge.app"
+  hdiutil detach -quiet "$mnt"
+  rmdir "$mnt"
+done
 ```
 
 Setup is complete when the secrets are present, the matching Developer ID
-Application identity exists, both DMGs build successfully, and stapler plus
-Gatekeeper validation pass for both DMGs.
+Application identity exists, both DMGs build successfully, and stapler,
+Gatekeeper (`spctl`), and `syspolicy_check distribution` pass for both the DMGs
+and the inner `AIUsageGauge.app` bundles. Note that standalone macOS Homebrew
+Formula binaries should also be signed with Developer ID + hardened runtime and
+notarized via `notarytool` before archiving.
