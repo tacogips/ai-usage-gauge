@@ -109,10 +109,10 @@ Remove all Tauri crates, configs, and `src-tauri/` from the Rust workspace, bump
 
 ## Completion Criteria
 
-- [ ] `src-tauri/` is deleted and zero Tauri/wry/tao crates exist in `Cargo.toml` or `Cargo.lock`.
-- [ ] `VERSION`, `Cargo.toml`, `Cargo.lock`, and `Resources/MenuBarInfo.plist` all report `0.9.0`.
-- [ ] `mise.toml` pins `rust = "1.100.0"` and decouples desktop tasks from `frontend:build`.
-- [ ] `crates/ai-usage-app` compiles cleanly with `emaki-gpui`, `gpui-pre =0.3.14`, `tray-icon`, `muda`, and `objc2`/`dispatch2`, exposes `SettingsSnapshot.launch_at_login_requires_approval`, `build_settings_snapshot`, and `apply_settings_toggle_to_state`, and passes both `tray_icons_tests` and `menu_and_settings_model_tests`.
+- [x] `src-tauri/` is deleted and zero Tauri/wry/tao crates exist in `Cargo.toml` or `Cargo.lock`.
+- [x] `VERSION`, `Cargo.toml`, `Cargo.lock`, and `Resources/MenuBarInfo.plist` all report `0.9.0`.
+- [x] `mise.toml` pins `rust = "1.100.0"` and decouples desktop tasks from `frontend:build`.
+- [x] `crates/ai-usage-app` compiles cleanly with `emaki-gpui`, `gpui-pre =0.3.14`, `tray-icon`, `muda`, and `objc2`/`dispatch2`, exposes `SettingsSnapshot.launch_at_login_requires_approval`, `build_settings_snapshot`, and `apply_settings_toggle_to_state`, and passes both `tray_icons_tests` and `menu_and_settings_model_tests`.
 
 ## Progress Log
 
@@ -127,3 +127,22 @@ Remove all Tauri crates, configs, and `src-tauri/` from the Rust workspace, bump
   - Do NOT checkout, reset, modify, stage, or commit any file inside `../emaki`, and do NOT block on `../emaki` being at `08e868bce4767f43306d97e4bcf165f21dde0c89` or having uncommitted Bento/charts files.
   - Because `../emaki`'s `Cargo.toml` manifests have zero working-tree diff relative to `08e868bce4767f43306d97e4bcf165f21dde0c89`, `Cargo.lock` generated against `../emaki` matches commit `08e868bce4767f43306d97e4bcf165f21dde0c89` byte-for-byte for Linux CI headless builds (`gpui-04-packaging-scripts-and-linux-ci` is amended in the same round to pin `08e868bce4767f43306d97e4bcf165f21dde0c89`).
   - No `writePaths` expansion is needed (all edits stay strictly inside `ai-usage-gauge`).
+
+- 2026-12-11: Migrated the pure tray and settings scaffold, removed `src-tauri`, updated the workspace to 0.9.0 and Rust 1.100.0, and regenerated the lockfile. The requested `objc2-app-kit` feature `objc2-foundation` does not exist in 0.3; the explicit Foundation dependency remains. Workspace cargo check, formatting, toolchain, removal, and plist checks passed; focused tests are in progress. Review and final integration remain downstream.
+
+- 2026-12-11: Tray icon tests passed (6), menu and settings tests passed (6), and desktop executable resolution passed (1). Scoped Clippy failed on three Rust 1.100 `fetch_update` deprecations in `crates/ai-usage-core/tests/remote_ssh_tests.rs` and `crates/ai-usage-core/src/remote/integration_regressions.rs`; both paths are outside this plan’s authorized write scope. Serial repair and a fresh lint gate remain required. Formal review and final integration remain downstream.
+
+## Amendment 2026-12-11 (blocked-wave-scope-or-contract, round 2)
+
+- **Blocker resolved**: Rust `1.100.0` newly deprecates `AtomicUsize::fetch_update` in favor of `try_update`, causing `cargo clippy --locked --workspace --all-targets -- -D warnings` to fail with 3 deprecation errors across two pre-existing `ai-usage-core` test files outside `gpui-01`'s original `writePaths`:
+  - `crates/ai-usage-core/tests/remote_ssh_tests.rs:164`
+  - `crates/ai-usage-core/src/remote/integration_regressions.rs:130`
+  - `crates/ai-usage-core/src/remote/integration_regressions.rs:685`
+- **Authorized writePaths expansion (exact files only, zero overlap with any other plan)**:
+  - Add `crates/ai-usage-core/tests/remote_ssh_tests.rs` and `crates/ai-usage-core/src/remote/integration_regressions.rs` to `gpui-01-workspace-and-app-scaffold`'s `writePaths`.
+  - **Intended edit**: Replace ONLY the three deprecated `.fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))` calls with `.try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))` (zero behavioral or assertion changes; do NOT weaken or skip any test).
+- **Additive dependency note**: `objc2-app-kit = "0.3"` does not define an `objc2-foundation` feature; keeping `objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplication", "NSResponder"] }` alongside the explicit `objc2-foundation = { version = "0.3", features = ["NSThread", "NSRunLoop"] }` dependency is approved.
+- **Additional Round-2 verification commands**:
+  - `rustfmt --edition 2021 --check crates/ai-usage-core/tests/remote_ssh_tests.rs crates/ai-usage-core/src/remote/integration_regressions.rs` (exit 0)
+  - `mise exec -- cargo test --locked -p ai-usage-core --test remote_ssh_tests` (exit 0)
+  - `mise exec -- cargo clippy --locked --workspace --all-targets -- -D warnings` (exit 0)

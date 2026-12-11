@@ -63,6 +63,10 @@
       {
         "decision": "Amendment 2026-12-11 round 1: Authorize read-only consumption of sibling ../emaki at HEAD 08e868bce4767f43306d97e4bcf165f21dde0c89 (including pre-existing working-tree Bento/charts files) and advance the Linux CI tacogips/emaki pin to 08e868bce4767f43306d97e4bcf165f21dde0c89.",
         "rationale": "Resolves gpui-01-workspace-and-app-scaffold blocker (sibling ../emaki advanced from 4153547fcbb444fc787ddab77b59d562a441f6bc to 08e868bce4767f43306d97e4bcf165f21dde0c89 with pre-existing local Bento/charts files and zero Cargo.toml diff) across gpui-01-workspace-and-app-scaffold, gpui-04-packaging-scripts-and-linux-ci, and gpui-06-gpui-bento-ui without modifying ../emaki."
+      },
+      {
+        "decision": "Amendment 2026-12-11 round 2: Expand gpui-01-workspace-and-app-scaffold writePaths to include crates/ai-usage-core/tests/remote_ssh_tests.rs and crates/ai-usage-core/src/remote/integration_regressions.rs to replace three Rust 1.100 deprecated fetch_update calls with try_update, and approve removing the nonexistent objc2-foundation feature from objc2-app-kit 0.3 while keeping the explicit objc2-foundation dependency.",
+        "rationale": "Resolves gpui-01-workspace-and-app-scaffold blocker (Rust 1.100 deprecates AtomicUsize::fetch_update in favor of try_update at crates/ai-usage-core/tests/remote_ssh_tests.rs:164 and crates/ai-usage-core/src/remote/integration_regressions.rs:130,685, causing cargo clippy --locked --workspace --all-targets -- -D warnings to fail outside gpui-01 original writePaths) with exclusive ownership and zero overlap across all 5 waves."
       }
     ],
     "intentionalTradeoffs": [
@@ -94,6 +98,7 @@
       "crates/ai-usage-core/src/aggregation",
       "crates/ai-usage-core/src/cache",
       "crates/ai-usage-core/src/dashboard",
+      "crates/ai-usage-core/src/remote/integration_regressions.rs",
       "crates/ai-usage-core/tests",
       "crates/ai-usage-cli/src/cli.rs",
       "crates/ai-usage-cli/tests/cli_tests.rs",
@@ -135,6 +140,8 @@
         "src-tauri",
         "crates/ai-usage-app",
         "crates/ai-usage-core/src/dashboard/desktop_executable.rs",
+        "crates/ai-usage-core/src/remote/integration_regressions.rs",
+        "crates/ai-usage-core/tests/remote_ssh_tests.rs",
         "crates/ai-usage-cli/src/cli.rs",
         "target"
       ],
@@ -146,17 +153,21 @@
         "src-tauri/ is deleted and zero Tauri/wry/tao crates exist in Cargo.toml or Cargo.lock.",
         "VERSION, Cargo.toml, Cargo.lock, and Resources/MenuBarInfo.plist all report 0.9.0.",
         "mise.toml pins rust = 1.100.0 and decouples desktop tasks from frontend:build.",
-        "crates/ai-usage-app compiles cleanly with emaki-gpui, gpui-pre =0.3.14, tray-icon, muda, and objc2/dispatch2, exposes SettingsSnapshot.launch_at_login_requires_approval, build_settings_snapshot, and apply_settings_toggle_to_state, and passes both tray_icons_tests and menu_and_settings_model_tests."
+        "crates/ai-usage-app compiles cleanly with emaki-gpui, gpui-pre =0.3.14, tray-icon, muda, and objc2/dispatch2, exposes SettingsSnapshot.launch_at_login_requires_approval, build_settings_snapshot, and apply_settings_toggle_to_state, and passes both tray_icons_tests and menu_and_settings_model_tests.",
+        "The three Rust 1.100 deprecated fetch_update calls in crates/ai-usage-core/tests/remote_ssh_tests.rs and crates/ai-usage-core/src/remote/integration_regressions.rs are replaced with try_update, and cargo clippy --locked --workspace --all-targets -- -D warnings exits 0."
       ],
       "verification": [
         "test ! -e src-tauri",
         "rg -n 'name = \"(tauri|tauri-build|tauri-macros|wry|tao)\"' Cargo.lock; test $? -eq 1",
         "mise exec -- rustc --version | grep -Fq \"1.100.0\"",
         "rustfmt --edition 2021 --check crates/ai-usage-app/src/lib.rs crates/ai-usage-app/src/main.rs crates/ai-usage-app/src/tray_icons.rs crates/ai-usage-app/src/tray_menu.rs crates/ai-usage-app/src/launch_at_login.rs crates/ai-usage-app/src/settings_model.rs crates/ai-usage-app/tests/tray_icons_tests.rs crates/ai-usage-app/tests/menu_and_settings_model_tests.rs crates/ai-usage-core/src/dashboard/desktop_executable.rs crates/ai-usage-cli/src/cli.rs",
+        "rustfmt --edition 2021 --check crates/ai-usage-core/tests/remote_ssh_tests.rs crates/ai-usage-core/src/remote/integration_regressions.rs",
         "mise exec -- cargo check --locked --workspace --all-targets",
         "mise exec -- cargo test --locked -p ai-usage-gauge-app --test tray_icons_tests",
         "mise exec -- cargo test --locked -p ai-usage-gauge-app --test menu_and_settings_model_tests",
         "mise exec -- cargo test --locked -p ai-usage-core --test dashboard_router_tests resolve_desktop_executable",
+        "mise exec -- cargo test --locked -p ai-usage-core --test remote_ssh_tests",
+        "mise exec -- cargo clippy --locked --workspace --all-targets -- -D warnings",
         "plutil -lint Resources/MenuBarInfo.plist"
       ]
     },
