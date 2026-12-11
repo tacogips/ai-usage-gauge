@@ -59,6 +59,16 @@ describe("rate limits", () => {
     expect(creditFraction(used)).toBe(0.2593);
     expect(formatResetCompact(credits.resetsAt, now)).toBe("reset in 61d");
   });
+  test("maps Muse windows and normalizes selections", () => {
+    const muse5h: RateLimitWindow = { kind: "fiveHour", windowSeconds: 18000, usedPercent: 18, remainingPercent: 82 };
+    const museWeekly: RateLimitWindow = { kind: "weekly", windowSeconds: 604800, usedPercent: 44, remainingPercent: 56 };
+    const muse: ProviderRateLimits = { provider: "muse", status: "ok", stale: false, fiveHour: muse5h, weekly: museWeekly, otherWindows: [] };
+    const response = { ...sample, providers: [muse] };
+    expect(normalizePieCharts(["museWeekly", "muse5h", "claude5h"])).toEqual(["claude5h", "muse5h", "museWeekly"]);
+    expect(rateLimitWindowFor("muse5h", response).window).toEqual(muse5h);
+    expect(rateLimitWindowFor("museWeekly", response).window).toEqual(museWeekly);
+    expect(isCreditChart("muse5h")).toBe(false);
+  });
   test("formats reset times", () => {
     expect(formatResetIn("2026-10-31T14:13:00Z", now)).toBe("resets in 2h 13m");
     expect(formatResetIn("2026-11-03T16:00:00Z", now)).toBe("resets in 3d 4h");

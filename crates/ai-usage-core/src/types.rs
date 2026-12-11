@@ -62,6 +62,16 @@ pub enum RateLimitProvider {
     Codex,
     Gemini,
     Kiro,
+    Muse,
+}
+impl RateLimitProvider {
+    pub const ALL: [Self; 5] = [
+        Self::Claude,
+        Self::Codex,
+        Self::Gemini,
+        Self::Muse,
+        Self::Kiro,
+    ];
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -476,9 +486,11 @@ pub enum PieChartId {
     Gemini5h,
     GeminiWeekly,
     KiroCredit,
+    Muse5h,
+    MuseWeekly,
 }
 impl PieChartId {
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 12] = [
         Self::Budget,
         Self::Claude5h,
         Self::ClaudeWeekly,
@@ -489,12 +501,27 @@ impl PieChartId {
         Self::Gemini5h,
         Self::GeminiWeekly,
         Self::KiroCredit,
+        Self::Muse5h,
+        Self::MuseWeekly,
     ];
     pub fn menu_bar_cases() -> Vec<Self> {
         Self::ALL
             .into_iter()
             .filter(|id| !matches!(id, Self::ClaudeCredit | Self::CodexCredit))
             .collect()
+    }
+    pub fn menu_usage_cases() -> Vec<Self> {
+        vec![
+            Self::ClaudeWeekly,
+            Self::Claude5h,
+            Self::CodexWeekly,
+            Self::Codex5h,
+            Self::GeminiWeekly,
+            Self::Gemini5h,
+            Self::MuseWeekly,
+            Self::Muse5h,
+            Self::KiroCredit,
+        ]
     }
     pub fn is_credit(self) -> bool {
         matches!(
@@ -511,6 +538,7 @@ impl PieChartId {
             Self::Codex5h | Self::CodexWeekly | Self::CodexCredit => Some(RateLimitProvider::Codex),
             Self::Gemini5h | Self::GeminiWeekly => Some(RateLimitProvider::Gemini),
             Self::KiroCredit => Some(RateLimitProvider::Kiro),
+            Self::Muse5h | Self::MuseWeekly => Some(RateLimitProvider::Muse),
         }
     }
 }
@@ -544,6 +572,7 @@ pub struct AppState {
     pub menu_bar_ratio_labels: Vec<PieChartId>,
     pub menu_bar_show_cost: bool,
     pub menu_bar_cost_only: bool,
+    pub menu_usage_items: Vec<PieChartId>,
 }
 fn normalize_pie_chart_ids(raw: Vec<String>) -> Vec<PieChartId> {
     let ids: Vec<PieChartId> = raw
@@ -551,6 +580,16 @@ fn normalize_pie_chart_ids(raw: Vec<String>) -> Vec<PieChartId> {
         .filter_map(|s| serde_json::from_value(serde_json::Value::String(s)).ok())
         .collect();
     PieChartId::ALL
+        .into_iter()
+        .filter(|id| ids.contains(id))
+        .collect()
+}
+fn normalize_menu_usage_items(raw: Vec<String>) -> Vec<PieChartId> {
+    let ids: Vec<PieChartId> = raw
+        .into_iter()
+        .filter_map(|s| serde_json::from_value(serde_json::Value::String(s)).ok())
+        .collect();
+    PieChartId::menu_usage_cases()
         .into_iter()
         .filter(|id| ids.contains(id))
         .collect()
@@ -573,6 +612,7 @@ impl<'de> Deserialize<'de> for AppState {
             menu_bar_show_cost: Option<bool>,
             #[serde(default)]
             menu_bar_cost_only: bool,
+            menu_usage_items: Option<Vec<String>>,
         }
         let wire = Wire::deserialize(deserializer)?;
         let mut charts = normalize_pie_chart_ids(wire.menu_bar_pie_charts);
@@ -586,6 +626,10 @@ impl<'de> Deserialize<'de> for AppState {
         let show_cost = wire
             .menu_bar_show_cost
             .unwrap_or_else(|| ratios.contains(&PieChartId::Budget));
+        let menu_usage_items = wire
+            .menu_usage_items
+            .map(normalize_menu_usage_items)
+            .unwrap_or_else(PieChartId::menu_usage_cases);
         Ok(Self {
             budget_usd: wire.budget_usd,
             budget_machine_ids: wire.budget_machine_ids,
@@ -596,6 +640,7 @@ impl<'de> Deserialize<'de> for AppState {
             menu_bar_ratio_labels: ratios,
             menu_bar_show_cost: show_cost,
             menu_bar_cost_only: wire.menu_bar_cost_only,
+            menu_usage_items,
         })
     }
 }

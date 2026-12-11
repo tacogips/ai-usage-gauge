@@ -42,6 +42,7 @@ impl StateStore {
                 menu_bar_ratio_labels: vec![PieChartId::Budget],
                 menu_bar_show_cost: true,
                 menu_bar_cost_only: false,
+                menu_usage_items: PieChartId::menu_usage_cases(),
             }),
             Err(e) => Err(self.error(e)),
         }

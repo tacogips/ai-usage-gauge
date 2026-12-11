@@ -16,6 +16,8 @@ pub fn title(id: Id) -> &'static str {
         Id::Gemini5h => "Gemini 5h",
         Id::GeminiWeekly => "Gemini weekly",
         Id::KiroCredit => "Kiro credit",
+        Id::Muse5h => "Muse 5h",
+        Id::MuseWeekly => "Muse weekly",
     }
 }
 fn entry(
@@ -28,8 +30,8 @@ fn entry(
             .find(|p| Some(p.provider) == id.provider())
     });
     let window = provider.and_then(|p| match id {
-        Id::Claude5h | Id::Codex5h | Id::Gemini5h => p.five_hour.as_ref(),
-        Id::ClaudeWeekly | Id::CodexWeekly | Id::GeminiWeekly => p.weekly.as_ref(),
+        Id::Claude5h | Id::Codex5h | Id::Gemini5h | Id::Muse5h => p.five_hour.as_ref(),
+        Id::ClaudeWeekly | Id::CodexWeekly | Id::GeminiWeekly | Id::MuseWeekly => p.weekly.as_ref(),
         _ => None,
     });
     (provider, window)

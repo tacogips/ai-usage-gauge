@@ -1,7 +1,7 @@
 //! Platform-independent template tray artwork.
 use ai_usage_core::types::{MenuBarStatusEntry, PieChartId, RateLimitProvider};
 use std::io::Cursor;
-use tiny_skia::{FillRule, Paint, PathBuilder, Pixmap, Transform};
+use tiny_skia::{FillRule, Mask, Paint, Path, PathBuilder, Pixmap, Rect, Stroke, Transform};
 const N: usize = 36;
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RenderedTrayIcon {
@@ -205,11 +205,39 @@ fn kiro_art() -> Artwork {
     );
     Artwork::new(pix.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect())
 }
+fn muse_art() -> Artwork {
+    let mut p = PathBuilder::new();
+    p.move_to(3.0, 32.0);
+    p.line_to(3.0, 5.0);
+    p.line_to(11.0, 5.0);
+    p.line_to(18.0, 17.0);
+    p.line_to(25.0, 5.0);
+    p.line_to(33.0, 5.0);
+    p.line_to(33.0, 32.0);
+    p.line_to(25.0, 32.0);
+    p.line_to(25.0, 18.0);
+    p.line_to(18.0, 29.0);
+    p.line_to(11.0, 18.0);
+    p.line_to(11.0, 32.0);
+    p.close();
+    let mut pix = Pixmap::new(36, 36).unwrap();
+    let mut paint = Paint::default();
+    paint.set_color_rgba8(0, 0, 0, 255);
+    pix.fill_path(
+        &p.finish().unwrap(),
+        &paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+    Artwork::new(pix.data().as_chunks::<4>().0.iter().map(|p| p[3]).collect())
+}
 pub struct TrayIconRenderer {
     pub claude: Artwork,
     pub codex: Artwork,
     pub gemini: Artwork,
     pub kiro: Artwork,
+    pub muse: Artwork,
     warning_mask: Vec<u8>,
 }
 impl Default for TrayIconRenderer {
@@ -224,6 +252,7 @@ impl TrayIconRenderer {
             codex: png_art(include_bytes!("../assets/chatgpt-template.png")),
             gemini: gemini_art(),
             kiro: kiro_art(),
+            muse: muse_art(),
             warning_mask: render_warning_mask(),
         }
     }
@@ -264,6 +293,7 @@ impl TrayIconRenderer {
                         Some(RateLimitProvider::Claude) => &self.claude,
                         Some(RateLimitProvider::Gemini) => &self.gemini,
                         Some(RateLimitProvider::Kiro) => &self.kiro,
+                        Some(RateLimitProvider::Muse) => &self.muse,
                         _ => &self.codex,
                     }
                     .render(e.fraction);
@@ -382,8 +412,7 @@ fn glyph(rgba: &mut [u8], width: usize, x: usize, ch: char) {
             if row & (1 << (4 - col)) != 0 {
                 for dy in 0..2 {
                     for dx in 0..2 {
-                        rgba[((10 + y * 2 + dy) * width + x + col * 2 + dx) * 4 + 3] =
-                            if dx == 0 { 192 } else { 255 };
+                        rgba[((10 + y * 2 + dy) * width + x + col * 2 + dx) * 4 + 3] = 255;
                     }
                 }
             }
@@ -420,5 +449,146 @@ impl TrayPresentationDedup {
             self.tooltip = Some(v.to_owned());
             true
         }
+    }
+}
+
+pub const MENU_USAGE_BAR_WIDTH: u32 = 220;
+pub const MENU_USAGE_BAR_HEIGHT: u32 = 36;
+
+/// Returns `(r, g, b)` color for a remaining-quota percentage bar:
+/// - `<= 15%`: red
+/// - `<= 35%`: yellow
+/// - `<= 65%`: green-yellow
+/// - `> 65%`: green
+pub fn usage_bar_color(remaining_percent: f64) -> (u8, u8, u8) {
+    let pct = if remaining_percent.is_finite() {
+        remaining_percent.clamp(0.0, 100.0)
+    } else {
+        0.0
+    };
+    if pct <= 15.0 {
+        (239, 68, 68)
+    } else if pct <= 35.0 {
+        (234, 179, 8)
+    } else if pct <= 65.0 {
+        (132, 204, 22)
+    } else {
+        (34, 197, 94)
+    }
+}
+
+fn rounded_rect_path(x: f32, y: f32, w: f32, h: f32, radius: f32) -> Option<Path> {
+    let r = radius.min(w * 0.5).min(h * 0.5);
+    if w <= 0.0 || h <= 0.0 {
+        return None;
+    }
+    let k = r * 0.552_284_8;
+    let x1 = x + w;
+    let y1 = y + h;
+    let mut pb = PathBuilder::new();
+    pb.move_to(x + r, y);
+    pb.line_to(x1 - r, y);
+    pb.cubic_to(x1 - r + k, y, x1, y + r - k, x1, y + r);
+    pb.line_to(x1, y1 - r);
+    pb.cubic_to(x1, y1 - r + k, x1 - r + k, y1, x1 - r, y1);
+    pb.line_to(x + r, y1);
+    pb.cubic_to(x + r - k, y1, x, y1 - r + k, x, y1 - r);
+    pb.line_to(x, y + r);
+    pb.cubic_to(x, y + r - k, x + r - k, y, x + r, y);
+    pb.close();
+    pb.finish()
+}
+
+/// Renders a colored horizontal usage bar icon (220x36 px @2x -> 110x18 pt in macOS tray menus).
+pub fn render_usage_bar_icon(used_percent: Option<f64>) -> RenderedTrayIcon {
+    let mut pix = Pixmap::new(MENU_USAGE_BAR_WIDTH, MENU_USAGE_BAR_HEIGHT).expect("bar pixmap");
+    let bar_x = 1.0_f32;
+    let bar_y = 10.0_f32;
+    let bar_w = (MENU_USAGE_BAR_WIDTH as f32) - 2.0;
+    let bar_h = 16.0_f32;
+    let radius = bar_h * 0.5;
+
+    let track_path = rounded_rect_path(bar_x, bar_y, bar_w, bar_h, radius).expect("track path");
+
+    // Neutral translucent track so it reads cleanly in both Light and Dark macOS menus.
+    let mut track_paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    track_paint.set_color_rgba8(128, 128, 128, 72);
+    pix.fill_path(
+        &track_path,
+        &track_paint,
+        FillRule::Winding,
+        Transform::identity(),
+        None,
+    );
+
+    if let Some(pct) = used_percent.filter(|v| v.is_finite()) {
+        let fraction = (pct / 100.0).clamp(0.0, 1.0);
+        if fraction > 0.0 {
+            let mut clip_mask =
+                Mask::new(MENU_USAGE_BAR_WIDTH, MENU_USAGE_BAR_HEIGHT).expect("clip mask");
+            clip_mask.fill_path(&track_path, FillRule::Winding, true, Transform::identity());
+
+            let fill_w = ((bar_w as f64) * fraction).clamp(6.0, bar_w as f64) as f32;
+            let (r, g, b) = usage_bar_color(pct);
+            let mut fill_paint = Paint {
+                anti_alias: true,
+                ..Paint::default()
+            };
+            fill_paint.set_color_rgba8(r, g, b, 255);
+            if let Some(rect) = Rect::from_xywh(bar_x, bar_y, fill_w, bar_h) {
+                let fill_path =
+                    rounded_rect_path(bar_x, bar_y, fill_w, bar_h, (fill_w * 0.5).min(radius))
+                        .unwrap_or_else(|| PathBuilder::from_rect(rect));
+                pix.fill_path(
+                    &fill_path,
+                    &fill_paint,
+                    FillRule::Winding,
+                    Transform::identity(),
+                    Some(&clip_mask),
+                );
+            }
+        }
+    }
+
+    // Subtle border over track + fill for crisp edge definition.
+    let mut border_paint = Paint {
+        anti_alias: true,
+        ..Paint::default()
+    };
+    border_paint.set_color_rgba8(128, 128, 128, 130);
+    let stroke = Stroke {
+        width: 1.5,
+        ..Stroke::default()
+    };
+    pix.stroke_path(
+        &track_path,
+        &border_paint,
+        &stroke,
+        Transform::identity(),
+        None,
+    );
+
+    // Unpremultiply RGBA from tiny-skia for straight-alpha PNG encoding in muda/Tauri.
+    let mut rgba = Vec::with_capacity(pix.data().len());
+    for px in pix.data().as_chunks::<4>().0 {
+        let a = px[3];
+        if a == 0 {
+            rgba.extend_from_slice(&[0, 0, 0, 0]);
+        } else if a == 255 {
+            rgba.extend_from_slice(px);
+        } else {
+            let a_u16 = u16::from(a);
+            let unpremul = |c: u8| ((u16::from(c) * 255 + a_u16 / 2) / a_u16).min(255) as u8;
+            rgba.extend_from_slice(&[unpremul(px[0]), unpremul(px[1]), unpremul(px[2]), a]);
+        }
+    }
+
+    RenderedTrayIcon {
+        rgba,
+        width: MENU_USAGE_BAR_WIDTH,
+        height: MENU_USAGE_BAR_HEIGHT,
     }
 }

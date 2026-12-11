@@ -6,7 +6,7 @@ use clap::{Args, Parser, Subcommand};
 #[command(
     name = "ai-usage-gauge",
     version = ai_usage_core::version::APP_VERSION,
-    about = "Native Rust usage & subscription monitor for Claude Code, Codex, Gemini, and Kiro"
+    about = "Native Rust usage & subscription monitor for Claude Code, Codex, Gemini, Kiro, and Muse"
 )]
 pub struct Cli {
     #[command(subcommand)]

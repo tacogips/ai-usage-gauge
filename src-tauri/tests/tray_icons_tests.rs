@@ -35,7 +35,7 @@ fn assets_and_masks() {
         assert_eq!((reader.info().width, reader.info().height), (size, size));
     }
     let r = TrayIconRenderer::new();
-    for a in [&r.claude, &r.codex, &r.gemini, &r.kiro] {
+    for a in [&r.claude, &r.codex, &r.gemini, &r.kiro, &r.muse] {
         assert!(a.solid.iter().any(|v| *v > 0));
         assert!(a.interior.iter().any(|v| *v > 0));
         assert!(a.outline.iter().any(|v| *v > 0));
@@ -51,7 +51,7 @@ fn area_fill_and_unavailable() {
     assert!(r.gemini.fill_height_fraction(0.05) > 0.15);
     assert_eq!(r.gemini.fill_height_fraction(0.0), 0.0);
     assert_eq!(r.gemini.fill_height_fraction(1.0), 1.0);
-    for id in [PieChartId::Gemini5h, PieChartId::KiroCredit] {
+    for id in [PieChartId::Gemini5h, PieChartId::KiroCredit, PieChartId::Muse5h] {
         let draw = |f| r.render_strip(&state(vec![entry(id, f)])).unwrap();
         let mut prev = 0;
         for f in [0.0, 0.05, 0.5, 1.0] {
@@ -122,7 +122,11 @@ fn layout_and_dedup() {
             .clone()
             .any(|x| image.rgba[(y * image.width as usize + x) * 4 + 3] > 0)));
     }
-    assert!(image.rgba.as_chunks::<4>().0.iter().any(|p| p[3] == 192));
+    // Ratio glyph strokes are fully opaque (alpha == 255), never semi-transparent 192.
+    assert!((0..36).all(|y| (86..122).all(|x| {
+        let a = image.rgba[(y * image.width as usize + x) * 4 + 3];
+        a == 0 || a == 255
+    })));
     let mut d = TrayPresentationDedup::default();
     assert!(d.update_icon(&s));
     assert!(!d.update_icon(&s));
@@ -153,4 +157,57 @@ fn fractional_budget_label_draws_decimal_point() {
         .iter()
         .all(|pixel| pixel[..3] == [0, 0, 0]));
     assert!((0..36).any(|y| (30..42).any(|x| image.rgba[(y * 66 + x) * 4 + 3] > 0)));
+}
+
+#[test]
+fn menu_usage_bar_renders_colored_fill_by_threshold_and_monotonic_width() {
+    use ai_usage_gauge_app::tray_icons::{
+        render_usage_bar_icon, usage_bar_color, MENU_USAGE_BAR_HEIGHT, MENU_USAGE_BAR_WIDTH,
+    };
+
+    const RED: (u8, u8, u8) = (239, 68, 68);
+    const YELLOW: (u8, u8, u8) = (234, 179, 8);
+    const GREEN_YELLOW: (u8, u8, u8) = (132, 204, 22);
+    const GREEN: (u8, u8, u8) = (34, 197, 94);
+
+    assert_eq!(usage_bar_color(0.0), RED);
+    assert_eq!(usage_bar_color(15.0), RED);
+    assert_eq!(usage_bar_color(15.1), YELLOW);
+    assert_eq!(usage_bar_color(35.0), YELLOW);
+    assert_eq!(usage_bar_color(35.1), GREEN_YELLOW);
+    assert_eq!(usage_bar_color(65.0), GREEN_YELLOW);
+    assert_eq!(usage_bar_color(65.1), GREEN);
+    assert_eq!(usage_bar_color(100.0), GREEN);
+
+    let count_colored = |rgba: &[u8], target: (u8, u8, u8)| -> usize {
+        rgba.as_chunks::<4>()
+            .0
+            .iter()
+            .filter(|px| px[3] > 200 && (px[0], px[1], px[2]) == target)
+            .count()
+    };
+
+    let unavailable = render_usage_bar_icon(None);
+    assert_eq!(
+        (unavailable.width, unavailable.height),
+        (MENU_USAGE_BAR_WIDTH, MENU_USAGE_BAR_HEIGHT)
+    );
+    for color in [RED, YELLOW, GREEN_YELLOW, GREEN] {
+        assert_eq!(count_colored(&unavailable.rgba, color), 0);
+    }
+
+    let pct_10 = render_usage_bar_icon(Some(10.0));
+    let pct_30 = render_usage_bar_icon(Some(30.0));
+    let pct_55 = render_usage_bar_icon(Some(55.0));
+    let pct_85 = render_usage_bar_icon(Some(85.0));
+
+    let c10 = count_colored(&pct_10.rgba, RED);
+    let c30 = count_colored(&pct_30.rgba, YELLOW);
+    let c55 = count_colored(&pct_55.rgba, GREEN_YELLOW);
+    let c85 = count_colored(&pct_85.rgba, GREEN);
+
+    assert!(c10 > 0);
+    assert!(c30 > c10);
+    assert!(c55 > c30);
+    assert!(c85 > c55);
 }

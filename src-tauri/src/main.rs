@@ -21,14 +21,19 @@ use ai_usage_core::paths::AppPaths;
 use ai_usage_core::pricing::{LiteLlmPricingCache, ReqwestPricingTransport};
 use ai_usage_core::rate_limits::service::RateLimitUsageService;
 use ai_usage_core::remote::registry::MachineRegistryStore;
-use ai_usage_core::state::StateStore;
+use ai_usage_core::state::{
+    PieChartSelection, RatioTextSelection, ResetWindowCalculator, StateStore,
+};
 use ai_usage_core::types::{
     AppConfiguration, AppState, DirectoryNameLifecycle, MachineDescriptor, MachineKind,
-    MachineRegistry, MachineRuntimeReconciler, ResetCycle, SanitizedCollectionError,
+    MachineRegistry, MachineRuntimeReconciler, PieChartId, ResetCycle, SanitizedCollectionError,
 };
 
-use ai_usage_gauge_app::dialogs::render_dialog_html;
+use ai_usage_gauge_app::dialogs::{
+    build_settings_snapshot, pie_chart_from_key, render_dialog_html, SettingsToggleRequest,
+};
 use ai_usage_gauge_app::ipc::{dispatch_ipc_request, DashboardIpcRequest, DashboardIpcResponse};
+use ai_usage_gauge_app::launch_at_login::{LaunchAtLoginController, LaunchAtLoginState};
 
 pub(crate) struct AppRuntime {
     router: Arc<MachineDashboardRouter>,
@@ -41,6 +46,7 @@ pub(crate) struct AppRuntime {
     config: AppConfiguration,
     tz: Tz,
     wake_render: Arc<Notify>,
+    wake_refresh: Arc<Notify>,
 }
 
 #[tauri::command]
@@ -209,6 +215,7 @@ fn build_runtime(paths: &AppPaths) -> Result<Arc<AppRuntime>, String> {
     let tz = local_timezone();
     let store = MachineSnapshotStore::new();
     let wake_render = Arc::new(Notify::new());
+    let wake_refresh = Arc::new(Notify::new());
     let initial_pricing =
         LiteLlmPricingCache::new(paths.litellm_pricing_cache_file.clone()).engine();
     let snapshot_service = Arc::new(std::sync::Mutex::new(SnapshotService::new(
@@ -275,7 +282,16 @@ fn build_runtime(paths: &AppPaths) -> Result<Arc<AppRuntime>, String> {
         config,
         tz,
         wake_render,
+        wake_refresh,
     }))
+}
+
+fn any_window_visible(app: &tauri::AppHandle) -> bool {
+    ["main", "settings"].iter().any(|label| {
+        app.get_webview_window(label)
+            .and_then(|w| w.is_visible().ok())
+            .unwrap_or(false)
+    })
 }
 
 pub(crate) fn show_dashboard_window(app: &tauri::AppHandle) {
@@ -288,12 +304,175 @@ pub(crate) fn show_dashboard_window(app: &tauri::AppHandle) {
     }
 }
 
-fn hide_dashboard_window(app: &tauri::AppHandle) {
-    if let Some(win) = app.get_webview_window("main") {
+fn hide_window_and_update_policy(app: &tauri::AppHandle, label: &str) {
+    if let Some(win) = app.get_webview_window(label) {
         let _ = win.hide();
     }
     #[cfg(target_os = "macos")]
-    let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    if !any_window_visible(app) {
+        let _ = app.set_activation_policy(tauri::ActivationPolicy::Accessory);
+    }
+}
+
+pub(crate) fn show_settings_window(app: &tauri::AppHandle) {
+    #[cfg(target_os = "macos")]
+    let _ = app.set_activation_policy(tauri::ActivationPolicy::Regular);
+    if let Some(win) = app.get_webview_window("settings") {
+        let _ = win.unminimize();
+        let _ = win.show();
+        let _ = win.set_focus();
+        return;
+    }
+    let url = tauri::WebviewUrl::CustomProtocol(
+        "ai-usage-dialog://localhost/settings"
+            .parse()
+            .expect("valid settings url"),
+    );
+    if let Ok(win) = tauri::WebviewWindowBuilder::new(app, "settings", url)
+        .title("Settings")
+        .inner_size(460.0, 620.0)
+        .min_inner_size(380.0, 440.0)
+        .resizable(true)
+        .center()
+        .build()
+    {
+        let app_handle_close = app.clone();
+        win.on_window_event(move |event| {
+            if let WindowEvent::CloseRequested { api, .. } = event {
+                api.prevent_close();
+                hide_window_and_update_policy(&app_handle_close, "settings");
+            }
+        });
+        let _ = win.set_focus();
+    }
+}
+
+async fn apply_settings_toggle(rt: &Arc<AppRuntime>, req: SettingsToggleRequest) -> AppState {
+    match req.kind.as_str() {
+        "menuUsage" => {
+            if let Some(chart_id) = pie_chart_from_key(&req.key) {
+                let mut st = rt.router.state.write().await;
+                if st.menu_usage_items.contains(&chart_id) {
+                    st.menu_usage_items.retain(|id| *id != chart_id);
+                } else {
+                    st.menu_usage_items.push(chart_id);
+                    st.menu_usage_items = PieChartId::menu_usage_cases()
+                        .into_iter()
+                        .filter(|id| st.menu_usage_items.contains(id))
+                        .collect();
+                }
+                let _ = rt.state_store.save(&st);
+                let out = st.clone();
+                drop(st);
+                rt.wake_render.notify_one();
+                return out;
+            }
+        }
+        "menuUsageAll" => {
+            let mut st = rt.router.state.write().await;
+            st.menu_usage_items = PieChartId::menu_usage_cases();
+            let _ = rt.state_store.save(&st);
+            let out = st.clone();
+            drop(st);
+            rt.wake_render.notify_one();
+            return out;
+        }
+        "menuUsageNone" => {
+            let mut st = rt.router.state.write().await;
+            st.menu_usage_items.clear();
+            let _ = rt.state_store.save(&st);
+            let out = st.clone();
+            drop(st);
+            rt.wake_render.notify_one();
+            return out;
+        }
+        "icon" => {
+            if let Some(chart_id) = pie_chart_from_key(&req.key) {
+                let mut st = rt.router.state.write().await;
+                st.menu_bar_pie_charts =
+                    PieChartSelection::toggled(chart_id, &st.menu_bar_pie_charts);
+                let _ = rt.state_store.save(&st);
+                let out = st.clone();
+                drop(st);
+                rt.wake_render.notify_one();
+                return out;
+            }
+        }
+        "ratioCost" => {
+            let mut st = rt.router.state.write().await;
+            st.menu_bar_show_cost = !st.menu_bar_show_cost;
+            let _ = rt.state_store.save(&st);
+            let out = st.clone();
+            drop(st);
+            rt.wake_render.notify_one();
+            return out;
+        }
+        "ratio" => {
+            if let Some(chart_id) = pie_chart_from_key(&req.key) {
+                let mut st = rt.router.state.write().await;
+                if chart_id == PieChartId::Budget {
+                    let currently_shown = st.menu_bar_ratio_labels.contains(&PieChartId::Budget)
+                        && !st.menu_bar_cost_only;
+                    if currently_shown {
+                        st.menu_bar_cost_only = true;
+                        st.menu_bar_ratio_labels
+                            .retain(|id| *id != PieChartId::Budget);
+                    } else {
+                        st.menu_bar_cost_only = false;
+                        if !st.menu_bar_ratio_labels.contains(&PieChartId::Budget) {
+                            st.menu_bar_ratio_labels = RatioTextSelection::toggled(
+                                PieChartId::Budget,
+                                &st.menu_bar_ratio_labels,
+                            );
+                        }
+                    }
+                } else {
+                    st.menu_bar_ratio_labels =
+                        RatioTextSelection::toggled(chart_id, &st.menu_bar_ratio_labels);
+                }
+                let _ = rt.state_store.save(&st);
+                let out = st.clone();
+                drop(st);
+                rt.wake_render.notify_one();
+                return out;
+            }
+        }
+        "cycle" => {
+            let next_cycle = match req.key.as_str() {
+                "hourly" => Some(ResetCycle::Hourly),
+                "daily" => Some(ResetCycle::Daily),
+                "weekly" => Some(ResetCycle::Weekly),
+                "monthly" => Some(ResetCycle::Monthly),
+                _ => None,
+            };
+            if let Some(cycle) = next_cycle {
+                let updated = {
+                    let mut st = rt.router.state.write().await;
+                    if let Ok(next_state) =
+                        ResetWindowCalculator::new(rt.tz).changing(&st, cycle.clone(), Utc::now())
+                    {
+                        *st = next_state;
+                    } else {
+                        st.reset_cycle = cycle;
+                        st.baseline = None;
+                    }
+                    let _ = rt.state_store.save(&st);
+                    st.clone()
+                };
+                *rt.fetcher_state.write().await = updated.clone();
+                rt.wake_render.notify_one();
+                rt.wake_refresh.notify_one();
+                return updated;
+            }
+        }
+        "launchAtLogin" => {
+            let next = LaunchAtLoginController::status() != LaunchAtLoginState::On;
+            let _ = LaunchAtLoginController::set_enabled(next);
+            rt.wake_render.notify_one();
+        }
+        _ => {}
+    }
+    rt.router.state.read().await.clone()
 }
 
 fn main() {
@@ -318,16 +497,56 @@ fn main() {
 
     let autostart = runtime.config.dashboard_autostart;
     let runtime_for_setup = runtime.clone();
+    let runtime_for_protocol = runtime.clone();
 
     tauri::Builder::default()
-        .register_uri_scheme_protocol("ai-usage-dialog", |_ctx, req| {
-            let dialog = req.uri().path().trim_start_matches('/');
-            let (ct, html) = render_dialog_html(dialog);
-            tauri::http::Response::builder()
-                .status(200)
-                .header("Content-Type", ct)
-                .body(html.into_bytes())
-                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+        .register_asynchronous_uri_scheme_protocol("ai-usage-dialog", move |_ctx, req, responder| {
+            let path = req.uri().path().trim_start_matches('/').to_owned();
+            let method = req.method().clone();
+            let body = req.into_body();
+            let rt = runtime_for_protocol.clone();
+            tauri::async_runtime::spawn(async move {
+                let response = if path == "api/settings" && method == tauri::http::Method::GET {
+                    let st = rt.router.state.read().await.clone();
+                    let launch = LaunchAtLoginController::status() == LaunchAtLoginState::On;
+                    let payload =
+                        serde_json::to_vec(&build_settings_snapshot(&st, launch)).unwrap_or_default();
+                    tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", "application/json")
+                        .body(payload)
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                } else if path == "api/settings/toggle" && method == tauri::http::Method::POST {
+                    match serde_json::from_slice::<SettingsToggleRequest>(&body) {
+                        Ok(toggle_req) => {
+                            let updated = apply_settings_toggle(&rt, toggle_req).await;
+                            let launch =
+                                LaunchAtLoginController::status() == LaunchAtLoginState::On;
+                            let payload =
+                                serde_json::to_vec(&build_settings_snapshot(&updated, launch))
+                                    .unwrap_or_default();
+                            tauri::http::Response::builder()
+                                .status(200)
+                                .header("Content-Type", "application/json")
+                                .body(payload)
+                                .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                        }
+                        Err(_) => tauri::http::Response::builder()
+                            .status(400)
+                            .header("Content-Type", "application/json")
+                            .body(br#"{"error":"invalid request"}"#.to_vec())
+                            .unwrap_or_else(|_| tauri::http::Response::new(Vec::new())),
+                    }
+                } else {
+                    let (ct, html) = render_dialog_html(&path);
+                    tauri::http::Response::builder()
+                        .status(200)
+                        .header("Content-Type", ct)
+                        .body(html.into_bytes())
+                        .unwrap_or_else(|_| tauri::http::Response::new(Vec::new()))
+                };
+                responder.respond(response);
+            });
         })
         .setup(move |app| {
             app.manage(runtime_for_setup.clone());
@@ -345,7 +564,7 @@ fn main() {
                     window.on_window_event(move |event| {
                         if let WindowEvent::CloseRequested { api, .. } = event {
                             api.prevent_close();
-                            hide_dashboard_window(&app_handle_close);
+                            hide_window_and_update_policy(&app_handle_close, "main");
                         }
                     });
                 }

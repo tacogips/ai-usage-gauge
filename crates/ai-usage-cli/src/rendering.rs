@@ -41,6 +41,7 @@ pub fn render_rate_limits(
             RateLimitProvider::Codex => "Codex",
             RateLimitProvider::Gemini => "Gemini",
             RateLimitProvider::Kiro => "Kiro",
+            RateLimitProvider::Muse => "Muse",
         };
         let status = match provider.status {
             RateLimitStatus::Ok => "ok",

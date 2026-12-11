@@ -1,6 +1,6 @@
 use super::{
-    claude::ClaudeFetcher, codex::CodexFetcher, gemini, kiro, store::RateLimitObservationFileStore,
-    transport::ReqwestRateLimitTransport,
+    claude::ClaudeFetcher, codex::CodexFetcher, gemini, kiro, muse,
+    store::RateLimitObservationFileStore, transport::ReqwestRateLimitTransport,
 };
 use crate::{
     paths::AppPaths,
@@ -70,6 +70,20 @@ impl RateLimitFetcher for KiroFetcher {
         })
     }
 }
+struct MuseFetcher;
+impl RateLimitFetcher for MuseFetcher {
+    fn fetch(
+        &self,
+        _: DateTime<Utc>,
+    ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
+        Box::pin(async {
+            let path = muse::discover().ok_or(Code::CliMissing)?;
+            tokio::task::spawn_blocking(move || muse::fetch(&path, Duration::from_secs(15)))
+                .await
+                .map_err(|_| Code::InvalidResponse)?
+        })
+    }
+}
 #[derive(Default)]
 struct State {
     last_attempt: Option<DateTime<Utc>>,
@@ -96,6 +110,7 @@ impl RateLimitUsageService {
         codex: Arc<dyn RateLimitFetcher>,
         gemini: Arc<dyn RateLimitFetcher>,
         kiro: Arc<dyn RateLimitFetcher>,
+        muse: Arc<dyn RateLimitFetcher>,
         store: Option<RateLimitObservationFileStore>,
     ) -> Self {
         Self {
@@ -104,6 +119,7 @@ impl RateLimitUsageService {
                 (Provider::Codex, codex, 60),
                 (Provider::Gemini, gemini, 60),
                 (Provider::Kiro, kiro, 60),
+                (Provider::Muse, muse, 60),
             ]
             .into_iter()
             .map(|(provider, fetcher, interval)| Slot {
@@ -133,6 +149,7 @@ impl RateLimitUsageService {
             Arc::new(CodexFetcher::new(codex, transport)),
             Arc::new(GeminiFetcher),
             Arc::new(KiroFetcher),
+            Arc::new(MuseFetcher),
             Some(RateLimitObservationFileStore::new(&paths.rate_limits_file)),
         ))
     }
@@ -149,6 +166,7 @@ impl RateLimitUsageService {
             (Provider::Codex, "codex"),
             (Provider::Gemini, "gemini"),
             (Provider::Kiro, "kiro"),
+            (Provider::Muse, "muse"),
         ]
         .into_iter()
         .map(|(provider, key)| match map.remove(key) {
@@ -168,16 +186,17 @@ impl RateLimitUsageService {
 
     pub async fn current(&self) -> RateLimitsResponse {
         let now = Utc::now();
-        let (a, b, c, d) = tokio::join!(
+        let (a, b, c, d, e) = tokio::join!(
             self.entry(0, now),
             self.entry(1, now),
             self.entry(2, now),
-            self.entry(3, now)
+            self.entry(3, now),
+            self.entry(4, now)
         );
         RateLimitsResponse {
             generated_at: now,
             scope: "local".into(),
-            providers: vec![a, b, c, d],
+            providers: vec![a, b, c, d, e],
         }
     }
     pub async fn entry(&self, index: usize, now: DateTime<Utc>) -> ProviderRateLimits {
@@ -188,6 +207,7 @@ impl RateLimitUsageService {
             Provider::Codex => "codex",
             Provider::Gemini => "gemini",
             Provider::Kiro => "kiro",
+            Provider::Muse => "muse",
         };
         if !state.restored {
             state.restored = true;
@@ -298,6 +318,7 @@ fn entry(
                 Code::CliMissing => match provider {
                     Provider::Gemini => "Install the Google Antigravity CLI (agy)",
                     Provider::Kiro => "Install the Kiro CLI (kiro-cli)",
+                    Provider::Muse => "Install the Meta Muse CLI (muse)",
                     _ => "Required CLI was not found",
                 },
                 Code::CredentialsMissing => "CLI credentials were not found",

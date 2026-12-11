@@ -92,7 +92,7 @@ export interface LoadStatusResponse {
     coverageStart?: string; requestedCoverageStart?: string; requestedCoverageEnd?: string;
   }>;
 }
-export type PieChartID = "budget" | "claude5h" | "claudeWeekly" | "claudeCredit" | "codex5h" | "codexWeekly" | "codexCredit" | "gemini5h" | "geminiWeekly" | "kiroCredit";
+export type PieChartID = "budget" | "claude5h" | "claudeWeekly" | "claudeCredit" | "codex5h" | "codexWeekly" | "codexCredit" | "gemini5h" | "geminiWeekly" | "kiroCredit" | "muse5h" | "museWeekly";
 export interface RateLimitWindow {
   kind: "fiveHour" | "weekly" | "other"; windowSeconds: number; usedPercent: number;
   remainingPercent: number; resetsAt?: string | null;
@@ -102,7 +102,7 @@ export interface RateLimitCredits {
   limit?: number | null; balance?: number | null; usedPercent?: number | null; resetsAt?: string | null;
 }
 export interface ProviderRateLimits {
-  provider: "claude" | "codex" | "gemini" | "kiro"; status: "ok" | "stale" | "unauthorized" | "unavailable";
+  provider: "claude" | "codex" | "gemini" | "kiro" | "muse"; status: "ok" | "stale" | "unauthorized" | "unavailable";
   errorCode?: string | null; message?: string | null; planType?: string | null;
   fetchedAt?: string | null; stale: boolean; fiveHour?: RateLimitWindow | null;
   weekly?: RateLimitWindow | null; otherWindows: RateLimitWindow[]; credits?: RateLimitCredits | null;

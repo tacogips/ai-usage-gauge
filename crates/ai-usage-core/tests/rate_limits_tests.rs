@@ -228,8 +228,14 @@ impl RateLimitFetcher for CountingFetcher {
 #[tokio::test]
 async fn service_coalesces_throttles_and_preserves_stale() {
     let fetcher = Arc::new(CountingFetcher(AtomicUsize::new(0)));
-    let service =
-        RateLimitUsageService::new(fetcher.clone(), fetcher.clone(), fetcher.clone(), fetcher.clone(), None);
+    let service = RateLimitUsageService::new(
+        fetcher.clone(),
+        fetcher.clone(),
+        fetcher.clone(),
+        fetcher.clone(),
+        fetcher.clone(),
+        None,
+    );
     let now = Utc::now();
     let (a, b) = tokio::join!(service.entry(0, now), service.entry(0, now));
     assert_eq!(a.status, RateLimitStatus::Ok);
@@ -306,7 +312,7 @@ async fn codex_and_gemini_throttle_for_one_minute() {
     let a = Arc::new(CountingFetcher(AtomicUsize::new(0)));
     let b = Arc::new(CountingFetcher(AtomicUsize::new(0)));
     let c = Arc::new(CountingFetcher(AtomicUsize::new(0)));
-    let service = RateLimitUsageService::new(a, b.clone(), c.clone(), c.clone(), None);
+    let service = RateLimitUsageService::new(a, b.clone(), c.clone(), c.clone(), c.clone(), None);
     let now = Utc::now();
     for index in [1, 2] {
         assert_eq!(service.entry(index, now).await.status, RateLimitStatus::Ok);
@@ -582,6 +588,7 @@ async fn kiro_cache_expiry_and_error_boundaries() {
         fetch.clone(),
         fetch.clone(),
         fetch.clone(),
+        fetch.clone(),
         Some(RateLimitObservationFileStore::new(&path)),
     );
     let before = service
@@ -614,6 +621,7 @@ async fn kiro_cache_expiry_and_error_boundaries() {
         fetch.clone(),
         fetch.clone(),
         fetch.clone(),
+        fetch.clone(),
         None,
     );
     let initial = service
@@ -641,6 +649,7 @@ async fn kiro_cache_expiry_and_error_boundaries() {
             fetch.clone(),
             fetch.clone(),
             fetch.clone(),
+            fetch.clone(),
             fetch,
             Some(RateLimitObservationFileStore::new(&path)),
         );
@@ -659,13 +668,18 @@ async fn kiro_cache_expiry_and_error_boundaries() {
     }
     let missing = Arc::new(Fetch {
         outcomes: std::sync::Mutex::new(
-            vec![Err(Code::CliMissing), Err(Code::CliMissing)]
-                .into_iter()
-                .collect(),
+            vec![
+                Err(Code::CliMissing),
+                Err(Code::CliMissing),
+                Err(Code::CliMissing),
+            ]
+            .into_iter()
+            .collect(),
         ),
         calls: AtomicUsize::new(0),
     });
     let service = RateLimitUsageService::new(
+        missing.clone(),
         missing.clone(),
         missing.clone(),
         missing.clone(),
@@ -679,6 +693,10 @@ async fn kiro_cache_expiry_and_error_boundaries() {
     assert_eq!(
         service.entry(3, reset).await.message.as_deref(),
         Some("Install the Kiro CLI (kiro-cli)")
+    );
+    assert_eq!(
+        service.entry(4, reset).await.message.as_deref(),
+        Some("Install the Meta Muse CLI (muse)")
     );
 }
 }
@@ -723,5 +741,111 @@ fn observation_store_cross_process_upsert() {
     assert_eq!(
         std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
         0o600
+    );
+}
+
+#[test]
+fn muse_parse_allowance_and_empty_reasons() {
+    use ai_usage_core::rate_limits::muse;
+    use ai_usage_core::types::{RateLimitErrorCode as Code, RateLimitWindowKind};
+
+    let now = DateTime::parse_from_rfc3339("2026-12-11T07:00:00Z")
+        .unwrap()
+        .with_timezone(&Utc);
+    let payload = json!({
+        "schemaVersion": 1,
+        "allowance": {
+            "observedAtMs": 1_796_972_400_000_i64,
+            "tier": "high_usage",
+            "window": {
+                "usedPercent": 28,
+                "resetsAtMs": 1_796_990_400_000_i64,
+                "windowDurationMins": 300
+            },
+            "weekly": {
+                "usedPercent": 62,
+                "resetsAtMs": 1_797_577_200_000_i64
+            }
+        }
+    })
+    .to_string();
+    let obs = muse::parse(&payload, now).unwrap();
+    assert_eq!(obs.plan_type.as_deref(), Some("high_usage"));
+    assert_eq!(obs.windows.len(), 2);
+    assert_eq!(obs.windows[0].kind, RateLimitWindowKind::FiveHour);
+    assert_eq!(obs.windows[0].window_seconds, 18_000);
+    assert_eq!(obs.windows[0].used_percent, 28.0);
+    assert_eq!(obs.windows[0].remaining_percent, 72.0);
+    assert!(obs.windows[0].resets_at.is_some());
+    assert_eq!(obs.windows[1].kind, RateLimitWindowKind::Weekly);
+    assert_eq!(obs.windows[1].used_percent, 62.0);
+    assert_eq!(obs.windows[1].remaining_percent, 38.0);
+    assert!(obs.windows[1].resets_at.is_some());
+
+    // Logged-in subscription before first use in a new window returns 0% used / 100% remaining.
+    let no_usage = json!({
+        "schemaVersion": 1,
+        "allowance": null,
+        "reason": "server_sent_no_usage",
+        "hint": "the server sent no usage data for this subscription"
+    })
+    .to_string();
+    let empty_obs = muse::parse(&no_usage, now).unwrap();
+    assert_eq!(empty_obs.windows.len(), 2);
+    assert_eq!(empty_obs.windows[0].kind, RateLimitWindowKind::FiveHour);
+    assert_eq!(empty_obs.windows[0].used_percent, 0.0);
+    assert_eq!(empty_obs.windows[0].remaining_percent, 100.0);
+    assert_eq!(empty_obs.windows[0].resets_at, None);
+    assert_eq!(empty_obs.windows[1].kind, RateLimitWindowKind::Weekly);
+    assert_eq!(empty_obs.windows[1].used_percent, 0.0);
+    assert_eq!(empty_obs.windows[1].remaining_percent, 100.0);
+    assert_eq!(empty_obs.windows[1].resets_at, None);
+
+    // API key / no allowance / not logged in map to CredentialsMissing.
+    for reason in ["api_key", "no_allowance", "not_logged_in"] {
+        let raw = json!({"schemaVersion": 1, "allowance": null, "reason": reason}).to_string();
+        assert_eq!(muse::parse(&raw, now).unwrap_err(), Code::CredentialsMissing);
+    }
+    let unauth =
+        json!({"schemaVersion": 1, "allowance": null, "reason": "unauthorized"}).to_string();
+    assert_eq!(muse::parse(&unauth, now).unwrap_err(), Code::Unauthorized);
+
+    assert_eq!(
+        muse::classify_error("not logged in: run `muse login` first"),
+        Code::CredentialsMissing
+    );
+    assert_eq!(
+        muse::classify_error("HTTP 401 unauthorized"),
+        Code::Unauthorized
+    );
+    assert_eq!(
+        muse::classify_error("429 too many requests"),
+        Code::RateLimited
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn muse_fetch_fixture_and_timeout() {
+    use ai_usage_core::rate_limits::muse;
+    use ai_usage_core::types::RateLimitErrorCode as Code;
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().unwrap();
+    let script = dir.path().join("muse");
+    std::fs::write(
+        &script,
+        "#!/bin/sh\nprintf '%s' '{\"schemaVersion\":1,\"allowance\":{\"observedAtMs\":1796972400000,\"tier\":\"power_usage\",\"window\":{\"usedPercent\":15,\"resetsAtMs\":1796990400000,\"windowDurationMins\":300},\"weekly\":{\"usedPercent\":40,\"resetsAtMs\":1797577200000}}}'\n",
+    )
+    .unwrap();
+    std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o700)).unwrap();
+    let obs = muse::fetch(&script, Duration::from_secs(2)).unwrap();
+    assert_eq!(obs.plan_type.as_deref(), Some("power_usage"));
+    assert_eq!(obs.windows.len(), 2);
+
+    std::fs::write(&script, "#!/bin/sh\nexec sleep 30\n").unwrap();
+    assert_eq!(
+        muse::fetch(&script, Duration::from_millis(100)).unwrap_err(),
+        Code::Timeout
     );
 }

@@ -25,12 +25,15 @@ inductive PieChartId where
   | gemini5h
   | geminiWeekly
   | kiroCredit
+  | muse5h
+  | museWeekly
   deriving DecidableEq, Repr
 
 def allCharts : List PieChartId :=
   [ .budget, .claude5h, .claudeWeekly, .claudeCredit
   , .codex5h, .codexWeekly, .codexCredit
-  , .gemini5h, .geminiWeekly, .kiroCredit ]
+  , .gemini5h, .geminiWeekly, .kiroCredit
+  , .muse5h, .museWeekly ]
 
 def orderedCharts (ids : List PieChartId) : List PieChartId :=
   allCharts.filter (fun c => ids.contains c)
@@ -710,6 +713,7 @@ inductive RateLimitProviderModel where
   | codex
   | gemini
   | kiro
+  | muse
   deriving DecidableEq
 
 /-- Models `RateLimitObservationFileStore::upsert` per-provider map update under lock. -/

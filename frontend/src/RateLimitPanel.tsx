@@ -15,6 +15,7 @@ export function RateLimitPanel(props: {
     ["Codex", [["Weekly", "codexWeekly"], ["5h", "codex5h"], ["Credit", "codexCredit"]]],
     ["Gemini", [["Weekly", "geminiWeekly"], ["5h", "gemini5h"]]],
     ["Kiro", [["Credit", "kiroCredit"]]],
+    ["Muse", [["Weekly", "museWeekly"], ["5h", "muse5h"]]],
   ];
   const selected = (items: [string, PieChartID][]) => items.filter(([, id]) => props.selection().includes(id));
   const usage = (id: PieChartID) => {

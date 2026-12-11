@@ -5,7 +5,8 @@ use rust_decimal::Decimal;
 
 use ai_usage_core::state::{PieChartSelection, RatioTextSelection};
 use ai_usage_core::types::{
-    AppState, CostSnapshot, MenuBarStatusEntry, PieChartId, RateLimitProvider, RateLimitsResponse,
+    AppState, CostSnapshot, MenuBarStatusEntry, PieChartId, ProviderRateLimits, RateLimitProvider,
+    RateLimitStatus, RateLimitWindow, RateLimitsResponse,
 };
 
 use crate::tray_icons::TrayRenderState;
@@ -138,6 +139,7 @@ impl TrayViewModel {
                     RateLimitProvider::Codex => "Codex",
                     RateLimitProvider::Gemini => "Gemini",
                     RateLimitProvider::Kiro => "Kiro",
+                    RateLimitProvider::Muse => "Muse",
                 };
                 if let Some(w) = &p.five_hour {
                     rate_limit_lines.push(format!("{name} 5h: {:.0}%", w.used_percent));
@@ -227,12 +229,13 @@ fn rate_limit_fraction(rl: Option<&RateLimitsResponse>, id: PieChartId) -> Optio
         .iter()
         .find(|p| p.provider == target_provider)?;
     match id {
-        PieChartId::Claude5h | PieChartId::Codex5h | PieChartId::Gemini5h => {
+        PieChartId::Claude5h | PieChartId::Codex5h | PieChartId::Gemini5h | PieChartId::Muse5h => {
             p.five_hour.as_ref().map(|w| w.used_percent / 100.0)
         }
-        PieChartId::ClaudeWeekly | PieChartId::CodexWeekly | PieChartId::GeminiWeekly => {
-            p.weekly.as_ref().map(|w| w.used_percent / 100.0)
-        }
+        PieChartId::ClaudeWeekly
+        | PieChartId::CodexWeekly
+        | PieChartId::GeminiWeekly
+        | PieChartId::MuseWeekly => p.weekly.as_ref().map(|w| w.used_percent / 100.0),
         PieChartId::ClaudeCredit | PieChartId::CodexCredit | PieChartId::KiroCredit => p
             .credits
             .as_ref()
@@ -254,6 +257,8 @@ fn pie_chart_label(id: PieChartId) -> &'static str {
         PieChartId::Gemini5h => "Gemini 5h",
         PieChartId::GeminiWeekly => "Gemini Weekly",
         PieChartId::KiroCredit => "Kiro Credit",
+        PieChartId::Muse5h => "Muse 5h",
+        PieChartId::MuseWeekly => "Muse Weekly",
     }
 }
 
@@ -298,66 +303,222 @@ pub fn format_reset_datetime(resets_at: DateTime<Utc>, now: DateTime<Utc>, tz: T
     }
 }
 
-/// Format a vendor's tray menu into two aligned lines so reset timestamps never shift usage columns:
-/// - Line 1: `<Vendor>: 5h <pct>% | Weekly <pct>% | Credit <pct>%`
-/// - Line 2: `  Reset: 5h in <rel> (<dt>) | Weekly in <rel> (<dt>)`
-pub fn format_provider_menu_lines(
-    rl: Option<&RateLimitsResponse>,
-    provider: RateLimitProvider,
-    label: &str,
+#[derive(Debug, Clone, PartialEq)]
+pub struct MenuGaugeRow {
+    pub chart_id: PieChartId,
+    pub key: &'static str,
+    pub period_label: &'static str,
+    pub remaining_percent: Option<f64>,
+    pub label_text: String,
+    pub reset_text: String,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct VendorMenuSection {
+    pub provider: RateLimitProvider,
+    pub key: &'static str,
+    pub header_text: String,
+    pub rows: Vec<MenuGaugeRow>,
+}
+
+/// Right-aligns a percentage to 3 tabular digit widths using Unicode Figure Space (`U+2007`)
+/// and Figure Dash (`U+2012`) so `%` and the following period label stay vertically aligned
+/// in proportional macOS menu fonts (SF Pro).
+pub fn format_aligned_percent(used_percent: Option<f64>) -> String {
+    const FIGURE_SPACE: char = '\u{2007}';
+    const FIGURE_DASH: char = '\u{2012}';
+    match used_percent.filter(|v| v.is_finite()) {
+        Some(pct) => {
+            let rounded = pct.clamp(0.0, 100.0).round() as u64;
+            let digits = rounded.to_string();
+            let pad = 3usize.saturating_sub(digits.len());
+            let mut out = String::with_capacity(pad * 3 + digits.len() + 1);
+            for _ in 0..pad {
+                out.push(FIGURE_SPACE);
+            }
+            out.push_str(&digits);
+            out.push('%');
+            out
+        }
+        None => format!("{FIGURE_SPACE}{FIGURE_DASH}{FIGURE_DASH}%"),
+    }
+}
+
+fn format_reset_line(resets_at: Option<DateTime<Utc>>, now: DateTime<Utc>, tz: Tz) -> String {
+    match resets_at {
+        Some(ts) => format!(
+            "Reset: {} ({})",
+            format_reset_datetime(ts, now, tz),
+            format_reset_countdown(ts, now),
+        ),
+        None => "Reset: -".into(),
+    }
+}
+
+fn build_window_row(
+    chart_id: PieChartId,
+    key: &'static str,
+    period_label: &'static str,
+    window: Option<&RateLimitWindow>,
     now: DateTime<Utc>,
     tz: Tz,
-) -> (String, String) {
-    let Some(p) = rl.and_then(|r| r.providers.iter().find(|p| p.provider == provider)) else {
-        return (format!("{label}: unavailable"), "  Reset: -".into());
-    };
-    let mut usage_parts = Vec::new();
-    let mut reset_parts = Vec::new();
-    if let Some(w) = &p.five_hour {
-        usage_parts.push(format!("5h {:.0}%", w.used_percent));
-        if let Some(resets_at) = w.resets_at {
-            reset_parts.push(format!(
-                "5h {} ({})",
-                format_reset_datetime(resets_at, now, tz),
-                format_reset_countdown(resets_at, now),
-            ));
-        }
+) -> MenuGaugeRow {
+    match window {
+        Some(w) => MenuGaugeRow {
+            chart_id,
+            key,
+            period_label,
+            remaining_percent: Some(w.remaining_percent),
+            label_text: format!(
+                "{} {period_label}",
+                format_aligned_percent(Some(w.remaining_percent))
+            ),
+            reset_text: format_reset_line(w.resets_at, now, tz),
+        },
+        None => MenuGaugeRow {
+            chart_id,
+            key,
+            period_label,
+            remaining_percent: None,
+            label_text: format!("{} {period_label}", format_aligned_percent(None)),
+            reset_text: "Reset: -".into(),
+        },
     }
-    if let Some(w) = &p.weekly {
-        usage_parts.push(format!("Weekly {:.0}%", w.used_percent));
-        if let Some(resets_at) = w.resets_at {
-            reset_parts.push(format!(
-                "Weekly {} ({})",
-                format_reset_datetime(resets_at, now, tz),
-                format_reset_countdown(resets_at, now),
-            ));
-        }
+}
+
+fn build_credit_row(
+    chart_id: PieChartId,
+    key: &'static str,
+    provider: Option<&ProviderRateLimits>,
+    now: DateTime<Utc>,
+    tz: Tz,
+) -> MenuGaugeRow {
+    if let Some(c) = provider.and_then(|p| p.credits.as_ref()).filter(|c| c.enabled) {
+        let (remaining_percent, label_text) = if let Some(used_pct) = c.used_percent {
+            let rem = (100.0 - used_pct).clamp(0.0, 100.0);
+            (
+                Some(rem),
+                format!("{} Credit", format_aligned_percent(Some(rem))),
+            )
+        } else if let Some(bal) = c.balance {
+            (None, format!("{bal:.0} Credit"))
+        } else {
+            (None, format!("{} Credit", format_aligned_percent(None)))
+        };
+        return MenuGaugeRow {
+            chart_id,
+            key,
+            period_label: "Credit",
+            remaining_percent,
+            label_text,
+            reset_text: format_reset_line(c.resets_at, now, tz),
+        };
     }
-    if let Some(c) = &p.credits {
-        if c.enabled {
-            if let Some(resets_at) = c.resets_at {
-                reset_parts.push(format!(
-                    "Credit {} ({})",
-                    format_reset_datetime(resets_at, now, tz),
-                    format_reset_countdown(resets_at, now)
-                ));
-            }
-            if let Some(pct) = c.used_percent {
-                usage_parts.push(format!("Credit {:.0}%", pct));
-            } else if let Some(bal) = c.balance {
-                usage_parts.push(format!("Credit {:.0}", bal));
-            }
-        }
+    MenuGaugeRow {
+        chart_id,
+        key,
+        period_label: "Credit",
+        remaining_percent: None,
+        label_text: format!("{} Credit", format_aligned_percent(None)),
+        reset_text: "Reset: -".into(),
     }
-    let usage_line = if usage_parts.is_empty() {
-        format!("{label}: {:?}", p.status)
-    } else {
-        format!("{label}: {}", usage_parts.join(" | "))
+}
+
+fn format_vendor_header(
+    vendor_label: &str,
+    rl: Option<&RateLimitsResponse>,
+    provider: Option<&ProviderRateLimits>,
+) -> String {
+    match (rl, provider) {
+        (None, _) => vendor_label.to_owned(),
+        (Some(_), None) => format!("{vendor_label} — Unavailable"),
+        (Some(_), Some(p)) => match p.status {
+            RateLimitStatus::Ok => vendor_label.to_owned(),
+            RateLimitStatus::Stale => format!("{vendor_label} — Stale"),
+            RateLimitStatus::Unauthorized => format!("{vendor_label} — Unauthorized"),
+            RateLimitStatus::Unavailable => format!("{vendor_label} — Unavailable"),
+        },
+    }
+}
+
+/// Builds per-vendor tray menu sections, each containing colored usage bar rows
+/// (Weekly and 5h for Claude Code, Codex, and Gemini; Credit for Kiro) with percentage text
+/// on the right and reset datetime + remaining time below each gauge.
+pub fn build_vendor_menu_sections(
+    rl: Option<&RateLimitsResponse>,
+    now: DateTime<Utc>,
+    tz: Tz,
+) -> Vec<VendorMenuSection> {
+    let find_provider = |target: RateLimitProvider| {
+        rl.and_then(|r| r.providers.iter().find(|p| p.provider == target))
     };
-    let reset_line = if reset_parts.is_empty() {
-        "  Reset: -".into()
-    } else {
-        format!("  Reset: {}", reset_parts.join(" | "))
-    };
-    (usage_line, reset_line)
+
+    let window_vendors = [
+        (
+            RateLimitProvider::Claude,
+            "claude",
+            "Claude Code",
+            PieChartId::ClaudeWeekly,
+            PieChartId::Claude5h,
+        ),
+        (
+            RateLimitProvider::Codex,
+            "codex",
+            "Codex",
+            PieChartId::CodexWeekly,
+            PieChartId::Codex5h,
+        ),
+        (
+            RateLimitProvider::Gemini,
+            "gemini",
+            "Gemini",
+            PieChartId::GeminiWeekly,
+            PieChartId::Gemini5h,
+        ),
+        (
+            RateLimitProvider::Muse,
+            "muse",
+            "Muse",
+            PieChartId::MuseWeekly,
+            PieChartId::Muse5h,
+        ),
+    ];
+
+    let mut sections = Vec::with_capacity(5);
+    for (provider, key, label, weekly_id, five_h_id) in window_vendors {
+        let p = find_provider(provider);
+        sections.push(VendorMenuSection {
+            provider,
+            key,
+            header_text: format_vendor_header(label, rl, p),
+            rows: vec![
+                build_window_row(
+                    weekly_id,
+                    "weekly",
+                    "/W",
+                    p.and_then(|x| x.weekly.as_ref()),
+                    now,
+                    tz,
+                ),
+                build_window_row(
+                    five_h_id,
+                    "5h",
+                    "/5h",
+                    p.and_then(|x| x.five_hour.as_ref()),
+                    now,
+                    tz,
+                ),
+            ],
+        });
+    }
+
+    let kiro = find_provider(RateLimitProvider::Kiro);
+    sections.push(VendorMenuSection {
+        provider: RateLimitProvider::Kiro,
+        key: "kiro",
+        header_text: format_vendor_header("Kiro", rl, kiro),
+        rows: vec![build_credit_row(PieChartId::KiroCredit, "credit", kiro, now, tz)],
+    });
+
+    sections
 }

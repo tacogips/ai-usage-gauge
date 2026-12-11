@@ -39,6 +39,7 @@ fn sample_state() -> AppState {
         menu_bar_ratio_labels: vec![PieChartId::Budget],
         menu_bar_show_cost: true,
         menu_bar_cost_only: false,
+        menu_usage_items: PieChartId::menu_usage_cases(),
     }
 }
 
@@ -326,9 +327,9 @@ fn dialog_validation_and_persistence() {
 }
 
 #[test]
-fn provider_menu_lines_format_usage_and_reset_countdown_and_datetime_on_two_lines() {
+fn vendor_menu_sections_group_by_vendor_with_weekly_and_5h_gauges_and_resets() {
     use ai_usage_core::types::{RateLimitWindow, RateLimitWindowKind};
-    use ai_usage_gauge_app::tray_menu::format_provider_menu_lines;
+    use ai_usage_gauge_app::tray_menu::build_vendor_menu_sections;
     use chrono::Duration;
 
     let now = DateTime::parse_from_rfc3339("2026-11-28T00:00:00Z")
@@ -365,18 +366,52 @@ fn provider_menu_lines_format_usage_and_reset_countdown_and_datetime_on_two_line
         }],
     };
 
-    let (usage_line, reset_line) =
-        format_provider_menu_lines(Some(&rl), RateLimitProvider::Claude, "Claude Code", now, tz);
-    assert_eq!(usage_line, "Claude Code: 5h 12% | Weekly 45%");
-    assert_eq!(
-        reset_line,
-        "  Reset: 5h 11:15 (2h 15m) | Weekly 12/03 12:00 (5d 3h)"
-    );
+    let sections = build_vendor_menu_sections(Some(&rl), now, tz);
+    assert_eq!(sections.len(), 5);
+    assert_eq!(sections[0].provider, RateLimitProvider::Claude);
+    assert_eq!(sections[3].provider, RateLimitProvider::Muse);
+    assert_eq!(sections[4].provider, RateLimitProvider::Kiro);
+    assert_eq!(sections[0].header_text, "Claude Code");
+    assert_eq!(sections[0].rows.len(), 2);
+
+    // Weekly (/W) row first, then 5h (/5h) row, showing remaining % with figure-space alignment.
+    let weekly = &sections[0].rows[0];
+    assert_eq!(weekly.period_label, "/W");
+    assert_eq!(weekly.remaining_percent, Some(55.0));
+    assert_eq!(weekly.label_text, "\u{2007}55% /W");
+    assert_eq!(weekly.reset_text, "Reset: 12/03 12:00 (5d 3h)");
+
+    let five_h = &sections[0].rows[1];
+    assert_eq!(five_h.period_label, "/5h");
+    assert_eq!(five_h.remaining_percent, Some(88.0));
+    assert_eq!(five_h.label_text, "\u{2007}88% /5h");
+    assert_eq!(five_h.reset_text, "Reset: 11:15 (2h 15m)");
+
+    // Missing providers show Unavailable header and aligned placeholder gauge rows.
+    assert_eq!(sections[1].header_text, "Codex — Unavailable");
+    assert_eq!(sections[1].rows[0].remaining_percent, None);
+    assert_eq!(sections[1].rows[0].label_text, "\u{2007}\u{2012}\u{2012}% /W");
+    assert_eq!(sections[1].rows[0].reset_text, "Reset: -");
+
+    // 1-digit, 2-digit, 3-digit, and unavailable percentages all share 4-char tabular width.
+    use ai_usage_gauge_app::tray_menu::format_aligned_percent;
+    assert_eq!(format_aligned_percent(Some(5.0)), "\u{2007}\u{2007}5%");
+    assert_eq!(format_aligned_percent(Some(45.0)), "\u{2007}45%");
+    assert_eq!(format_aligned_percent(Some(100.0)), "100%");
+    assert_eq!(format_aligned_percent(None), "\u{2007}\u{2012}\u{2012}%");
+    for s in [
+        format_aligned_percent(Some(5.0)),
+        format_aligned_percent(Some(45.0)),
+        format_aligned_percent(Some(100.0)),
+        format_aligned_percent(None),
+    ] {
+        assert_eq!(s.chars().count(), 4);
+    }
 }
 
 #[test]
 fn kiro_credit_tray_and_menu_display() {
-    use ai_usage_gauge_app::tray_menu::format_provider_menu_lines;
+    use ai_usage_gauge_app::tray_menu::build_vendor_menu_sections;
     let now = DateTime::parse_from_rfc3339("2026-11-28T00:00:00Z")
         .unwrap()
         .with_timezone(&Utc);
@@ -425,17 +460,29 @@ fn kiro_credit_tray_and_menu_display() {
         .iter()
         .any(|item| item.id == PieChartId::KiroCredit));
     let tz = chrono_tz::Asia::Tokyo;
-    assert_eq!(
-        format_provider_menu_lines(Some(&rl), RateLimitProvider::Kiro, "Kiro", now, tz),
-        (
-            "Kiro: Credit 25%".into(),
-            "  Reset: Credit 12/03 09:00 (5d)".into()
-        )
-    );
+    let sections = build_vendor_menu_sections(Some(&rl), now, tz);
+    let kiro = sections
+        .iter()
+        .find(|s| s.provider == RateLimitProvider::Kiro)
+        .unwrap();
+    assert_eq!(kiro.header_text, "Kiro");
+    assert_eq!(kiro.rows.len(), 1);
+    assert_eq!(kiro.rows[0].remaining_percent, Some(75.0));
+    assert_eq!(kiro.rows[0].label_text, "\u{2007}75% Credit");
+    assert_eq!(kiro.rows[0].reset_text, "Reset: 12/03 09:00 (5d)");
+
     rl.providers[0].status = RateLimitStatus::Unavailable;
     rl.providers[0].credits = None;
+    let sections_unavail = build_vendor_menu_sections(Some(&rl), now, tz);
+    let kiro_unavail = sections_unavail
+        .iter()
+        .find(|s| s.provider == RateLimitProvider::Kiro)
+        .unwrap();
+    assert_eq!(kiro_unavail.header_text, "Kiro — Unavailable");
+    assert_eq!(kiro_unavail.rows[0].remaining_percent, None);
     assert_eq!(
-        format_provider_menu_lines(Some(&rl), RateLimitProvider::Kiro, "Kiro", now, tz),
-        ("Kiro: Unavailable".into(), "  Reset: -".into())
+        kiro_unavail.rows[0].label_text,
+        "\u{2007}\u{2012}\u{2012}% Credit"
     );
+    assert_eq!(kiro_unavail.rows[0].reset_text, "Reset: -");
 }

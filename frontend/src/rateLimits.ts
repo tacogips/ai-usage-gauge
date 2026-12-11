@@ -1,6 +1,6 @@
 import type { PieChartID, ProviderRateLimits, RateLimitCredits, RateLimitsResponse, RateLimitWindow } from "./api";
 
-export const pieChartIds: PieChartID[] = ["budget", "claude5h", "claudeWeekly", "claudeCredit", "codex5h", "codexWeekly", "codexCredit", "gemini5h", "geminiWeekly", "kiroCredit"];
+export const pieChartIds: PieChartID[] = ["budget", "claude5h", "claudeWeekly", "claudeCredit", "codex5h", "codexWeekly", "codexCredit", "gemini5h", "geminiWeekly", "kiroCredit", "muse5h", "museWeekly"];
 export function normalizePieCharts(value: unknown): PieChartID[] {
   const values = Array.isArray(value) ? value : [];
   const selected = pieChartIds.filter((id) => values.includes(id));

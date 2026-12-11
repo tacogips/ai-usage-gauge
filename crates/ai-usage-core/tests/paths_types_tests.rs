@@ -156,13 +156,17 @@ fn reset_pie_and_chart_color_wire_contracts() {
         "gemini5h",
         "geminiWeekly",
         "kiroCredit",
+        "muse5h",
+        "museWeekly",
     ];
-    assert_eq!(PieChartId::ALL.len(), 10);
+    assert_eq!(PieChartId::ALL.len(), 12);
     for (id, label) in PieChartId::ALL.iter().zip(labels) {
         assert_eq!(serde_json::to_value(id).unwrap(), json!(label));
     }
-    assert_eq!(PieChartId::menu_bar_cases().len(), 8);
+    assert_eq!(PieChartId::menu_bar_cases().len(), 10);
     assert!(PieChartId::menu_bar_cases().contains(&PieChartId::KiroCredit));
+    assert!(PieChartId::menu_bar_cases().contains(&PieChartId::Muse5h));
+    assert!(PieChartId::menu_bar_cases().contains(&PieChartId::MuseWeekly));
     assert!(!PieChartId::menu_bar_cases().contains(&PieChartId::ClaudeCredit));
     assert!(!PieChartId::menu_bar_cases().contains(&PieChartId::CodexCredit));
     let colors: ChartColors =

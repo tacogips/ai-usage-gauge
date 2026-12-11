@@ -140,8 +140,8 @@ fn rate_limits_json_has_all_providers() {
     let value: Value = serde_json::from_slice(&out.stdout).unwrap();
     assert_eq!(value["scope"], "local");
     let providers = value["providers"].as_array().unwrap();
-    assert_eq!(providers.len(), 4);
-    for name in ["claude", "codex", "gemini", "kiro"] {
+    assert_eq!(providers.len(), 5);
+    for name in ["claude", "codex", "gemini", "kiro", "muse"] {
         assert!(providers.iter().any(|p| p["provider"] == name));
     }
 }
@@ -268,6 +268,7 @@ async fn client_subcommands_round_trip_and_map_exit_codes() {
         menu_bar_ratio_labels: vec![PieChartId::Budget],
         menu_bar_show_cost: true,
         menu_bar_cost_only: false,
+        menu_usage_items: PieChartId::menu_usage_cases(),
     };
     let router = Arc::new(MachineDashboardRouter::new(
         paths,
@@ -279,6 +280,7 @@ async fn client_subcommands_round_trip_and_map_exit_codes() {
             Arc::new(MockRateFetcher(false)),
             Arc::new(MockRateFetcher(false)),
             Arc::new(MockRateFetcher(true)),
+            Arc::new(MockRateFetcher(false)),
             None,
         ))),
         chrono_tz::UTC,
