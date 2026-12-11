@@ -2,12 +2,13 @@
 
 ## Status
 
-Updated for the pure Rust + Tauri v2 architecture (see `design-docs/specs/design-rust-tauri-migration.md` for full migration details).
+Updated for the v0.9.0 pure Rust + GPUI architecture with zero-GPU resident menu-bar mode and translucent Bento UI (see `design-docs/specs/design-pure-gpui-migration.md`; `design-docs/specs/design-rust-tauri-migration.md` remains historical baseline for the native Rust core usage engine).
 
 ## Product Boundary
 
-`ccusage-gauge` is a macOS 14 or newer menu-bar and desktop dashboard application
-implemented in pure Rust and Tauri v2, paired with a cross-platform headless
+`ai-usage-gauge` is a macOS 14 or newer menu-bar and desktop dashboard application
+implemented in pure Rust and GPUI (consuming translucent Bento and chart primitives
+from `../emaki/crates/emaki-gpui`), paired with a cross-platform headless
 CLI and loopback HTTP server (`127.0.0.1`).
 
 Local usage collection natively scans Claude Code, Codex, and Antigravity JSONL
@@ -27,27 +28,36 @@ source defined in `design-subscription-rate-limits.md` and
 
 ## Target Boundaries
 
-- `crates/ccusage-core` owns configuration, state persistence, reset-window
+- `crates/ai-usage-core` owns configuration, state persistence, reset-window
   calculations, incremental local JSONL usage scanning, USD pricing, 5-hour
   block / daily / 15-minute session aggregation, SQLite caches and dashboard
   state stores, tolerant decoding of remote SSH `ccusage --json` responses,
   remote machine registry and collection, subscription rate-limit services,
   dashboard query services, the shared `MachineDashboardRouter`, the loopback
   HTTP server, and the loopback HTTP API client.
-- `crates/ccusage-cli` (`ccusage-gauge`) exposes help/version, local diagnostic
+- `crates/ai-usage-cli` (`ai-usage-gauge`) exposes help/version, local diagnostic
   commands, the foreground loopback `serve` host, `dashboard` launcher, and
-  typed `client` commands. It delegates all domain rules to `ccusage-core` and
-  carries no GUI or WebKit dependency so headless Linux builds remain supported.
-- `src-tauri` (`ccusage-gauge-app`) is a single-process Tauri v2 desktop app
-  owning the macOS menu-bar tray icon (RGBA template rasterization, title,
-  tooltip, live native menu, internal settings dialogs, and pure-Rust
-  `SMAppService` Launch at Login) and the embedded SolidJS `"main"` dashboard
-  window backed directly in-process via `dashboard_request` IPC.
-- `frontend/` owns the bun-built SolidJS SPA. Its compiled `frontend/dist`
-  assets are embedded in `ccusage-gauge-app` by Tauri and served from disk by
-  `ccusage-gauge serve`.
+  typed `client` commands. It delegates all domain rules to `ai-usage-core` and
+  carries no GUI, AppKit, or GPUI dependency so headless Linux builds remain supported.
+- `crates/ai-usage-app` (`ai-usage-gauge-app`) is a pure Rust macOS desktop
+  binary with two cleanly separated runtime modes:
+  1. **Resident menu-bar mode (default)**: Lightweight zero-GPU AppKit
+     (`NSApplication` with `ActivationPolicy::Accessory`) + `tray-icon` + `muda` +
+     `tiny-skia` menu-bar host owning background pollers, `MachineDashboardRouter`,
+     `SMAppService` Launch at Login, and an authenticated ephemeral loopback HTTP
+     control server (`127.0.0.1:0`) without initializing GPUI or Metal.
+  2. **On-demand GPUI UI mode (`--ui dashboard`, `--ui settings`, `--dashboard-only`)**:
+     Short-lived GPUI child process rendering translucent vibrancy Bento Dashboard
+     and Settings windows (`WindowBackgroundAppearance::Blurred` via
+     `../emaki/crates/emaki-gpui`) that exits cleanly when all GPUI windows close
+     so macOS reclaims 100% of Metal/GPU/VRAM resources.
+- `frontend/` owns the optional bun-built SolidJS SPA served from disk by
+  `ai-usage-gauge serve` for browser-based access using standard browser `fetch`
+  exclusively (with `@tauri-apps/api` and the legacy `desktopTransport.ts`
+  `dashboard_request` bridge removed); desktop builds and macOS app packaging no
+  longer depend on `frontend/dist`.
 
-Cargo workspace crate boundaries (`ccusage-core`, `ccusage-cli`, `src-tauri`)
+Cargo workspace crate boundaries (`crates/ai-usage-core`, `crates/ai-usage-cli`, `crates/ai-usage-app`)
 remain the default extension points.
 
 ## Runtime Data Flow
@@ -65,16 +75,33 @@ remain the default extension points.
 4. For enabled remote SSH machines, per-machine background pollers invoke
    remote `ccusage` (`blocks`, `daily`, `session`) over SSH using the fixed
    adapter and store completed historical days in per-machine SQLite caches.
-5. `ccusage-core` applies the active reset window and delivers snapshots to the
+5. `ai-usage-core` applies the active reset window and delivers snapshots to the
    in-process tray presenter and `MachineDashboardRouter`.
-6. The Tauri tray presenter updates its RGBA template icon, status title,
-   tooltip, and live menu items only when rendered inputs change, avoiding
-   flicker. Failed polls preserve the last successful snapshot while exposing a
-   stale/warning state without terminating the app.
-7. In `ccusage-gauge-app`, the dashboard window invokes `dashboard_request` IPC
-   directly against the in-process `MachineDashboardRouter` with no TCP socket.
-   In `ccusage-gauge serve`, the loopback HTTP service answers API queries from
-   the same router and serves the compiled SPA.
+6. The resident AppKit/`tray-icon`/`muda` tray presenter dispatches diffed RGBA
+   template icon, status title, tooltip, and live menu item updates onto the
+   macOS main thread only when rendered inputs change, avoiding flicker and
+   keeping GPU usage at 0%. Failed polls preserve the last successful snapshot
+   while exposing a stale/warning state without terminating the app.
+7. When the user opens Dashboard or Settings from the tray menu, the resident
+   process spawns an on-demand GPUI child (`ai-usage-gauge-app --ui dashboard|settings --control-port <port>`)
+   and hands off a per-session 256-bit bearer token over stdin. The child talks
+   to the resident's authenticated ephemeral loopback control server (`127.0.0.1:0`)
+   for `/api/*` queries, exclusive-owner persist-before-publish
+   `/control/settings/toggle` mutations (ordered under `settings_mutation_gate`
+   -> `<state_dir>/state.lock`, rejecting duplicate residents on startup and
+   revoking mutation authority before descriptor removal on shutdown), and
+   committed coalesced `POST /control/refresh` operations (reporting attempt
+   outcomes `200`/`207`/`503` independently of retained stale snapshots), and
+   exits cleanly when its windows close. Direct `ai-usage-gauge-app --ui settings`
+   (or `--ui dashboard`) without `--control-port` discovers a live resident via
+   mode-`0600` `<state_dir>/control.json` and attaches to the same authoritative
+   writer, falling back to locked offline `state.lock` read-modify-write only
+   when no live resident owns `<state_dir>`. In standalone `--dashboard-only`
+   mode (invoked by `ai-usage-gauge dashboard`), the GPUI process uses an
+   in-process `MachineDashboardRouter` with no TCP socket. In
+   `ai-usage-gauge serve`, the loopback HTTP service answers API queries from
+   the same router and serves the optional compiled browser SPA over standard
+   HTTP `fetch`.
 
 Polling is single-flight per machine: a timer tick does not start a second
 collection pass while one is active. Shutdown cancels polling and stops the
@@ -101,10 +128,11 @@ defaults:
 - `defaultResetTerm`: `daily`; this is the initial cycle used only when mutable
   state has no selected cycle.
 - `dashboardPort`: loopback port, default `18081`.
-- `dashboardAutostart`: `true`; whether tray mode (`ccusage-gauge-app`) opens
-  the in-process Tauri dashboard window automatically at startup (`true`) or
-  keeps it closed until requested from the tray menu (`false`). Neither mode
-  binds a TCP listener.
+- `dashboardAutostart`: `true`; whether resident menu-bar mode (`ai-usage-gauge-app`)
+  spawns the on-demand GPUI dashboard child window automatically at startup (`true`)
+  or keeps it closed until requested from the tray menu (`false`). Resident mode
+  binds only an authenticated ephemeral loopback control listener (`127.0.0.1:0`)
+  and never binds `dashboardPort`.
 - `pollIntervalSeconds`: `20`; polling cadence in whole seconds.
 - `cacheRetentionDays`: `365`; aggregate-cache lifetime in days from creation.
 
@@ -779,44 +807,46 @@ state rather than inventing a denominator.
 
 ## Menu-Bar Behavior
 
-Launching `ccusage-gauge-app` in tray mode runs as a macOS menu-bar accessory
-app sharing one in-process `MachineCollector`, `MachineDashboardRouter`, and
-`RateLimitUsageService` with no TCP listener. Startup honors
-`dashboardAutostart` from `ccusage-config.json`: when `true` (default), it opens
-the in-process `"main"` Tauri dashboard window automatically; when `false`, it
-keeps the window closed until opened from the tray menu. Closing the dashboard
-window hides/closes it and returns to accessory mode without stopping polling or
-quitting. Launching `ccusage-gauge dashboard` resolves the GUI executable via
-`CCUSAGE_GAUGE_DESKTOP_EXECUTABLE` (validated without sibling fallback when set)
-or sibling `ccusage-gauge-app` lookup when unset, and runs
-`ccusage-gauge-app --dashboard-only` to open a single tray-free in-process IPC
-window with no TCP listener that exits cleanly when the window closes.
+Launching `ai-usage-gauge-app` in resident mode runs as a lightweight, zero-GPU
+macOS menu-bar accessory app (`NSApplication` with `ActivationPolicy::Accessory`
++ `tray-icon` + `muda` + `tiny-skia`) owning one `MachineCollector`,
+`MachineDashboardRouter`, `RateLimitUsageService`, and an authenticated ephemeral
+loopback control server (`127.0.0.1:0`). The resident process never initializes
+GPUI, Metal, or any GPU context. Startup honors `dashboardAutostart` from
+`config.json`: when `true`, it spawns the on-demand `--ui dashboard` GPUI child
+process; when `false`, startup stays strictly menu-bar-only until the user clicks
+`Open dashboard` or `Settings...`. Closing all windows in a GPUI child process
+exits that child cleanly so macOS reclaims 100% of Metal/GPU/VRAM while the
+resident menu-bar daemon continues polling at 0% GPU usage. Launching
+`ai-usage-gauge dashboard` resolves the GUI executable via
+`AI_USAGE_GAUGE_DESKTOP_EXECUTABLE` / `CCUSAGE_GAUGE_DESKTOP_EXECUTABLE`
+(validated without sibling fallback when set) or sibling `ai-usage-gauge-app`
+lookup when unset, and runs `ai-usage-gauge-app --dashboard-only` to open a
+standalone tray-free GPUI dashboard window backed in-process with no TCP listener.
 
-The Tauri v2 tray icon renders a combined 2x Retina RGBA template image via
+The resident `tray-icon` renders a combined 2x Retina RGBA template image via
 `TrayIcon::set_icon_with_as_template` (area-proportional fill provider logos for
-Claude, Codex, and Gemini, the budget pie icon with warning triangle on failure,
-and optional inline ratio percentages), accompanied by the formatted USD cost
-via `TrayIcon::set_title` (when `menuBarShowCost` is enabled). Updates are
-skipped when display inputs are unchanged to prevent flicker. Its native menu
-exposes:
+Budget, Claude, Codex, Gemini, Muse, and Kiro plus optional opaque ratio glyphs),
+accompanied by the formatted USD cost via `TrayIcon::set_title` (when
+`menuBarShowCost` is enabled). Updates are skipped when display inputs are
+unchanged to prevent flicker. Its native `muda` menu exposes:
 
-- live budget usage summary and selected rate-limit rows updated via
-  `MenuItem::set_text`;
-- `Usage icons` and `Ratio text` toggles plus a `Menu bar display…` settings
-  dialog persisted to `state.json`;
-- `Set budget…` (USD budget and contributing machines), `Aggregation period`
-  (`Hourly`, `Daily`, `Weekly`, `Monthly`, `Custom hours…`), and
-  `Refresh interval` controls persisted to `state.json`;
-- a `Settings` submenu with `Launch at Login` backed on macOS by pure-Rust
-  `SMAppService.mainAppService` FFI;
-- a warning status icon and `Error Details` submenu when collection or
-  configuration fails, including the config path and a `Retry validation`
-  action;
-- in-process dashboard window open/close toggle (`Open dashboard`,
-  `Open dashboard window` / `Close dashboard`), `Refresh`, and `Quit`.
+- `Open dashboard`, `Refresh`, and `Settings...` actions;
+- live disabled (`enabled: false`) budget usage summary row updated in place;
+- per-vendor display-only (`enabled: false`) sections for Claude Code, Codex,
+  Gemini, Muse, and Kiro with colored remaining-% bar icons (`<=15%` red,
+  `<=35%` yellow, `<=65%` green-yellow, `>65%` green), figure-space tabular
+  alignment, `/W`, `/5h`, and `Credit` labels, and reset datetime + countdowns,
+  filtered live by `AppState.menu_usage_items`;
+- `Quit` (cleanly terminates any active GPUI child processes before exiting).
 
-See `design-docs/specs/design-rust-tauri-migration.md` for full tray rendering
-and lifecycle details.
+Settings (`Menu usage`, `Usage icons` with sole-icon lock, `Ratio text`,
+`Aggregation period`, and `Launch at Login` backed by macOS `SMAppService`) are
+edited in the on-demand translucent Bento GPUI Settings window (`--ui settings`),
+persisting immediately to `AppState` and live-syncing the resident menu bar.
+
+See `design-docs/specs/design-pure-gpui-migration.md` for full zero-GPU tray,
+authenticated loopback control IPC, and translucent Bento GPUI UI details.
 
 ## Dashboard Service
 
@@ -904,13 +934,13 @@ aggregation-period mutations remain menu-bar actions. Every explicit control
 mutation uses the common loopback authority, exact same-origin/fetch-metadata,
 and `X-CCUsage-Gauge-Mutation: 1` gate defined by the remote-machine design.
 
-Static assets for `ccusage-gauge serve` are resolved in this order: an explicit
-`--assets` override, adjacent Formula/Linux `share/ccusage-gauge/web`, then
-macOS bundle `Contents/Resources/Web`. `ccusage-gauge-app` embeds compiled
-`frontend/dist` assets directly via Tauri. Resolution is read-only and failure
-produces a `503 assets_missing` diagnostic response rather than exposing a
-directory listing. Formula and Cask build validation must exercise their
-respective layouts.
+Static assets for optional `ai-usage-gauge serve` browser access are resolved in
+this order: an explicit `--assets` override, adjacent Formula/Linux
+`share/ai-usage-gauge/web`, then macOS bundle `Contents/Resources/Web`. The
+native desktop app (`ai-usage-gauge-app`) renders natively via GPUI and does not
+embed or require `frontend/dist`. Resolution for `serve` is read-only and
+failure produces a `503 assets_missing` diagnostic response rather than exposing
+a directory listing.
 
 ## Remote Machine Collection
 
@@ -1098,20 +1128,27 @@ selection defaults to the budget pie only.
 
 ## Rollout and Verification Constraints
 
-Implementation proceeds in dependency order: documentation; `ccusage-core`
-contracts and unit tests; `ccusage-cli` commands and tests; `src-tauri` tray
-and dashboard app; packaging, smoke, and CI scripts; Swift artifact removal;
-then full verification and documentation synchronization. Narrow crate tests
-and `cargo clippy` run after each milestone. The final gate includes
-`mise run frontend:check`, `mise run frontend:test`, `mise run frontend:build`,
-`cargo test --workspace`, `cargo clippy --workspace --all-targets -- -D warnings`,
-`cargo build --workspace`, CLI/dashboard/asset smoke checks, and Homebrew
-Formula/Cask `--dry-run` checks.
+Implementation proceeds in dependency order: documentation; workspace Rust
+1.100.0 + `emaki-gpui` migration, Tauri removal (including `frontend/`
+`@tauri-apps/api` and `desktopTransport.ts`), and pinned sibling `../emaki`
+resolution for `.github/workflows/linux-amd64-build.yml`; zero-GPU resident
+AppKit + `tray-icon` + `muda` menu-bar runtime, `state.lock`/`control.json`
+authoritative writer, and committed-refresh loopback control server; additive
+`ai-usage-core` distinct session-identity tracking; translucent Bento GPUI Dashboard
+and Settings views; build/packaging script decoupling and `0.9.0` version bump;
+then full verification. Narrow crate tests and `cargo clippy` run after each
+milestone. The final gate includes `cargo test --locked --workspace`,
+`cargo clippy --locked --workspace --all-targets -- -D warnings`,
+`mise run verify:lean`, `mise run frontend:check`, `mise run frontend:test`,
+`mise run smoke:dashboard`, clean-checkout Linux amd64 headless CLI build/test,
+installed-assets smoke, and matching `ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz`
+artifact upload with pinned sibling `../emaki` under Rust `1.100.0`, local app
+build without `frontend/dist`, and Homebrew Formula/Cask `--dry-run` checks.
 
-Built frontend assets must have an explicit packaged-resource location for both
-Homebrew Formula (`share/ccusage-gauge/web`) and Cask (`Contents/Resources/Web`
-plus Tauri embedded `frontend/dist`). No commit or push is implied by this
-design.
+Desktop macOS `.app` bundles and Homebrew Cask DMGs do not require `frontend/dist`.
+Optional browser assets (`share/ai-usage-gauge/web`) remain supported for
+`ai-usage-gauge serve` and headless Linux CLI releases when built. No commit or
+push is implied by this design.
 
 Remote-machine rollout additionally requires `cargo build --workspace`,
 `cargo test --workspace`, `cd frontend && bun install && bun run build`, and
@@ -1133,9 +1170,9 @@ fallback.
   Claude, Codex, and Antigravity JSONL fixtures without regressions.
 - Remote SSH v20.0.17+ payload variants must remain verified by sanitized
   fixtures.
-- Async/thread safety around Tokio polling, Tauri main-thread tray updates,
-  PTY lifecycle, and loopback HTTP shutdown must be verified without data races
-  or orphaned child processes.
+- Async/thread safety around Tokio polling, AppKit main-thread tray updates,
+  GPUI child process lifecycle, PTY lifecycle, and loopback HTTP shutdown must
+  be verified without data races or orphaned child processes.
 - Calendar-period boundary tests must establish behavior across local
   time-zone changes and daylight-saving transitions.
 - Asset discovery must be tested from explicit `--assets`, Homebrew formula,

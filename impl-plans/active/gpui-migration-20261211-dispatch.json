@@ -1,0 +1,365 @@
+{
+  "taskId": "gpui-migration-20261211",
+  "workflowMode": "issue-resolution",
+  "implementationBranch": "main",
+  "baseBranch": "main",
+  "remote": "origin",
+  "originalHead": "aa49c171a8c86d2da0111cd15332f292e21fa854",
+  "designDocPaths": [
+    "design-docs/specs/design-pure-gpui-migration.md",
+    "design-docs/specs/architecture.md",
+    "design-docs/specs/command.md",
+    "design-docs/user-qa/2026-12-11-gpui-migration-decisions.md"
+  ],
+  "evidenceRoot": "tmp/gpui-migration-20261211",
+  "reviewContext": {
+    "issueReference": "local:v0.9.0-pure-gpui-migration (workflowExecutionId gemini-neon-terra-design-and-implement-review-loop-session-1017)",
+    "userProblem": "Migrate ai-usage-gauge to v0.9.0 pure Rust + GPUI by completely removing Tauri (crates, configs, src-tauri, and frontend @tauri-apps/api transport), implementing a zero-GPU resident macOS menu-bar daemon (AppKit Accessory + tray-icon + muda + tiny-skia + authenticated loopback control server) that spawns on-demand translucent Bento GPUI Dashboard and Settings child processes consuming ../emaki/crates/emaki-gpui, updating toolchain/packaging/Linux CI, and bumping version to 0.9.0.",
+    "requiredOutcomes": [
+      "Completely remove Tauri (tauri, tauri-build, tauri-macros, wry, tao, src-tauri/, and frontend @tauri-apps/api + desktopTransport.ts) and move the desktop crate to crates/ai-usage-app (package/binary ai-usage-gauge-app, library ai_usage_gauge_app).",
+      "Pin rust = 1.100.0 in mise.toml and .github/workflows/linux-amd64-build.yml, add emaki-gpui = { path = \"../emaki/crates/emaki-gpui\" } and gpui-pre =0.3.14 / gpui-pre-platform =0.3.14, and bump version to 0.9.0 in VERSION, Cargo.toml, Cargo.lock, and Resources/MenuBarInfo.plist.",
+      "Implement zero-GPU resident menu-bar mode using AppKit NSApplication (ActivationPolicy::Accessory) + tray-icon + muda + tiny-skia + Tokio pollers + authenticated ephemeral 127.0.0.1:0 loopback control server with exclusive ownership, persist-before-publish Settings mutations, and revoke-before-release shutdown.",
+      "Preserve all existing tray menu visuals and behaviors: template menu-bar fill icons (Budget, Claude, Codex, Gemini, Muse, Kiro), opaque ratio glyphs, display-only per-vendor sections with colored remaining-% bars (<=15% red, <=35% yellow, <=65% green-yellow, >65% green), figure-space alignment, /W, /5h, and Credit labels, reset datetime + countdowns, Refresh, Settings..., Open dashboard, and Quit.",
+      "Implement on-demand GPUI child processes (--ui dashboard, --ui settings, --dashboard-only) with WindowBackgroundAppearance::Blurred and emaki_gpui::kit::bento / DonutGauge / QuotaBar / StackedBarChart adapting to Light and Dark macOS appearance, exiting cleanly when all GPUI windows close so 100% of Metal/GPU/VRAM resources are reclaimed.",
+      "Add exact, granularity-invariant distinct Sessions KPI tracking (with raw-event scan provenance, additive local SQLite session tables, and exact/partial/unavailable classification) and per-machine coalesced refresh outcomes (RefreshAllOutcome) in crates/ai-usage-core.",
+      "Decouple desktop and Homebrew packaging scripts from Tauri and frontend/dist, provision pinned sibling ../emaki in .github/workflows/linux-amd64-build.yml for clean Linux headless CLI builds, and pass full workspace tests, clippy -D warnings, Lean 4 formal proofs, frontend checks/smoke, local app build, and Homebrew dry-runs."
+    ],
+    "nonGoals": [
+      "Do not modify existing SQLite PRAGMA user_version = 1, legacy coverage tables, or remote SSH cache schemas.",
+      "Do not remove frontend/ or disable the optional ai-usage-gauge serve browser dashboard.",
+      "Do not change crates/ai-usage-core or crates/ai-usage-cli Rust edition from 2021.",
+      "Do not execute live Apple notarization, signing, or GitHub release uploads, and do not push to origin (gitPush: false).",
+      "Do not touch, revert, stage, or commit pre-existing unrelated working tree files (.ign/*, .claude/*, .codex/*, scripts/riela-status.py)."
+    ],
+    "constraints": [
+      "Local-only run (gitPush: false): commit locally on main only, never push to origin.",
+      "Zero GPUI, Metal, or GPU context initialization in resident menu-bar mode (no gpui/emaki_gpui imports in resident daemon or tray modules).",
+      "Keep every Rust source file in the workspace strictly under 1000 lines, rustfmt clean (--edition 2021), and cargo clippy --locked --workspace --all-targets -- -D warnings clean.",
+      "Preserve all 16 formal Lean 4 invariant sections in verification/AppInvariants.lean (lean -DwarningAsError=true).",
+      "Follow AGENTS.md: no emojis in output, code, or docs, and no AI tool attribution or co-authorship in commit messages.",
+      "Preserve pre-existing unrelated files (.ign/*, .claude/*, .codex/*, scripts/riela-status.py) untouched."
+    ],
+    "designDecisionsAndRationale": [
+      {
+        "decision": "Split resident menu-bar runtime (AppKit Accessory + tray-icon + muda + tiny-skia + ephemeral loopback HTTP control server) from on-demand GPUI child processes spawned via the same binary (--ui dashboard / --ui settings / --dashboard-only).",
+        "rationale": "Guarantees 0% GPU/Metal/VRAM usage while running in menu-bar-only mode and allows macOS to reclaim 100% of GPU resources immediately when GPUI windows close."
+      },
+      {
+        "decision": "Enforce strict lock hierarchy (mutation_gate -> state.lock -> router.state/fetcher_state), exclusive resident ownership via fail-closed 0600 control.json + /api/health probe over raw std::net::TcpStream (500ms), persist-before-publish Settings toggles, and unified revoke-before-release shutdown.",
+        "rationale": "Guarantees strictly one authoritative Settings writer across resident startup, duplicate launch, queued mutations, shutdown, and direct/offline fallback without stale overwrites, deadlocks, or reqwest::blocking dependencies."
+      },
+      {
+        "decision": "Add MachineCollector::refresh_all_with_outcomes returning RefreshAllOutcome and derive POST /control/refresh HTTP status (200/207/503) strictly from completed current attempts rather than cached stale snapshots.",
+        "rationale": "Ensures Dashboard Refresh waits for committed updates before reloading and surfaces honest partial (207) or total (503) failure banners while retaining last-good displayed data."
+      },
+      {
+        "decision": "Implement exact distinct Sessions KPI via SnapshotSessionMeta, raw_events_observed_from/through scan provenance propagated through CostSnapshotMerge::merge and CostSnapshot::applying, and local-only additive SQLite tables in cache/session_store.rs (keeping types.rs and aggregation_cache.rs under 1000 lines).",
+        "rationale": "Guarantees granularity-invariant distinct session counts without fabricating sessions from empty IDs or misreporting incomplete rolling/warm-cache/legacy/SSH scopes as exact."
+      },
+      {
+        "decision": "Pin Rust 1.100.0 and sibling tacogips/emaki checkout at commit 4153547fcbb444fc787ddab77b59d562a441f6bc in .github/workflows/linux-amd64-build.yml while compiling only headless ai-usage-core and ai-usage-cli on Linux.",
+        "rationale": "Satisfies Cargo workspace path-dependency resolution for ../emaki/crates/emaki-gpui from clean Linux checkouts without compiling any GUI crate on Linux."
+      }
+    ],
+    "intentionalTradeoffs": [
+      "Interactive macOS visual verification (Light/Dark vibrancy, .app bundle child focus under LSUIElement=true, Activity Monitor 0% GPU measurement, live resident+direct Settings tray sync) remains outside headless automated tests and is explicitly documented as a manual verification boundary.",
+      "If tacogips/emaki is private, .github/workflows/linux-amd64-build.yml requires configuring secrets.EMAKI_READ_TOKEN in GitHub repository settings."
+    ],
+    "supportedEdgeCases": [
+      "Duplicate resident launch detects live owner via control.json + /api/health under state.lock and exits cleanly without publishing a second descriptor or mutating state.",
+      "Resident shutdown (Quit, SIGINT, SIGTERM) drains any in-flight Settings edit, rejects queued edits with 503 resident_shutting_down, and removes control.json only after mutation_active = false.",
+      "Direct --ui settings discovers a running resident via control.json and routes edits through it, falling back cleanly under state.lock when offline or after resident shutdown.",
+      "Unwritable state path fails closed with 503 state_persist_failed without mutating router.state, fetcher_state, or displayed Settings checkboxes.",
+      "Ordinary recent12h Sessions queries after a complete local commit return exact with sessionObservedThrough; warm-cache watermarks, progressive mid-scan snapshots, missing session_id records, legacy unbackfilled days, and SSH machines never return exact (and zero-session incomplete rolling scopes return unavailable).",
+      "Watermarked live-day SQLite writes union morning and afternoon sessions while pre-v0.9 legacy live_day_watermarks never claim whole-day exact session coverage.",
+      "Cached total Refresh failure (prior snapshot retained as Stale) returns HTTP 503 and displays an error banner while retaining last-good data."
+    ],
+    "outOfScopeEdgeCases": [
+      "Remote SSH session-level identity extraction (remote ccusage aggregate payloads lack per-session IDs).",
+      "Publishing or vendoring emaki-gpui outside the sibling ../emaki workspace path.",
+      "Linux GUI/X11/Wayland compilation of ai-usage-gauge-app."
+    ],
+    "sourcePaths": [
+      "VERSION",
+      "Resources/MenuBarInfo.plist",
+      "mise.toml",
+      "Cargo.toml",
+      "Cargo.lock",
+      "crates/ai-usage-app",
+      "crates/ai-usage-core/src/types.rs",
+      "crates/ai-usage-core/src/aggregation",
+      "crates/ai-usage-core/src/cache",
+      "crates/ai-usage-core/src/dashboard",
+      "crates/ai-usage-core/tests",
+      "crates/ai-usage-cli/src/cli.rs",
+      "crates/ai-usage-cli/tests/cli_tests.rs",
+      "frontend/package.json",
+      "frontend/bun.lock",
+      "frontend/src/api.ts",
+      "scripts/build-local-app.sh",
+      "scripts/build-e2e-app.sh",
+      "scripts/build-homebrew-cask-release.sh",
+      "scripts/build-homebrew-release.sh",
+      "scripts/render-homebrew-formula.sh",
+      ".github/workflows/linux-amd64-build.yml"
+    ]
+  },
+  "plans": [
+    {
+      "planId": "gpui-01-workspace-and-app-scaffold",
+      "planPath": "impl-plans/active/gpui-01-workspace-and-app-scaffold.md",
+      "wave": 1,
+      "dependsOn": [],
+      "writePaths": [
+        "VERSION",
+        "Resources/MenuBarInfo.plist",
+        "mise.toml",
+        "Cargo.toml",
+        "Cargo.lock",
+        "src-tauri",
+        "crates/ai-usage-app",
+        "crates/ai-usage-core/src/dashboard/desktop_executable.rs",
+        "crates/ai-usage-cli/src/cli.rs",
+        "target"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "target"
+      ],
+      "acceptanceCriteria": [
+        "src-tauri/ is deleted and zero Tauri/wry/tao crates exist in Cargo.toml or Cargo.lock.",
+        "VERSION, Cargo.toml, Cargo.lock, and Resources/MenuBarInfo.plist all report 0.9.0.",
+        "mise.toml pins rust = 1.100.0 and decouples desktop tasks from frontend:build.",
+        "crates/ai-usage-app compiles cleanly with emaki-gpui, gpui-pre =0.3.14, tray-icon, muda, and objc2/dispatch2, exposes SettingsSnapshot.launch_at_login_requires_approval, build_settings_snapshot, and apply_settings_toggle_to_state, and passes both tray_icons_tests and menu_and_settings_model_tests."
+      ],
+      "verification": [
+        "test ! -e src-tauri",
+        "rg -n 'name = \"(tauri|tauri-build|tauri-macros|wry|tao)\"' Cargo.lock; test $? -eq 1",
+        "mise exec -- rustc --version | grep -Fq \"1.100.0\"",
+        "rustfmt --edition 2021 --check crates/ai-usage-app/src/lib.rs crates/ai-usage-app/src/main.rs crates/ai-usage-app/src/tray_icons.rs crates/ai-usage-app/src/tray_menu.rs crates/ai-usage-app/src/launch_at_login.rs crates/ai-usage-app/src/settings_model.rs crates/ai-usage-app/tests/tray_icons_tests.rs crates/ai-usage-app/tests/menu_and_settings_model_tests.rs crates/ai-usage-core/src/dashboard/desktop_executable.rs crates/ai-usage-cli/src/cli.rs",
+        "mise exec -- cargo check --locked --workspace --all-targets",
+        "mise exec -- cargo test --locked -p ai-usage-gauge-app --test tray_icons_tests",
+        "mise exec -- cargo test --locked -p ai-usage-gauge-app --test menu_and_settings_model_tests",
+        "mise exec -- cargo test --locked -p ai-usage-core --test dashboard_router_tests resolve_desktop_executable",
+        "plutil -lint Resources/MenuBarInfo.plist"
+      ]
+    },
+    {
+      "planId": "gpui-02-frontend-tauri-removal",
+      "planPath": "impl-plans/active/gpui-02-frontend-tauri-removal.md",
+      "wave": 1,
+      "dependsOn": [],
+      "writePaths": [
+        "frontend/package.json",
+        "frontend/bun.lock",
+        "frontend/bun.lockb",
+        "frontend/src/desktopTransport.ts",
+        "frontend/tests/desktopTransport.test.ts",
+        "frontend/src/api.ts",
+        "frontend/node_modules",
+        "frontend/dist"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "frontend/node_modules",
+        "frontend/dist"
+      ],
+      "acceptanceCriteria": [
+        "@tauri-apps/api is absent from frontend/package.json and frontend/bun.lock.",
+        "frontend/src/desktopTransport.ts and frontend/tests/desktopTransport.test.ts are deleted.",
+        "frontend/src/api.ts uses standard browser fetch() exclusively while preserving abort/timeout/mutation-header behavior.",
+        "bun install --frozen-lockfile, bun run check, bun test, and bun run build all exit 0."
+      ],
+      "verification": [
+        "test ! -e frontend/src/desktopTransport.ts && test ! -e frontend/tests/desktopTransport.test.ts",
+        "rg -n '@tauri-apps/api|dashboard_request|desktopTransport|dashboardFetch' frontend/package.json frontend/bun.lock frontend/src frontend/tests; test $? -eq 1",
+        "cd frontend && bun install --frozen-lockfile && bun run check && bun test && bun run build"
+      ]
+    },
+    {
+      "planId": "gpui-03-core-sessions-and-refresh-outcomes",
+      "planPath": "impl-plans/active/gpui-03-core-sessions-and-refresh-outcomes.md",
+      "wave": 2,
+      "dependsOn": [
+        "gpui-01-workspace-and-app-scaffold"
+      ],
+      "writePaths": [
+        "crates/ai-usage-core/src/types.rs",
+        "crates/ai-usage-core/src/aggregation/collector.rs",
+        "crates/ai-usage-core/src/aggregation/snapshot_service.rs",
+        "crates/ai-usage-core/src/aggregation/merge.rs",
+        "crates/ai-usage-core/src/cache/mod.rs",
+        "crates/ai-usage-core/src/cache/aggregation_cache.rs",
+        "crates/ai-usage-core/src/cache/session_store.rs",
+        "crates/ai-usage-core/src/dashboard/mod.rs",
+        "crates/ai-usage-core/src/dashboard/sessions.rs",
+        "crates/ai-usage-core/src/dashboard/query.rs",
+        "crates/ai-usage-core/src/dashboard/router.rs",
+        "crates/ai-usage-core/tests/sessions_and_refresh_tests.rs",
+        "crates/ai-usage-core/tests/aggregation_tests.rs",
+        "crates/ai-usage-core/tests/dashboard_router_tests.rs",
+        "crates/ai-usage-cli/tests/cli_tests.rs",
+        "target"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "target"
+      ],
+      "acceptanceCriteria": [
+        "MachineCollector::refresh_all_with_outcomes reports per-machine attempt outcomes independently of cached snapshots.",
+        "Distinct Sessions KPI passes all exact, partial, unavailable, warm-cache, progressive, same-day-gap, missing-ID, and post-commit rolling-cutoff tests.",
+        "Every edited/added Rust file in crates/ai-usage-core is strictly under 1000 lines and passes rustfmt, cargo test, and cargo clippy -D warnings."
+      ],
+      "verification": [
+        "rustfmt --edition 2021 --check crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/aggregation/collector.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/aggregation/merge.rs crates/ai-usage-core/src/cache/mod.rs crates/ai-usage-core/src/cache/aggregation_cache.rs crates/ai-usage-core/src/cache/session_store.rs crates/ai-usage-core/src/dashboard/mod.rs crates/ai-usage-core/src/dashboard/sessions.rs crates/ai-usage-core/src/dashboard/query.rs crates/ai-usage-core/src/dashboard/router.rs crates/ai-usage-core/tests/sessions_and_refresh_tests.rs crates/ai-usage-core/tests/aggregation_tests.rs crates/ai-usage-core/tests/dashboard_router_tests.rs crates/ai-usage-cli/tests/cli_tests.rs",
+        "wc -l crates/ai-usage-core/src/types.rs crates/ai-usage-core/src/cache/aggregation_cache.rs crates/ai-usage-core/src/aggregation/snapshot_service.rs crates/ai-usage-core/src/dashboard/sessions.rs crates/ai-usage-core/src/cache/session_store.rs",
+        "mise exec -- cargo test --locked -p ai-usage-core --test sessions_and_refresh_tests",
+        "mise exec -- cargo test --locked -p ai-usage-core -p ai-usage-cli",
+        "mise exec -- cargo clippy --locked -p ai-usage-core -p ai-usage-cli --all-targets -- -D warnings"
+      ]
+    },
+    {
+      "planId": "gpui-04-packaging-scripts-and-linux-ci",
+      "planPath": "impl-plans/active/gpui-04-packaging-scripts-and-linux-ci.md",
+      "wave": 2,
+      "dependsOn": [
+        "gpui-01-workspace-and-app-scaffold"
+      ],
+      "writePaths": [
+        "scripts/build-local-app.sh",
+        "scripts/build-e2e-app.sh",
+        "scripts/build-homebrew-cask-release.sh",
+        "scripts/build-homebrew-release.sh",
+        "scripts/render-homebrew-formula.sh",
+        ".github/workflows/linux-amd64-build.yml"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [],
+      "acceptanceCriteria": [
+        "All four desktop/Homebrew build scripts pass bash -n and no longer require frontend/dist or Tauri.",
+        "Both Homebrew --dry-run commands exit 0 and reference version 0.9.0.",
+        ".github/workflows/linux-amd64-build.yml uses Rust 1.100.0, pins sibling tacogips/emaki, runs headless CLI build + installed-assets smoke in ai-usage-gauge, and uploads ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz with if-no-files-found: error."
+      ],
+      "verification": [
+        "bash -n scripts/build-local-app.sh scripts/build-e2e-app.sh scripts/build-homebrew-cask-release.sh scripts/build-homebrew-release.sh scripts/render-homebrew-formula.sh",
+        "rg -n 'frontend/dist|Resources/Web|Tauri' scripts/build-local-app.sh scripts/build-e2e-app.sh scripts/build-homebrew-cask-release.sh; test $? -eq 1",
+        "scripts/build-homebrew-cask-release.sh --dry-run",
+        "scripts/build-homebrew-release.sh --dry-run",
+        "rg -n 'toolchain: \"1.100.0\"|4153547fcbb444fc787ddab77b59d562a441f6bc|ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz|if-no-files-found: error' .github/workflows/linux-amd64-build.yml"
+      ]
+    },
+    {
+      "planId": "gpui-05-resident-daemon-and-tray",
+      "planPath": "impl-plans/active/gpui-05-resident-daemon-and-tray.md",
+      "wave": 3,
+      "dependsOn": [
+        "gpui-01-workspace-and-app-scaffold",
+        "gpui-03-core-sessions-and-refresh-outcomes"
+      ],
+      "writePaths": [
+        "crates/ai-usage-app/src/state_lock.rs",
+        "crates/ai-usage-app/src/control_protocol.rs",
+        "crates/ai-usage-app/src/child_manager.rs",
+        "crates/ai-usage-app/src/runtime.rs",
+        "crates/ai-usage-app/src/control_server.rs",
+        "crates/ai-usage-app/src/tray_runtime.rs",
+        "crates/ai-usage-app/tests/resident_control_and_menu_tests.rs",
+        "target"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "target"
+      ],
+      "acceptanceCriteria": [
+        "Zero GPUI/Metal imports exist in any resident daemon or tray module.",
+        "Resident control server, exclusive startup ownership, revoke-before-release shutdown, persist-before-publish Settings toggles, and attempt-derived committed Refresh (200/207/503) all pass automated tests in resident_control_and_menu_tests.rs.",
+        "Every file under crates/ai-usage-app/src/ owned by this plan is strictly under 1000 lines and passes rustfmt and clippy -D warnings."
+      ],
+      "verification": [
+        "rg -n 'emaki_gpui|gpui::|gpui_platform' crates/ai-usage-app/src/state_lock.rs crates/ai-usage-app/src/control_protocol.rs crates/ai-usage-app/src/child_manager.rs crates/ai-usage-app/src/runtime.rs crates/ai-usage-app/src/control_server.rs crates/ai-usage-app/src/tray_runtime.rs; test $? -eq 1",
+        "rustfmt --edition 2021 --check crates/ai-usage-app/src/state_lock.rs crates/ai-usage-app/src/control_protocol.rs crates/ai-usage-app/src/child_manager.rs crates/ai-usage-app/src/runtime.rs crates/ai-usage-app/src/control_server.rs crates/ai-usage-app/src/tray_runtime.rs crates/ai-usage-app/tests/resident_control_and_menu_tests.rs",
+        "wc -l crates/ai-usage-app/src/state_lock.rs crates/ai-usage-app/src/control_protocol.rs crates/ai-usage-app/src/child_manager.rs crates/ai-usage-app/src/runtime.rs crates/ai-usage-app/src/control_server.rs crates/ai-usage-app/src/tray_runtime.rs",
+        "mise exec -- cargo test --locked -p ai-usage-gauge-app --test resident_control_and_menu_tests",
+        "mise exec -- cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings"
+      ]
+    },
+    {
+      "planId": "gpui-06-gpui-bento-ui",
+      "planPath": "impl-plans/active/gpui-06-gpui-bento-ui.md",
+      "wave": 4,
+      "dependsOn": [
+        "gpui-05-resident-daemon-and-tray"
+      ],
+      "writePaths": [
+        "crates/ai-usage-app/src/dashboard_model.rs",
+        "crates/ai-usage-app/src/ui/mod.rs",
+        "crates/ai-usage-app/src/ui/backend.rs",
+        "crates/ai-usage-app/src/ui/dashboard.rs",
+        "crates/ai-usage-app/src/ui/dashboard_panes.rs",
+        "crates/ai-usage-app/src/ui/settings.rs",
+        "crates/ai-usage-app/tests/dashboard_model_and_ui_backend_tests.rs",
+        "target"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "target"
+      ],
+      "acceptanceCriteria": [
+        "Dashboard and Settings GPUI views use WindowBackgroundAppearance::Blurred, emaki_gpui::kit::bento, DonutGauge, QuotaBar, and StackedBarChart, adapting to Light and Dark macOS appearance.",
+        "All dashboard_model and ui/backend tests pass, covering direct-to-resident discovery, offline fallback, failure banners, committed Refresh, and Sessions KPI formatting.",
+        "Every file in crates/ai-usage-app/src/ is strictly under 1000 lines and passes rustfmt and clippy -D warnings."
+      ],
+      "verification": [
+        "rustfmt --edition 2021 --check crates/ai-usage-app/src/dashboard_model.rs crates/ai-usage-app/src/ui/mod.rs crates/ai-usage-app/src/ui/backend.rs crates/ai-usage-app/src/ui/dashboard.rs crates/ai-usage-app/src/ui/dashboard_panes.rs crates/ai-usage-app/src/ui/settings.rs crates/ai-usage-app/tests/dashboard_model_and_ui_backend_tests.rs",
+        "wc -l crates/ai-usage-app/src/dashboard_model.rs crates/ai-usage-app/src/ui/*.rs",
+        "mise exec -- cargo test --locked -p ai-usage-gauge-app --test dashboard_model_and_ui_backend_tests",
+        "mise exec -- cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings"
+      ]
+    },
+    {
+      "planId": "gpui-07-app-wiring-and-full-gate",
+      "planPath": "impl-plans/active/gpui-07-app-wiring-and-full-gate.md",
+      "wave": 5,
+      "dependsOn": [
+        "gpui-02-frontend-tauri-removal",
+        "gpui-04-packaging-scripts-and-linux-ci",
+        "gpui-05-resident-daemon-and-tray",
+        "gpui-06-gpui-bento-ui"
+      ],
+      "writePaths": [
+        "crates/ai-usage-app/src/main.rs",
+        "crates/ai-usage-app/src/lib.rs",
+        "crates/ai-usage-app/tests/app_cli_and_sync_tests.rs",
+        "target"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [
+        "target"
+      ],
+      "acceptanceCriteria": [
+        "ai-usage-gauge-app supports default resident zero-GPU mode, --dashboard-only, --ui dashboard [--control-port <port>], and --ui settings [--control-port <port>], exiting 2 on invalid arguments.",
+        "Every command in the Full Verification Gate exits 0 with complete evidence.",
+        "All pre-existing working tree files (.ign/*, .claude/*, .codex/*, scripts/riela-status.py) remain untouched."
+      ],
+      "verification": [
+        "test ! -e src-tauri",
+        "rg -n 'name = \"(tauri|tauri-build|tauri-macros|wry|tao)\"' Cargo.lock; test $? -eq 1",
+        "rg -n '@tauri-apps/api|dashboard_request' frontend/package.json frontend/bun.lock frontend/src; test $? -eq 1",
+        "grep -Fxq '0.9.0' VERSION && grep -Fq 'version = \"0.9.0\"' Cargo.toml && plutil -extract CFBundleShortVersionString raw Resources/MenuBarInfo.plist | grep -Fxq '0.9.0'",
+        "rustfmt --edition 2021 --check crates/ai-usage-app/src/main.rs crates/ai-usage-app/src/lib.rs crates/ai-usage-app/tests/app_cli_and_sync_tests.rs",
+        "git ls-files --cached --others --exclude-standard -z -- '*.rs' | xargs -0 wc -l | awk '$2 != \"total\" && $1 >= 1000 { print; failed = 1 } END { exit failed }'",
+        "mise exec -- cargo test --locked --workspace",
+        "mise exec -- cargo clippy --locked --workspace --all-targets -- -D warnings",
+        "mise exec -- lean -DwarningAsError=true -- verification/AppInvariants.lean",
+        "mise exec -- cargo test --locked -p ai-usage-core -p ai-usage-cli",
+        "mise exec -- cargo build --locked --release -p ai-usage-cli",
+        "mise run frontend:check",
+        "mise run frontend:test",
+        "mise run smoke:dashboard",
+        "mise exec -- bash scripts/build-local-app.sh",
+        "scripts/build-homebrew-cask-release.sh --dry-run",
+        "scripts/build-homebrew-release.sh --dry-run"
+      ]
+    }
+  ]
+}

@@ -2,8 +2,8 @@
 
 ## Status
 
-Updated for the pure Rust + Tauri v2 workspace (see
-`design-docs/specs/design-rust-tauri-migration.md`).
+Updated for the v0.9.0 pure Rust + GPUI workspace (see
+`design-docs/specs/design-pure-gpui-migration.md`).
 
 ## Public Commands
 
@@ -35,8 +35,8 @@ defaults remain `~/.config/ccusage-gauge/ccusage-config.json` and
 
 The generated configuration defaults are `ccusagePath: null`,
 `defaultResetTerm: daily`, `dashboardPort: 18081`,
-`dashboardAutostart: true` (controls whether tray mode opens the in-process
-dashboard window on startup), and `pollIntervalSeconds: 20`. `config-check`
+`dashboardAutostart: true` (controls whether resident menu-bar mode spawns the
+on-demand GPUI dashboard child window on startup), and `pollIntervalSeconds: 20`. `config-check`
 reports these effective values but does not rewrite an existing configuration
 file.
 
@@ -71,26 +71,58 @@ process, printing a concise human-readable summary or (`--json`) the exact
 rate-limits` queries `GET /api/rate-limits` from a running loopback server.
 Neither command prints, persists, or returns credentials or raw upstream output.
 
-`dashboard` launches `ccusage-gauge-app --dashboard-only` to open one tray-free
-native Tauri window backed by the in-process `MachineCollector` and
-`MachineDashboardRouter` over Tauri IPC without binding a TCP/loopback HTTP
-port (always opening the window regardless of `dashboardAutostart`). Executable
-resolution preserves the documented override precedence:
+`dashboard` launches `ai-usage-gauge-app --dashboard-only` to open one tray-free
+native GPUI translucent Bento dashboard window backed by an in-process
+`MachineCollector` and `MachineDashboardRouter` without binding a TCP/loopback
+HTTP port (always opening the window regardless of `dashboardAutostart`).
+Executable resolution preserves the documented override precedence:
 
-1. If `CCUSAGE_GAUGE_DESKTOP_EXECUTABLE` is set in the environment (including
-   empty), `ccusage-gauge dashboard` validates that exact path as an executable
+1. If `AI_USAGE_GAUGE_DESKTOP_EXECUTABLE` (or legacy
+   `CCUSAGE_GAUGE_DESKTOP_EXECUTABLE`) is set in the environment (including
+   empty), `ai-usage-gauge dashboard` validates that exact path as an executable
    file and launches it. It never falls back to sibling lookup when the explicit
-   override is missing or not executable, exiting `1` with the existing
-   sanitized diagnostic (`Tauri dashboard executable missing. Run mise run
-   desktop:build, or set CCUSAGE_GAUGE_DESKTOP_EXECUTABLE.`).
-2. When `CCUSAGE_GAUGE_DESKTOP_EXECUTABLE` is unset, `ccusage-gauge dashboard`
-   resolves the sibling `ccusage-gauge-app` executable beside the canonicalized
-   `ccusage-gauge` binary, failing with the same exit-`1` diagnostic if missing
-   or non-executable.
+   override is missing or not executable, exiting `1` with the sanitized
+   diagnostic (`GPUI dashboard executable missing. Run mise run desktop:build,
+   or set AI_USAGE_GAUGE_DESKTOP_EXECUTABLE.`).
+2. When unset, `ai-usage-gauge dashboard` resolves the sibling
+   `ai-usage-gauge-app` executable beside the canonicalized `ai-usage-gauge`
+   binary, failing with the same exit-`1` diagnostic if missing or non-executable.
 
-`ccusage-gauge dashboard` runs in the foreground, waits for the launched
-`--dashboard-only` process, and exits `0` once the window closes (or terminates
-the child and exits cleanly on `SIGINT`/`SIGTERM`).
+`ai-usage-gauge dashboard` runs in the foreground, waits for the launched
+`--dashboard-only` GPUI process, and exits `0` once all GPUI windows close (or
+terminates the child and exits cleanly on `SIGINT`/`SIGTERM`).
+
+### Desktop Binary Modes (`ai-usage-gauge-app`)
+
+```text
+ai-usage-gauge-app                                # Resident zero-GPU menu-bar daemon
+ai-usage-gauge-app --dashboard-only               # Standalone tray-free GPUI Dashboard window
+ai-usage-gauge-app --ui dashboard [--control-port <port>]
+ai-usage-gauge-app --ui settings  [--control-port <port>]
+```
+
+- Without UI flags, `ai-usage-gauge-app` acquires `<state_dir>/state.lock` to
+  enforce single-resident ownership per state directory (exiting cleanly if a
+  live resident already owns `<state_dir>`), runs in zero-GPU resident menu-bar
+  mode (AppKit `ActivationPolicy::Accessory` + `tray-icon` + `muda` +
+  `tiny-skia`), hosts an authenticated ephemeral loopback control server
+  (`127.0.0.1:0`), publishes mode-`0600` `<state_dir>/control.json`, and on
+  shutdown revokes resident mutation authority before removing `control.json`
+  under `state.lock` so offline fallback can never race a draining resident.
+- `--ui dashboard` and `--ui settings` spawn a dedicated GPUI child window:
+  - When `--control-port <port>` is passed (tray-spawned child), the child reads
+    the per-session bearer token from `stdin` and connects to the resident
+    control server.
+  - When `--control-port` is omitted (direct invocation), the process probes
+    `<state_dir>/control.json` and attaches to the live resident's authoritative
+    writer if one is running (so every Settings toggle persists and live-syncs
+    the tray without stale overwrites). When no resident is running, direct
+    `--ui settings` performs locked `<state_dir>/state.lock` read-modify-write
+    saves (re-checking for a newly started resident under lock) and direct
+    `--ui dashboard` runs standalone in-process.
+  - Closing all GPUI windows exits the child process cleanly so macOS reclaims
+    100% of Metal/GPU/VRAM.
+- Unrecognized arguments print an error to `stderr` and exit `2`.
 
 `serve` is a foreground host for the loopback HTTP dashboard service. It binds
 only to `127.0.0.1`. `--port` must be in `1...65535`; `--assets` must name a
