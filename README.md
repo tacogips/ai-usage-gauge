@@ -1,10 +1,10 @@
 # ai-usage-gauge
 
 **ai-usage-gauge shows how much of your Claude Code, Codex (ChatGPT), Gemini
-(Antigravity CLI), and Amazon Kiro subscription limits you have used — the 5-hour and weekly windows as used and
+(Antigravity CLI), Meta Muse, and Amazon Kiro subscription limits you have used — the 5-hour and weekly windows as used and
 remaining percentages with reset countdowns, plus extra-usage and Kiro monthly credits — together
-with token counts and API-equivalent cost history.** It runs as a macOS menu-bar
-app, a native or browser dashboard, a CLI, and a local HTTP API.
+with token counts and API-equivalent cost history.** It runs as a zero-GPU macOS menu-bar
+app, a native translucent Bento GPUI dashboard (or optional browser dashboard), a CLI, and a local HTTP API.
 
 ## What it shows
 
@@ -12,7 +12,7 @@ ai-usage-gauge displays two different kinds of information and keeps them apart:
 
 | Information | Meaning | Source |
 | --- | --- | --- |
-| Subscription limit usage: window percentages and Kiro monthly credits, with reset times | How much of your plan's allowance is left right now | Provider usage endpoints for Claude Code and Codex, the local Antigravity CLI status line for Gemini, and local `kiro-cli` for Kiro monthly credits |
+| Subscription limit usage: window percentages and Kiro monthly credits, with reset times | How much of your plan's allowance is left right now | Provider usage endpoints for Claude Code and Codex, the local Antigravity CLI status line for Gemini, local `muse usage --json` for Meta Muse, and local `kiro-cli` for Kiro monthly credits |
 | Extended usage ("credit") | Claude extra-usage spend against its monthly limit; Codex credit balance | Same usage endpoints |
 | Token counts and API-equivalent cost | What you have consumed, priced at API rates | Native Rust scanner over local Claude Code JSONL logs, Codex JSONL logs, and Antigravity CLI transcripts (no local `ccusage` CLI required); remote machines over SSH |
 
@@ -21,13 +21,16 @@ values the providers report for your account.
 
 Where it appears:
 
-- **macOS menu bar**: Claude, ChatGPT/Codex, Gemini, and Kiro icons that fill from bottom to
+- **macOS menu bar**: Claude, ChatGPT/Codex, Gemini, Muse, and Kiro icons that fill from bottom to
   top as subscription usage rises, optional percentages, spend or budget
-  progress, and a hover tooltip with credits.
-- **Dashboard** (native window or `ai-usage-gauge serve` in a browser): a
-  Subscription usage panel with per-window pies, used %, reset countdowns, and
-  credit charts above token and cost charts by model, agent, machine, and
-  directory.
+  progress, per-vendor colored remaining-% gauge bars with reset countdowns in
+  the dropdown menu, and a hover tooltip with credits.
+- **Native GPUI Dashboard** (or `ai-usage-gauge serve` in a browser): a
+  translucent Bento UI with a foldable filter sidebar, draggable 1-col / 2-col
+  Bento sections (Overview KPIs with DonutGauge, Subscription Usage across all 5
+  providers, left-click draggable Stacked Bar Chart with vendor-family model
+  colors, and independent Machines & Directories panels), plus Panel Settings
+  and a dedicated native Settings window.
 - **CLI and HTTP API**: `GET /api/rate-limits` returns the subscription windows
   and credits as JSON; other endpoints return token and cost metrics.
 
@@ -51,10 +54,13 @@ Where it appears:
 
 ## Overview
 
-ai-usage-gauge is a pure Rust and Tauri v2 application that scans local Claude Code,
+ai-usage-gauge is a pure Rust and GPUI application that scans local Claude Code,
 Codex, and Antigravity CLI usage logs directly without requiring a local `ccusage`
 installation. Remote SSH machines can still collect usage via a remote `ccusage`
-binary.
+binary. When only the menu bar is running, the resident daemon uses pure AppKit
+without initializing GPUI or Metal (zero GPU/VRAM usage); the translucent Bento
+Dashboard and Settings windows launch in on-demand GPUI child processes and exit
+cleanly when closed.
 
 By default, the status item shows a budget-progress pie and cost for the selected
 aggregation period. You can instead show the spending amount and Claude Code,
@@ -81,12 +87,12 @@ The expanded menu provides budget, aggregation-period, refresh-interval, setting
 and dashboard controls.
 
 <p align="center">
-  <img src="design-docs/screenshots/menu-bar-menu.png" alt="ai-usage-gauge expanded menu" width="608">
+  <img src="design-docs/screenshots/menu-bar-menu.png" alt="ai-usage-gauge expanded menu" width="320">
 </p>
 
 ### Dashboard
 
-![ai-usage-gauge dashboard showing model filters, cost metrics, and hourly usage](design-docs/screenshots/dashboard.png)
+![ai-usage-gauge translucent Bento GPUI dashboard](design-docs/screenshots/dashboard.png)
 
 ## Install with Homebrew
 
@@ -185,12 +191,19 @@ The Models menu omits models with no data in that period. If period data exists
 but the selected graph granularity has no usable timestamped source, the model
 remains visible but is disabled and struck through.
 
-## Native dashboard (Tauri)
+## Native dashboard (GPUI)
 
-The menu-bar app (`ai-usage-gauge-app`) is a single Rust + Tauri v2 application
-that owns collection, caches, machine management, tray icons/menus, and the
-native SolidJS dashboard window in one process via Tauri IPC. No HTTP listener,
-browser, or Vite development server is needed.
+The desktop binary (`ai-usage-gauge-app`) is a pure Rust + GPUI application with
+a zero-GPU resident menu-bar architecture:
+
+- **Resident menu-bar mode (default)**: runs AppKit (`NSApplicationActivationPolicy::Accessory`)
+  + `tray-icon` + `muda` + `dispatch2` without initializing GPUI or Metal, exposing
+  an authenticated ephemeral loopback control server (`127.0.0.1:0`).
+- **On-demand GPUI windows (`--ui dashboard`, `--ui settings`, `--dashboard-only`)**:
+  spawn as dedicated child processes with translucent blurred Bento windows
+  (`WindowBackgroundAppearance::Blurred`) consuming reusable `emaki-gpui` Bento
+  and chart primitives, and exit cleanly when closed so 100% of GPU/VRAM is
+  reclaimed.
 
 ```bash
 mise run desktop:run
@@ -199,17 +212,17 @@ mise run desktop:run
 After `mise run desktop:build`, use `cargo run -p ai-usage-cli -- dashboard` (or
 `ai-usage-gauge dashboard`). The CLI resolves the sibling `ai-usage-gauge-app`
 executable, or uses `AI_USAGE_GAUGE_DESKTOP_EXECUTABLE=/absolute/path/to/ai-usage-gauge-app`
-when set, and launches it with `--open-dashboard`.
-Closing the dashboard window hides it while leaving the menu-bar gauge running.
-**Open dashboard** focuses an existing window or shows it again.
-`dashboardAutostart` opens the native window at menu-bar startup; set it to
-`false` to open the dashboard only on demand.
+when set, and launches it with `--ui dashboard`.
+Closing the dashboard window exits the GPUI child process while leaving the
+zero-GPU menu-bar daemon running. **Open dashboard** focuses an existing window
+or spawns a new one on demand. `dashboardAutostart` opens the native window at
+menu-bar startup; set it to `false` to open the dashboard only on demand.
 
-The desktop build requires Rust, Bun, and native Tauri prerequisites
-(Xcode Command Line Tools on macOS; WebKitGTK 4.1 and other Tauri development
-libraries on Linux). Both the macOS app bundle and Formula release archives
-include `ai-usage-gauge` and `ai-usage-gauge-app`. The Cask installs the signed
-and notarized `AIUsageGauge.app` bundle and CLI.
+The desktop build requires Rust and Xcode Command Line Tools on macOS (no
+WebView or Bun frontend build is needed for `AIUsageGauge.app`). Both the macOS
+app bundle and Formula release archives include `ai-usage-gauge` and
+`ai-usage-gauge-app`. The Cask installs the signed and notarized
+`AIUsageGauge.app` bundle and CLI.
 
 ## Optional dashboard server (macOS and Linux)
 
@@ -289,8 +302,8 @@ The Cargo workspace contains:
 
 - Core library crate: `crates/ai-usage-core` (`ai-usage-core`)
 - CLI binary crate: `crates/ai-usage-cli` (executable: `ai-usage-gauge`)
-- Desktop / menu-bar Tauri v2 crate: `src-tauri` (executable: `ai-usage-gauge-app`)
-- Frontend assets: `frontend/` (SolidJS + TypeScript, built with Bun)
+- Desktop / menu-bar GPUI crate: `crates/ai-usage-app` (executable: `ai-usage-gauge-app`)
+- Optional browser dashboard assets: `frontend/` (SolidJS + TypeScript, built with Bun for `ai-usage-gauge serve`)
 
 ## Configuration and state
 
@@ -324,7 +337,7 @@ The generated defaults are:
 | `ccusagePath` | string or `null`; default `null` | Retained for backward compatibility (and optional remote/legacy tooling). Local usage is scanned natively from Claude Code, Codex, and Antigravity logs without invoking a local `ccusage` binary. An explicit value, when set, must be an absolute executable path. |
 | `defaultResetTerm` | string; default `"daily"` | Initial aggregation period when mutable state has no selection. Supported values are `"hourly"`, `"daily"`, `"weekly"`, and `"monthly"`. |
 | `dashboardPort` | integer; default `18081` | Loopback port in the range `1` through `65535` for the optional `serve` command. The native window does not use it. |
-| `dashboardAutostart` | boolean; default `true` | Opens the native Tauri dashboard when the menu-bar application starts. |
+| `dashboardAutostart` | boolean; default `true` | Opens the native GPUI dashboard when the menu-bar application starts. |
 | `pollIntervalSeconds` | integer; default `20` | Usage refresh interval in seconds. It must be positive. |
 | `cacheRetentionDays` | integer; default `365` | Retains the aggregate cache for this many days from its creation time. It must be positive. Expired cache data is purged during regular snapshot refreshes and rebuilt once. |
 | `remoteRetryCount` | integer; default `3` | Number of retries after a failed remote SSH command, from `0` through `10`. The default permits four total attempts. |
