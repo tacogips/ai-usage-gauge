@@ -59,6 +59,10 @@
       {
         "decision": "Pin Rust 1.100.0 and sibling tacogips/emaki checkout at commit 4153547fcbb444fc787ddab77b59d562a441f6bc in .github/workflows/linux-amd64-build.yml while compiling only headless ai-usage-core and ai-usage-cli on Linux.",
         "rationale": "Satisfies Cargo workspace path-dependency resolution for ../emaki/crates/emaki-gpui from clean Linux checkouts without compiling any GUI crate on Linux."
+      },
+      {
+        "decision": "Amendment 2026-12-11 round 1: Authorize read-only consumption of sibling ../emaki at HEAD 08e868bce4767f43306d97e4bcf165f21dde0c89 (including pre-existing working-tree Bento/charts files) and advance the Linux CI tacogips/emaki pin to 08e868bce4767f43306d97e4bcf165f21dde0c89.",
+        "rationale": "Resolves gpui-01-workspace-and-app-scaffold blocker (sibling ../emaki advanced from 4153547fcbb444fc787ddab77b59d562a441f6bc to 08e868bce4767f43306d97e4bcf165f21dde0c89 with pre-existing local Bento/charts files and zero Cargo.toml diff) across gpui-01-workspace-and-app-scaffold, gpui-04-packaging-scripts-and-linux-ci, and gpui-06-gpui-bento-ui without modifying ../emaki."
       }
     ],
     "intentionalTradeoffs": [
@@ -104,6 +108,18 @@
       ".github/workflows/linux-amd64-build.yml"
     ]
   },
+  "acceptedDependencies": [
+    {
+      "planId": "gpui-02-frontend-tauri-removal",
+      "planPath": "impl-plans/active/gpui-02-frontend-tauri-removal.md",
+      "commit": "d82a45e3ff8fb8afdf415e4376a139c13ac18931",
+      "provides": [
+        "Removed @tauri-apps/api from frontend/package.json and frontend/bun.lock and deleted frontend/bun.lockb",
+        "Deleted frontend/src/desktopTransport.ts and frontend/tests/desktopTransport.test.ts",
+        "Switched frontend/src/api.ts to standard browser fetch() exclusively with frozen install, typecheck, tests, and build verified"
+      ]
+    }
+  ],
   "plans": [
     {
       "planId": "gpui-01-workspace-and-app-scaffold",
@@ -142,38 +158,6 @@
         "mise exec -- cargo test --locked -p ai-usage-gauge-app --test menu_and_settings_model_tests",
         "mise exec -- cargo test --locked -p ai-usage-core --test dashboard_router_tests resolve_desktop_executable",
         "plutil -lint Resources/MenuBarInfo.plist"
-      ]
-    },
-    {
-      "planId": "gpui-02-frontend-tauri-removal",
-      "planPath": "impl-plans/active/gpui-02-frontend-tauri-removal.md",
-      "wave": 1,
-      "dependsOn": [],
-      "writePaths": [
-        "frontend/package.json",
-        "frontend/bun.lock",
-        "frontend/bun.lockb",
-        "frontend/src/desktopTransport.ts",
-        "frontend/tests/desktopTransport.test.ts",
-        "frontend/src/api.ts",
-        "frontend/node_modules",
-        "frontend/dist"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [
-        "frontend/node_modules",
-        "frontend/dist"
-      ],
-      "acceptanceCriteria": [
-        "@tauri-apps/api is absent from frontend/package.json and frontend/bun.lock.",
-        "frontend/src/desktopTransport.ts and frontend/tests/desktopTransport.test.ts are deleted.",
-        "frontend/src/api.ts uses standard browser fetch() exclusively while preserving abort/timeout/mutation-header behavior.",
-        "bun install --frozen-lockfile, bun run check, bun test, and bun run build all exit 0."
-      ],
-      "verification": [
-        "test ! -e frontend/src/desktopTransport.ts && test ! -e frontend/tests/desktopTransport.test.ts",
-        "rg -n '@tauri-apps/api|dashboard_request|desktopTransport|dashboardFetch' frontend/package.json frontend/bun.lock frontend/src frontend/tests; test $? -eq 1",
-        "cd frontend && bun install --frozen-lockfile && bun run check && bun test && bun run build"
       ]
     },
     {
@@ -245,7 +229,7 @@
         "rg -n 'frontend/dist|Resources/Web|Tauri' scripts/build-local-app.sh scripts/build-e2e-app.sh scripts/build-homebrew-cask-release.sh; test $? -eq 1",
         "scripts/build-homebrew-cask-release.sh --dry-run",
         "scripts/build-homebrew-release.sh --dry-run",
-        "rg -n 'toolchain: \"1.100.0\"|4153547fcbb444fc787ddab77b59d562a441f6bc|ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz|if-no-files-found: error' .github/workflows/linux-amd64-build.yml"
+        "rg -n 'toolchain: \"1.100.0\"|08e868bce4767f43306d97e4bcf165f21dde0c89|ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz|if-no-files-found: error' .github/workflows/linux-amd64-build.yml"
       ]
     },
     {

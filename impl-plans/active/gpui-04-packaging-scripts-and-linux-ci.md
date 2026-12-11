@@ -37,7 +37,7 @@ Decouple all macOS desktop app bundle and Homebrew packaging scripts from Tauri 
   - Update Rust toolchain from `"1.98.1"` to `"1.100.0"`.
   - Replace single checkout with two pinned sibling checkouts under `${{ github.workspace }}`:
     - `ai-usage-gauge`: `path: ai-usage-gauge`, `persist-credentials: false`.
-    - `tacogips/emaki`: `repository: tacogips/emaki`, `ref: 4153547fcbb444fc787ddab77b59d562a441f6bc`, `path: emaki`, `token: ${{ secrets.EMAKI_READ_TOKEN || github.token }}`, `persist-credentials: false`.
+    - `tacogips/emaki`: `repository: tacogips/emaki`, `ref: 08e868bce4767f43306d97e4bcf165f21dde0c89`, `path: emaki`, `token: ${{ secrets.EMAKI_READ_TOKEN || github.token }}`, `persist-credentials: false`.
   - Set `working-directory: ai-usage-gauge/frontend` on `Build Frontend Assets`.
   - Set `working-directory: ai-usage-gauge` on `Build And Verify Linux amd64 CLI`, keeping `cargo test --locked -p ai-usage-core -p ai-usage-cli`, `cargo build --locked --release -p ai-usage-cli --target x86_64-unknown-linux-gnu`, staging `dist/linux-amd64`, running `scripts/smoke-dashboard.sh --port 18083 --binary dist/linux-amd64/bin/ai-usage-gauge --installed-assets`, and archiving `dist/ai-usage-gauge-linux-amd64.tar.gz`.
   - Update `actions/upload-artifact` `path` to `ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz` and keep `if-no-files-found: error`.
@@ -60,7 +60,7 @@ Decouple all macOS desktop app bundle and Homebrew packaging scripts from Tauri 
   - `rg -n 'frontend/dist|Resources/Web|Tauri' scripts/build-local-app.sh scripts/build-e2e-app.sh scripts/build-homebrew-cask-release.sh; test $? -eq 1` (zero matches)
   - `scripts/build-homebrew-cask-release.sh --dry-run` (exit 0, prints `0.9.0`)
   - `scripts/build-homebrew-release.sh --dry-run` (exit 0, prints `0.9.0`)
-  - `rg -n 'toolchain: "1.100.0"|4153547fcbb444fc787ddab77b59d562a441f6bc|ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz|if-no-files-found: error' .github/workflows/linux-amd64-build.yml` (all 4 matches present)
+  - `rg -n 'toolchain: "1.100.0"|08e868bce4767f43306d97e4bcf165f21dde0c89|ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz|if-no-files-found: error' .github/workflows/linux-amd64-build.yml` (all 4 matches present)
 
 ## Completion Criteria
 
@@ -72,3 +72,7 @@ Decouple all macOS desktop app bundle and Homebrew packaging scripts from Tauri 
 
 - 2026-12-11: Plan created.
 - 2026-12-11: Refined `scripts/build-homebrew-release.sh` to guard `mkdir -p "$work_dir/share/ai-usage-gauge/web"` so absent `frontend/dist` leaves no empty `share/` directory.
+
+## Amendment 2026-12-11 (blocked-wave-scope-or-contract, round 1)
+
+- Advanced the pinned `tacogips/emaki` commit SHA in `.github/workflows/linux-amd64-build.yml` (and the verification grep command) from baseline `4153547fcbb444fc787ddab77b59d562a441f6bc` to `08e868bce4767f43306d97e4bcf165f21dde0c89` per `design-docs/specs/design-pure-gpui-migration.md:62` ("updated whenever `../emaki` advances") so clean Linux headless CLI builds match the `Cargo.lock` dependency graph (`serde =1.0.230`, `serde_json =1.0.157`) produced by `gpui-01-workspace-and-app-scaffold`. No `writePaths` changes required.

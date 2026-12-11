@@ -136,3 +136,7 @@ Build the native on-demand GPUI Dashboard and Settings windows consuming `../ema
 
 - 2026-12-11: Plan created.
 - 2026-12-11: Addressed `GPUI-PLAN-01` and `GPUI-PLAN-03` by referencing `settings_model::{build_settings_snapshot, apply_settings_toggle_to_state}` and `snapshot.launch_at_login_requires_approval`, and requiring `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` or `spawn_blocking` for in-process control probes.
+
+## Amendment 2026-12-11 (blocked-wave-scope-or-contract, round 1)
+
+- Aligned with `gpui-01-workspace-and-app-scaffold` Round 1 amendment: consume `emaki_gpui::kit::{bento, charts}` strictly read-only from the existing live sibling `../emaki` checkout at `HEAD = 08e868bce4767f43306d97e4bcf165f21dde0c89` (with its pre-existing working-tree `kit/bento.rs` and `kit/charts/` modules); never modify or reset `../emaki`. No `writePaths` changes required.

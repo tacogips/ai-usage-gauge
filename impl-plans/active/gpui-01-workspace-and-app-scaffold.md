@@ -118,3 +118,12 @@ Remove all Tauri crates, configs, and `src-tauri/` from the Rust workspace, bump
 
 - 2026-12-11: Plan created.
 - 2026-12-11: Addressed `GPUI-PLAN-01` by extending `SettingsSnapshot` with `launch_at_login_requires_approval`, extracting pure `apply_settings_toggle_to_state`, and migrating the 5 pure unit tests into `menu_and_settings_model_tests.rs` before `src-tauri/` deletion.
+
+## Amendment 2026-12-11 (blocked-wave-scope-or-contract, round 1)
+
+- **Blocker resolved**: `gpui-01-workspace-and-app-scaffold` blocked because sibling `../emaki` advanced from baseline `4153547fcbb444fc787ddab77b59d562a441f6bc` to `HEAD = 08e868bce4767f43306d97e4bcf165f21dde0c89` (updating `serde = "=1.0.230"` and `serde_json = "=1.0.157"` in `../emaki/Cargo.toml`, with zero uncommitted `Cargo.toml` diff across `../emaki`) and contains pre-existing local working-tree Bento/charts files (`crates/emaki-gpui/src/kit/bento.rs`, `crates/emaki-gpui/src/kit/charts/`, `crates/emaki-core/src/charts/`).
+- **Approved dependency identity (per `design-docs/specs/design-pure-gpui-migration.md:62`, "updated whenever `../emaki` advances")**:
+  - `gpui-01-workspace-and-app-scaffold` is explicitly authorized to build, generate `Cargo.lock`, and run all verification gates against the **existing live sibling `../emaki` checkout at `HEAD = 08e868bce4767f43306d97e4bcf165f21dde0c89` including its pre-existing working-tree files**, strictly **read-only**.
+  - Do NOT checkout, reset, modify, stage, or commit any file inside `../emaki`, and do NOT block on `../emaki` being at `08e868bce4767f43306d97e4bcf165f21dde0c89` or having uncommitted Bento/charts files.
+  - Because `../emaki`'s `Cargo.toml` manifests have zero working-tree diff relative to `08e868bce4767f43306d97e4bcf165f21dde0c89`, `Cargo.lock` generated against `../emaki` matches commit `08e868bce4767f43306d97e4bcf165f21dde0c89` byte-for-byte for Linux CI headless builds (`gpui-04-packaging-scripts-and-linux-ci` is amended in the same round to pin `08e868bce4767f43306d97e4bcf165f21dde0c89`).
+  - No `writePaths` expansion is needed (all edits stay strictly inside `ai-usage-gauge`).
