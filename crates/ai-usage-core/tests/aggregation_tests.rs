@@ -520,6 +520,7 @@ fn selected_period_cost_matches_applying_on_snapshot() {
         dashboard_sessions: sessions.clone(),
         rolling_events: vec![ev.clone()],
         live_day_watermark: None,
+        session_meta: Default::default(),
     };
     let new_state = default_state(ResetCycle::Hourly);
     let applied = snap.applying(&new_state, now, chrono_tz::UTC);
@@ -621,6 +622,7 @@ fn stub_snapshot(
         }],
         rolling_events: vec![],
         live_day_watermark: None,
+        session_meta: Default::default(),
     }
 }
 
@@ -897,6 +899,7 @@ async fn background_refresh_preserves_previous_total_until_complete() {
         dashboard_sessions: vec![],
         rolling_events: vec![event("2026-11-25T11:00:00Z", "test-model", cost)],
         live_day_watermark: None,
+        session_meta: Default::default(),
     };
 
     let mut snaps = BTreeMap::new();

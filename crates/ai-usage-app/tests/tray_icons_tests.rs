@@ -51,7 +51,11 @@ fn area_fill_and_unavailable() {
     assert!(r.gemini.fill_height_fraction(0.05) > 0.15);
     assert_eq!(r.gemini.fill_height_fraction(0.0), 0.0);
     assert_eq!(r.gemini.fill_height_fraction(1.0), 1.0);
-    for id in [PieChartId::Gemini5h, PieChartId::KiroCredit, PieChartId::Muse5h] {
+    for id in [
+        PieChartId::Gemini5h,
+        PieChartId::KiroCredit,
+        PieChartId::Muse5h,
+    ] {
         let draw = |f| r.render_strip(&state(vec![entry(id, f)])).unwrap();
         let mut prev = 0;
         for f in [0.0, 0.05, 0.5, 1.0] {

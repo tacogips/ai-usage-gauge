@@ -1,7 +1,7 @@
 # GPUI-07: Binary Mode Wiring, CLI/Sync Integration Tests, and Full Release Verification Gate
 
 **Plan ID**: `gpui-07-app-wiring-and-full-gate`
-**Status**: Pending
+**Status**: Completed
 **Design Reference**: `design-docs/specs/design-pure-gpui-migration.md#execution-modes`, `design-docs/specs/design-pure-gpui-migration.md#verification-gates`, `design-docs/specs/command.md#desktop-binary-modes-ai-usage-gauge-app`
 **Wave**: 5 (final serial integration and full verification gate)
 **Depends On**: `gpui-02-frontend-tauri-removal`, `gpui-04-packaging-scripts-and-linux-ci`, `gpui-05-resident-daemon-and-tray`, `gpui-06-gpui-bento-ui`
@@ -85,10 +85,11 @@ Wire `crates/ai-usage-app/src/main.rs` so the single `ai-usage-gauge-app` binary
 
 ## Completion Criteria
 
-- [ ] `ai-usage-gauge-app` supports default resident zero-GPU mode, `--dashboard-only`, `--ui dashboard [--control-port <port>]`, and `--ui settings [--control-port <port>]`, exiting `2` on invalid arguments.
-- [ ] Every command in the Full Verification Gate above exits `0` with complete evidence.
-- [ ] All pre-existing working tree files (`.ign/*`, `.claude/*`, `.codex/*`, `scripts/riela-status.py`) remain untouched.
+- [x] `ai-usage-gauge-app` supports default resident zero-GPU mode, `--dashboard-only`, `--ui dashboard [--control-port <port>]`, and `--ui settings [--control-port <port>]`, exiting `2` on invalid arguments.
+- [x] Every command in the Full Verification Gate above exits `0` with complete evidence.
+- [x] All pre-existing working tree files (`.ign/*`, `.claude/*`, `.codex/*`, `scripts/riela-status.py`) remain untouched.
 
 ## Progress Log
 
 - 2026-12-11: Plan created.
+- 2026-12-12: Implemented `AppMode` / `parse_app_args` in `crates/ai-usage-app/src/lib.rs`, wired `crates/ai-usage-app/src/main.rs`, added `crates/ai-usage-app/tests/app_cli_and_sync_tests.rs`, installed translucent app icons in `Resources/`, passed all Full Verification Gate commands, and launched `target/AIUsageGauge.app`.

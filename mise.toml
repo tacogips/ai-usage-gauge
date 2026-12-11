@@ -19,7 +19,7 @@ fi
 [tools]
 gitleaks = "latest"
 bun = "1.4.4"
-rust = "1.98.1"
+rust = "1.100.0"
 github-cli = "latest"
 pre-commit = "latest"
 
@@ -49,7 +49,6 @@ mise tasks ls
 
 [tasks."build"]
 description = "Build the Rust workspace"
-depends = ["frontend:build"]
 run = '''
 cargo build --workspace
 '''
@@ -99,8 +98,7 @@ cargo clippy --workspace --all-targets -- -D warnings
 '''
 
 [tasks."desktop:build"]
-description = "Build the Tauri app and CLI release binaries side-by-side"
-depends = ["frontend:build"]
+description = "Build the GPUI app and CLI release binaries side-by-side"
 run = '''
 cargo build --release -p ai-usage-cli -p ai-usage-gauge-app
 '''
@@ -113,8 +111,7 @@ target/release/ai-usage-gauge dashboard
 '''
 
 [tasks."desktop:test"]
-description = "Test the Tauri desktop app"
-depends = ["frontend:build"]
+description = "Test the GPUI desktop app"
 run = '''
 cargo test -p ai-usage-gauge-app
 '''
@@ -192,7 +189,6 @@ scripts/build-e2e-app.sh "$@"
 
 [tasks."build:homebrew"]
 description = "Build standalone Homebrew formula archives for the current platform, or pass targets after --"
-depends = ["frontend:build"]
 run = '''
 scripts/build-homebrew-release.sh "$@"
 '''
@@ -216,7 +212,6 @@ scripts/render-homebrew-formula.sh "$*" "../homebrew-tap/Formula/ai-usage-gauge.
 
 [tasks."build:homebrew-cask"]
 description = "Build signed and notarized Homebrew Cask app archives, or pass targets after --"
-depends = ["frontend:build"]
 run = '''
 scripts/build-homebrew-cask-release.sh "$@"
 '''

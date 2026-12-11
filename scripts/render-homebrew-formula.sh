@@ -64,7 +64,7 @@ class AiUsageGauge < Formula
   def install
     bin.install "bin/$product"
     bin.install "bin/ai-usage-gauge-app"
-    share.install "share/ai-usage-gauge"
+    share.install "share/ai-usage-gauge" if File.directory?("share/ai-usage-gauge")
   end
 
   test do

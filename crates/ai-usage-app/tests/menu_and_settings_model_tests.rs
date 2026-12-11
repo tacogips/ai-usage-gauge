@@ -1,33 +1,18 @@
-use std::collections::{BTreeMap, HashMap};
-use std::sync::Arc;
-
-use ai_usage_core::aggregation::collector::{
-    FetchFuture, MachineCollector, MachineSnapshotFetcher, MachineSnapshotStore,
-};
-use ai_usage_core::dashboard::MachineDashboardRouter;
-use ai_usage_core::paths::AppPaths;
 use ai_usage_core::state::StateStore;
 use ai_usage_core::types::{
-    AppConfiguration, AppState, BudgetSummary, ChartColors, CostSnapshot, LocalSessionSources,
-    MachineDescriptor, MachineKind, MachineRegistry, MachineRuntimeReconciler, PieChartId,
-    ProviderRateLimits, RateLimitCreditUnit, RateLimitCredits, RateLimitProvider, RateLimitStatus,
-    RateLimitsResponse, ResetCycle, SanitizedCollectionError,
+    AppState, BudgetSummary, CostSnapshot, PieChartId, ProviderRateLimits, RateLimitCreditUnit,
+    RateLimitCredits, RateLimitProvider, RateLimitStatus, RateLimitsResponse, ResetCycle,
 };
-use chrono::{DateTime, NaiveDate, Utc};
-use rust_decimal::Decimal;
-use serde_json::Value;
-use tempfile::TempDir;
-
-use ai_usage_gauge_app::dialogs::{
+use ai_usage_gauge_app::launch_at_login::{LaunchAtLoginController, LaunchAtLoginState};
+use ai_usage_gauge_app::settings_model::{
     apply_budget_update, apply_custom_hours_update, apply_refresh_interval_update,
     validate_budget_usd, validate_custom_hours, validate_refresh_interval_seconds,
 };
-use ai_usage_gauge_app::ipc::{
-    dispatch_ipc_request, validate_ipc_request, DashboardIpcRequest, MAX_IPC_BODY_BYTES,
-};
-use ai_usage_gauge_app::launch_at_login::{LaunchAtLoginController, LaunchAtLoginState};
 use ai_usage_gauge_app::tray_menu::TrayViewModel;
-
+use chrono::{DateTime, Utc};
+use rust_decimal::Decimal;
+use std::collections::BTreeMap;
+use tempfile::TempDir;
 fn sample_state() -> AppState {
     AppState {
         budget_usd: Some(Decimal::from(50)),
@@ -41,155 +26,6 @@ fn sample_state() -> AppState {
         menu_bar_cost_only: false,
         menu_usage_items: PieChartId::menu_usage_cases(),
     }
-}
-
-#[test]
-fn ipc_request_validation_accepts_valid_and_rejects_unsafe() {
-    let ok = DashboardIpcRequest {
-        path: "/api/metrics?machine=all".into(),
-        method: "GET".into(),
-        body: None,
-    };
-    assert!(validate_ipc_request(&ok).is_ok());
-
-    for bad in [
-        DashboardIpcRequest {
-            path: "/index.html".into(),
-            method: "GET".into(),
-            body: None,
-        },
-        DashboardIpcRequest {
-            path: "/api/health\r\nEvil: 1".into(),
-            method: "GET".into(),
-            body: None,
-        },
-        DashboardIpcRequest {
-            path: "/api/health#frag".into(),
-            method: "GET".into(),
-            body: None,
-        },
-        DashboardIpcRequest {
-            path: "/api/health".into(),
-            method: "OPTIONS".into(),
-            body: None,
-        },
-        DashboardIpcRequest {
-            path: "/api/machines".into(),
-            method: "POST".into(),
-            body: Some("x".repeat(MAX_IPC_BODY_BYTES + 1)),
-        },
-    ] {
-        assert!(validate_ipc_request(&bad).is_err());
-    }
-}
-
-struct DummyFetcher;
-impl MachineSnapshotFetcher for DummyFetcher {
-    fn fetch<'a>(
-        &'a self,
-        _descriptor: &'a MachineDescriptor,
-        _desired_from: Option<NaiveDate>,
-        now: DateTime<Utc>,
-    ) -> FetchFuture<'a> {
-        Box::pin(async move {
-            Ok::<CostSnapshot, SanitizedCollectionError>(CostSnapshot {
-                generated_at: now,
-                active_boundary_at: now,
-                cost_since_reset_usd: Decimal::from(12),
-                budget: BudgetSummary::new(Decimal::from(12), Some(Decimal::from(50))),
-                reset_cycle: ResetCycle::Daily,
-                refresh_interval_seconds: 30,
-                points: vec![],
-                dashboard_metrics: vec![],
-                dashboard_sessions: vec![],
-                rolling_events: vec![],
-                live_day_watermark: None,
-            })
-        })
-    }
-}
-
-#[tokio::test]
-async fn dispatch_ipc_request_routes_trusted_in_process() {
-    let temp = TempDir::new().unwrap();
-    let mut env = HashMap::new();
-    env.insert(
-        "CCUSAGE_GAUGE_HOME".into(),
-        temp.path().to_string_lossy().into_owned(),
-    );
-    let paths = AppPaths::from_env(&env, temp.path());
-    let store = MachineSnapshotStore::new();
-    let collector = Arc::new(MachineCollector::new(store, Arc::new(DummyFetcher), 30));
-    let reg = MachineRegistry {
-        schema_version: 3,
-        local_session_sources: LocalSessionSources {
-            codex_session_dirs: vec![],
-            claude_config_dirs: vec![],
-            include_default_codex_dir: false,
-            include_default_claude_dir: false,
-        },
-        machines: vec![MachineDescriptor {
-            id: "local".into(),
-            display_name: "Local".into(),
-            kind: MachineKind::Local,
-            enabled: true,
-            ssh: None,
-            codex_session_dirs: vec![],
-            claude_config_dirs: vec![],
-            include_default_codex_dir: false,
-            include_default_claude_dir: false,
-        }],
-    };
-    collector.reconcile_registry(&reg, 1).await.unwrap();
-    collector.refresh_machine("local", None, Utc::now()).await;
-
-    let config = AppConfiguration {
-        ccusage_path: None,
-        default_reset_term: "daily".into(),
-        dashboard_port: 18081,
-        dashboard_autostart: false,
-        poll_interval_seconds: 20,
-        cache_retention_days: 365,
-        remote_retry_count: 3,
-        remote_retry_delay_seconds: 2,
-        remote_timeout_seconds: 15,
-        chart_colors: ChartColors::default(),
-    };
-    let router = MachineDashboardRouter::new(
-        paths,
-        config,
-        sample_state(),
-        collector,
-        None,
-        chrono_tz::UTC,
-    );
-
-    let health = dispatch_ipc_request(
-        &router,
-        DashboardIpcRequest {
-            path: "/api/health".into(),
-            method: "GET".into(),
-            body: None,
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(health.status, 200);
-    let parsed: Value = serde_json::from_str(&health.body).unwrap();
-    assert_eq!(parsed["status"], "ok");
-
-    // Trusted in-process PATCH succeeds without HTTP mutation header.
-    let patch = dispatch_ipc_request(
-        &router,
-        DashboardIpcRequest {
-            path: "/api/machines/local".into(),
-            method: "PATCH".into(),
-            body: Some(r#"{"includeDefaultCodexDir":false}"#.into()),
-        },
-    )
-    .await
-    .unwrap();
-    assert_eq!(patch.status, 200);
 }
 
 #[test]
@@ -208,6 +44,7 @@ fn tray_view_model_formats_titles_tooltips_and_sole_icon_invariant() {
         dashboard_sessions: vec![],
         rolling_events: vec![],
         live_day_watermark: None,
+        session_meta: Default::default(),
     };
     let rl = RateLimitsResponse {
         generated_at: now,
@@ -390,7 +227,10 @@ fn vendor_menu_sections_group_by_vendor_with_weekly_and_5h_gauges_and_resets() {
     // Missing providers show Unavailable header and aligned placeholder gauge rows.
     assert_eq!(sections[1].header_text, "Codex — Unavailable");
     assert_eq!(sections[1].rows[0].remaining_percent, None);
-    assert_eq!(sections[1].rows[0].label_text, "\u{2007}\u{2012}\u{2012}% /W");
+    assert_eq!(
+        sections[1].rows[0].label_text,
+        "\u{2007}\u{2012}\u{2012}% /W"
+    );
     assert_eq!(sections[1].rows[0].reset_text, "Reset: -");
 
     // 1-digit, 2-digit, 3-digit, and unavailable percentages all share 4-char tabular width.
@@ -485,4 +325,57 @@ fn kiro_credit_tray_and_menu_display() {
         "\u{2007}\u{2012}\u{2012}% Credit"
     );
     assert_eq!(kiro_unavail.rows[0].reset_text, "Reset: -");
+}
+
+#[test]
+fn settings_snapshot_and_pure_toggle() {
+    use ai_usage_gauge_app::settings_model::{
+        apply_settings_toggle_to_state, build_settings_snapshot, SettingsToggleRequest,
+    };
+    let state = sample_state();
+    let snapshot = build_settings_snapshot(&state, LaunchAtLoginState::RequiresApproval);
+    assert!(snapshot.launch_at_login_requires_approval);
+    assert!(!snapshot.launch_at_login);
+    let req = |kind: &str, key: &str| SettingsToggleRequest {
+        kind: kind.into(),
+        key: key.into(),
+    };
+    let toggle = |state: &AppState, kind, key| {
+        apply_settings_toggle_to_state(state, &req(kind, key), chrono_tz::UTC, Utc::now())
+            .unwrap()
+            .unwrap()
+    };
+    assert_eq!(
+        toggle(&state, "icon", "budget").menu_bar_pie_charts,
+        vec![PieChartId::Budget]
+    );
+    let none = toggle(&state, "menuUsageNone", "");
+    assert!(none.menu_usage_items.is_empty());
+    let credit = toggle(&none, "menuUsage", "kiroCredit");
+    assert_eq!(credit.menu_usage_items, vec![PieChartId::KiroCredit]);
+    assert_eq!(
+        toggle(&credit, "menuUsageAll", "").menu_usage_items,
+        PieChartId::menu_usage_cases()
+    );
+    assert!(!toggle(&state, "ratioCost", "").menu_bar_show_cost);
+    assert!(toggle(&state, "ratio", "budget").menu_bar_cost_only);
+    assert_eq!(
+        toggle(&state, "cycle", "weekly").reset_cycle,
+        ResetCycle::Weekly
+    );
+    assert!(apply_settings_toggle_to_state(
+        &state,
+        &req("launchAtLogin", ""),
+        chrono_tz::UTC,
+        Utc::now()
+    )
+    .unwrap()
+    .is_none());
+    assert!(apply_settings_toggle_to_state(
+        &state,
+        &req("icon", "bogus"),
+        chrono_tz::UTC,
+        Utc::now()
+    )
+    .is_err());
 }

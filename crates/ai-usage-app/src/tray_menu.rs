@@ -393,7 +393,10 @@ fn build_credit_row(
     now: DateTime<Utc>,
     tz: Tz,
 ) -> MenuGaugeRow {
-    if let Some(c) = provider.and_then(|p| p.credits.as_ref()).filter(|c| c.enabled) {
+    if let Some(c) = provider
+        .and_then(|p| p.credits.as_ref())
+        .filter(|c| c.enabled)
+    {
         let (remaining_percent, label_text) = if let Some(used_pct) = c.used_percent {
             let rem = (100.0 - used_pct).clamp(0.0, 100.0);
             (
@@ -517,7 +520,13 @@ pub fn build_vendor_menu_sections(
         provider: RateLimitProvider::Kiro,
         key: "kiro",
         header_text: format_vendor_header("Kiro", rl, kiro),
-        rows: vec![build_credit_row(PieChartId::KiroCredit, "credit", kiro, now, tz)],
+        rows: vec![build_credit_row(
+            PieChartId::KiroCredit,
+            "credit",
+            kiro,
+            now,
+            tz,
+        )],
     });
 
     sections

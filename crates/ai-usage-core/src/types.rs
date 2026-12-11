@@ -393,6 +393,8 @@ pub struct CostSnapshot {
     pub rolling_events: Vec<PricedUsageEvent>,
     #[serde(skip)]
     pub live_day_watermark: Option<DateTime<Utc>>,
+    #[serde(default, flatten)]
+    pub session_meta: SnapshotSessionMeta,
 }
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -670,6 +672,8 @@ pub struct AggregationCachePayload {
     pub directory_covered_ranges: Vec<AggregationCacheRange>,
     pub antigravity_covered_ranges: Vec<AggregationCacheRange>,
     pub source_configuration_fingerprint: Option<String>,
+    #[serde(default, flatten)]
+    pub session_meta: SnapshotSessionMeta,
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LegacyPartitionDecision {
@@ -975,6 +979,9 @@ pub trait MachineRuntimeReconciler: Send + Sync {
         revision: u64,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = Result<(), String>> + Send + 'a>>;
 }
+pub use crate::dashboard::sessions::{
+    DailySessionEntry, DailySessionGap, SessionCountStatus, SessionSummary, SnapshotSessionMeta,
+};
 pub trait PricingHttpTransport: Send + Sync {
     fn get_text<'a>(
         &'a self,

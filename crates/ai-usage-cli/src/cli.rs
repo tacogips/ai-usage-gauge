@@ -37,7 +37,7 @@ pub enum Commands {
         #[arg(long)]
         assets: Option<PathBuf>,
     },
-    /// Launch the Tauri desktop dashboard window (--dashboard-only)
+    /// Launch the GPUI desktop dashboard window (--dashboard-only)
     Dashboard,
     /// Interact with a running loopback dashboard API server
     Client {

@@ -199,6 +199,7 @@ impl MachineSnapshotFetcher for MockFetcher {
                     dashboard_sessions: vec![],
                     rolling_events: vec![],
                     live_day_watermark: None,
+                    session_meta: Default::default(),
                 })
             } else {
                 Err(SanitizedCollectionError {

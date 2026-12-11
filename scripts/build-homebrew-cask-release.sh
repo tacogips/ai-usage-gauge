@@ -15,7 +15,7 @@ Targets:
   darwin-arm64  darwin-x64
 
 This builder stages signed, notarized, and stapled macOS .dmg artifacts for a
-pure Rust + Tauri v2 Homebrew Cask.
+pure Rust + GPUI Homebrew Cask.
 EOF
 }
 
@@ -133,7 +133,7 @@ build_target() {
   test -x "$stapler"
 
   rm -rf "$work_dir" "$dmg_path" "$dmg_path.sha256"
-  mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources/Web"
+  mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"
 
   (
     cd "$repo_root"
@@ -144,7 +144,6 @@ build_target() {
   chmod 0755 "$staged_app/Contents/MacOS/$product" "$staged_app/Contents/MacOS/ai-usage-gauge-app"
   verify_staged_binary "$staged_app/Contents/MacOS/$product" "$target" "$version"
   cp "$repo_root/Resources/AppIcon.icns" "$staged_app/Contents/Resources/"
-  cp -R "$repo_root/frontend/dist/." "$staged_app/Contents/Resources/Web/"
   cp "$repo_root/Resources/MenuBarInfo.plist" "$staged_app/Contents/Info.plist"
   plutil -replace CFBundleShortVersionString -string "$version" "$staged_app/Contents/Info.plist"
   plutil -replace CFBundleVersion -string "$version" "$staged_app/Contents/Info.plist"

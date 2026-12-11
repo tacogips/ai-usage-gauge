@@ -7,10 +7,11 @@ use serde::Serialize;
 
 use crate::aggregation::blocks::local_midnight_utc;
 use crate::aggregation::rolling::{selected_period_cost_ref, RollingInputsRef};
+use crate::dashboard::sessions::compute_session_summary;
 use crate::state::ResetWindowCalculator;
 use crate::types::{
     AppState, BudgetSummary, CostRecord, CostSnapshot, MetricRecord, ResetCycle,
-    SessionMetricRecord, UsageDataQuality,
+    SessionCountStatus, SessionMetricRecord, UsageDataQuality,
 };
 
 #[derive(Debug, Clone, Serialize)]
@@ -31,6 +32,11 @@ pub struct MetricsResponse {
     pub cache_creation_tokens: u64,
     pub cache_read_tokens: u64,
     pub records: Vec<MetricRecord>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_count: Option<u64>,
+    pub session_count_status: SessionCountStatus,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_observed_through: Option<DateTime<Utc>>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -158,6 +164,46 @@ impl DashboardQueryService {
         dir_filter: &DirectoryFilter,
         tz: Tz,
     ) -> MetricsResponse {
+        let mut machines = BTreeSet::new();
+        for m in &snapshot.dashboard_metrics {
+            machines.insert(m.machine.clone());
+        }
+        for s in &snapshot.dashboard_sessions {
+            machines.insert(s.machine.clone());
+        }
+        for e in &snapshot.session_meta.daily_sessions {
+            machines.insert(e.machine.clone());
+        }
+        for g in &snapshot.session_meta.daily_session_gaps {
+            machines.insert(g.machine.clone());
+        }
+        if snapshot.session_meta.raw_events_observed_from.is_some()
+            || !snapshot.session_meta.session_covered_days.is_empty()
+            || machines.is_empty()
+        {
+            machines.insert("local".to_owned());
+        }
+        let included: Vec<String> = machines.into_iter().collect();
+        Self::metrics_with_scope(
+            snapshot,
+            &included,
+            start,
+            end,
+            use_sessions,
+            dir_filter,
+            tz,
+        )
+    }
+
+    pub fn metrics_with_scope(
+        snapshot: &CostSnapshot,
+        included_machines: &[String],
+        start: DateTime<Utc>,
+        end: DateTime<Utc>,
+        use_sessions: bool,
+        dir_filter: &DirectoryFilter,
+        tz: Tz,
+    ) -> MetricsResponse {
         let records: Vec<MetricRecord> = if use_sessions || !dir_filter.is_empty() {
             let mut grouped: BTreeMap<(String, String, String, String), MetricRecord> =
                 BTreeMap::new();
@@ -231,6 +277,9 @@ impl DashboardQueryService {
             read = read.saturating_add(r.cache_read_tokens);
         }
 
+        let session_summary =
+            compute_session_summary(snapshot, included_machines, start, end, dir_filter, tz);
+
         MetricsResponse {
             generated_at: snapshot.generated_at,
             total_cost_usd: total_cost,
@@ -243,6 +292,9 @@ impl DashboardQueryService {
             cache_creation_tokens: creation,
             cache_read_tokens: read,
             records,
+            session_count: session_summary.count,
+            session_count_status: session_summary.status,
+            session_observed_through: session_summary.observed_through,
         }
     }
 

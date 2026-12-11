@@ -18,7 +18,7 @@ Environment:
   RELEASE_VERSION       Override package version used in archive names.
   RELEASE_DIR           Output directory. Defaults to dist/homebrew.
 
-This builder stages Rust + Tauri v2 macOS archives for a Homebrew formula.
+This builder stages Rust + GPUI macOS archives for a Homebrew formula.
 EOF
 }
 
@@ -124,7 +124,7 @@ build_target() {
   bin_dir="$repo_root/target/$triple/release"
 
   rm -rf "$work_dir" "$archive" "$archive.sha256"
-  mkdir -p "$work_dir/bin" "$work_dir/share/ai-usage-gauge/web"
+  mkdir -p "$work_dir/bin"
 
   (
     cd "$repo_root"
@@ -155,7 +155,10 @@ build_target() {
     printf 'warning: building unsigned formula archive (APPLE_SIGNING_IDENTITY not set)\n' >&2
   fi
 
-  cp -R "$repo_root/frontend/dist/." "$work_dir/share/ai-usage-gauge/web/"
+  if [[ -f "$repo_root/frontend/dist/index.html" ]]; then
+    mkdir -p "$work_dir/share/ai-usage-gauge/web"
+    cp -R "$repo_root/frontend/dist/." "$work_dir/share/ai-usage-gauge/web/"
+  fi
   cp "$repo_root/README.md" "$repo_root/LICENSE" "$work_dir/"
 
   tar -C "$work_dir" -czf "$archive" .

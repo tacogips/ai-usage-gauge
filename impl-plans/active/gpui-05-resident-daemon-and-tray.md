@@ -1,7 +1,7 @@
 # GPUI-05: Zero-GPU Resident Daemon, Exclusive Control Server, and Native Tray Runtime
 
 **Plan ID**: `gpui-05-resident-daemon-and-tray`
-**Status**: Pending
+**Status**: Completed
 **Design Reference**: `design-docs/specs/design-pure-gpui-migration.md#process-architecture-and-zero-gpu-invariant`, `design-docs/specs/design-pure-gpui-migration.md#loopback-control-ipc-and-authoritative-settings-writer-contract`, `design-docs/specs/design-pure-gpui-migration.md#resident-menu-bar-tray-contract`
 **Wave**: 3
 **Depends On**: `gpui-01-workspace-and-app-scaffold`, `gpui-03-core-sessions-and-refresh-outcomes`
@@ -137,11 +137,12 @@ Implement the complete zero-GPU resident menu-bar backend inside `crates/ai-usag
 
 ## Completion Criteria
 
-- [ ] Zero GPUI/Metal imports exist in any resident daemon or tray module.
-- [ ] Exclusive startup ownership, revoke-before-release shutdown, persist-before-publish Settings toggles, and attempt-derived committed Refresh (`200`/`207`/`503`) all pass automated tests.
-- [ ] Resident control server, exclusive ownership, revoke-before-release shutdown, persist-before-publish Settings toggles, and attempt-derived committed Refresh (`200`/`207`/`503`) all pass automated tests in `resident_control_and_menu_tests.rs`.
+- [x] Zero GPUI/Metal imports exist in any resident daemon or tray module.
+- [x] Exclusive startup ownership, revoke-before-release shutdown, persist-before-publish Settings toggles, and attempt-derived committed Refresh (`200`/`207`/`503`) all pass automated tests.
+- [x] Resident control server, exclusive ownership, revoke-before-release shutdown, persist-before-publish Settings toggles, and attempt-derived committed Refresh (`200`/`207`/`503`) all pass automated tests in `resident_control_and_menu_tests.rs`.
 
 ## Progress Log
 
 - 2026-12-11: Plan created.
 - 2026-12-11: Addressed `GPUI-PLAN-01` and `GPUI-PLAN-03` by consuming `settings_model::{build_settings_snapshot, apply_settings_toggle_to_state}`, specifying `std::net::TcpStream` (500ms) for `probe_control_health`, requiring multi-threaded tokio tests or `spawn_blocking` for in-process control probes, and replacing all Wave-1-deleted legacy Tauri path references with surviving `crates/ai-usage-cli/src/runtime.rs` and explicit tray contracts.
+- 2026-12-12: Implemented `state_lock.rs`, `control_protocol.rs`, `child_manager.rs`, `runtime.rs`, `control_server.rs`, `tray_runtime.rs`, and `tests/resident_control_and_menu_tests.rs`; verified zero GPUI imports, `rustfmt --check`, `< 1000` lines per file, all 19 `ai-usage-gauge-app` tests passing, and `cargo clippy --locked -p ai-usage-gauge-app --all-targets -- -D warnings` passing.

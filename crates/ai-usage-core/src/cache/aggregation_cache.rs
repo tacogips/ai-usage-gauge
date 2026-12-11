@@ -28,7 +28,7 @@ pub enum AggregationCacheError {
     InvalidData(String),
 }
 
-type Result<T> = std::result::Result<T, AggregationCacheError>;
+pub(super) type Result<T> = std::result::Result<T, AggregationCacheError>;
 type CacheMetadataRow = (f64, f64, Option<String>, String, Option<String>);
 type SessionGroupKey = (
     DateTime<Utc>,
@@ -159,10 +159,10 @@ pub fn events_to_session_buckets(
 }
 
 pub struct UsageAggregationCache {
-    connection: Connection,
-    machine_id: String,
-    expected_fingerprint: Option<String>,
-    generation: u64,
+    pub(super) connection: Connection,
+    pub(super) machine_id: String,
+    pub(super) expected_fingerprint: Option<String>,
+    pub(super) generation: u64,
 }
 
 impl UsageAggregationCache {
@@ -256,6 +256,7 @@ impl UsageAggregationCache {
             }
             tx.execute_batch("CREATE INDEX IF NOT EXISTS session_metrics_source_day_idx ON session_metrics(source_day)")?;
             tx.execute_batch("CREATE TABLE IF NOT EXISTS antigravity_coverage_ranges(since_day TEXT NOT NULL, through_day TEXT NOT NULL, PRIMARY KEY(since_day, through_day));")?;
+            super::session_store::create_local_session_tables(&tx)?;
         }
         tx.commit()?;
         Ok(())
@@ -290,6 +291,7 @@ impl UsageAggregationCache {
                 }
                 if self.machine_id == "local" {
                     tx.execute("DELETE FROM antigravity_coverage_ranges", [])?;
+                    super::session_store::clear_local_session_tables(&tx)?;
                 }
                 tx.commit()?;
             }
@@ -345,6 +347,7 @@ impl UsageAggregationCache {
             }
             if self.machine_id == "local" {
                 tx.execute("DELETE FROM antigravity_coverage_ranges", [])?;
+                super::session_store::clear_local_session_tables(&tx)?;
             }
             tx.commit()?;
             return Ok(None);
@@ -382,6 +385,8 @@ impl UsageAggregationCache {
         } else {
             Vec::new()
         };
+        let session_meta =
+            super::session_store::load_local_session_meta(&self.connection, &self.machine_id)?;
         Ok(Some(AggregationCachePayload {
             created_at: unix_seconds_to_utc(created_at)?,
             updated_at: unix_seconds_to_utc(updated_at)?,
@@ -393,6 +398,7 @@ impl UsageAggregationCache {
             directory_covered_ranges,
             antigravity_covered_ranges,
             source_configuration_fingerprint,
+            session_meta,
         }))
     }
 
@@ -454,49 +460,20 @@ impl UsageAggregationCache {
         fingerprint: &str,
         generation: u64,
     ) -> Result<()> {
-        if self.expected_fingerprint.as_deref() != Some(fingerprint)
-            || self.generation != generation
-        {
-            return Err(AggregationCacheError::StaleGeneration);
-        }
-        if start >= end {
-            return Err(AggregationCacheError::InvalidData(
-                "invalid live day bounds".into(),
-            ));
-        }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute_batch(
-            "CREATE TABLE IF NOT EXISTS live_day_watermarks(day TEXT PRIMARY KEY, watermark_unix INTEGER NOT NULL);",
-        )?;
-        tx.execute("DELETE FROM daily_metrics WHERE date=?1", [day])?;
-        if replace_from <= start {
-            tx.execute(
-                "DELETE FROM session_metrics WHERE source_day=?1 OR (source_day IS NULL AND timestamp>=?2 AND timestamp<?3)",
-                params![day, start, end],
-            )?;
-        } else {
-            tx.execute(
-                "DELETE FROM session_metrics WHERE (source_day=?1 OR source_day IS NULL) AND timestamp>=?2 AND timestamp<?3",
-                params![day, replace_from, end],
-            )?;
-        }
-        for row in daily {
-            if row.date == day {
-                insert_daily(&tx, row)?;
-            }
-        }
-        for row in group_sessions(sessions)? {
-            insert_session(&tx, &row, Some(day))?;
-        }
-        tx.execute(
-            "INSERT INTO live_day_watermarks(day, watermark_unix) VALUES (?1, ?2)
-             ON CONFLICT(day) DO UPDATE SET watermark_unix=excluded.watermark_unix",
-            params![day, watermark_unix],
-        )?;
-        tx.commit()?;
-        Ok(())
+        self.save_live_day_inner(
+            day,
+            start,
+            end,
+            replace_from,
+            watermark_unix,
+            daily,
+            sessions,
+            &[],
+            &[],
+            false,
+            fingerprint,
+            generation,
+        )
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -510,161 +487,18 @@ impl UsageAggregationCache {
         fingerprint: &str,
         generation: u64,
     ) -> Result<()> {
-        if self.expected_fingerprint.as_deref() != Some(fingerprint)
-            || self.generation != generation
-        {
-            return Err(AggregationCacheError::StaleGeneration);
-        }
-        if start >= end
-            || daily.iter().any(|r| r.date != day)
-            || sessions.iter().any(|r| {
-                let t = r.timestamp.timestamp_millis() as f64 / 1000.0;
-                t < if self.machine_id == "local" {
-                    ((start.floor() as i64).div_euclid(900) * 900) as f64
-                } else {
-                    start
-                } || t >= end
-            })
-        {
-            return Err(AggregationCacheError::InvalidData(
-                "day rows outside supplied bounds".into(),
-            ));
-        }
-        let tx = self
-            .connection
-            .transaction_with_behavior(TransactionBehavior::Immediate)?;
-        tx.execute("INSERT OR IGNORE INTO coverage_ranges(since_day,through_day) SELECT cached_from,cached_through FROM cache_metadata WHERE cached_from IS NOT NULL AND NOT EXISTS(SELECT 1 FROM coverage_ranges)", [])?;
-        let state = classify(&tx, &self.machine_id, day)?;
-        if self.machine_id != "local" {
-            if state == CoverageClassification::Uncovered {
-                tx.execute("DELETE FROM daily_metrics WHERE date=?1", [day])?;
-                for row in daily {
-                    insert_daily(&tx, row)?;
-                }
-                mark(&tx, "coverage_ranges", day)?;
-            }
-            tx.execute(
-                "DELETE FROM session_metrics WHERE timestamp>=?1 AND timestamp<?2",
-                params![start, end],
-            )?;
-            for row in group_sessions(sessions)? {
-                insert_session(&tx, &row, None)?;
-            }
-            mark(&tx, "directory_coverage_ranges", day)?;
-        } else {
-            match state {
-                CoverageClassification::Uncovered => {
-                    tx.execute("DELETE FROM daily_metrics WHERE date=?1", [day])?;
-                    tx.execute(
-                        "DELETE FROM session_metrics WHERE source_day=?1 OR (source_day IS NULL AND timestamp>=?2 AND timestamp<?3)",
-                        params![day, start, end],
-                    )?;
-                    for row in daily {
-                        insert_daily(&tx, row)?;
-                    }
-                    for row in group_sessions(sessions)? {
-                        insert_session(&tx, &row, Some(day))?;
-                    }
-                    mark(&tx, "coverage_ranges", day)?;
-                    mark(&tx, "directory_coverage_ranges", day)?;
-                    mark(&tx, "antigravity_coverage_ranges", day)?;
-                }
-                CoverageClassification::AggregateCoveredProvenanceUnscanned => {
-                    let cached = read_daily(&tx, day, "local")?;
-                    let mut partitions: BTreeMap<(String, String), Vec<MetricRecord>> =
-                        BTreeMap::new();
-                    for row in cached
-                        .into_iter()
-                        .filter(|r| r.agent == "claude" || r.agent == "codex")
-                    {
-                        partitions
-                            .entry((row.agent.clone(), row.model.clone()))
-                            .or_default()
-                            .push(row);
-                    }
-                    for ((agent, model), rows) in partitions {
-                        let raw: Vec<_> = sessions
-                            .iter()
-                            .filter(|r| r.agent == agent && r.model == model)
-                            .cloned()
-                            .collect();
-                        if evaluate_legacy_partition_completeness(&rows, &raw)
-                            == LegacyPartitionDecision::Complete
-                        {
-                            tx.execute("DELETE FROM session_metrics WHERE (source_day=?1 OR (source_day IS NULL AND timestamp>=?2 AND timestamp<?3)) AND agent=?4 AND model=?5", params![day,start,end,agent,model])?;
-                            let cost = rows
-                                .iter()
-                                .try_fold(Decimal::ZERO, |sum, r| sum.checked_add(r.cost_usd))
-                                .ok_or_else(|| {
-                                    AggregationCacheError::InvalidData(
-                                        "cached cost overflow".into(),
-                                    )
-                                })?;
-                            let raw_cost = raw
-                                .iter()
-                                .try_fold(Decimal::ZERO, |sum, r| sum.checked_add(r.cost_usd))
-                                .ok_or_else(|| {
-                                    AggregationCacheError::InvalidData("raw cost overflow".into())
-                                })?;
-                            let mut allocated = Decimal::ZERO;
-                            let mut allocated_rows = Vec::with_capacity(raw.len());
-                            for (index, mut row) in raw.iter().cloned().enumerate() {
-                                row.cost_usd = if index + 1 == raw.len() {
-                                    cost.checked_sub(allocated).ok_or_else(|| {
-                                        AggregationCacheError::InvalidData(
-                                            "cost allocation overflow".into(),
-                                        )
-                                    })?
-                                } else if raw_cost.is_zero() {
-                                    Decimal::ZERO
-                                } else {
-                                    cost.checked_mul(row.cost_usd)
-                                        .and_then(|v| v.checked_div(raw_cost))
-                                        .ok_or_else(|| {
-                                            AggregationCacheError::InvalidData(
-                                                "cost allocation overflow".into(),
-                                            )
-                                        })?
-                                };
-                                allocated =
-                                    allocated.checked_add(row.cost_usd).ok_or_else(|| {
-                                        AggregationCacheError::InvalidData(
-                                            "cost allocation overflow".into(),
-                                        )
-                                    })?;
-                                allocated_rows.push(row);
-                            }
-                            for row in group_sessions(&allocated_rows)? {
-                                insert_session(&tx, &row, Some(day))?;
-                            }
-                        }
-                    }
-                    replace_agy(&tx, day, start, end, daily, sessions)?;
-                    mark(&tx, "directory_coverage_ranges", day)?;
-                    mark(&tx, "antigravity_coverage_ranges", day)?;
-                }
-                CoverageClassification::LegacyCoveredNeedsAntigravity => {
-                    replace_agy(&tx, day, start, end, daily, sessions)?;
-                    mark(&tx, "antigravity_coverage_ranges", day)?;
-                }
-                CoverageClassification::NativeComplete => {}
-            }
-        }
-        let now = Utc::now().timestamp_millis() as f64 / 1000.0;
-        let exists: bool =
-            tx.query_row("SELECT EXISTS(SELECT 1 FROM cache_metadata)", [], |r| {
-                r.get(0)
-            })?;
-        if exists {
-            tx.execute("UPDATE cache_metadata SET updated_at=?1, cached_from=CASE WHEN cached_from IS NULL OR cached_from>?2 THEN ?2 ELSE cached_from END, cached_through=MAX(cached_through, ?2), source_configuration_fingerprint=?3", params![now,day,fingerprint])?;
-        } else {
-            tx.execute(
-                "INSERT INTO cache_metadata(created_at,updated_at,cached_from,cached_through,source_configuration_fingerprint) VALUES (?1,?1,?2,?2,?3)",
-                params![now, day, fingerprint],
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
+        self.merge_day_inner(
+            day,
+            start,
+            end,
+            daily,
+            sessions,
+            &[],
+            &[],
+            false,
+            fingerprint,
+            generation,
+        )
     }
 
     pub fn daily_metrics(&self, day: &str) -> Result<Vec<MetricRecord>> {
@@ -692,7 +526,7 @@ impl UsageAggregationCache {
     }
 }
 
-fn read_ranges(db: &Connection, table: &str) -> Result<Vec<AggregationCacheRange>> {
+pub(super) fn read_ranges(db: &Connection, table: &str) -> Result<Vec<AggregationCacheRange>> {
     let mut statement = db.prepare(&format!(
         "SELECT since_day,through_day FROM {table} ORDER BY since_day,through_day"
     ))?;
@@ -733,7 +567,11 @@ fn covered(db: &Connection, table: &str, day: &str) -> Result<bool> {
     }
     Ok(db.query_row("SELECT NOT EXISTS(SELECT 1 FROM coverage_ranges) AND EXISTS(SELECT 1 FROM cache_metadata WHERE cached_from IS NOT NULL AND cached_from<=?1 AND cached_through>=?1)", [day], |r| r.get(0))?)
 }
-fn classify(db: &Connection, machine: &str, day: &str) -> Result<CoverageClassification> {
+pub(super) fn classify(
+    db: &Connection,
+    machine: &str,
+    day: &str,
+) -> Result<CoverageClassification> {
     if !covered(db, "coverage_ranges", day)? {
         return Ok(CoverageClassification::Uncovered);
     }
@@ -746,18 +584,18 @@ fn classify(db: &Connection, machine: &str, day: &str) -> Result<CoverageClassif
         Ok(CoverageClassification::LegacyCoveredNeedsAntigravity)
     }
 }
-fn mark(tx: &Transaction<'_>, table: &str, day: &str) -> Result<()> {
+pub(super) fn mark(tx: &Transaction<'_>, table: &str, day: &str) -> Result<()> {
     tx.execute(
         &format!("INSERT OR IGNORE INTO {table}(since_day,through_day) VALUES (?1,?1)"),
         [day],
     )?;
     Ok(())
 }
-fn insert_daily(tx: &Transaction<'_>, row: &MetricRecord) -> Result<()> {
+pub(super) fn insert_daily(tx: &Transaction<'_>, row: &MetricRecord) -> Result<()> {
     tx.execute("INSERT INTO daily_metrics(date,agent,model,cost_usd,input_tokens,output_tokens,cache_creation_tokens,cache_read_tokens,directory) VALUES (?1,?2,?3,?4,?5,?6,?7,?8,?9)", params![row.date,row.agent,row.model,row.cost_usd.to_string(),row.input_tokens,row.output_tokens,row.cache_creation_tokens,row.cache_read_tokens,row.directory])?;
     Ok(())
 }
-fn group_sessions(rows: &[SessionMetricRecord]) -> Result<Vec<SessionMetricRecord>> {
+pub(super) fn group_sessions(rows: &[SessionMetricRecord]) -> Result<Vec<SessionMetricRecord>> {
     let mut grouped: BTreeMap<SessionGroupKey, SessionMetricRecord> = BTreeMap::new();
     for row in rows {
         let quality = match row.data_quality {
@@ -815,7 +653,7 @@ fn group_sessions(rows: &[SessionMetricRecord]) -> Result<Vec<SessionMetricRecor
     }
     Ok(grouped.into_values().collect())
 }
-fn insert_session(
+pub(super) fn insert_session(
     tx: &Transaction<'_>,
     row: &SessionMetricRecord,
     day: Option<&str>,
@@ -854,7 +692,7 @@ fn insert_session(
     }
     Ok(())
 }
-fn replace_agy(
+pub(super) fn replace_agy(
     tx: &Transaction<'_>,
     day: &str,
     start: f64,
@@ -899,7 +737,7 @@ fn token_total(values: [u64; 4]) -> rusqlite::Result<u64> {
         .try_fold(0u64, |sum, value| sum.checked_add(value))
         .ok_or_else(|| rusqlite::Error::IntegralValueOutOfRange(0, i64::MAX))
 }
-fn read_daily(db: &Connection, day: &str, machine: &str) -> Result<Vec<MetricRecord>> {
+pub(super) fn read_daily(db: &Connection, day: &str, machine: &str) -> Result<Vec<MetricRecord>> {
     let mut statement = db.prepare("SELECT date,agent,model,cost_usd,input_tokens,output_tokens,cache_creation_tokens,cache_read_tokens,directory FROM daily_metrics WHERE date=?1 ORDER BY date,agent,model,directory")?;
     let rows = statement.query_map([day], |r| {
         let values = [r.get(4)?, r.get(5)?, r.get(6)?, r.get(7)?];

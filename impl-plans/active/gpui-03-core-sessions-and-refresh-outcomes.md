@@ -1,7 +1,7 @@
 # GPUI-03: Core Distinct Sessions KPI and Coalesced Refresh Outcomes
 
 **Plan ID**: `gpui-03-core-sessions-and-refresh-outcomes`
-**Status**: Pending
+**Status**: Completed
 **Design Reference**: `design-docs/specs/design-pure-gpui-migration.md#committed-coalesced-refresh-post-controlrefresh`, `design-docs/specs/design-pure-gpui-migration.md#distinct-sessions-kpi-data-contract-ai-usage-core-additive-extension`
 **Wave**: 2 (parallel with `gpui-04-packaging-scripts-and-linux-ci`)
 **Depends On**: `gpui-01-workspace-and-app-scaffold`
@@ -125,11 +125,12 @@ Implement the two small additive `ai-usage-core` contracts required by the accep
 
 ## Completion Criteria
 
-- [ ] `MachineCollector::refresh_all_with_outcomes` reports per-machine attempt outcomes independently of cached snapshots.
-- [ ] Distinct Sessions KPI passes all exact, partial, unavailable, warm-cache, progressive, same-day-gap, missing-ID, and post-commit rolling-cutoff tests.
-- [ ] Every edited/added Rust file in `crates/ai-usage-core` is strictly `< 1000` lines and passes `rustfmt`, `cargo test`, and `cargo clippy -D warnings`.
+- [x] `MachineCollector::refresh_all_with_outcomes` reports per-machine attempt outcomes independently of cached snapshots.
+- [x] Distinct Sessions KPI passes all exact, partial, unavailable, warm-cache, progressive, same-day-gap, missing-ID, and post-commit rolling-cutoff tests.
+- [x] Every edited/added Rust file in `crates/ai-usage-core` is strictly `< 1000` lines and passes `rustfmt`, `cargo test`, and `cargo clippy -D warnings`.
 
 ## Progress Log
 
 - 2026-12-11: Plan created.
 - 2026-12-11: Addressed `GPUI-PLAN-02` by placing `impl UsageAggregationCache` session methods in `session_store.rs` (`aggregation_cache.rs < 1000` lines), clearing local session tables on fingerprint mismatch and retention expiration, preserving `[today_start, wm)` sessions via union on watermarked live-day writes with pre-v0.9 upgrade safety, propagating `session_meta` in `CostSnapshot::applying`, and aligning zero-session incomplete rolling scopes to `Unavailable`.
+- 2026-12-11: Implemented `RefreshAllOutcome` / `refresh_all_with_outcomes`, `dashboard/sessions.rs`, `cache/session_store.rs`, `SnapshotService` / `CostSnapshotMerge` / `DashboardQueryService` / `MachineDashboardRouter` session wiring, and 15 integration tests in `sessions_and_refresh_tests.rs`; all rustfmt, line-count (<1000), cargo test, and clippy `-D warnings` checks passed.

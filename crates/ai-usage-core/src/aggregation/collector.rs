@@ -6,6 +6,7 @@ use std::time::Duration as StdDuration;
 
 use chrono::{DateTime, Duration, NaiveDate, Utc};
 use chrono_tz::Tz;
+use serde::{Deserialize, Serialize};
 use tokio::sync::{watch, Mutex, RwLock};
 
 use crate::aggregation::merge::{CostSnapshotMerge, MachineSnapshotInput, MergedDashboardSnapshot};
@@ -317,6 +318,13 @@ impl MachineSnapshotStore {
 
 type InFlightMap = Arc<Mutex<HashMap<String, watch::Receiver<Option<bool>>>>>;
 
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RefreshAllOutcome {
+    pub attempted: Vec<String>,
+    pub succeeded: Vec<String>,
+    pub failed: Vec<String>,
+}
+
 pub struct MachineCollector {
     pub store: MachineSnapshotStore,
     fetcher: Arc<dyn MachineSnapshotFetcher>,
@@ -358,22 +366,56 @@ impl MachineCollector {
     }
 
     pub async fn refresh_all(&self, desired_from: Option<NaiveDate>, now: DateTime<Utc>) {
+        let _ = self.refresh_all_with_outcomes(desired_from, now).await;
+    }
+
+    pub async fn refresh_all_with_outcomes(
+        &self,
+        desired_from: Option<NaiveDate>,
+        now: DateTime<Utc>,
+    ) -> RefreshAllOutcome {
         let ids = self.store.enabled_machine_ids().await;
+        let mut attempted = ids.clone();
+        attempted.sort();
+
         let mut join_set = tokio::task::JoinSet::new();
         for id in ids {
             let store = self.store.clone();
             let fetcher = self.fetcher.clone();
             let in_flight = self.in_flight.clone();
-            join_set.spawn(refresh_machine_inner(
-                store,
-                fetcher,
-                in_flight,
-                id,
-                desired_from,
-                now,
-            ));
+            join_set.spawn(async move {
+                let ok =
+                    refresh_machine_inner(store, fetcher, in_flight, id.clone(), desired_from, now)
+                        .await;
+                (id, ok)
+            });
         }
-        while join_set.join_next().await.is_some() {}
+
+        let mut succeeded = Vec::new();
+        let mut failed = Vec::new();
+        while let Some(res) = join_set.join_next().await {
+            if let Ok((id, ok)) = res {
+                if ok {
+                    succeeded.push(id);
+                } else {
+                    failed.push(id);
+                }
+            }
+        }
+        // Account for any panicked task so attempted == succeeded U failed.
+        for id in &attempted {
+            if !succeeded.contains(id) && !failed.contains(id) {
+                failed.push(id.clone());
+            }
+        }
+        succeeded.sort();
+        failed.sort();
+
+        RefreshAllOutcome {
+            attempted,
+            succeeded,
+            failed,
+        }
     }
 
     pub async fn load_range(

@@ -6,6 +6,7 @@ mod machine_routes;
 pub mod query;
 pub mod router;
 mod router_helpers;
+pub mod sessions;
 
 pub use api_client::{ApiClientError, DashboardAPIClient};
 pub use assets::{AssetResponse, StaticAssetResolver};
@@ -16,3 +17,7 @@ pub use query::{
     MetricsResponse, PointsResponse,
 };
 pub use router::{MachineDashboardRouter, RouterRequest, RouterResponse};
+pub use sessions::{
+    compute_session_summary, extract_daily_sessions, DailySessionEntry, DailySessionGap,
+    SessionCountStatus, SessionSummary, SnapshotSessionMeta,
+};

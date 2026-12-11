@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 pub const DESKTOP_EXECUTABLE_ENV: &str = "AI_USAGE_GAUGE_DESKTOP_EXECUTABLE";
 pub const LEGACY_DESKTOP_EXECUTABLE_ENV: &str = "CCUSAGE_GAUGE_DESKTOP_EXECUTABLE";
 pub const MISSING_DIAGNOSTIC: &str =
-    "Tauri dashboard executable missing. Run mise run desktop:build, or set AI_USAGE_GAUGE_DESKTOP_EXECUTABLE.";
+    "GPUI dashboard executable missing. Run mise run desktop:build, or set AI_USAGE_GAUGE_DESKTOP_EXECUTABLE.";
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DesktopExecutableError {
@@ -31,7 +31,7 @@ fn is_executable_file(path: &Path) -> bool {
     }
 }
 
-/// Resolve the Tauri desktop GUI executable (`ai-usage-gauge-app`) following `DESIGN-LAUNCH-05`:
+/// Resolve the GPUI desktop GUI executable (`ai-usage-gauge-app`) following `DESIGN-LAUNCH-05`:
 /// 1. If `CCUSAGE_GAUGE_DESKTOP_EXECUTABLE` is present in `env` (even if empty), validate that
 ///    exact path is an executable file and NEVER fall back to sibling lookup on failure.
 /// 2. If unset, canonicalize `cli_exe_path` and look for sibling `ai-usage-gauge-app`.

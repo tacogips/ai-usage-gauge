@@ -626,8 +626,9 @@ impl MachineDashboardRouter {
         let merged = self
             .merged_for_selection(&selected, &label, disp, now)
             .await;
-        let resp = DashboardQueryService::metrics(
+        let resp = DashboardQueryService::metrics_with_scope(
             &merged.snapshot,
+            &merged.scope.included_machine_ids,
             start,
             end,
             use_sessions,
@@ -636,31 +637,36 @@ impl MachineDashboardRouter {
         );
         let range_label = params.get_one("range").unwrap_or("today");
         let total_cost_num = resp.total_cost_usd.to_f64().unwrap_or(0.0);
-        RouterResponse::json(
-            200,
-            &json!({
-                "range": range_label,
-                "generatedAt": resp.generated_at,
-                "rows": resp.records,
-                "records": resp.records,
-                "totals": {
-                    "costUSD": total_cost_num,
-                    "inputTokens": resp.input_tokens,
-                    "outputTokens": resp.output_tokens,
-                    "cacheCreationTokens": resp.cache_creation_tokens,
-                    "cacheReadTokens": resp.cache_read_tokens,
-                    "totalTokens": resp.total_tokens,
-                },
-                "totalCostUsd": total_cost_num,
-                "totalTokens": resp.total_tokens,
+        let mut body = json!({
+            "range": range_label,
+            "generatedAt": resp.generated_at,
+            "rows": resp.records,
+            "records": resp.records,
+            "totals": {
+                "costUSD": total_cost_num,
                 "inputTokens": resp.input_tokens,
                 "outputTokens": resp.output_tokens,
                 "cacheCreationTokens": resp.cache_creation_tokens,
                 "cacheReadTokens": resp.cache_read_tokens,
-                "scope": merged.scope,
-                "machineLatestEvents": merged.machine_latest_events,
-            }),
-        )
+                "totalTokens": resp.total_tokens,
+            },
+            "totalCostUsd": total_cost_num,
+            "totalTokens": resp.total_tokens,
+            "inputTokens": resp.input_tokens,
+            "outputTokens": resp.output_tokens,
+            "cacheCreationTokens": resp.cache_creation_tokens,
+            "cacheReadTokens": resp.cache_read_tokens,
+            "sessionCountStatus": resp.session_count_status,
+            "scope": merged.scope,
+            "machineLatestEvents": merged.machine_latest_events,
+        });
+        if let Some(count) = resp.session_count {
+            body["sessionCount"] = json!(count);
+        }
+        if let Some(observed_through) = resp.session_observed_through {
+            body["sessionObservedThrough"] = json!(observed_through);
+        }
+        RouterResponse::json(200, &body)
     }
 
     async fn handle_cost_series(&self, params: &QueryParams, now: DateTime<Utc>) -> RouterResponse {

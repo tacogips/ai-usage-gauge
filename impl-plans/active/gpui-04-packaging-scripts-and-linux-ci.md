@@ -64,9 +64,9 @@ Decouple all macOS desktop app bundle and Homebrew packaging scripts from Tauri 
 
 ## Completion Criteria
 
-- [ ] All four desktop/Homebrew build scripts pass `bash -n` and no longer require `frontend/dist` or Tauri.
-- [ ] Both Homebrew `--dry-run` commands exit 0 and reference version `0.9.0`.
-- [ ] `.github/workflows/linux-amd64-build.yml` uses Rust `1.100.0`, pins sibling `tacogips/emaki`, runs headless CLI build + installed-assets smoke in `ai-usage-gauge`, and uploads `ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz` with `if-no-files-found: error`.
+- [x] All four desktop/Homebrew build scripts pass `bash -n` and no longer require `frontend/dist` or Tauri.
+- [x] Both Homebrew `--dry-run` commands exit 0 and reference version `0.9.0`.
+- [x] `.github/workflows/linux-amd64-build.yml` uses Rust `1.100.0`, pins sibling `tacogips/emaki`, runs headless CLI build + installed-assets smoke in `ai-usage-gauge`, and uploads `ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz` with `if-no-files-found: error`.
 
 ## Progress Log
 
@@ -76,3 +76,5 @@ Decouple all macOS desktop app bundle and Homebrew packaging scripts from Tauri 
 ## Amendment 2026-12-11 (blocked-wave-scope-or-contract, round 1)
 
 - Advanced the pinned `tacogips/emaki` commit SHA in `.github/workflows/linux-amd64-build.yml` (and the verification grep command) from baseline `4153547fcbb444fc787ddab77b59d562a441f6bc` to `08e868bce4767f43306d97e4bcf165f21dde0c89` per `design-docs/specs/design-pure-gpui-migration.md:62` ("updated whenever `../emaki` advances") so clean Linux headless CLI builds match the `Cargo.lock` dependency graph (`serde =1.0.230`, `serde_json =1.0.157`) produced by `gpui-01-workspace-and-app-scaffold`. No `writePaths` changes required.
+
+- 2026-12-11: Implemented GPUI packaging decoupling, optional formula browser assets, and pinned sibling Linux CI checkout. Final plan gates recorded under `tmp/gpui-migration-20261211/gpui-04-packaging-scripts-and-linux-ci/`; formal reviews and integration remain downstream.

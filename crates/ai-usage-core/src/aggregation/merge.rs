@@ -9,7 +9,8 @@ use crate::state::ResetWindowCalculator;
 use crate::types::{
     AppState, BudgetSummary, CostRecord, CostSnapshot, DashboardDataDisposition, DashboardScope,
     MachineAvailability, MachineAvailabilityReason, MachineCollectionState, MachineDataGap,
-    MachineLatestEvent, MachineStatus, MetricRecord, SessionMetricRecord, UsageDataQuality,
+    MachineLatestEvent, MachineStatus, MetricRecord, SessionMetricRecord, SnapshotSessionMeta,
+    UsageDataQuality,
 };
 
 #[derive(Debug, Clone)]
@@ -54,6 +55,7 @@ impl CostSnapshotMerge {
         let mut sessions: Vec<SessionMetricRecord> = Vec::new();
         let mut rolling_events = Vec::new();
         let mut local_live_day_watermark: Option<DateTime<Utc>> = None;
+        let mut local_session_meta = SnapshotSessionMeta::default();
         let mut latest_generated_at: Option<DateTime<Utc>> = None;
 
         let one_hour_ago = now - Duration::hours(1);
@@ -141,6 +143,7 @@ impl CostSnapshotMerge {
                     if id == "local" {
                         rolling_events.extend(snap.rolling_events.clone());
                         local_live_day_watermark = snap.live_day_watermark;
+                        local_session_meta = snap.session_meta.clone();
                     }
                 }
             }
@@ -229,6 +232,7 @@ impl CostSnapshotMerge {
             dashboard_sessions: sessions,
             rolling_events,
             live_day_watermark: local_live_day_watermark,
+            session_meta: local_session_meta,
         };
 
         let scope = DashboardScope {

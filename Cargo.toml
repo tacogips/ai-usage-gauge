@@ -1,9 +1,9 @@
 [workspace]
-resolver = "2"
-members = ["crates/ai-usage-core", "crates/ai-usage-cli", "src-tauri"]
+resolver = "3"
+members = ["crates/ai-usage-core", "crates/ai-usage-cli", "crates/ai-usage-app"]
 
 [workspace.package]
-version = "0.8.0"
+version = "0.9.0"
 edition = "2021"
 license = "MIT"
 
@@ -30,8 +30,11 @@ sha2 = "0.10"
 clap = { version = "4", features = ["derive"] }
 png = "0.17"
 tiny-skia = "0.11"
-tauri = { version = "2", features = ["custom-protocol", "tray-icon"] }
-tauri-build = "2"
+emaki-gpui = { path = "../emaki/crates/emaki-gpui" }
+gpui = { package = "gpui-pre", version = "=0.3.14", default-features = false }
+gpui_platform = { package = "gpui-pre-platform", version = "=0.3.14", default-features = false }
+tray-icon = "0.25"
+muda = "0.20"
 tempfile = "3"
 
 [profile.release]

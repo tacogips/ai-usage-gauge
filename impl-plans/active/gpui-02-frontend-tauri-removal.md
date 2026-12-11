@@ -1,7 +1,7 @@
 # GPUI-02: Frontend Tauri Dependency and Legacy IPC Removal
 
 **Plan ID**: `gpui-02-frontend-tauri-removal`
-**Status**: Pending
+**Status**: In Progress (implementation complete; review pending)
 **Design Reference**: `design-docs/specs/design-pure-gpui-migration.md#build-frontend-cleanup-packaging-and-release-changes`, `design-docs/specs/architecture.md#target-boundaries`
 **Wave**: 1 (parallel with `gpui-01-workspace-and-app-scaffold`)
 **Depends On**: None
@@ -50,11 +50,13 @@ Complete the Tauri removal boundary inside `frontend/` (`GPUI-DESIGN-05`) by rem
 
 ## Completion Criteria
 
-- [ ] `@tauri-apps/api` is absent from `frontend/package.json` and `frontend/bun.lock`.
-- [ ] `frontend/src/desktopTransport.ts` and `frontend/tests/desktopTransport.test.ts` are deleted.
-- [ ] `frontend/src/api.ts` uses standard browser `fetch()` exclusively while preserving abort/timeout/mutation-header behavior.
-- [ ] `bun install --frozen-lockfile`, `bun run check`, `bun test`, and `bun run build` all exit 0.
+- [x] `@tauri-apps/api` is absent from `frontend/package.json` and `frontend/bun.lock`.
+- [x] `frontend/src/desktopTransport.ts` and `frontend/tests/desktopTransport.test.ts` are deleted.
+- [x] `frontend/src/api.ts` uses standard browser `fetch()` exclusively while preserving abort/timeout/mutation-header behavior.
+- [x] `bun install --frozen-lockfile`, `bun run check`, `bun test`, and `bun run build` all exit 0.
 
 ## Progress Log
 
 - 2026-12-11: Plan created.
+
+- 2026-12-11: Removed the Tauri frontend dependency, binary lockfile and IPC transport; switched requests to browser fetch. Frozen install, typecheck, 144 tests and production build passed. Formal review and integration remain pending.

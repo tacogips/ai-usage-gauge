@@ -127,7 +127,7 @@ impl DirectoryNameLifecycle for LifecycleAudit {
     }
     fn purge_deleted(&self, _: &str) -> Result<(), String> {
         self.finalize_failures
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
             .map_or(Ok(()), |_| Err("purge failed".into()))
     }
 }
@@ -682,7 +682,7 @@ impl MachineRuntimeReconciler for RevisionRuntime {
             self.revisions.lock().unwrap().push(revision);
             if self
                 .failures
-                .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
+                .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_sub(1))
                 .is_ok()
             {
                 if let Some(path) = self.break_restore.lock().unwrap().take() {

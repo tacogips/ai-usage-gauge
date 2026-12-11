@@ -146,3 +146,5 @@ Remove all Tauri crates, configs, and `src-tauri/` from the Rust workspace, bump
   - `rustfmt --edition 2021 --check crates/ai-usage-core/tests/remote_ssh_tests.rs crates/ai-usage-core/src/remote/integration_regressions.rs` (exit 0)
   - `mise exec -- cargo test --locked -p ai-usage-core --test remote_ssh_tests` (exit 0)
   - `mise exec -- cargo clippy --locked --workspace --all-targets -- -D warnings` (exit 0)
+
+- 2026-12-11: Round-2 repair replaced the three deprecated atomic calls with `try_update`, retaining their closure and ordering. All assigned verification gates passed on the current shared tree, including workspace check and Clippy; tray (6), settings (6), desktop resolution (1), and remote SSH (31) tests passed. Logs: `tmp/gpui-migration-20261211/gpui-01-workspace-and-app-scaffold/1797000345494051000-results.json`. Formal review and integration remain downstream.

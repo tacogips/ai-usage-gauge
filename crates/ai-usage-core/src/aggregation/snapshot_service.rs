@@ -14,13 +14,14 @@ use crate::aggregation::blocks::{local_midnight_utc, BlockBuilder, BlockContribu
 use crate::aggregation::buckets::aggregate_events;
 use crate::aggregation::rolling::{days_between, selected_period_cost_ref, RollingInputsRef};
 use crate::cache::{events_to_session_buckets, CoverageClassification, UsageAggregationCache};
+use crate::dashboard::sessions::extract_daily_sessions;
 use crate::pricing::PricingEngine;
 use crate::scanner::LocalUsageScanner;
 use crate::state::ResetWindowCalculator;
 use crate::types::{
-    AppConfiguration, AppState, BudgetSummary, CostSnapshot, MachineDescriptor,
-    MachineSessionSourcePlan, MetricRecord, PricedUsageEvent, ResetCycle, ScanFileTransition,
-    ScanStats, SessionMetricRecord, TimestampedUsageEvent,
+    AppConfiguration, AppState, BudgetSummary, CostSnapshot, DailySessionEntry, DailySessionGap,
+    MachineDescriptor, MachineSessionSourcePlan, MetricRecord, PricedUsageEvent, ResetCycle,
+    ScanFileTransition, ScanStats, SessionMetricRecord, SnapshotSessionMeta, TimestampedUsageEvent,
 };
 
 const RETENTION_LOOKBACK_DAYS: i64 = 8;
@@ -135,6 +136,13 @@ impl SnapshotService {
             dashboard_sessions: loaded.sessions,
             rolling_events: vec![],
             live_day_watermark: None,
+            session_meta: SnapshotSessionMeta {
+                daily_sessions: loaded.session_meta.daily_sessions,
+                daily_session_gaps: loaded.session_meta.daily_session_gaps,
+                session_covered_days: loaded.session_meta.session_covered_days,
+                raw_events_observed_from: None,
+                raw_events_observed_through: None,
+            },
         })
     }
 
@@ -437,6 +445,34 @@ impl SnapshotService {
                         tz,
                     )
                     .unwrap_or(Decimal::ZERO);
+                    let partial_session_meta = pre_load
+                        .as_ref()
+                        .map(|p| SnapshotSessionMeta {
+                            daily_sessions: p
+                                .session_meta
+                                .daily_sessions
+                                .iter()
+                                .filter(|e| e.day != today_str)
+                                .cloned()
+                                .collect(),
+                            daily_session_gaps: p
+                                .session_meta
+                                .daily_session_gaps
+                                .iter()
+                                .filter(|g| g.day != today_str)
+                                .cloned()
+                                .collect(),
+                            session_covered_days: p
+                                .session_meta
+                                .session_covered_days
+                                .iter()
+                                .filter(|d| d.as_str() != today_str)
+                                .cloned()
+                                .collect(),
+                            raw_events_observed_from: None,
+                            raw_events_observed_through: None,
+                        })
+                        .unwrap_or_default();
                     cb(CostSnapshot {
                         generated_at: now,
                         active_boundary_at: interval.0,
@@ -451,6 +487,7 @@ impl SnapshotService {
                         dashboard_sessions: partial_all_sessions,
                         rolling_events: partial_priced,
                         live_day_watermark: cached_today_watermark,
+                        session_meta: partial_session_meta,
                     });
                 }
             },
@@ -519,19 +556,23 @@ impl SnapshotService {
                     .map_err(|e| format!("aggregate_events failed: {e}"))?;
                 let session_inputs = events_to_session_buckets(day_events, start_s, end_s, "local")
                     .map_err(|e| format!("events_to_session_buckets failed: {e}"))?;
+                let (day_session_entries, day_session_gaps) =
+                    extract_daily_sessions(day_events, "local", tz);
                 self.cache
                     .as_mut()
                     .expect("opened")
-                    .merge_day(
+                    .merge_day_with_sessions(
                         &day_str,
                         start_s,
                         end_s,
                         &daily_rows,
                         &session_inputs,
+                        &day_session_entries,
+                        &day_session_gaps,
                         &fingerprint,
                         generation,
                     )
-                    .map_err(|e| format!("merge_day failed: {e}"))?;
+                    .map_err(|e| format!("merge_day_with_sessions failed: {e}"))?;
                 wrote_backfill = true;
             }
         }
@@ -636,6 +677,8 @@ impl SnapshotService {
 
         // Persist today's 15-minute buckets and aligned 15-minute watermark to SQLite
         // (without marking today complete in coverage_ranges) so restarts only scan new files.
+        let (fresh_today_session_entries, fresh_today_session_gaps) =
+            extract_daily_sessions(&today_events_filtered, "local", tz);
         let today_start_s = today_start.timestamp_millis() as f64 / 1000.0;
         let today_end_s = today_end.timestamp_millis() as f64 / 1000.0;
         let replace_from_s = session_replace_from.timestamp_millis() as f64 / 1000.0;
@@ -648,17 +691,23 @@ impl SnapshotService {
                 today_end_s,
                 "local",
             ) {
-                let _ = self.cache.as_mut().expect("opened").save_live_day(
-                    &today_str,
-                    today_start_s,
-                    today_end_s,
-                    replace_from_s,
-                    new_watermark_unix,
-                    &today_daily,
-                    &fresh_buckets,
-                    &fingerprint,
-                    generation,
-                );
+                let _ = self
+                    .cache
+                    .as_mut()
+                    .expect("opened")
+                    .save_live_day_with_sessions(
+                        &today_str,
+                        today_start_s,
+                        today_end_s,
+                        replace_from_s,
+                        new_watermark_unix,
+                        &today_daily,
+                        &fresh_buckets,
+                        &fresh_today_session_entries,
+                        &fresh_today_session_gaps,
+                        &fingerprint,
+                        generation,
+                    );
             }
         }
 
@@ -738,6 +787,46 @@ impl SnapshotService {
                 .map_err(|e| e.to_owned())?;
         let budget = BudgetSummary::new(cost_since_reset, state.budget_usd);
 
+        let mut merged_daily_sessions: BTreeSet<DailySessionEntry> = BTreeSet::new();
+        let mut merged_daily_session_gaps: BTreeSet<DailySessionGap> = BTreeSet::new();
+        let mut merged_covered_days: BTreeSet<String> = BTreeSet::new();
+        if let Some(payload) = &loaded {
+            for entry in &payload.session_meta.daily_sessions {
+                if entry.day != today_str || cached_today_watermark.is_some() {
+                    merged_daily_sessions.insert(entry.clone());
+                }
+            }
+            for gap in &payload.session_meta.daily_session_gaps {
+                if gap.day != today_str || cached_today_watermark.is_some() {
+                    merged_daily_session_gaps.insert(gap.clone());
+                }
+            }
+            for day in &payload.session_meta.session_covered_days {
+                if day != &today_str {
+                    merged_covered_days.insert(day.clone());
+                }
+            }
+        }
+        merged_daily_sessions.extend(fresh_today_session_entries);
+        merged_daily_session_gaps.extend(fresh_today_session_gaps);
+        let today_has_session_baseline = cached_today_watermark.is_none()
+            || self
+                .cache
+                .as_ref()
+                .is_some_and(|c| c.has_live_day_session_watermark(&today_str));
+        if today_has_session_baseline {
+            merged_covered_days.insert(today_str.clone());
+        }
+        let raw_events_observed_from =
+            Some(cached_today_watermark.unwrap_or_else(|| local_midnight_utc(live_scan_floor, tz)));
+        let session_meta = SnapshotSessionMeta {
+            daily_sessions: merged_daily_sessions.into_iter().collect(),
+            daily_session_gaps: merged_daily_session_gaps.into_iter().collect(),
+            session_covered_days: merged_covered_days.into_iter().collect(),
+            raw_events_observed_from,
+            raw_events_observed_through: Some(now),
+        };
+
         Ok(CostSnapshot {
             generated_at: now,
             active_boundary_at: interval.0,
@@ -752,6 +841,7 @@ impl SnapshotService {
             dashboard_sessions: all_sessions,
             rolling_events,
             live_day_watermark: cached_today_watermark,
+            session_meta,
         })
     }
 }
@@ -796,6 +886,7 @@ impl CostSnapshot {
             dashboard_sessions: self.dashboard_sessions.clone(),
             rolling_events: self.rolling_events.clone(),
             live_day_watermark: self.live_day_watermark,
+            session_meta: self.session_meta.clone(),
         }
     }
 }

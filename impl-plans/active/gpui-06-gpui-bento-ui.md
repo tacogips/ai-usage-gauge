@@ -1,7 +1,7 @@
 # GPUI-06: Translucent Bento GPUI Dashboard, Settings UI, and Unified UI Backend
 
 **Plan ID**: `gpui-06-gpui-bento-ui`
-**Status**: Pending
+**Status**: Completed
 **Design Reference**: `design-docs/specs/design-pure-gpui-migration.md#translucent-bento-gpui-ui-contract`, `design-docs/specs/design-pure-gpui-migration.md#authoritative-settings-writer-exclusive-ownership-and-shutdown-transitions`, `design-docs/specs/design-pure-gpui-migration.md#committed-coalesced-refresh-post-controlrefresh`
 **Wave**: 4
 **Depends On**: `gpui-05-resident-daemon-and-tray`
@@ -128,14 +128,15 @@ Build the native on-demand GPUI Dashboard and Settings windows consuming `../ema
 
 ## Completion Criteria
 
-- [ ] Dashboard and Settings GPUI views use `WindowBackgroundAppearance::Blurred`, `emaki_gpui::kit::bento`, `DonutGauge`, `QuotaBar`, and `StackedBarChart`, adapting to Light and Dark macOS appearance.
-- [ ] All `dashboard_model` and `ui/backend` tests pass, covering direct-to-resident discovery, offline fallback, failure banners, committed Refresh, and Sessions KPI formatting.
-- [ ] Every file in `crates/ai-usage-app/src/` is strictly `< 1000` lines and passes `rustfmt` and `clippy -D warnings`.
+- [x] Dashboard and Settings GPUI views use `WindowBackgroundAppearance::Blurred`, `emaki_gpui::kit::bento`, `DonutGauge`, `QuotaBar`, and `StackedBarChart`, adapting to Light and Dark macOS appearance.
+- [x] All `dashboard_model` and `ui/backend` tests pass, covering direct-to-resident discovery, offline fallback, failure banners, committed Refresh, and Sessions KPI formatting.
+- [x] Every file in `crates/ai-usage-app/src/` is strictly `< 1000` lines and passes `rustfmt` and `clippy -D warnings`.
 
 ## Progress Log
 
 - 2026-12-11: Plan created.
 - 2026-12-11: Addressed `GPUI-PLAN-01` and `GPUI-PLAN-03` by referencing `settings_model::{build_settings_snapshot, apply_settings_toggle_to_state}` and `snapshot.launch_at_login_requires_approval`, and requiring `#[tokio::test(flavor = "multi_thread", worker_threads = 2)]` or `spawn_blocking` for in-process control probes.
+- 2026-12-12: Implemented `dashboard_model.rs`, `ui/backend.rs`, `ui/mod.rs`, `ui/dashboard.rs`, `ui/dashboard_panes.rs`, `ui/settings.rs`, and `tests/dashboard_model_and_ui_backend_tests.rs`; verified `rustfmt --check`, `< 1000` lines per file, all 27 `ai-usage-gauge-app` tests, and `clippy --all-targets -- -D warnings`.
 
 ## Amendment 2026-12-11 (blocked-wave-scope-or-contract, round 1)
 

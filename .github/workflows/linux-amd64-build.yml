@@ -21,21 +21,31 @@ jobs:
       - name: Check Out Repository
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
+          path: ai-usage-gauge
+          persist-credentials: false
+
+      - name: Check Out emaki
+        uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
+        with:
+          repository: tacogips/emaki
+          ref: 73f8d12d64668c4738370ab59d9c7e6ff33578e0
+          path: emaki
+          token: ${{ secrets.EMAKI_READ_TOKEN || github.token }}
           persist-credentials: false
 
       - name: Install Rust Toolchain
-        uses: dtolnay/rust-toolchain@master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
-          toolchain: "1.98.1"
+          toolchain: "1.100.0"
           targets: x86_64-unknown-linux-gnu
 
       - name: Setup Bun
-        uses: oven-sh/setup-bun@v2
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
         with:
           bun-version: "1.4.4"
 
       - name: Build Frontend Assets
-        working-directory: frontend
+        working-directory: ai-usage-gauge/frontend
         run: |
           bun install --frozen-lockfile
           bun run check
@@ -43,6 +53,7 @@ jobs:
           bun run build
 
       - name: Build And Verify Linux amd64 CLI
+        working-directory: ai-usage-gauge
         run: |
           set -euo pipefail
           cargo test --locked -p ai-usage-core -p ai-usage-cli
@@ -65,5 +76,5 @@ jobs:
         uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a # v7.0.1
         with:
           name: ai-usage-gauge-linux-amd64
-          path: dist/ai-usage-gauge-linux-amd64.tar.gz
+          path: ai-usage-gauge/dist/ai-usage-gauge-linux-amd64.tar.gz
           if-no-files-found: error
