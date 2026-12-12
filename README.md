@@ -8,6 +8,16 @@ remaining percentages with reset countdowns, plus extra-usage and Kiro monthly c
 with token counts and API-equivalent cost history.** It runs as a zero-GPU macOS menu-bar
 app, a native translucent Bento GPUI dashboard (or optional browser dashboard), a CLI, and a local HTTP API.
 
+### Quick Install (Homebrew)
+
+```bash
+# macOS menu-bar app + native GPUI dashboard + CLI (signed & notarized)
+brew install --cask tacogips/tap/ai-usage-gauge
+
+# Upgrade
+brew upgrade --cask tacogips/tap/ai-usage-gauge
+```
+
 ## What it shows
 
 ai-usage-gauge displays two different kinds of information and keeps them apart:
