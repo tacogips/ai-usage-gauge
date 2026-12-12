@@ -733,4 +733,68 @@ theorem upsert_updates_target_provider (m : RateLimitProviderModel → Option Na
     upsertProvider m target obs target = some obs := by
   simp [upsertProvider]
 
+/-! ## 17. Responsive Subscription Grid, Per-Window Visibility, & Lazy Slice Loading -/
+
+/-- Responsive column count for Subscription Usage cards (`dashboard_panes.rs`). -/
+def subscriptionCols (panelWidth : Nat) : Nat :=
+  if panelWidth ≥ 760 then 3
+  else if panelWidth ≥ 480 then 2
+  else 1
+
+theorem subscriptionCols_bounds (w : Nat) :
+    1 ≤ subscriptionCols w ∧ subscriptionCols w ≤ 3 := by
+  unfold subscriptionCols
+  repeat (first | split | omega)
+
+theorem subscriptionCols_monotone (w1 w2 : Nat) (h : w1 ≤ w2) :
+    subscriptionCols w1 ≤ subscriptionCols w2 := by
+  unfold subscriptionCols
+  repeat (first | split | omega)
+
+/-- Narrow Bento viewports (`< 760px`) stack 2-column rows vertically (`dashboard_grid.rs`). -/
+def stackBentoRows (mainWidth : Nat) : Bool :=
+  decide (mainWidth < 760)
+
+theorem narrow_viewport_stacks_bento_rows (w : Nat) (h : w < 760) :
+    stackBentoRows w = true := by
+  simp [stackBentoRows, h]
+
+/-- A subscription provider card is rendered iff the provider key is not hidden and at least one
+    of its quota windows (`weekly` / `5h` / `credit`) remains visible (`dashboard_panes.rs`). -/
+def providerCardVisible (providerHidden : Bool) (visibleWindowCount : Nat) : Bool :=
+  !providerHidden && decide (visibleWindowCount > 0)
+
+theorem all_windows_hidden_hides_provider_card (providerHidden : Bool) :
+    providerCardVisible providerHidden 0 = false := by
+  cases providerHidden <;> rfl
+
+theorem hidden_provider_hides_card (visibleWindowCount : Nat) :
+    providerCardVisible true visibleWindowCount = false := by
+  rfl
+
+/-- Models `SliceLoadingState::any_visible_loading` (`dashboard_grid.rs`). -/
+def anyVisibleSliceLoading
+    (overviewVis subVis chartVis machinesVis directoriesVis : Bool)
+    (coreReady rateLimitsReady directoriesReady : Bool) : Bool :=
+  let coreNeeded := (overviewVis || chartVis || machinesVis) && !coreReady
+  let rlNeeded := subVis && !rateLimitsReady
+  let dirNeeded := directoriesVis && !directoriesReady
+  coreNeeded || rlNeeded || dirNeeded
+
+/-- Lazy Directories loading (`dashboard.rs`): when the Directories panel is hidden, the lazy
+    directories slice is skipped and never keeps the dashboard loading spinner active. -/
+theorem hidden_directories_never_triggers_spinner
+    (overviewVis subVis chartVis machinesVis coreReady rlReady dirReady : Bool) :
+    anyVisibleSliceLoading overviewVis subVis chartVis machinesVis false
+      coreReady rlReady dirReady =
+    anyVisibleSliceLoading overviewVis subVis chartVis machinesVis false
+      coreReady rlReady true := by
+  simp [anyVisibleSliceLoading]
+
+theorem all_ready_stops_spinner
+    (overviewVis subVis chartVis machinesVis directoriesVis : Bool) :
+    anyVisibleSliceLoading overviewVis subVis chartVis machinesVis directoriesVis
+      true true true = false := by
+  simp [anyVisibleSliceLoading]
+
 end AiUsageGaugeAudit

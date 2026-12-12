@@ -130,7 +130,7 @@ impl MachineDashboardRouter {
                 let cfg = self.config.read().await;
                 RouterResponse::json(200, &cfg.chart_colors)
             }
-            ("GET", "/api/rate-limits") => self.handle_rate_limits(now).await,
+            ("GET", "/api/rate-limits") => self.handle_rate_limits(&params, now).await,
             ("GET", "/api/machine-status") => {
                 let statuses = self.collector.store.statuses().await;
                 RouterResponse::json(
@@ -350,8 +350,21 @@ impl MachineDashboardRouter {
         )
     }
 
-    async fn handle_rate_limits(&self, now: DateTime<Utc>) -> RouterResponse {
+    async fn handle_rate_limits(&self, params: &QueryParams, now: DateTime<Utc>) -> RouterResponse {
+        let cached_only = params.get_one("cached") == Some("1");
         if let Some(service) = &self.rate_limits {
+            if cached_only {
+                let cached = service.cached_snapshot(now).unwrap_or(RateLimitsResponse {
+                    generated_at: now,
+                    scope: "local".into(),
+                    providers: vec![],
+                });
+                let svc = Arc::clone(service);
+                tokio::spawn(async move {
+                    let _ = svc.current().await;
+                });
+                return RouterResponse::json(200, &cached);
+            }
             let resp = service.current().await;
             RouterResponse::json(200, &resp)
         } else {

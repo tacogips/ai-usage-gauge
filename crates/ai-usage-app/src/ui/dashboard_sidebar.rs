@@ -1,13 +1,17 @@
 use std::collections::BTreeSet;
 
 use chrono::{Duration as ChronoDuration, NaiveDate};
-use emaki_gpui::kit::bento::{bento_card, BentoTheme};
+use emaki_gpui::kit::bento::{
+    bento_card, bento_disabled_header_icon_btn, bento_header_icon_btn, bento_icon_theme,
+    bento_pill_button, bento_sidebar_toggle_button, opaque_hsla, BentoTheme,
+};
+use emaki_gpui::kit::bento_icons::{
+    render_close_x_icon, render_refresh_icon, render_settings_gear_icon,
+    render_warning_triangle_icon,
+};
 use emaki_gpui::kit::icon_button::tooltip_view;
 use gpui::prelude::*;
-use gpui::{
-    canvas, div, hsla, point, px, AnyElement, Context, Div, FontWeight, Hsla, PathBuilder,
-    SharedString,
-};
+use gpui::{div, hsla, px, AnyElement, Context, Div, FontWeight, SharedString};
 
 use ai_usage_core::types::CommandPathStatus;
 
@@ -15,12 +19,8 @@ use crate::dashboard_model::{
     deterministic_series_color, DashboardFilterState, Granularity, MetricKind, RangePreset, StackBy,
 };
 use crate::ui::backend::DashboardBundle;
-use crate::ui::command_paths::{missing_commands_summary, render_warning_icon};
+use crate::ui::command_paths::missing_commands_summary;
 use crate::ui::dashboard::DashboardView;
-use crate::ui::dashboard_layout::{
-    bento_icon_theme, opaque_color, render_hide_icon, render_refresh_icon,
-    render_settings_gear_icon,
-};
 
 pub fn collect_available_models(bundle: Option<&DashboardBundle>) -> Vec<String> {
     let mut models = BTreeSet::new();
@@ -64,11 +64,11 @@ pub fn render_dashboard_sidebar(
                 .child("Filters"),
         )
         .child(
-            sidebar_toggle_button(("sidebar-toggle", 0usize), false, theme).on_click(cx.listener(
-                |this, _, _, cx| {
+            bento_sidebar_toggle_button(("sidebar-toggle", 0usize), false, theme).on_click(
+                cx.listener(|this, _, _, cx| {
                     this.toggle_sidebar(cx);
-                },
-            )),
+                }),
+            ),
         );
 
     let range_section = render_range_section(filter, theme, cx);
@@ -108,29 +108,29 @@ fn render_range_section(
     for (idx, preset) in RangePreset::ALL.into_iter().enumerate() {
         let active = filter.range == preset && filter.custom_range.is_none();
         preset_row = preset_row.child(
-            pill_button(("sb-range", idx), preset.label(), active, theme).on_click(cx.listener(
-                move |this, _, _, cx| {
+            bento_pill_button(("sb-range", idx), preset.label(), active, theme).on_click(
+                cx.listener(move |this, _, _, cx| {
                     this.select_range_preset(preset, cx);
-                },
-            )),
+                }),
+            ),
         );
     }
 
     let window_label = active_window_label(filter);
     let at_latest = filter.custom_range.is_none();
     let next_btn = if at_latest {
-        disabled_header_icon_btn(">", theme).into_any_element()
+        bento_disabled_header_icon_btn(">", theme).into_any_element()
     } else {
-        header_icon_btn(("sb-pan-next", 0usize), ">", theme)
+        bento_header_icon_btn(("sb-pan-next", 0usize), ">", theme)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.pan_period(1, cx);
             }))
             .into_any_element()
     };
     let now_btn = if at_latest {
-        disabled_header_icon_btn(">>", theme).into_any_element()
+        bento_disabled_header_icon_btn(">>", theme).into_any_element()
     } else {
-        header_icon_btn(("sb-pan-latest", 0usize), ">>", theme)
+        bento_header_icon_btn(("sb-pan-latest", 0usize), ">>", theme)
             .on_click(cx.listener(|this, _, _, cx| {
                 this.reset_to_latest_period(cx);
             }))
@@ -145,7 +145,7 @@ fn render_range_section(
         .gap(px(4.0))
         .w_full()
         .child(
-            header_icon_btn(("sb-pan-prev", 0usize), "<", theme).on_click(cx.listener(
+            bento_header_icon_btn(("sb-pan-prev", 0usize), "<", theme).on_click(cx.listener(
                 |this, _, _, cx| {
                     this.pan_period(-1, cx);
                 },
@@ -192,7 +192,7 @@ fn render_models_section(
         .w_full()
         .child(section_label("Models", theme))
         .child(
-            pill_button(("sb-models-all", 0usize), "All", all_selected, theme).on_click(
+            bento_pill_button(("sb-models-all", 0usize), "All", all_selected, theme).on_click(
                 cx.listener(|this, _, _, cx| {
                     this.select_all_models(cx);
                 }),
@@ -285,7 +285,7 @@ fn render_machines_section(
     cx: &mut Context<DashboardView>,
 ) -> Div {
     let mut row = div().flex().flex_row().flex_wrap().gap(px(4.0)).child(
-        pill_button(
+        bento_pill_button(
             ("sb-machine", 0usize),
             "All",
             filter.selected_machines.is_empty(),
@@ -301,7 +301,7 @@ fn render_machines_section(
             let active = filter.selected_machines.contains(&m.id);
             let id = m.id.clone();
             row = row.child(
-                pill_button(
+                bento_pill_button(
                     ("sb-machine", idx + 1),
                     m.display_name.clone(),
                     active,
@@ -323,71 +323,6 @@ fn render_machines_section(
         .child(row)
 }
 
-pub(crate) fn pill_button(
-    id: (&'static str, usize),
-    label: impl Into<SharedString>,
-    active: bool,
-    theme: &BentoTheme,
-) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .px(px(9.0))
-        .py(px(4.0))
-        .rounded(px(6.0))
-        .bg(if active {
-            theme.accent_muted
-        } else {
-            theme.surface_subtle
-        })
-        .border_1()
-        .border_color(if active {
-            theme.accent
-        } else {
-            theme.border_subtle
-        })
-        .text_xs()
-        .font_weight(if active {
-            FontWeight::SEMIBOLD
-        } else {
-            FontWeight::NORMAL
-        })
-        .text_color(if active {
-            theme.text_primary
-        } else {
-            theme.text_secondary
-        })
-        .cursor_pointer()
-        .child(label.into())
-}
-
-pub(crate) fn render_sliders_icon(color: Hsla) -> impl IntoElement {
-    canvas(
-        |bounds, _, _| bounds,
-        move |bounds, _, window, _| {
-            let x0 = f32::from(bounds.origin.x) + 2.0;
-            let x1 = f32::from(bounds.origin.x) + f32::from(bounds.size.width) - 2.0;
-            let y0 = f32::from(bounds.origin.y) + 3.5;
-            let y1 = f32::from(bounds.origin.y) + f32::from(bounds.size.height) * 0.5;
-            let y2 = f32::from(bounds.origin.y) + f32::from(bounds.size.height) - 3.5;
-            let w = (x1 - x0).max(4.0);
-
-            let mut lines = PathBuilder::stroke(px(1.4));
-            for (y, knob_t) in [(y0, 0.30f32), (y1, 0.72), (y2, 0.42)] {
-                let kx = x0 + w * knob_t;
-                lines.move_to(point(px(x0), px(y)));
-                lines.line_to(point(px(x1), px(y)));
-                // Vertical slider knob tick
-                lines.move_to(point(px(kx), px(y - 2.0)));
-                lines.line_to(point(px(kx), px(y + 2.0)));
-            }
-            if let Ok(path) = lines.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(px(15.0))
-}
-
 pub(crate) fn render_chart_options_popup(
     filter: &DashboardFilterState,
     theme: &BentoTheme,
@@ -397,7 +332,7 @@ pub(crate) fn render_chart_options_popup(
     for (idx, gran) in Granularity::ALL.into_iter().enumerate() {
         let active = filter.granularity == gran;
         gran_row = gran_row.child(
-            pill_button(("cp-gran", idx), gran.label(), active, theme).on_click(cx.listener(
+            bento_pill_button(("cp-gran", idx), gran.label(), active, theme).on_click(cx.listener(
                 move |this, _, _, cx| {
                     this.select_granularity(gran, cx);
                 },
@@ -409,11 +344,11 @@ pub(crate) fn render_chart_options_popup(
     for (idx, metric) in MetricKind::ALL.into_iter().enumerate() {
         let active = filter.metric == metric;
         metric_row = metric_row.child(
-            pill_button(("cp-metric", idx), metric.label(), active, theme).on_click(cx.listener(
-                move |this, _, _, cx| {
+            bento_pill_button(("cp-metric", idx), metric.label(), active, theme).on_click(
+                cx.listener(move |this, _, _, cx| {
                     this.select_metric(metric, cx);
-                },
-            )),
+                }),
+            ),
         );
     }
 
@@ -421,11 +356,11 @@ pub(crate) fn render_chart_options_popup(
     for (idx, stack) in StackBy::ALL.into_iter().enumerate() {
         let active = filter.stack_by == stack;
         stack_row = stack_row.child(
-            pill_button(("cp-stack", idx), stack.label(), active, theme).on_click(cx.listener(
-                move |this, _, _, cx| {
+            bento_pill_button(("cp-stack", idx), stack.label(), active, theme).on_click(
+                cx.listener(move |this, _, _, cx| {
                     this.select_stack_by(stack, cx);
-                },
-            )),
+                }),
+            ),
         );
     }
 
@@ -444,13 +379,13 @@ pub(crate) fn render_chart_options_popup(
         .on_click(cx.listener(|this, _, _, cx| {
             this.close_chart_options(cx);
         }))
-        .child(render_hide_icon(theme.text_secondary));
+        .child(render_close_x_icon(theme.text_secondary));
 
     let popup = bento_card(theme)
         .id("chart-options-dialog")
         .occlude()
         .w(px(300.0))
-        .bg(opaque_color(theme.surface_elevated))
+        .bg(opaque_hsla(theme.surface_elevated))
         .border_color(theme.border)
         .gap(px(12.0))
         .on_click(|_, _, cx| {
@@ -510,84 +445,6 @@ pub(crate) fn render_chart_options_popup(
         }))
         .child(popup)
         .into_any_element()
-}
-
-pub(crate) fn header_icon_btn(
-    id: (&'static str, usize),
-    label: &'static str,
-    theme: &BentoTheme,
-) -> gpui::Stateful<Div> {
-    div()
-        .id(id)
-        .size(px(26.0))
-        .rounded(px(6.0))
-        .bg(theme.surface_subtle)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(theme.text_secondary)
-        .cursor_pointer()
-        .child(label)
-}
-
-pub(crate) fn disabled_header_icon_btn(label: &'static str, theme: &BentoTheme) -> Div {
-    div()
-        .size(px(26.0))
-        .rounded(px(6.0))
-        .bg(theme.surface_subtle)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .flex()
-        .items_center()
-        .justify_center()
-        .text_xs()
-        .text_color(theme.text_muted)
-        .opacity(0.42)
-        .child(label)
-}
-
-pub(crate) fn sidebar_toggle_button(
-    id: (&'static str, usize),
-    collapsed: bool,
-    theme: &BentoTheme,
-) -> gpui::Stateful<Div> {
-    let mut left_pane = div()
-        .w(px(5.0))
-        .h_full()
-        .border_r_1()
-        .border_color(theme.text_secondary);
-    if !collapsed {
-        left_pane = left_pane.bg(theme.text_secondary.opacity(0.45));
-    }
-
-    let icon = div()
-        .w(px(16.0))
-        .h(px(12.0))
-        .rounded(px(2.5))
-        .border_1()
-        .border_color(theme.text_secondary)
-        .flex()
-        .flex_row()
-        .overflow_hidden()
-        .child(left_pane);
-
-    div()
-        .id(id)
-        .size(px(26.0))
-        .rounded(px(6.0))
-        .bg(theme.surface_subtle)
-        .border_1()
-        .border_color(theme.border_subtle)
-        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
-        .flex()
-        .items_center()
-        .justify_center()
-        .cursor_pointer()
-        .child(icon)
 }
 
 pub(crate) fn shift_filter_period(
@@ -711,11 +568,11 @@ pub(crate) fn render_top_header(
 
     if sidebar_collapsed {
         header_row = header_row.child(
-            sidebar_toggle_button(("sidebar-toggle", 1usize), true, theme).on_click(cx.listener(
-                |this, _, _, cx| {
+            bento_sidebar_toggle_button(("sidebar-toggle", 1usize), true, theme).on_click(
+                cx.listener(|this, _, _, cx| {
                     this.toggle_sidebar(cx);
-                },
-            )),
+                }),
+            ),
         );
     }
 
@@ -774,7 +631,7 @@ pub(crate) fn render_top_header(
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.open_command_paths_modal(cx);
                 }))
-                .child(render_warning_icon(theme.warning)),
+                .child(render_warning_triangle_icon(theme.warning)),
         );
     }
     right_actions = right_actions.child(settings_btn).child(refresh_btn);

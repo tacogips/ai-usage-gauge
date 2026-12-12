@@ -1,6 +1,7 @@
 pub mod backend;
 pub mod command_paths;
 pub mod dashboard;
+pub mod dashboard_grid;
 pub mod dashboard_layout;
 pub mod dashboard_panes;
 pub mod dashboard_sidebar;

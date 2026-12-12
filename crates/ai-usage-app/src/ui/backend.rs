@@ -32,6 +32,23 @@ use crate::state_lock::{is_pid_alive, read_control_descriptor, StateFileLock};
 pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 #[derive(Debug, Clone)]
+pub struct CoreDashboardSlice {
+    pub metrics: MetricsApiPayload,
+    pub cost_series: CostSeriesApiPayload,
+    pub budget: BudgetApiPayload,
+    pub machines: MachinesApiPayload,
+    pub machine_status: MachineStatusApiPayload,
+    pub load_status: LoadStatusApiPayload,
+    pub chart_colors: ChartColors,
+}
+
+#[derive(Debug, Clone)]
+pub struct DirectoriesDashboardSlice {
+    pub directory_series: CostSeriesApiPayload,
+    pub subdirectories: SubdirectoriesApiPayload,
+}
+
+#[derive(Debug, Clone)]
 pub struct DashboardBundle {
     pub metrics: MetricsApiPayload,
     pub cost_series: CostSeriesApiPayload,
@@ -43,6 +60,49 @@ pub struct DashboardBundle {
     pub machine_status: MachineStatusApiPayload,
     pub load_status: LoadStatusApiPayload,
     pub chart_colors: ChartColors,
+}
+
+impl DashboardBundle {
+    pub fn empty(now: chrono::DateTime<Utc>) -> Self {
+        use ai_usage_core::types::{BudgetSummary, SessionCountStatus};
+        use rust_decimal::Decimal;
+        Self {
+            metrics: MetricsApiPayload {
+                range: "today".to_owned(),
+                total_cost_usd: 0.0,
+                total_tokens: 0,
+                input_tokens: 0,
+                output_tokens: 0,
+                cache_creation_tokens: 0,
+                cache_read_tokens: 0,
+                records: Vec::new(),
+                session_count: None,
+                session_count_status: SessionCountStatus::Unavailable,
+                session_observed_through: None,
+            },
+            cost_series: CostSeriesApiPayload::default(),
+            directory_series: CostSeriesApiPayload::default(),
+            budget: BudgetApiPayload {
+                reset_cycle: ResetCycle::Daily,
+                refresh_interval_seconds: 30,
+                budget: BudgetSummary::new(Decimal::ZERO, None),
+            },
+            rate_limits: RateLimitsResponse {
+                generated_at: now,
+                scope: "local".to_owned(),
+                providers: Vec::new(),
+            },
+            subdirectories: SubdirectoriesApiPayload::default(),
+            machines: MachinesApiPayload::default(),
+            machine_status: MachineStatusApiPayload::default(),
+            load_status: LoadStatusApiPayload {
+                phase: "loading".to_owned(),
+                message: "Loading...".to_owned(),
+                is_loading: true,
+            },
+            chart_colors: ChartColors::default(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -73,6 +133,21 @@ pub trait UiBackend: Send + Sync {
         &'a self,
         filter: &'a DashboardFilterState,
     ) -> BoxFuture<'a, Result<DashboardBundle, BackendError>>;
+
+    fn load_core_slice<'a>(
+        &'a self,
+        filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<CoreDashboardSlice, BackendError>>;
+
+    fn load_rate_limits_slice<'a>(
+        &'a self,
+        cached_only: bool,
+    ) -> BoxFuture<'a, Result<RateLimitsResponse, BackendError>>;
+
+    fn load_directories_slice<'a>(
+        &'a self,
+        filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<DirectoriesDashboardSlice, BackendError>>;
 
     fn refresh_committed<'a>(
         &'a self,
@@ -289,6 +364,70 @@ impl UiBackend for ControlHttpBackend {
         })
     }
 
+    fn load_core_slice<'a>(
+        &'a self,
+        filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<CoreDashboardSlice, BackendError>> {
+        Box::pin(async move {
+            let metrics_path = format!("/api/metrics?{}", filter.metrics_query());
+            let series_path = format!("/api/cost-series?{}", filter.cost_series_query());
+            let budget_path = format!("/api/budget?{}", filter.budget_query());
+
+            let (metrics, cost_series, budget, machines, machine_status, load_status, chart_colors) =
+                tokio::try_join!(
+                    self.get_json::<MetricsApiPayload>(&metrics_path),
+                    self.get_json::<CostSeriesApiPayload>(&series_path),
+                    self.get_json::<BudgetApiPayload>(&budget_path),
+                    self.get_json::<MachinesApiPayload>("/api/machines"),
+                    self.get_json::<MachineStatusApiPayload>("/api/machine-status"),
+                    self.get_json::<LoadStatusApiPayload>("/api/load-status"),
+                    self.get_json::<ChartColors>("/api/chart-colors"),
+                )?;
+
+            Ok(CoreDashboardSlice {
+                metrics,
+                cost_series,
+                budget,
+                machines,
+                machine_status,
+                load_status,
+                chart_colors,
+            })
+        })
+    }
+
+    fn load_rate_limits_slice<'a>(
+        &'a self,
+        cached_only: bool,
+    ) -> BoxFuture<'a, Result<RateLimitsResponse, BackendError>> {
+        Box::pin(async move {
+            let path = if cached_only {
+                "/api/rate-limits?cached=1"
+            } else {
+                "/api/rate-limits"
+            };
+            self.get_json::<RateLimitsResponse>(path).await
+        })
+    }
+
+    fn load_directories_slice<'a>(
+        &'a self,
+        filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<DirectoriesDashboardSlice, BackendError>> {
+        Box::pin(async move {
+            let dir_series_path = format!("/api/cost-series?{}", filter.directory_series_query());
+            let subdirs_path = format!("/api/subdirectories?{}", filter.subdirectories_query());
+            let (directory_series, subdirectories) = tokio::try_join!(
+                self.get_json::<CostSeriesApiPayload>(&dir_series_path),
+                self.get_json::<SubdirectoriesApiPayload>(&subdirs_path),
+            )?;
+            Ok(DirectoriesDashboardSlice {
+                directory_series,
+                subdirectories,
+            })
+        })
+    }
+
     fn refresh_committed<'a>(
         &'a self,
     ) -> BoxFuture<'a, Result<(u16, ControlRefreshResponse), BackendError>> {
@@ -434,6 +573,39 @@ impl UiBackend for OfflineSettingsBackend {
         &'a self,
         _filter: &'a DashboardFilterState,
     ) -> BoxFuture<'a, Result<DashboardBundle, BackendError>> {
+        Box::pin(async {
+            Err(BackendError::Other(
+                "Dashboard is not available in offline settings mode.".to_owned(),
+            ))
+        })
+    }
+
+    fn load_core_slice<'a>(
+        &'a self,
+        _filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<CoreDashboardSlice, BackendError>> {
+        Box::pin(async {
+            Err(BackendError::Other(
+                "Dashboard is not available in offline settings mode.".to_owned(),
+            ))
+        })
+    }
+
+    fn load_rate_limits_slice<'a>(
+        &'a self,
+        _cached_only: bool,
+    ) -> BoxFuture<'a, Result<RateLimitsResponse, BackendError>> {
+        Box::pin(async {
+            Err(BackendError::Other(
+                "Dashboard is not available in offline settings mode.".to_owned(),
+            ))
+        })
+    }
+
+    fn load_directories_slice<'a>(
+        &'a self,
+        _filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<DirectoriesDashboardSlice, BackendError>> {
         Box::pin(async {
             Err(BackendError::Other(
                 "Dashboard is not available in offline settings mode.".to_owned(),
@@ -631,6 +803,67 @@ impl UiBackend for InProcessBackend {
                 machine_status,
                 load_status,
                 chart_colors,
+            })
+        })
+    }
+
+    fn load_core_slice<'a>(
+        &'a self,
+        filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<CoreDashboardSlice, BackendError>> {
+        Box::pin(async move {
+            let metrics_q = filter.metrics_query();
+            let series_q = filter.cost_series_query();
+            let budget_q = filter.budget_query();
+
+            let (metrics, cost_series, budget, machines, machine_status, load_status, chart_colors) =
+                tokio::try_join!(
+                    self.route_json::<MetricsApiPayload>("/api/metrics", &metrics_q),
+                    self.route_json::<CostSeriesApiPayload>("/api/cost-series", &series_q),
+                    self.route_json::<BudgetApiPayload>("/api/budget", &budget_q),
+                    self.route_json::<MachinesApiPayload>("/api/machines", ""),
+                    self.route_json::<MachineStatusApiPayload>("/api/machine-status", ""),
+                    self.route_json::<LoadStatusApiPayload>("/api/load-status", ""),
+                    self.route_json::<ChartColors>("/api/chart-colors", ""),
+                )?;
+
+            Ok(CoreDashboardSlice {
+                metrics,
+                cost_series,
+                budget,
+                machines,
+                machine_status,
+                load_status,
+                chart_colors,
+            })
+        })
+    }
+
+    fn load_rate_limits_slice<'a>(
+        &'a self,
+        cached_only: bool,
+    ) -> BoxFuture<'a, Result<RateLimitsResponse, BackendError>> {
+        Box::pin(async move {
+            let query = if cached_only { "cached=1" } else { "" };
+            self.route_json::<RateLimitsResponse>("/api/rate-limits", query)
+                .await
+        })
+    }
+
+    fn load_directories_slice<'a>(
+        &'a self,
+        filter: &'a DashboardFilterState,
+    ) -> BoxFuture<'a, Result<DirectoriesDashboardSlice, BackendError>> {
+        Box::pin(async move {
+            let dir_series_q = filter.directory_series_query();
+            let subdirs_q = filter.subdirectories_query();
+            let (directory_series, subdirectories) = tokio::try_join!(
+                self.route_json::<CostSeriesApiPayload>("/api/cost-series", &dir_series_q),
+                self.route_json::<SubdirectoriesApiPayload>("/api/subdirectories", &subdirs_q),
+            )?;
+            Ok(DirectoriesDashboardSlice {
+                directory_series,
+                subdirectories,
             })
         })
     }

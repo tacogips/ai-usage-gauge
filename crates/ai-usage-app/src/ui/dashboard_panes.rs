@@ -1,16 +1,23 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
-use emaki_gpui::kit::bento::{bento_stat_tile, BentoTheme};
+use emaki_gpui::kit::bento::{
+    bento_card, bento_icon_theme, bento_stat_tile, bento_toggle_switch, opaque_hsla, BentoTheme,
+};
+use emaki_gpui::kit::bento_icons::{
+    render_close_x_icon, render_sliders_icon, render_warning_triangle_icon,
+};
 use emaki_gpui::kit::charts::{DonutGauge, QuotaBar, QuotaBarMode, ThresholdStops};
 use emaki_gpui::kit::icon_button::tooltip_view;
 use gpui::prelude::*;
-use gpui::{div, px, relative, Context, Div, FontWeight, SharedString};
+use gpui::{
+    div, hsla, px, relative, AnyElement, Context, Div, FontWeight, MouseButton, SharedString,
+};
 use rust_decimal::prelude::ToPrimitive;
 
 use ai_usage_core::types::{
-    CommandPathStatus, MachineCollectionState, RateLimitsResponse, ResetCycle,
+    CommandPathStatus, MachineCollectionState, RateLimitProvider, RateLimitsResponse, ResetCycle,
 };
 
 use crate::dashboard_model::{
@@ -18,9 +25,59 @@ use crate::dashboard_model::{
     CostSeriesApiPayload, DashboardFilterState, DirectoryBreakdownRow, MachineBreakdownRow,
 };
 use crate::ui::backend::DashboardBundle;
-use crate::ui::command_paths::{command_status_for_provider, render_warning_icon};
+use crate::ui::command_paths::command_status_for_provider;
 use crate::ui::dashboard::DashboardView;
-use crate::ui::dashboard_layout::bento_icon_theme;
+
+type SubscriptionWindowGroup = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+);
+
+pub const SUBSCRIPTION_WINDOW_GROUPS: [SubscriptionWindowGroup; 5] = [
+    (
+        "claude",
+        "Claude Code",
+        &[("claude_weekly", "Weekly"), ("claude_5h", "5h")],
+    ),
+    (
+        "codex",
+        "Codex",
+        &[("codex_weekly", "Weekly"), ("codex_5h", "5h")],
+    ),
+    (
+        "gemini",
+        "Gemini",
+        &[("gemini_weekly", "Weekly"), ("gemini_5h", "5h")],
+    ),
+    (
+        "muse",
+        "Muse",
+        &[("muse_weekly", "Weekly"), ("muse_5h", "5h")],
+    ),
+    ("kiro", "Kiro", &[("kiro_credit", "Credit")]),
+];
+
+pub fn subscription_provider_key(provider: RateLimitProvider) -> &'static str {
+    match provider {
+        RateLimitProvider::Claude => "claude",
+        RateLimitProvider::Codex => "codex",
+        RateLimitProvider::Gemini => "gemini",
+        RateLimitProvider::Muse => "muse",
+        RateLimitProvider::Kiro => "kiro",
+    }
+}
+
+fn subscription_window_key(provider: RateLimitProvider, row_label: &str) -> String {
+    let p = subscription_provider_key(provider);
+    if row_label.contains("Weekly") {
+        format!("{p}_weekly")
+    } else if row_label.contains("5-Hour") {
+        format!("{p}_5h")
+    } else {
+        format!("{p}_credit")
+    }
+}
 
 fn reset_cycle_label(cycle: &ResetCycle) -> String {
     match cycle {
@@ -197,15 +254,38 @@ fn render_budget_tile(bundle: &DashboardBundle, theme: &BentoTheme) -> Div {
         )
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn render_subscription_usage_body(
     rl: Option<&RateLimitsResponse>,
     command_paths: &[CommandPathStatus],
+    hidden_providers: &BTreeSet<String>,
+    panel_width: f32,
     now: DateTime<Utc>,
     tz: Tz,
     theme: &BentoTheme,
     cx: &mut Context<DashboardView>,
 ) -> (Option<SharedString>, Div) {
-    let cards = build_subscription_cards(rl, now, tz);
+    let cards: Vec<_> = build_subscription_cards(rl, now, tz)
+        .into_iter()
+        .filter_map(|mut card| {
+            let pkey = subscription_provider_key(card.provider);
+            if hidden_providers.contains(pkey) {
+                return None;
+            }
+            card.rows.retain(|row| {
+                let wkey = subscription_window_key(card.provider, &row.label);
+                !hidden_providers.contains(&wkey)
+            });
+            if card.rows.is_empty() {
+                return None;
+            }
+            if let Some(first) = card.rows.first() {
+                card.primary_remaining_percent = first.remaining_percent;
+                card.primary_value_text = first.percent_label.clone();
+            }
+            Some(card)
+        })
+        .collect();
     let icon_theme = bento_icon_theme(theme);
     let updated_subtitle = rl.map(|r| {
         SharedString::from(format!(
@@ -214,7 +294,28 @@ pub fn render_subscription_usage_body(
         ))
     });
 
-    let mut grid = div().flex().flex_row().flex_wrap().gap(px(10.0)).w_full();
+    if cards.is_empty() {
+        let empty = div()
+            .w_full()
+            .py(px(16.0))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_xs()
+            .text_color(theme.text_muted)
+            .child("All providers are hidden — open provider options above to show them.");
+        return (updated_subtitle, empty);
+    }
+
+    let cols = if panel_width >= 760.0 {
+        3usize
+    } else if panel_width >= 480.0 {
+        2usize
+    } else {
+        1usize
+    };
+    let mut grid = div().flex().flex_col().gap(px(10.0)).w_full();
+    let mut tiles: Vec<Div> = Vec::with_capacity(cards.len());
 
     for (card_idx, card) in cards.into_iter().enumerate() {
         let cmd_warning = command_status_for_provider(command_paths, card.display_name)
@@ -245,7 +346,7 @@ pub fn render_subscription_usage_body(
                     .on_click(cx.listener(|this, _, _, cx| {
                         this.open_command_paths_modal(cx);
                     }))
-                    .child(render_warning_icon(theme.warning)),
+                    .child(render_warning_triangle_icon(theme.warning)),
             );
         }
         if let Some(badge) = card.status_badge {
@@ -269,8 +370,13 @@ pub fn render_subscription_usage_body(
             .justify_between()
             .gap(px(6.0))
             .w_full()
+            .min_w_0()
+            .overflow_hidden()
             .child(
                 div()
+                    .flex_1()
+                    .min_w_0()
+                    .truncate()
                     .text_xs()
                     .font_weight(FontWeight::SEMIBOLD)
                     .text_color(theme.text_primary)
@@ -278,15 +384,23 @@ pub fn render_subscription_usage_body(
             )
             .child(right_badges);
 
-        let donut = DonutGauge::from_percent(card.primary_remaining_percent.unwrap_or(0.0))
-            .size(50.0)
-            .stroke_width(5.0)
-            .mode(QuotaBarMode::Remaining)
-            .with_threshold_colors()
-            .bento_theme(theme)
-            .value_text(card.primary_value_text);
+        let donut = div().flex_none().child(
+            DonutGauge::from_percent(card.primary_remaining_percent.unwrap_or(0.0))
+                .size(46.0)
+                .stroke_width(5.0)
+                .mode(QuotaBarMode::Remaining)
+                .with_threshold_colors()
+                .bento_theme(theme)
+                .value_text(card.primary_value_text),
+        );
 
-        let mut bars = div().flex().flex_col().gap(px(6.0)).flex_1().min_w_0();
+        let mut bars = div()
+            .flex()
+            .flex_col()
+            .gap(px(6.0))
+            .flex_1()
+            .min_w_0()
+            .overflow_hidden();
         for row in card.rows {
             bars = bars.child(
                 QuotaBar::new(row.remaining_percent.unwrap_or(0.0))
@@ -305,7 +419,8 @@ pub fn render_subscription_usage_body(
             .flex_col()
             .gap(px(8.0))
             .flex_1()
-            .min_w(px(185.0))
+            .min_w(px(0.0))
+            .overflow_hidden()
             .p(px(10.0))
             .rounded(px(theme.tile_radius))
             .bg(theme.surface_subtle)
@@ -317,16 +432,257 @@ pub fn render_subscription_usage_body(
                     .flex()
                     .flex_row()
                     .items_center()
-                    .gap(px(10.0))
+                    .gap(px(8.0))
                     .w_full()
+                    .min_w_0()
+                    .overflow_hidden()
                     .child(donut)
                     .child(bars),
             );
 
-        grid = grid.child(tile);
+        tiles.push(tile);
+    }
+
+    let mut iter = tiles.into_iter();
+    loop {
+        let mut row_items: Vec<Div> = iter.by_ref().take(cols).collect();
+        if row_items.is_empty() {
+            break;
+        }
+        let missing = cols.saturating_sub(row_items.len());
+        let mut row = div()
+            .flex()
+            .flex_row()
+            .items_stretch()
+            .gap(px(10.0))
+            .w_full();
+        for tile in row_items.drain(..) {
+            row = row.child(tile);
+        }
+        for _ in 0..missing {
+            row = row.child(div().flex_1().min_w(px(0.0)));
+        }
+        grid = grid.child(row);
     }
 
     (updated_subtitle, grid)
+}
+
+pub(crate) fn render_subscription_options_button(
+    is_open: bool,
+    theme: &BentoTheme,
+    cx: &mut Context<DashboardView>,
+) -> Div {
+    let icon_theme = bento_icon_theme(theme);
+    div().child(
+        div()
+            .id("sub-options-btn")
+            .size(px(26.0))
+            .rounded(px(6.0))
+            .bg(if is_open {
+                theme.accent_muted
+            } else {
+                theme.surface_subtle
+            })
+            .border_1()
+            .border_color(if is_open {
+                theme.accent
+            } else {
+                theme.border_subtle
+            })
+            .flex()
+            .items_center()
+            .justify_center()
+            .cursor_pointer()
+            .tooltip(move |_, cx| tooltip_view("Show or hide providers", icon_theme, cx))
+            .on_click(cx.listener(|this, _, _, cx| {
+                this.toggle_subscription_options(cx);
+            }))
+            .child(render_sliders_icon(if is_open {
+                theme.text_primary
+            } else {
+                theme.text_secondary
+            })),
+    )
+}
+
+pub(crate) fn render_subscription_options_popup(
+    hidden_providers: &BTreeSet<String>,
+    theme: &BentoTheme,
+    cx: &mut Context<DashboardView>,
+) -> AnyElement {
+    let dialog_bg = opaque_hsla(theme.surface_elevated);
+    let row_bg = opaque_hsla(theme.surface);
+    let icon_theme = bento_icon_theme(theme);
+
+    let header = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .child(
+            div()
+                .text_sm()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .child("Subscription Providers"),
+        )
+        .child(
+            div()
+                .id("sub-options-close")
+                .size(px(26.0))
+                .rounded(px(6.0))
+                .bg(row_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(move |_, cx| tooltip_view("Close", icon_theme, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_subscription_options(cx);
+                }))
+                .child(render_close_x_icon(theme.text_secondary)),
+        );
+
+    let mut rows = div().flex().flex_col().gap(px(8.0)).w_full();
+    let mut toggle_idx = 0usize;
+    for (pkey, label, windows) in SUBSCRIPTION_WINDOW_GROUPS {
+        let mut toggles = div().flex().flex_row().items_center().gap(px(10.0));
+        for &(wkey, wlabel) in windows {
+            let idx = toggle_idx;
+            toggle_idx += 1;
+            let is_visible = !hidden_providers.contains(pkey) && !hidden_providers.contains(wkey);
+            let switch = bento_toggle_switch(("sub-window-switch", idx), is_visible, true, theme);
+
+            toggles = toggles.child(
+                div()
+                    .id(("sub-window-toggle", idx))
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .gap(px(5.0))
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        cx.stop_propagation();
+                        this.toggle_provider_visible(wkey, cx);
+                    }))
+                    .child(
+                        div()
+                            .text_xs()
+                            .text_color(if is_visible {
+                                theme.text_primary
+                            } else {
+                                theme.text_muted
+                            })
+                            .child(wlabel),
+                    )
+                    .child(switch),
+            );
+        }
+
+        rows = rows.child(
+            div()
+                .flex()
+                .flex_row()
+                .items_center()
+                .justify_between()
+                .w_full()
+                .px(px(10.0))
+                .py(px(8.0))
+                .rounded(px(8.0))
+                .bg(row_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .child(
+                    div()
+                        .text_xs()
+                        .font_weight(FontWeight::SEMIBOLD)
+                        .text_color(theme.text_primary)
+                        .child(label),
+                )
+                .child(toggles),
+        );
+    }
+
+    let footer = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .w_full()
+        .pt(px(4.0))
+        .child(
+            div()
+                .id("sub-options-show-all")
+                .px(px(10.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .bg(row_bg)
+                .border_1()
+                .border_color(theme.border_subtle)
+                .text_xs()
+                .text_color(theme.text_secondary)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.show_all_providers(cx);
+                }))
+                .child("Show All"),
+        )
+        .child(
+            div()
+                .id("sub-options-done")
+                .px(px(12.0))
+                .py(px(5.0))
+                .rounded(px(6.0))
+                .bg(theme.accent_muted)
+                .border_1()
+                .border_color(theme.accent)
+                .text_xs()
+                .font_weight(FontWeight::SEMIBOLD)
+                .text_color(theme.text_primary)
+                .cursor_pointer()
+                .on_click(cx.listener(|this, _, _, cx| {
+                    cx.stop_propagation();
+                    this.close_subscription_options(cx);
+                }))
+                .child("Done"),
+        );
+
+    let dialog = bento_card(theme)
+        .id("sub-options-dialog")
+        .occlude()
+        .w(px(370.0))
+        .bg(dialog_bg)
+        .border_color(theme.border)
+        .gap(px(12.0))
+        .on_mouse_down(MouseButton::Left, |_, _, cx| {
+            cx.stop_propagation();
+        })
+        .on_click(|_, _, cx| {
+            cx.stop_propagation();
+        })
+        .child(header)
+        .child(rows)
+        .child(footer);
+
+    div()
+        .id("sub-options-backdrop")
+        .absolute()
+        .inset_0()
+        .bg(hsla(0.0, 0.0, 0.0, 0.42))
+        .flex()
+        .items_center()
+        .justify_center()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.close_subscription_options(cx);
+        }))
+        .child(dialog)
+        .into_any_element()
 }
 
 pub fn build_directory_breakdown_from_series(

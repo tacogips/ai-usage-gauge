@@ -1,53 +1,15 @@
 use std::collections::BTreeMap;
 
-use emaki_gpui::kit::bento::{bento_card, BentoTheme};
+use emaki_gpui::kit::bento::{bento_card, bento_icon_theme, opaque_hsla, BentoTheme};
+use emaki_gpui::kit::bento_icons::{render_close_x_icon, render_warning_triangle_icon};
 use emaki_gpui::kit::icon_button::tooltip_view;
 use gpui::prelude::*;
 use gpui::{
-    canvas, div, hsla, point, px, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight,
-    Hsla, KeyDownEvent, MouseButton, PathBuilder, SharedString, Window,
+    div, hsla, px, Context, Div, EventEmitter, FocusHandle, Focusable, FontWeight, KeyDownEvent,
+    MouseButton, SharedString, Window,
 };
 
 use ai_usage_core::types::CommandPathStatus;
-
-use crate::ui::dashboard_layout::{bento_icon_theme, opaque_color, render_hide_icon};
-
-/// Crisp 15x15 monochrome warning triangle with exclamation mark.
-pub fn render_warning_icon(color: Hsla) -> impl IntoElement {
-    canvas(
-        |bounds, _, _| bounds,
-        move |bounds, _, window, _| {
-            let x = f32::from(bounds.origin.x);
-            let y = f32::from(bounds.origin.y);
-            let w = f32::from(bounds.size.width);
-            let h = f32::from(bounds.size.height);
-
-            let top = point(px(x + w * 0.5), px(y + 1.8));
-            let br = point(px(x + w - 1.5), px(y + h - 2.0));
-            let bl = point(px(x + 1.5), px(y + h - 2.0));
-
-            let mut tri = PathBuilder::stroke(px(1.5));
-            tri.move_to(top);
-            tri.line_to(br);
-            tri.line_to(bl);
-            tri.line_to(top);
-            if let Ok(path) = tri.build() {
-                window.paint_path(path, color);
-            }
-
-            // Exclamation stem + dot
-            let mut excl = PathBuilder::stroke(px(1.5));
-            excl.move_to(point(px(x + w * 0.5), px(y + h * 0.40)));
-            excl.line_to(point(px(x + w * 0.5), px(y + h * 0.64)));
-            excl.move_to(point(px(x + w * 0.5), px(y + h * 0.77)));
-            excl.line_to(point(px(x + w * 0.5), px(y + h * 0.81)));
-            if let Ok(path) = excl.build() {
-                window.paint_path(path, color);
-            }
-        },
-    )
-    .size(px(15.0))
-}
 
 #[derive(Debug, Clone)]
 pub enum CommandPathsEvent {
@@ -161,7 +123,7 @@ impl CommandPathsEditor {
     fn render_rows(&self, theme: &BentoTheme, cx: &mut Context<Self>) -> Div {
         let icon_theme = bento_icon_theme(theme);
         let row_bg = if self.modal_mode {
-            opaque_color(theme.surface)
+            opaque_hsla(theme.surface)
         } else {
             theme.surface_subtle
         };
@@ -199,7 +161,7 @@ impl CommandPathsEditor {
                         .bg(theme.positive)
                         .into_any_element()
                 } else {
-                    render_warning_icon(theme.warning).into_any_element()
+                    render_warning_triangle_icon(theme.warning).into_any_element()
                 });
 
             let resolved_hint = if st.executable {
@@ -229,7 +191,7 @@ impl CommandPathsEditor {
                 .py(px(5.0))
                 .rounded(px(6.0))
                 .bg(if self.modal_mode {
-                    opaque_color(theme.surface_subtle)
+                    opaque_hsla(theme.surface_subtle)
                 } else {
                     theme.surface
                 })
@@ -423,14 +385,14 @@ impl Render for CommandPathsEditor {
                 cx.stop_propagation();
                 cx.emit(CommandPathsEvent::Close);
             }))
-            .child(render_hide_icon(theme.text_secondary));
+            .child(render_close_x_icon(theme.text_secondary));
 
         let dialog = bento_card(&theme)
             .id("cmd-paths-dialog")
             .occlude()
             .track_focus(&self.focus)
             .w(px(460.0))
-            .bg(opaque_color(theme.surface_elevated))
+            .bg(opaque_hsla(theme.surface_elevated))
             .border_color(theme.border)
             .gap(px(12.0))
             .on_mouse_down(MouseButton::Left, |_, _, cx| {

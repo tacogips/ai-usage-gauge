@@ -6,36 +6,32 @@ use std::time::Duration;
 
 use chrono::Utc;
 use chrono_tz::Tz;
-use emaki_gpui::kit::bento::{bento_card, BentoTheme};
+use emaki_gpui::kit::bento::{bento_disabled_header_icon_btn, bento_header_icon_btn, BentoTheme};
+use emaki_gpui::kit::bento_icons::render_sliders_icon;
 use emaki_gpui::kit::charts::{ChartTheme, StackedBarChart, StackedBarConfig, StackedBarEvent};
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, Context, DragMoveEvent, Entity, SharedString, Subscription, Task, Window,
+    div, px, AnyElement, Context, Entity, SharedString, Subscription, Task, Window,
     WindowAppearance,
 };
 
 use ai_usage_core::types::CommandPathStatus;
 
 use crate::dashboard_model::{
-    allocate_directory_labels, build_machine_breakdown, build_stacked_chart_data,
-    format_compact_tokens, format_usd, DashboardFilterState, Granularity, MetricKind, RangePreset,
-    StackBy,
+    allocate_directory_labels, build_stacked_chart_data, format_compact_tokens, format_usd,
+    DashboardFilterState, Granularity, MetricKind, RangePreset, StackBy,
 };
 use crate::settings_model::SettingsToggleRequest;
 use crate::ui::backend::{DashboardBundle, UiBackend};
 use crate::ui::command_paths::{CommandPathsEditor, CommandPathsEvent};
+use crate::ui::dashboard_grid::{append_bento_rows, SliceLoadingState};
 use crate::ui::dashboard_layout::{
-    classify_row_drop, render_ghost_section_placeholder, render_layout_settings_modal,
-    render_section_shell, DashboardLayoutPrefs, DashboardSectionId, DragDropPreview,
-    DraggedSection,
+    render_layout_settings_modal, render_section_shell, DashboardLayoutPrefs, DashboardSectionId,
+    DragDropPreview, DraggedSection,
 };
-use crate::ui::dashboard_panes::{
-    build_directory_breakdown_from_series, render_directories_body, render_kpi_row,
-    render_machines_body, render_subscription_usage_body,
-};
+use crate::ui::dashboard_panes::render_subscription_options_popup;
 use crate::ui::dashboard_sidebar::{
-    active_window_label, disabled_header_icon_btn, header_icon_btn, pill_button,
-    render_chart_options_popup, render_dashboard_sidebar, render_sliders_icon, render_top_header,
+    active_window_label, render_chart_options_popup, render_dashboard_sidebar, render_top_header,
     shift_filter_period,
 };
 
@@ -54,29 +50,32 @@ struct DashboardBanner {
 pub struct DashboardView {
     backend: Arc<dyn UiBackend>,
     tokio_handle: tokio::runtime::Handle,
-    tz: Tz,
-    filter: DashboardFilterState,
-    bundle: Option<DashboardBundle>,
-    dir_labels: BTreeMap<(String, String), String>,
+    pub(crate) tz: Tz,
+    pub(crate) filter: DashboardFilterState,
+    pub(crate) bundle: Option<DashboardBundle>,
+    pub(crate) dir_labels: BTreeMap<(String, String), String>,
     chart: Entity<StackedBarChart>,
     is_cost_metric: Arc<AtomicBool>,
     last_is_dark: Option<bool>,
     is_loading: bool,
     is_refreshing: bool,
     banner: Option<DashboardBanner>,
-    sidebar_collapsed: bool,
-    layout_prefs: DashboardLayoutPrefs,
+    pub(crate) sidebar_collapsed: bool,
+    pub(crate) layout_prefs: DashboardLayoutPrefs,
     layout_path: PathBuf,
     layout_settings_open: bool,
     chart_options_open: bool,
+    pub(crate) subscription_options_open: bool,
     cmd_paths_open: bool,
-    command_paths: Vec<CommandPathStatus>,
+    pub(crate) command_paths: Vec<CommandPathStatus>,
     cmd_editor: Entity<CommandPathsEditor>,
-    drag_preview: Option<DragDropPreview>,
+    pub(crate) drag_preview: Option<DragDropPreview>,
+    pub(crate) slice_state: SliceLoadingState,
     load_generation: u64,
     _chart_sub: Subscription,
     _cmd_sub: Subscription,
     _poll_task: Option<Task<()>>,
+    _spinner_task: Option<Task<()>>,
 }
 
 impl DashboardView {
@@ -140,7 +139,7 @@ impl DashboardView {
             tokio_handle,
             tz,
             filter: DashboardFilterState::default(),
-            bundle: None,
+            bundle: Some(DashboardBundle::empty(Utc::now())),
             dir_labels: BTreeMap::new(),
             chart,
             is_cost_metric,
@@ -153,14 +152,17 @@ impl DashboardView {
             layout_path,
             layout_settings_open: false,
             chart_options_open: false,
+            subscription_options_open: false,
             cmd_paths_open: false,
             command_paths: Vec::new(),
             cmd_editor,
             drag_preview: None,
+            slice_state: SliceLoadingState::default(),
             load_generation: 0,
             _chart_sub: chart_sub,
             _cmd_sub: cmd_sub,
             _poll_task: None,
+            _spinner_task: None,
         };
         view.load_data(cx);
         view.load_command_paths(cx);
@@ -202,12 +204,43 @@ impl DashboardView {
 
     pub(crate) fn toggle_chart_options(&mut self, cx: &mut Context<Self>) {
         self.chart_options_open = !self.chart_options_open;
+        if self.chart_options_open {
+            self.subscription_options_open = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn toggle_subscription_options(&mut self, cx: &mut Context<Self>) {
+        self.subscription_options_open = !self.subscription_options_open;
+        if self.subscription_options_open {
+            self.chart_options_open = false;
+        }
+        cx.notify();
+    }
+
+    pub(crate) fn close_subscription_options(&mut self, cx: &mut Context<Self>) {
+        if self.subscription_options_open {
+            self.subscription_options_open = false;
+            cx.notify();
+        }
+    }
+
+    pub(crate) fn toggle_provider_visible(&mut self, key: &str, cx: &mut Context<Self>) {
+        self.layout_prefs.toggle_provider_visible(key);
+        let _ = self.layout_prefs.save_to_path(&self.layout_path);
+        cx.notify();
+    }
+
+    pub(crate) fn show_all_providers(&mut self, cx: &mut Context<Self>) {
+        self.layout_prefs.show_all_providers();
+        let _ = self.layout_prefs.save_to_path(&self.layout_path);
         cx.notify();
     }
 
     pub(crate) fn open_command_paths_modal(&mut self, cx: &mut Context<Self>) {
         self.layout_settings_open = false;
         self.chart_options_open = false;
+        self.subscription_options_open = false;
         self.cmd_paths_open = true;
         self.load_command_paths(cx);
         cx.notify();
@@ -278,6 +311,13 @@ impl DashboardView {
     ) {
         self.layout_prefs.toggle_visible(id);
         let _ = self.layout_prefs.save_to_path(&self.layout_path);
+        if id == DashboardSectionId::Directories
+            && self.layout_prefs.is_visible(id)
+            && !self.slice_state.directories_ready
+        {
+            self.load_directories_only(self.load_generation, cx);
+            self.ensure_spinner_timer(cx);
+        }
         cx.notify();
     }
 
@@ -311,6 +351,10 @@ impl DashboardView {
         self.layout_prefs = DashboardLayoutPrefs::default();
         self.drag_preview = None;
         let _ = self.layout_prefs.save_to_path(&self.layout_path);
+        if !self.slice_state.directories_ready {
+            self.load_directories_only(self.load_generation, cx);
+            self.ensure_spinner_timer(cx);
+        }
         cx.notify();
     }
 
@@ -320,14 +364,14 @@ impl DashboardView {
             self.filter.custom_range = None;
             self.chart
                 .update(cx, |chart, cx| chart.scroll_to_latest(cx));
-            self.load_data(cx);
+            self.invalidate_cost_slices_and_reload(cx);
         }
     }
 
     pub(crate) fn select_granularity(&mut self, gran: Granularity, cx: &mut Context<Self>) {
         if self.filter.granularity != gran {
             self.filter.granularity = gran;
-            self.load_data(cx);
+            self.invalidate_cost_slices_and_reload(cx);
         }
     }
 
@@ -417,51 +461,195 @@ impl DashboardView {
         });
     }
 
+    fn needs_directories_slice(&self) -> bool {
+        self.layout_prefs
+            .is_visible(DashboardSectionId::Directories)
+            || self.filter.stack_by == StackBy::Directory
+            || !self.filter.selected_directories.is_empty()
+    }
+
+    fn invalidate_cost_slices_and_reload(&mut self, cx: &mut Context<Self>) {
+        self.slice_state.core_ready = false;
+        if self.needs_directories_slice() {
+            self.slice_state.directories_ready = false;
+        }
+        self.load_data(cx);
+        cx.notify();
+    }
+
+    fn ensure_spinner_timer(&mut self, cx: &mut Context<Self>) {
+        if self._spinner_task.is_some() || !self.slice_state.any_visible_loading(&self.layout_prefs)
+        {
+            return;
+        }
+        let task = cx.spawn(async move |weak, cx| loop {
+            cx.background_executor()
+                .timer(Duration::from_millis(45))
+                .await;
+            let keep_spinning = weak
+                .update(cx, |this, cx| {
+                    if this.slice_state.any_visible_loading(&this.layout_prefs) {
+                        this.slice_state.advance_spinner();
+                        cx.notify();
+                        true
+                    } else {
+                        this._spinner_task = None;
+                        false
+                    }
+                })
+                .unwrap_or(false);
+            if !keep_spinning {
+                break;
+            }
+        });
+        self._spinner_task = Some(task);
+    }
+
+    fn load_directories_only(&mut self, generation: u64, cx: &mut Context<Self>) {
+        if self.slice_state.directories_loading {
+            return;
+        }
+        self.slice_state.directories_loading = true;
+        let backend = self.backend.clone();
+        let filter = self.filter.clone();
+        let handle = self.tokio_handle.clone();
+        cx.spawn(async move |weak, cx| {
+            let result = handle
+                .spawn(async move { backend.load_directories_slice(&filter).await })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                this.slice_state.directories_loading = false;
+                if this.load_generation != generation {
+                    return;
+                }
+                if let Ok(Ok(slice)) = result {
+                    this.dir_labels = allocate_directory_labels(&slice.subdirectories);
+                    if let Some(bundle) = &mut this.bundle {
+                        bundle.directory_series = slice.directory_series;
+                        bundle.subdirectories = slice.subdirectories;
+                    }
+                    this.slice_state.directories_ready = true;
+                    if this.filter.stack_by == StackBy::Directory {
+                        let is_dark = this.last_is_dark.unwrap_or(true);
+                        this.sync_chart_data(is_dark, cx);
+                    }
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
     fn load_data(&mut self, cx: &mut Context<Self>) {
         self.load_generation = self.load_generation.wrapping_add(1);
         let generation = self.load_generation;
         self.is_loading = true;
-        let backend = self.backend.clone();
-        let filter = self.filter.clone();
-        let handle = self.tokio_handle.clone();
+        self.slice_state.directories_loading = false;
+        self.ensure_spinner_timer(cx);
 
-        cx.spawn(async move |weak, cx| {
-            let result = handle
-                .spawn(async move { backend.load_dashboard(&filter).await })
-                .await;
-            let _ = weak.update(cx, |this, cx| {
-                if this.load_generation != generation {
-                    return;
-                }
-                this.is_loading = false;
-                match result {
-                    Ok(Ok(bundle)) => {
-                        this.dir_labels = allocate_directory_labels(&bundle.subdirectories);
-                        this.bundle = Some(bundle);
-                        let is_dark = this.last_is_dark.unwrap_or(true);
-                        this.sync_chart_data(is_dark, cx);
+        // 1. Core slice (Overview, Chart, Machines, Sidebar) — < 10ms from pre-seeded cache.
+        {
+            let backend = self.backend.clone();
+            let filter = self.filter.clone();
+            let handle = self.tokio_handle.clone();
+            cx.spawn(async move |weak, cx| {
+                let result = handle
+                    .spawn(async move { backend.load_core_slice(&filter).await })
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    if this.load_generation != generation {
+                        return;
                     }
-                    Ok(Err(err)) => {
-                        if this.bundle.is_none() {
-                            this.banner = Some(DashboardBanner {
-                                kind: BannerKind::Error,
-                                message: format!("Failed to load dashboard data: {err}"),
-                            });
+                    this.is_loading = false;
+                    match result {
+                        Ok(Ok(core)) => {
+                            let bundle = this
+                                .bundle
+                                .get_or_insert_with(|| DashboardBundle::empty(Utc::now()));
+                            bundle.metrics = core.metrics;
+                            bundle.cost_series = core.cost_series;
+                            bundle.budget = core.budget;
+                            bundle.machines = core.machines;
+                            bundle.machine_status = core.machine_status;
+                            bundle.load_status = core.load_status;
+                            bundle.chart_colors = core.chart_colors;
+                            this.slice_state.core_ready = true;
+                            let is_dark = this.last_is_dark.unwrap_or(true);
+                            this.sync_chart_data(is_dark, cx);
+                        }
+                        Ok(Err(err)) => {
+                            if !this.slice_state.core_ready {
+                                this.banner = Some(DashboardBanner {
+                                    kind: BannerKind::Error,
+                                    message: format!("Failed to load dashboard data: {err}"),
+                                });
+                            }
+                        }
+                        Err(join_err) => {
+                            if !this.slice_state.core_ready {
+                                this.banner = Some(DashboardBanner {
+                                    kind: BannerKind::Error,
+                                    message: format!("Dashboard task failed: {join_err}"),
+                                });
+                            }
                         }
                     }
-                    Err(join_err) => {
-                        if this.bundle.is_none() {
-                            this.banner = Some(DashboardBanner {
-                                kind: BannerKind::Error,
-                                message: format!("Dashboard task failed: {join_err}"),
-                            });
+                    cx.notify();
+                });
+            })
+            .detach();
+        }
+
+        // 2. Subscription Usage slice: fast cached snapshot (< 1ms) first, then live refresh in background.
+        {
+            let backend_cached = self.backend.clone();
+            let handle_cached = self.tokio_handle.clone();
+            let need_cached_first = !self.slice_state.rate_limits_ready;
+            if need_cached_first {
+                cx.spawn(async move |weak, cx| {
+                    let res = handle_cached
+                        .spawn(async move { backend_cached.load_rate_limits_slice(true).await })
+                        .await;
+                    let _ = weak.update(cx, |this, cx| {
+                        if let Ok(Ok(rl)) = res {
+                            if !rl.providers.is_empty() && !this.slice_state.rate_limits_ready {
+                                if let Some(bundle) = &mut this.bundle {
+                                    bundle.rate_limits = rl;
+                                }
+                                this.slice_state.rate_limits_ready = true;
+                                cx.notify();
+                            }
                         }
+                    });
+                })
+                .detach();
+            }
+
+            let backend_live = self.backend.clone();
+            let handle_live = self.tokio_handle.clone();
+            cx.spawn(async move |weak, cx| {
+                let res = handle_live
+                    .spawn(async move { backend_live.load_rate_limits_slice(false).await })
+                    .await;
+                let _ = weak.update(cx, |this, cx| {
+                    if let Ok(Ok(rl)) = res {
+                        if let Some(bundle) = &mut this.bundle {
+                            bundle.rate_limits = rl;
+                        }
+                        this.slice_state.rate_limits_ready = true;
+                        cx.notify();
                     }
-                }
-                cx.notify();
-            });
-        })
-        .detach();
+                });
+            })
+            .detach();
+        }
+
+        // 3. Lazy Directories slice: ONLY fetched if Directories panel is visible or needed by filter.
+        if self.needs_directories_slice() {
+            self.load_directories_only(generation, cx);
+        } else {
+            self.slice_state.directories_ready = false;
+        }
     }
 
     pub(crate) fn trigger_refresh(&mut self, cx: &mut Context<Self>) {
@@ -545,7 +733,11 @@ impl DashboardView {
         self._poll_task = Some(task);
     }
 
-    fn render_chart_card(&self, theme: &BentoTheme, cx: &mut Context<Self>) -> AnyElement {
+    pub(crate) fn render_chart_card(
+        &self,
+        theme: &BentoTheme,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
         let title = match self.filter.metric {
             MetricKind::Cost => "Usage Cost Over Time",
             MetricKind::Tokens => "Token Usage Over Time",
@@ -566,18 +758,18 @@ impl DashboardView {
 
         let at_latest = self.filter.custom_range.is_none();
         let next_btn = if at_latest {
-            disabled_header_icon_btn(">", theme).into_any_element()
+            bento_disabled_header_icon_btn(">", theme).into_any_element()
         } else {
-            header_icon_btn(("chart-pan-next", 0usize), ">", theme)
+            bento_header_icon_btn(("chart-pan-next", 0usize), ">", theme)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.pan_period(1, cx);
                 }))
                 .into_any_element()
         };
         let latest_btn = if at_latest {
-            disabled_header_icon_btn(">>", theme).into_any_element()
+            bento_disabled_header_icon_btn(">>", theme).into_any_element()
         } else {
-            header_icon_btn(("chart-pan-latest", 0usize), ">>", theme)
+            bento_header_icon_btn(("chart-pan-latest", 0usize), ">>", theme)
                 .on_click(cx.listener(|this, _, _, cx| {
                     this.reset_to_latest_period(cx);
                 }))
@@ -619,11 +811,11 @@ impl DashboardView {
             .items_center()
             .gap(px(4.0))
             .child(
-                header_icon_btn(("chart-pan-prev", 0usize), "<", theme).on_click(cx.listener(
-                    |this, _, _, cx| {
+                bento_header_icon_btn(("chart-pan-prev", 0usize), "<", theme).on_click(
+                    cx.listener(|this, _, _, cx| {
                         this.pan_period(-1, cx);
-                    },
-                )),
+                    }),
+                ),
             )
             .child(next_btn)
             .child(latest_btn)
@@ -719,184 +911,13 @@ impl Render for DashboardView {
             cx,
         ));
 
-        if let Some(bundle) = &self.bundle {
-            let now = Utc::now();
-            let display_rows = self
-                .layout_prefs
-                .visible_rows_with_preview(self.drag_preview);
-            let mut rendered_any = false;
-            for (row_idx, row_ids) in display_rows.into_iter().enumerate() {
-                rendered_any = true;
-                let row_ids_for_move = row_ids.clone();
-                let mut row_div = div()
-                    .id(("dashboard-row", row_idx))
-                    .flex()
-                    .flex_row()
-                    .items_stretch()
-                    .gap(px(12.0))
-                    .w_full()
-                    .on_drag_move::<DraggedSection>(cx.listener(
-                        move |this, event: &DragMoveEvent<DraggedSection>, _, cx| {
-                            if !event.bounds.contains(&event.event.position) {
-                                return;
-                            }
-                            let dragged = event.drag(cx).id;
-                            let w = f32::from(event.bounds.size.width).max(1.0);
-                            let h = f32::from(event.bounds.size.height).max(1.0);
-                            let rel_x = (f32::from(event.event.position.x - event.bounds.origin.x)
-                                / w)
-                                .clamp(0.0, 1.0);
-                            let rel_y = (f32::from(event.event.position.y - event.bounds.origin.y)
-                                / h)
-                                .clamp(0.0, 1.0);
-                            let non_dragged: Vec<DashboardSectionId> = row_ids_for_move
-                                .iter()
-                                .copied()
-                                .filter(|id| *id != dragged)
-                                .collect();
-                            if let Some(placement) = classify_row_drop(rel_x, rel_y, &non_dragged) {
-                                this.update_drag_preview(
-                                    DragDropPreview { dragged, placement },
-                                    cx,
-                                );
-                            }
-                        },
-                    ))
-                    .on_drop(cx.listener(|this, _dragged: &DraggedSection, _, cx| {
-                        this.commit_drag_drop(cx);
-                    }));
-
-                for section_id in row_ids {
-                    let is_ghost = self.drag_preview.is_some_and(|p| p.dragged == section_id);
-                    let cell = if is_ghost {
-                        render_ghost_section_placeholder(section_id, &theme)
-                    } else {
-                        match section_id {
-                            DashboardSectionId::Overview => {
-                                let kpi_body =
-                                    render_kpi_row(bundle, &self.filter, self.tz, &theme)
-                                        .into_any_element();
-                                render_section_shell(
-                                    DashboardSectionId::Overview,
-                                    "Overview",
-                                    None,
-                                    Some("Total cost, budget, tokens, and sessions. Drag header to move."),
-                                    None,
-                                    kpi_body,
-                                    &theme,
-                                    cx,
-                                )
-                            }
-                            DashboardSectionId::Subscription => {
-                                let (updated_sub, grid) = render_subscription_usage_body(
-                                    Some(&bundle.rate_limits),
-                                    &self.command_paths,
-                                    now,
-                                    self.tz,
-                                    &theme,
-                                    cx,
-                                );
-                                render_section_shell(
-                                    DashboardSectionId::Subscription,
-                                    "Subscription Usage",
-                                    updated_sub,
-                                    Some("Drag header to move."),
-                                    None,
-                                    grid.into_any_element(),
-                                    &theme,
-                                    cx,
-                                )
-                            }
-                            DashboardSectionId::Chart => self.render_chart_card(&theme, cx),
-                            DashboardSectionId::Machines => {
-                                let machines = build_machine_breakdown(
-                                    &bundle.machines,
-                                    &bundle.machine_status,
-                                    &bundle.metrics,
-                                );
-                                let sub = SharedString::from(format!("{} tracked", machines.len()));
-                                let body =
-                                    render_machines_body(&machines, &self.filter, &theme, cx)
-                                        .into_any_element();
-                                render_section_shell(
-                                    DashboardSectionId::Machines,
-                                    "Machines",
-                                    Some(sub),
-                                    Some("Click a machine to filter. Drag header to move."),
-                                    None,
-                                    body,
-                                    &theme,
-                                    cx,
-                                )
-                            }
-                            DashboardSectionId::Directories => {
-                                let directories = build_directory_breakdown_from_series(
-                                    &bundle.directory_series,
-                                    &self.dir_labels,
-                                    &self.filter,
-                                );
-                                let sub =
-                                    SharedString::from(format!("{} active", directories.len()));
-                                let body =
-                                    render_directories_body(&directories, &self.filter, &theme, cx)
-                                        .into_any_element();
-                                render_section_shell(
-                                    DashboardSectionId::Directories,
-                                    "Directories",
-                                    Some(sub),
-                                    Some("Click a directory to filter. Drag header to move."),
-                                    None,
-                                    body,
-                                    &theme,
-                                    cx,
-                                )
-                            }
-                        }
-                    };
-                    row_div = row_div.child(cell);
-                }
-                content = content.child(row_div);
-            }
-            if !rendered_any {
-                content = content.child(
-                    bento_card(&theme)
-                        .w_full()
-                        .items_center()
-                        .py(px(28.0))
-                        .gap(px(10.0))
-                        .child(
-                            div()
-                                .text_sm()
-                                .text_color(theme.text_muted)
-                                .child("All dashboard panels are hidden."),
-                        )
-                        .child(
-                            pill_button(
-                                ("empty-open-settings", 0usize),
-                                "Open Panel Settings",
-                                true,
-                                &theme,
-                            )
-                            .on_click(cx.listener(|this, _, _, cx| {
-                                this.toggle_layout_settings(cx);
-                            })),
-                        ),
-                );
-            }
-        } else {
-            content = content.child(
-                bento_card(&theme).w_full().child(
-                    div()
-                        .py(px(32.0))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .text_sm()
-                        .text_color(theme.text_muted)
-                        .child("Loading AI Usage Gauge dashboard..."),
-                ),
-            );
-        }
+        content = append_bento_rows(
+            self,
+            content,
+            f32::from(window.viewport_size().width),
+            &theme,
+            cx,
+        );
 
         let main_pane = div()
             .id("dashboard-scroll-root")
@@ -919,7 +940,7 @@ impl Render for DashboardView {
         if !self.sidebar_collapsed {
             root = root.child(render_dashboard_sidebar(
                 &self.filter,
-                self.bundle.as_ref(),
+                self.bundle.as_ref().filter(|_| self.slice_state.core_ready),
                 is_dark,
                 &theme,
                 cx,
@@ -933,6 +954,12 @@ impl Render for DashboardView {
             root = root.child(render_layout_settings_modal(&self.layout_prefs, &theme, cx));
         } else if self.chart_options_open {
             root = root.child(render_chart_options_popup(&self.filter, &theme, cx));
+        } else if self.subscription_options_open {
+            root = root.child(render_subscription_options_popup(
+                &self.layout_prefs.hidden_providers,
+                &theme,
+                cx,
+            ));
         }
         root
     }
