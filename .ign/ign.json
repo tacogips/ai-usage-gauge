@@ -1,14 +1,14 @@
 {
   "template": {
-    "url": "https://github.com/tacogips/ign-template/swift-v1",
-    "path": "swift-v1",
+    "url": "https://github.com/tacogips/ign-template/rust-v1",
+    "path": "rust-v1",
     "ref": "main"
   },
-  "hash": "6dc5791ed902cf3724ca85dfbd1dc9ba75813821c7ace4d43dd6491064b05cc1",
+  "hash": "028009e2f561ff38802c87c4ea25fbb75597f84c0c86b4338bca7334039923d3",
   "metadata": {
-    "generated_at": "2026-08-12T11:46:51.797407+09:00",
-    "generated_by": "ign update",
-    "template_name": "swift-v1",
+    "generated_at": "2026-12-11T19:51:16.027293+09:00",
+    "generated_by": "ign checkout",
+    "template_name": "rust-v1",
     "template_version": "1.0.0",
     "ign_version": "0.1.25"
   }

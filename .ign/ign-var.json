@@ -1,20 +1,14 @@
 {
   "variables": {
-    "DESCRIPTION": "A Swift command line tool",
-    "EXECUTABLE_NAME": "ccusage-gauge",
-    "GITHUB_REPOSITORY": "user/repo",
-    "HOMEBREW_CASK_TOKEN": "ccusage-gauge",
-    "HOMEBREW_FORMULA_CLASS": "App",
-    "HOMEBREW_TAP": "user/tap",
-    "HOMEBREW_TAP_DIR": "../homebrew-tap",
-    "HOMEPAGE": "https://github.com/user/repo",
-    "LICENSE": "MIT",
-    "MACOS_VERSION": "v14",
-    "PROJECT_NAME": "ccusage-gauge",
-    "SWIFT_COMMAND_TYPE": "AppCommand",
-    "SWIFT_EXECUTABLE_TARGET": "AppCLI",
-    "SWIFT_LIBRARY_TARGET": "AppCore",
-    "SWIFT_TOOLS_VERSION": "6.0",
-    "VERSION": "0.1.0"
+    "AUTHOR_EMAIL": "",
+    "AUTHOR_NAME": "",
+    "DESCRIPTION": "AI usage dashboard, CLI, and macOS menu bar app",
+    "EDITION": 2021,
+    "HAS_AUTHOR": false,
+    "HOMEPAGE": "https://github.com/tacogips/ai-usage-gauge",
+    "PROJECT_NAME": "ai-usage-gauge",
+    "REPOSITORY": "https://github.com/tacogips/ai-usage-gauge",
+    "RUST_VERSION": "1.98.1",
+    "VERSION": "0.8.0"
   }
 }
