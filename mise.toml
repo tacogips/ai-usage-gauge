@@ -239,6 +239,12 @@ run = '''
 scripts/release-homebrew-cask-local.sh "$@"
 '''
 
+[tasks."build:mas"]
+description = "Build signed universal Mac App Store sandboxed .pkg (requires MAS_PROVISIONING_PROFILE)"
+run = '''
+scripts/build-mas-release.sh "$@"
+'''
+
 [tasks.install-git-hooks]
 description = "Install mise tools and the repository pre-commit hook"
 run = '''

@@ -277,6 +277,138 @@ impl SettingsView {
             .child(row)
     }
 
+    fn render_sandbox_folders_card(&self, theme: &BentoTheme, cx: &mut Context<Self>) -> Div {
+        let store = crate::sandbox_bookmarks::SandboxBookmarkStore::new(
+            &ai_usage_core::paths::AppPaths::production().state_dir,
+        );
+        let statuses = store.statuses();
+        let granted_count = statuses.iter().filter(|s| s.granted).count();
+        let sub = SharedString::from(format!("{granted_count}/{} granted", statuses.len()));
+
+        let mut list = div().flex().flex_col().gap(px(8.0)).w_full();
+        for (idx, st) in statuses.into_iter().enumerate() {
+            let id_select = st.id.clone();
+            let label_select = st.label.clone();
+            let id_clear = st.id.clone();
+            let status_line = st
+                .path
+                .clone()
+                .unwrap_or_else(|| format!("Not granted (select {})", st.hint));
+
+            let mut actions = div().flex().flex_row().items_center().gap(px(6.0)).child(
+                div()
+                    .id(("sandbox-pick", idx))
+                    .px(px(8.0))
+                    .py(px(4.0))
+                    .rounded(px(6.0))
+                    .bg(theme.accent_muted)
+                    .border_1()
+                    .border_color(theme.accent)
+                    .text_xs()
+                    .text_color(theme.text_primary)
+                    .cursor_pointer()
+                    .on_click(cx.listener(move |this, _, _, cx| {
+                        let title = format!("Select {label_select} folder");
+                        match crate::sandbox_bookmarks::pick_folder_with_bookmark(
+                            &title,
+                            "Grant Access",
+                        ) {
+                            Ok(Some((path, bytes))) => {
+                                let store = crate::sandbox_bookmarks::SandboxBookmarkStore::new(
+                                    &ai_usage_core::paths::AppPaths::production().state_dir,
+                                );
+                                if let Err(err) = store.save_bookmark(&id_select, &path, &bytes) {
+                                    this.banner = Some(err);
+                                } else {
+                                    this.banner = None;
+                                }
+                                cx.notify();
+                            }
+                            Ok(None) => {}
+                            Err(err) => {
+                                this.banner = Some(err);
+                                cx.notify();
+                            }
+                        }
+                    }))
+                    .child("Select..."),
+            );
+            if st.granted {
+                actions = actions.child(
+                    div()
+                        .id(("sandbox-clear", idx))
+                        .px(px(8.0))
+                        .py(px(4.0))
+                        .rounded(px(6.0))
+                        .bg(theme.surface_subtle)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .text_xs()
+                        .text_color(theme.text_secondary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(move |this, _, _, cx| {
+                            let store = crate::sandbox_bookmarks::SandboxBookmarkStore::new(
+                                &ai_usage_core::paths::AppPaths::production().state_dir,
+                            );
+                            if let Err(err) = store.remove_bookmark(&id_clear) {
+                                this.banner = Some(err);
+                            } else {
+                                this.banner = None;
+                            }
+                            cx.notify();
+                        }))
+                        .child("Clear"),
+                );
+            }
+
+            list = list.child(
+                div()
+                    .flex()
+                    .flex_row()
+                    .items_center()
+                    .justify_between()
+                    .gap(px(8.0))
+                    .p(px(8.0))
+                    .rounded(px(6.0))
+                    .bg(theme.surface_subtle)
+                    .border_1()
+                    .border_color(theme.border_subtle)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(px(2.0))
+                            .min_w_0()
+                            .flex_1()
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .font_weight(FontWeight::SEMIBOLD)
+                                    .text_color(theme.text_primary)
+                                    .child(st.label),
+                            )
+                            .child(
+                                div()
+                                    .text_xs()
+                                    .text_color(theme.text_muted)
+                                    .truncate()
+                                    .child(status_line),
+                            ),
+                    )
+                    .child(actions),
+            );
+        }
+
+        bento_card(theme)
+            .w_full()
+            .child(bento_section_header(
+                "Data folders (Sandbox)",
+                Some(sub),
+                theme,
+            ))
+            .child(list)
+    }
+
     fn render_general_card(
         &self,
         snapshot: &SettingsSnapshot,
@@ -373,20 +505,24 @@ impl Render for SettingsView {
         }
 
         if let Some(snapshot) = self.snapshot.clone() {
-            let missing_count = snapshot
-                .command_paths
-                .iter()
-                .filter(|c| !c.executable)
-                .count();
-            let cmd_sub = if missing_count > 0 {
-                SharedString::from(format!("{missing_count} missing"))
+            let sixth_card = if ai_usage_core::paths::is_sandboxed() {
+                self.render_sandbox_folders_card(&theme, cx)
             } else {
-                SharedString::from("Default: $PATH")
+                let missing_count = snapshot
+                    .command_paths
+                    .iter()
+                    .filter(|c| !c.executable)
+                    .count();
+                let cmd_sub = if missing_count > 0 {
+                    SharedString::from(format!("{missing_count} missing"))
+                } else {
+                    SharedString::from("Default: $PATH")
+                };
+                bento_card(&theme)
+                    .w_full()
+                    .child(bento_section_header("Command paths", Some(cmd_sub), &theme))
+                    .child(self.cmd_editor.clone())
             };
-            let cmd_card = bento_card(&theme)
-                .w_full()
-                .child(bento_section_header("Command paths", Some(cmd_sub), &theme))
-                .child(self.cmd_editor.clone());
 
             content = content
                 .child(self.render_menu_usage_card(&snapshot, &theme, cx))
@@ -394,7 +530,7 @@ impl Render for SettingsView {
                 .child(self.render_ratio_text_card(&snapshot, &theme, cx))
                 .child(self.render_aggregation_card(&snapshot, &theme, cx))
                 .child(self.render_general_card(&snapshot, &theme, cx))
-                .child(cmd_card);
+                .child(sixth_card);
         } else {
             let status_msg = if self.is_loading {
                 "Loading settings..."

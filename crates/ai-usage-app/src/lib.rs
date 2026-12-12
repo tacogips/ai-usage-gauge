@@ -5,6 +5,7 @@ pub mod dashboard_colors;
 pub mod dashboard_model;
 pub mod launch_at_login;
 pub mod runtime;
+pub mod sandbox_bookmarks;
 pub mod settings_model;
 pub mod state_lock;
 pub mod tray_icons;

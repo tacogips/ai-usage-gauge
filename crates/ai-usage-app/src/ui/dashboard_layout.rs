@@ -799,25 +799,27 @@ pub fn render_layout_settings_modal(
                         }))
                         .child("Reset Layout"),
                 )
-                .child(
-                    div()
-                        .id("layout-settings-cmd-paths")
-                        .px(px(10.0))
-                        .py(px(5.0))
-                        .rounded(px(6.0))
-                        .bg(theme.surface_subtle)
-                        .border_1()
-                        .border_color(theme.border_subtle)
-                        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
-                        .text_xs()
-                        .text_color(theme.text_secondary)
-                        .cursor_pointer()
-                        .on_click(cx.listener(|this, _, _, cx| {
-                            cx.stop_propagation();
-                            this.open_command_paths_modal(cx);
-                        }))
-                        .child("Command Paths..."),
-                ),
+                .when(!ai_usage_core::paths::is_sandboxed(), |el| {
+                    el.child(
+                        div()
+                            .id("layout-settings-cmd-paths")
+                            .px(px(10.0))
+                            .py(px(5.0))
+                            .rounded(px(6.0))
+                            .bg(theme.surface_subtle)
+                            .border_1()
+                            .border_color(theme.border_subtle)
+                            .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
+                            .text_xs()
+                            .text_color(theme.text_secondary)
+                            .cursor_pointer()
+                            .on_click(cx.listener(|this, _, _, cx| {
+                                cx.stop_propagation();
+                                this.open_command_paths_modal(cx);
+                            }))
+                            .child("Command Paths..."),
+                    )
+                }),
         )
         .child(
             div()

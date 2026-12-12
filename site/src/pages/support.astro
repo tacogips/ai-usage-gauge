@@ -1,0 +1,139 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Support — AI Usage Gauge"
+  description="Installation, troubleshooting, CLI command path configuration, and Mac App Store sandbox setup for AI Usage Gauge."
+  active="support"
+>
+  <div class="container doc-wrap">
+    <h1>Support &amp; App Service Guide</h1>
+    <p class="lead">
+      Setup instructions, troubleshooting, and support links for AI Usage Gauge on macOS and Linux.
+    </p>
+
+    <div class="bento-card doc-card">
+      <h2>Installing &amp; Upgrading (Homebrew Cask)</h2>
+      <pre><code>brew install --cask tacogips/tap/ai-usage-gauge
+brew upgrade --cask tacogips/tap/ai-usage-gauge</code></pre>
+      <p>
+        Quit and reopen <strong>AI Usage Gauge</strong> after upgrading so macOS runs the new
+        signed and notarized bundle.
+      </p>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>External CLI Command Paths &amp; Warning Icons</h2>
+      <p>
+        In the Developer ID / Homebrew edition, local subscription fetchers for
+        <code>agy</code> (Gemini), <code>codex</code> (Codex), <code>muse</code> (Meta Muse), and
+        <code>kiro-cli</code> (Kiro) default to <code>$PATH</code>.
+      </p>
+      <ul>
+        <li>
+          <strong>Menu bar <code>!</code> overlay</strong>: Appears on the affected provider icon
+          (separate from the diagonal slash used for unavailable data) and displays the failing
+          command detail on mouse-over.
+        </li>
+        <li>
+          <strong>Dashboard &amp; Settings warnings</strong>: Click any amber warning triangle
+          icon in the Dashboard header or Subscription Usage card, or open
+          <strong>Settings &rarr; Command paths</strong>, to enter a custom executable path
+          (supports <code>~</code> expansion).
+        </li>
+        <li>
+          <strong>Reset to default</strong>: Click <strong>Default</strong> (or save an empty
+          path) to revert to <code>$PATH</code> resolution.
+        </li>
+      </ul>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>Mac App Store (Sandboxed Edition) Folder Access</h2>
+      <p>
+        Because the Mac App Store edition runs inside macOS App Sandbox, macOS requires explicit
+        read-only folder permission before scanning local log directories:
+      </p>
+      <ol>
+        <li>Open <strong>Settings</strong> from the menu bar icon.</li>
+        <li>Scroll to <strong>Data folders (Sandbox)</strong>.</li>
+        <li>
+          Click <strong>Select...</strong> next to Claude Code (<code>~/.claude</code>), Codex
+          (<code>~/.codex</code>), or Antigravity CLI (<code>~/.gemini/antigravity-cli</code>).
+          Hidden dotfiles are shown automatically in the macOS folder picker.
+        </li>
+      </ol>
+      <p>
+        External CLI providers (<code>agy</code>, <code>muse</code>, <code>kiro-cli</code>) and
+        remote SSH collection are disabled in the App Store sandbox; use the Homebrew Cask edition
+        if you need those integrations.
+      </p>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>Reporting Issues &amp; Contact</h2>
+      <p>
+        For bug reports, feature requests, or support inquiries, please open an issue on GitHub:
+      </p>
+      <p>
+        <a class="btn btn-primary" href="https://github.com/tacogips/ai-usage-gauge/issues" target="_blank" rel="noreferrer">
+          Open GitHub Issues
+        </a>
+      </p>
+    </div>
+  </div>
+
+  <style>
+    .doc-wrap {
+      max-width: 820px;
+    }
+
+    h1 {
+      font-size: 2.1rem;
+      letter-spacing: -0.02em;
+      margin: 0 0 10px;
+    }
+
+    .lead {
+      color: var(--text-secondary);
+      margin: 0 0 28px;
+      font-size: 1.02rem;
+    }
+
+    .doc-card {
+      margin-bottom: 18px;
+    }
+
+    .doc-card h2 {
+      margin: 0 0 12px;
+      font-size: 1.15rem;
+    }
+
+    .doc-card p,
+    .doc-card li {
+      color: var(--text-secondary);
+      font-size: 0.94rem;
+    }
+
+    .doc-card ul,
+    .doc-card ol {
+      padding-left: 20px;
+      margin: 10px 0 0;
+    }
+
+    .doc-card li + li {
+      margin-top: 8px;
+    }
+
+    pre {
+      background: rgba(8, 10, 15, 0.82);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 14px;
+      overflow-x: auto;
+      font-size: 0.84rem;
+      color: #dbeafe;
+    }
+  </style>
+</BaseLayout>

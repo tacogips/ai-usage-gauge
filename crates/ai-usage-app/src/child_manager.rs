@@ -72,8 +72,7 @@ impl ChildManager {
             return Ok(());
         }
 
-        let exe = std::env::current_exe()
-            .map_err(|e| format!("failed to resolve current executable: {e}"))?;
+        let exe = resolve_ui_helper_exe()?;
         let mut child = Command::new(&exe)
             .arg("--ui")
             .arg(kind.cli_arg())
@@ -137,6 +136,18 @@ impl ChildManager {
             let _ = child.wait();
         }
     }
+}
+
+fn resolve_ui_helper_exe() -> Result<std::path::PathBuf, String> {
+    let current = std::env::current_exe()
+        .map_err(|e| format!("failed to resolve current executable: {e}"))?;
+    if let Some(contents_dir) = current.parent().and_then(|p| p.parent()) {
+        let helper = contents_dir.join("Helpers").join("ai-usage-gauge-ui");
+        if helper.is_file() {
+            return Ok(helper);
+        }
+    }
+    Ok(current)
 }
 
 fn reap_if_exited(children: &mut HashMap<UiWindowKind, Child>, kind: UiWindowKind) {

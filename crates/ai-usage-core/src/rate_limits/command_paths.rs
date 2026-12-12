@@ -111,6 +111,9 @@ pub fn resolve_command_path(override_path: Option<&str>, default_command: &str) 
 }
 
 pub fn command_path_statuses(paths: &CommandPaths) -> Vec<CommandPathStatus> {
+    if crate::paths::is_sandboxed() {
+        return Vec::new();
+    }
     const SPECS: [(&str, &str, &str); 4] = [
         ("agy", "Gemini (agy)", "agy"),
         ("codex", "Codex (codex)", "codex"),

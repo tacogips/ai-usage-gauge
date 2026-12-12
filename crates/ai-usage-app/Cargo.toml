@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+mas = ["ai-usage-core/mas"]
+
 [lib]
 name = "ai_usage_gauge_app"
 path = "src/lib.rs"
@@ -11,6 +15,10 @@ path = "src/lib.rs"
 [[bin]]
 name = "ai-usage-gauge-app"
 path = "src/main.rs"
+
+[[bin]]
+name = "ai-usage-gauge-ui"
+path = "src/bin/ai-usage-gauge-ui.rs"
 
 [dependencies]
 ai-usage-core = { path = "../ai-usage-core" }
@@ -40,8 +48,8 @@ uuid.workspace = true
 [target.'cfg(target_os = "macos")'.dependencies]
 gpui_platform = { workspace = true, features = ["runtime_shaders", "font-kit"] }
 objc2 = "0.6"
-objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplication", "NSResponder"] }
-objc2-foundation = { version = "0.3", features = ["NSThread", "NSRunLoop"] }
+objc2-app-kit = { version = "0.3", features = ["NSApplication", "NSRunningApplication", "NSResponder", "NSOpenPanel", "NSSavePanel", "NSPanel", "NSWindow"] }
+objc2-foundation = { version = "0.3", features = ["NSThread", "NSRunLoop", "NSURL", "NSData", "NSString", "NSError", "NSArray"] }
 dispatch2 = "0.3"
 
 [dev-dependencies]

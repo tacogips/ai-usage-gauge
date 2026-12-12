@@ -93,7 +93,7 @@ impl ClaudeFetcher {
 }
 fn credentials(home: &Path) -> Result<Vec<u8>, RateLimitErrorCode> {
     #[cfg(target_os = "macos")]
-    {
+    if !crate::paths::is_sandboxed() {
         use std::process::Stdio;
         use std::time::{Duration, Instant};
         if let Ok(mut child) = std::process::Command::new("/usr/bin/security")

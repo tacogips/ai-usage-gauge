@@ -1,5 +1,7 @@
 # ai-usage-gauge
 
+**[Product Site](https://tacogips.github.io/ai-usage-gauge/)** · **[Support](https://tacogips.github.io/ai-usage-gauge/support/)** · **[Privacy Policy](https://tacogips.github.io/ai-usage-gauge/privacy/)** · **[Releases](https://github.com/tacogips/ai-usage-gauge/releases)**
+
 **ai-usage-gauge shows how much of your Claude Code, Codex (ChatGPT), Gemini
 (Antigravity CLI), Meta Muse, and Amazon Kiro subscription limits you have used — the 5-hour and weekly windows as used and
 remaining percentages with reset countdowns, plus extra-usage and Kiro monthly credits — together

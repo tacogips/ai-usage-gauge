@@ -24,6 +24,12 @@ pub struct AppPaths {
 #[error("invalid machine id")]
 pub struct PathError;
 
+/// Returns `true` when compiled for the Mac App Store (`mas` feature) or running
+/// inside a macOS App Sandbox container (`APP_SANDBOX_CONTAINER_ID` is set).
+pub fn is_sandboxed() -> bool {
+    cfg!(feature = "mas") || std::env::var_os("APP_SANDBOX_CONTAINER_ID").is_some()
+}
+
 fn env_var_with_fallback<'a>(
     env: &'a HashMap<String, String>,
     primary: &str,
@@ -42,6 +48,7 @@ impl AppPaths {
     }
 
     pub fn from_env(env: &HashMap<String, String>, home_dir: &Path) -> Self {
+        let sandboxed = cfg!(feature = "mas") || env.contains_key("APP_SANDBOX_CONTAINER_ID");
         let base = env_var_with_fallback(env, "AI_USAGE_GAUGE_HOME", "CCUSAGE_GAUGE_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home_dir.to_path_buf());
@@ -54,17 +61,29 @@ impl AppPaths {
         let (config_dir, legacy_config_dir) = root_pair(
             "AI_USAGE_GAUGE_CONFIG_HOME",
             "CCUSAGE_GAUGE_CONFIG_HOME",
-            ".config",
+            if sandboxed {
+                "Library/Application Support"
+            } else {
+                ".config"
+            },
         );
         let (state_dir, legacy_state_dir) = root_pair(
             "AI_USAGE_GAUGE_STATE_HOME",
             "CCUSAGE_GAUGE_STATE_HOME",
-            ".local",
+            if sandboxed {
+                "Library/Application Support"
+            } else {
+                ".local"
+            },
         );
         let (cache_dir, legacy_cache_dir) = root_pair(
             "AI_USAGE_GAUGE_CACHE_HOME",
             "CCUSAGE_GAUGE_CACHE_HOME",
-            ".cache",
+            if sandboxed {
+                "Library/Caches"
+            } else {
+                ".cache"
+            },
         );
         Self {
             config_file: config_dir.join("config.json"),
@@ -78,9 +97,9 @@ impl AppPaths {
             config_dir,
             state_dir,
             cache_dir,
-            legacy_config_dir: Some(legacy_config_dir),
-            legacy_state_dir: Some(legacy_state_dir),
-            legacy_cache_dir: Some(legacy_cache_dir),
+            legacy_config_dir: (!sandboxed).then_some(legacy_config_dir),
+            legacy_state_dir: (!sandboxed).then_some(legacy_state_dir),
+            legacy_cache_dir: (!sandboxed).then_some(legacy_cache_dir),
         }
     }
 

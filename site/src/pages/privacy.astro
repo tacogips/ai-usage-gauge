@@ -1,0 +1,117 @@
+---
+import BaseLayout from '../layouts/BaseLayout.astro';
+---
+
+<BaseLayout
+  title="Privacy Policy — AI Usage Gauge"
+  description="Privacy Policy for AI Usage Gauge: 100% local processing, zero telemetry, read-only provider usage queries."
+  active="privacy"
+>
+  <div class="container doc-wrap">
+    <h1>Privacy Policy</h1>
+    <p class="lead">Effective date: December 12, 2026</p>
+
+    <div class="bento-card doc-card">
+      <h2>Summary</h2>
+      <p>
+        <strong>AI Usage Gauge does not collect, track, sell, or transmit your personal data to
+        the developer or any third party.</strong> All token and cost aggregation happens locally on
+        your Mac.
+      </p>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>1. Data Not Collected</h2>
+      <ul>
+        <li>No analytics, usage telemetry, advertising SDKs, or behavioral tracking.</li>
+        <li>No crash reports or diagnostic uploads to developer servers.</li>
+        <li>No prompt text, source code, or chat transcripts are ever uploaded anywhere.</li>
+      </ul>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>2. Local Files Accessed</h2>
+      <p>
+        To compute token counts and API-equivalent cost history, AI Usage Gauge reads local usage
+        log files (such as Claude Code JSONL logs, Codex JSONL logs, and Antigravity CLI
+        transcripts) in read-only mode.
+      </p>
+      <p>
+        In the <strong>Mac App Store</strong> edition, access is strictly restricted by macOS App
+        Sandbox to folders you explicitly grant via the system folder picker (stored as local
+        security-scoped bookmarks).
+      </p>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>3. Direct Provider Usage Requests</h2>
+      <p>
+        When subscription usage monitoring is enabled, the app sends read-only HTTPS requests
+        directly from your device to your AI provider's own usage endpoint (such as Anthropic or
+        OpenAI/ChatGPT) using your existing local login credentials. Credentials are held in memory
+        only for the request and are never logged, persisted by the app, or exposed via any API.
+      </p>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>4. Local Storage</h2>
+      <p>
+        Preferences, derived numeric usage caches (SQLite), and last-observed subscription
+        percentages are stored locally on your machine with user-only permissions (<code>0600</code>)
+        and can be deleted at any time.
+      </p>
+    </div>
+
+    <div class="bento-card doc-card">
+      <h2>5. Contact</h2>
+      <p>
+        If you have questions about this Privacy Policy, please reach out via
+        <a href="https://github.com/tacogips/ai-usage-gauge/issues" target="_blank" rel="noreferrer">
+          GitHub Issues
+        </a>.
+      </p>
+    </div>
+  </div>
+
+  <style>
+    .doc-wrap {
+      max-width: 820px;
+    }
+
+    h1 {
+      font-size: 2.1rem;
+      letter-spacing: -0.02em;
+      margin: 0 0 10px;
+    }
+
+    .lead {
+      color: var(--text-muted);
+      margin: 0 0 28px;
+      font-size: 0.92rem;
+    }
+
+    .doc-card {
+      margin-bottom: 18px;
+    }
+
+    .doc-card h2 {
+      margin: 0 0 10px;
+      font-size: 1.12rem;
+    }
+
+    .doc-card p,
+    .doc-card li {
+      color: var(--text-secondary);
+      font-size: 0.94rem;
+    }
+
+    .doc-card ul {
+      padding-left: 20px;
+      margin: 8px 0 0;
+    }
+
+    .doc-card li + li {
+      margin-top: 6px;
+    }
+  </style>
+</BaseLayout>

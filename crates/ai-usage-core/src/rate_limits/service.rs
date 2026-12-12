@@ -56,6 +56,9 @@ impl RateLimitFetcher for GeminiFetcher {
     ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
         let override_path = self.paths.read().ok().and_then(|p| p.agy.clone());
         Box::pin(async move {
+            if crate::paths::is_sandboxed() {
+                return Err(Code::CliMissing);
+            }
             let path =
                 resolve_command_path(override_path.as_deref(), "agy").ok_or(Code::CliMissing)?;
             tokio::task::spawn_blocking(move || gemini::fetch(&path, Duration::from_secs(12)))
@@ -74,6 +77,9 @@ impl RateLimitFetcher for KiroFetcher {
     ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
         let override_path = self.paths.read().ok().and_then(|p| p.kiro.clone());
         Box::pin(async move {
+            if crate::paths::is_sandboxed() {
+                return Err(Code::CliMissing);
+            }
             let path = resolve_command_path(override_path.as_deref(), "kiro-cli")
                 .ok_or(Code::CliMissing)?;
             tokio::task::spawn_blocking(move || kiro::fetch(&path, Duration::from_secs(15)))
@@ -92,6 +98,9 @@ impl RateLimitFetcher for MuseFetcher {
     ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
         let override_path = self.paths.read().ok().and_then(|p| p.muse.clone());
         Box::pin(async move {
+            if crate::paths::is_sandboxed() {
+                return Err(Code::CliMissing);
+            }
             let path =
                 resolve_command_path(override_path.as_deref(), "muse").ok_or(Code::CliMissing)?;
             tokio::task::spawn_blocking(move || muse::fetch(&path, Duration::from_secs(15)))
