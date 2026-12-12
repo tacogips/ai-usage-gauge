@@ -2,18 +2,25 @@ use std::collections::BTreeSet;
 
 use chrono::{Duration as ChronoDuration, NaiveDate};
 use emaki_gpui::kit::bento::{bento_card, BentoTheme};
+use emaki_gpui::kit::icon_button::tooltip_view;
 use gpui::prelude::*;
 use gpui::{
     canvas, div, hsla, point, px, AnyElement, Context, Div, FontWeight, Hsla, PathBuilder,
     SharedString,
 };
 
+use ai_usage_core::types::CommandPathStatus;
+
 use crate::dashboard_model::{
     deterministic_series_color, DashboardFilterState, Granularity, MetricKind, RangePreset, StackBy,
 };
 use crate::ui::backend::DashboardBundle;
+use crate::ui::command_paths::{missing_commands_summary, render_warning_icon};
 use crate::ui::dashboard::DashboardView;
-use crate::ui::dashboard_layout::{opaque_color, render_hide_icon};
+use crate::ui::dashboard_layout::{
+    bento_icon_theme, opaque_color, render_hide_icon, render_refresh_icon,
+    render_settings_gear_icon,
+};
 
 pub fn collect_available_models(bundle: Option<&DashboardBundle>) -> Vec<String> {
     let mut models = BTreeSet::new();
@@ -632,6 +639,161 @@ pub(crate) fn active_window_label(filter: &DashboardFilterState) -> String {
         Some((start, end)) => format!("{} – {}", start.format("%b %d"), end.format("%b %d")),
         None => filter.range.label().to_owned(),
     }
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn render_top_header(
+    filter: &DashboardFilterState,
+    command_paths: &[CommandPathStatus],
+    sidebar_collapsed: bool,
+    is_refreshing: bool,
+    layout_settings_open: bool,
+    has_hidden_sections: bool,
+    theme: &BentoTheme,
+    cx: &mut Context<DashboardView>,
+) -> Div {
+    let model_summary = if filter.selected_models.is_empty() {
+        "All models".to_owned()
+    } else {
+        format!("{} model(s)", filter.selected_models.len())
+    };
+    let machine_summary = if filter.selected_machines.is_empty() {
+        "All machines".to_owned()
+    } else {
+        format!("{} machine(s)", filter.selected_machines.len())
+    };
+    let summary = format!(
+        "{} · {} · {} · {} · {}",
+        active_window_label(filter),
+        filter.granularity.label(),
+        filter.metric.label(),
+        model_summary,
+        machine_summary
+    );
+
+    let icon_color = if is_refreshing {
+        theme.accent
+    } else {
+        theme.text_secondary
+    };
+    let refresh_btn = div()
+        .id("dashboard-refresh-btn")
+        .size(px(26.0))
+        .rounded(px(6.0))
+        .bg(if is_refreshing {
+            theme.accent_muted
+        } else {
+            theme.surface_subtle
+        })
+        .border_1()
+        .border_color(if is_refreshing {
+            theme.accent
+        } else {
+            theme.border_subtle
+        })
+        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.trigger_refresh(cx);
+        }))
+        .child(render_refresh_icon(icon_color));
+
+    let mut header_row = div()
+        .flex()
+        .flex_row()
+        .items_center()
+        .justify_between()
+        .gap(px(10.0))
+        .w_full();
+
+    if sidebar_collapsed {
+        header_row = header_row.child(
+            sidebar_toggle_button(("sidebar-toggle", 1usize), true, theme).on_click(cx.listener(
+                |this, _, _, cx| {
+                    this.toggle_sidebar(cx);
+                },
+            )),
+        );
+    }
+
+    let settings_active = layout_settings_open || has_hidden_sections;
+    let settings_btn = div()
+        .id("dashboard-layout-settings-btn")
+        .size(px(26.0))
+        .rounded(px(6.0))
+        .bg(if layout_settings_open {
+            theme.accent_muted
+        } else {
+            theme.surface_subtle
+        })
+        .border_1()
+        .border_color(if settings_active {
+            theme.accent
+        } else {
+            theme.border_subtle
+        })
+        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
+        .flex()
+        .items_center()
+        .justify_center()
+        .cursor_pointer()
+        .on_click(cx.listener(|this, _, _, cx| {
+            this.toggle_layout_settings(cx);
+        }))
+        .child(render_settings_gear_icon(if settings_active {
+            theme.accent
+        } else {
+            theme.text_secondary
+        }));
+
+    let mut right_actions = div()
+        .flex()
+        .flex_row()
+        .flex_none()
+        .items_center()
+        .gap(px(6.0));
+    if let Some(warn_tip) = missing_commands_summary(command_paths) {
+        let icon_theme = bento_icon_theme(theme);
+        right_actions = right_actions.child(
+            div()
+                .id("dashboard-cmd-warn-btn")
+                .size(px(26.0))
+                .rounded(px(6.0))
+                .bg(theme.surface_subtle)
+                .border_1()
+                .border_color(theme.warning.opacity(0.8))
+                .hover(|s| s.bg(theme.surface_elevated).border_color(theme.warning))
+                .flex()
+                .items_center()
+                .justify_center()
+                .cursor_pointer()
+                .tooltip(move |_, cx| tooltip_view(warn_tip.clone(), icon_theme, cx))
+                .on_click(cx.listener(|this, _, _, cx| {
+                    this.open_command_paths_modal(cx);
+                }))
+                .child(render_warning_icon(theme.warning)),
+        );
+    }
+    right_actions = right_actions.child(settings_btn).child(refresh_btn);
+
+    header_row = header_row
+        .min_w_0()
+        .child(
+            div()
+                .flex_1()
+                .min_w_0()
+                .overflow_hidden()
+                .text_xs()
+                .text_color(theme.text_secondary)
+                .truncate()
+                .child(summary),
+        )
+        .child(right_actions);
+
+    bento_card(theme).w_full().py(px(10.0)).child(header_row)
 }
 
 fn section_label(text: &'static str, theme: &BentoTheme) -> Div {

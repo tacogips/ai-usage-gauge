@@ -1,4 +1,4 @@
-use ai_usage_core::types::{MenuBarStatusEntry, PieChartId};
+use ai_usage_core::types::{MenuBarStatusEntry, PieChartId, RateLimitProvider};
 use ai_usage_gauge_app::tray_icons::{TrayIconRenderer, TrayPresentationDedup, TrayRenderState};
 fn entry(id: PieChartId, fraction: Option<f64>) -> MenuBarStatusEntry {
     MenuBarStatusEntry {
@@ -15,6 +15,7 @@ fn state(entries: Vec<MenuBarStatusEntry>) -> TrayRenderState {
         entries,
         is_usage_unavailable: false,
         has_warnings: false,
+        command_error_providers: vec![],
     }
 }
 #[test]
@@ -214,4 +215,33 @@ fn menu_usage_bar_renders_colored_fill_by_threshold_and_monotonic_width() {
     assert!(c30 > c10);
     assert!(c55 > c30);
     assert!(c85 > c55);
+}
+
+#[test]
+fn provider_icon_overlays_exclamation_badge_on_command_error() {
+    let r = TrayIconRenderer::new();
+    let base_unavailable = state(vec![entry(PieChartId::GeminiWeekly, None)]);
+    let mut cmd_err = state(vec![entry(PieChartId::GeminiWeekly, Some(0.5))]);
+    cmd_err.command_error_providers = vec![RateLimitProvider::Gemini];
+    let normal = state(vec![entry(PieChartId::GeminiWeekly, Some(0.5))]);
+
+    let img_unavail = r.render_strip(&base_unavailable).unwrap();
+    let img_normal = r.render_strip(&normal).unwrap();
+    let img_err = r.render_strip(&cmd_err).unwrap();
+
+    // Command error icon is visually distinct from both normal and unavailable icons.
+    assert_ne!(img_err.rgba, img_normal.rgba);
+    assert_ne!(img_err.rgba, img_unavail.rgba);
+
+    // Exclamation stem (29, 20) and dot (29, 31) are solid; gap between them (29, 28) is cleared.
+    let alpha_at = |x: usize, y: usize| img_err.rgba[(y * img_err.width as usize + x) * 4 + 3];
+    assert_eq!(alpha_at(29, 20), 255);
+    assert_eq!(alpha_at(29, 31), 255);
+    assert_eq!(alpha_at(29, 28), 0);
+
+    // Dedup detects command_error_providers changes.
+    let mut dedup = TrayPresentationDedup::default();
+    assert!(dedup.update_icon(&normal));
+    assert!(!dedup.update_icon(&normal));
+    assert!(dedup.update_icon(&cmd_err));
 }

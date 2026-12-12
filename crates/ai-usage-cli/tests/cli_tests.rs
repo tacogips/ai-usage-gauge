@@ -270,6 +270,7 @@ async fn client_subcommands_round_trip_and_map_exit_codes() {
         menu_bar_show_cost: true,
         menu_bar_cost_only: false,
         menu_usage_items: PieChartId::menu_usage_cases(),
+        command_paths: Default::default(),
     };
     let router = Arc::new(MachineDashboardRouter::new(
         paths,

@@ -25,6 +25,7 @@ fn sample_state() -> AppState {
         menu_bar_show_cost: true,
         menu_bar_cost_only: false,
         menu_usage_items: PieChartId::menu_usage_cases(),
+        command_paths: Default::default(),
     }
 }
 
@@ -75,7 +76,10 @@ fn tray_view_model_formats_titles_tooltips_and_sole_icon_invariant() {
 
     let vm_ok = TrayViewModel::build(&state, Some(&snap), Some(&rl), None, false, 20, false);
     assert_eq!(vm_ok.status_title, "$12");
-    assert!(vm_ok.tooltip.contains("Claude Code credit: 50%"));
+    assert!(
+        !vm_ok.tooltip.contains("Claude Code credit"),
+        "mouse-over tooltip should not show usage lines"
+    );
     assert_eq!(vm_ok.dashboard_toggle_label, "Open dashboard window");
     // Budget is sole remaining checked icon -> disabled.
     let budget_item = vm_ok
@@ -88,7 +92,26 @@ fn tray_view_model_formats_titles_tooltips_and_sole_icon_invariant() {
 
     let vm_warn = TrayViewModel::build(&state, Some(&snap), None, Some("oops"), true, 20, false);
     assert_eq!(vm_warn.status_title, "$12 !");
+    assert!(vm_warn.tooltip.contains("Warning: oops"));
     assert_eq!(vm_warn.dashboard_toggle_label, "Close dashboard");
+
+    let mut bad_cmd_state = state.clone();
+    bad_cmd_state.command_paths.agy = Some("/nonexistent/invalid-agy".into());
+    let vm_cmd_err = TrayViewModel::build(
+        &bad_cmd_state,
+        Some(&snap),
+        Some(&rl),
+        None,
+        false,
+        20,
+        false,
+    );
+    assert!(vm_cmd_err
+        .render_state
+        .command_error_providers
+        .contains(&RateLimitProvider::Gemini));
+    assert!(vm_cmd_err.tooltip.contains("Warning: Gemini (agy)"));
+    assert!(vm_cmd_err.tooltip.contains("/nonexistent/invalid-agy"));
 
     let vm_none = TrayViewModel::build(&state, None, None, None, false, 20, false);
     assert_eq!(vm_none.status_title, "$—");
@@ -294,7 +317,7 @@ fn kiro_credit_tray_and_menu_display() {
     assert_eq!(entry.fraction, Some(0.25));
     assert!(entry.show_icon);
     assert_eq!(entry.ratio_label.as_deref(), Some("25%"));
-    assert!(vm.tooltip.contains("Kiro credit: 25%"));
+    assert!(!vm.tooltip.contains("Kiro credit"));
     assert!(vm
         .usage_icon_items
         .iter()
@@ -374,6 +397,33 @@ fn settings_snapshot_and_pure_toggle() {
     assert!(apply_settings_toggle_to_state(
         &state,
         &req("icon", "bogus"),
+        chrono_tz::UTC,
+        Utc::now()
+    )
+    .is_err());
+
+    let updated = toggle(&state, "commandPath", "agy=/nonexistent/custom/agy");
+    assert_eq!(
+        updated.command_paths.agy.as_deref(),
+        Some("/nonexistent/custom/agy")
+    );
+    let snap = build_settings_snapshot(&updated, LaunchAtLoginState::Off);
+    let agy = snap
+        .command_paths
+        .iter()
+        .find(|c| c.id == "agy")
+        .expect("agy command status");
+    assert_eq!(
+        agy.configured_path.as_deref(),
+        Some("/nonexistent/custom/agy")
+    );
+    assert!(!agy.executable);
+
+    let reset = toggle(&updated, "commandPath", "agy=");
+    assert_eq!(reset.command_paths.agy, None);
+    assert!(apply_settings_toggle_to_state(
+        &state,
+        &req("commandPath", "unknown=/bin/true"),
         chrono_tz::UTC,
         Utc::now()
     )

@@ -1,5 +1,6 @@
 pub mod claude;
 pub mod codex;
+pub mod command_paths;
 pub mod formatting;
 pub mod gemini;
 pub mod kiro;

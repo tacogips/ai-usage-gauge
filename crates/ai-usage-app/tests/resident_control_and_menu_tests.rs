@@ -63,6 +63,7 @@ fn sample_state() -> AppState {
         menu_bar_show_cost: true,
         menu_bar_cost_only: false,
         menu_usage_items: PieChartId::menu_usage_cases(),
+        command_paths: Default::default(),
     }
 }
 

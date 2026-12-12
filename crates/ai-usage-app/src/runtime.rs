@@ -259,7 +259,10 @@ pub fn build_runtime(
         }
     });
 
-    let rate_limits = RateLimitUsageService::production(paths).ok().map(Arc::new);
+    let rate_limits = RateLimitUsageService::production(paths).ok().map(|rl| {
+        rl.set_command_paths(state.command_paths.clone());
+        Arc::new(rl)
+    });
     let initial_rate_limits = rate_limits.as_ref().and_then(|rl| rl.cached_snapshot(now));
     let latest_rate_limits = Arc::new(RwLock::new(initial_rate_limits));
 
@@ -461,9 +464,16 @@ impl AppRuntime {
 
         // 5. Commit to live memory (updating both router.state and fetcher_state).
         let cycle_changed = req.kind == "cycle" || candidate.reset_cycle != current.reset_cycle;
+        let command_paths_changed =
+            req.kind == "commandPath" || candidate.command_paths != current.command_paths;
         {
             *self.router.state.write().await = candidate.clone();
             *self.fetcher_state.write().await = candidate.clone();
+        }
+        if command_paths_changed {
+            if let Some(rl) = &self.rate_limits {
+                rl.set_command_paths(candidate.command_paths.clone());
+            }
         }
 
         drop(state_lock);
@@ -472,6 +482,9 @@ impl AppRuntime {
         self.wake_render.notify_one();
         if cycle_changed {
             self.wake_refresh.notify_one();
+        }
+        if command_paths_changed {
+            self.wake_rate_limits.notify_one();
         }
 
         Ok(build_settings_snapshot(

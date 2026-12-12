@@ -2,10 +2,11 @@ use std::sync::Arc;
 
 use emaki_gpui::kit::bento::{bento_card, bento_section_header, BentoTheme};
 use gpui::prelude::*;
-use gpui::{div, px, Context, Div, FontWeight, SharedString, Window};
+use gpui::{div, px, Context, Div, Entity, FontWeight, SharedString, Subscription, Window};
 
 use crate::settings_model::{SettingsSnapshot, SettingsToggleItem, SettingsToggleRequest};
 use crate::ui::backend::{BackendError, UiBackend};
+use crate::ui::command_paths::{CommandPathsEditor, CommandPathsEvent};
 
 pub struct SettingsView {
     backend: Arc<dyn UiBackend>,
@@ -14,6 +15,8 @@ pub struct SettingsView {
     banner: Option<String>,
     is_loading: bool,
     pending_toggles: usize,
+    cmd_editor: Entity<CommandPathsEditor>,
+    _cmd_sub: Subscription,
 }
 
 impl SettingsView {
@@ -23,6 +26,13 @@ impl SettingsView {
         _window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
+        let cmd_editor = cx.new(|cx| CommandPathsEditor::new(Vec::new(), false, cx));
+        let cmd_sub = cx.subscribe(&cmd_editor, |this, _, event: &CommandPathsEvent, cx| {
+            if let CommandPathsEvent::SavePath { id, path } = event {
+                let key = format!("{id}={path}");
+                this.dispatch_toggle("commandPath", &key, cx);
+            }
+        });
         let mut view = Self {
             backend,
             tokio_handle,
@@ -30,6 +40,8 @@ impl SettingsView {
             banner: None,
             is_loading: true,
             pending_toggles: 0,
+            cmd_editor,
+            _cmd_sub: cmd_sub,
         };
         view.load_initial(cx);
         view
@@ -46,7 +58,11 @@ impl SettingsView {
                 this.is_loading = false;
                 match res {
                     Ok(Ok(snapshot)) => {
+                        let cmd_paths = snapshot.command_paths.clone();
                         this.snapshot = Some(snapshot);
+                        this.cmd_editor.update(cx, |ed, cx| {
+                            ed.sync_statuses(cmd_paths, cx);
+                        });
                     }
                     Ok(Err(err)) => {
                         this.banner = Some(err.to_string());
@@ -93,8 +109,12 @@ impl SettingsView {
                 this.pending_toggles = this.pending_toggles.saturating_sub(1);
                 match toggle_res {
                     Ok(Ok(confirmed)) => {
+                        let cmd_paths = confirmed.command_paths.clone();
                         this.snapshot = Some(confirmed);
                         this.banner = None;
+                        this.cmd_editor.update(cx, |ed, cx| {
+                            ed.sync_statuses(cmd_paths, cx);
+                        });
                     }
                     Ok(Err(err)) => {
                         if let Some(reloaded) = reload_snapshot {
@@ -353,12 +373,28 @@ impl Render for SettingsView {
         }
 
         if let Some(snapshot) = self.snapshot.clone() {
+            let missing_count = snapshot
+                .command_paths
+                .iter()
+                .filter(|c| !c.executable)
+                .count();
+            let cmd_sub = if missing_count > 0 {
+                SharedString::from(format!("{missing_count} missing"))
+            } else {
+                SharedString::from("Default: $PATH")
+            };
+            let cmd_card = bento_card(&theme)
+                .w_full()
+                .child(bento_section_header("Command paths", Some(cmd_sub), &theme))
+                .child(self.cmd_editor.clone());
+
             content = content
                 .child(self.render_menu_usage_card(&snapshot, &theme, cx))
                 .child(self.render_usage_icons_card(&snapshot, &theme, cx))
                 .child(self.render_ratio_text_card(&snapshot, &theme, cx))
                 .child(self.render_aggregation_card(&snapshot, &theme, cx))
-                .child(self.render_general_card(&snapshot, &theme, cx));
+                .child(self.render_general_card(&snapshot, &theme, cx))
+                .child(cmd_card);
         } else {
             let status_msg = if self.is_loading {
                 "Loading settings..."

@@ -4,10 +4,11 @@ use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
 use crate::launch_at_login::LaunchAtLoginState;
+use ai_usage_core::rate_limits::command_paths::command_path_statuses;
 use ai_usage_core::state::{
     PieChartSelection, RatioTextSelection, ResetWindowCalculator, StateStore,
 };
-use ai_usage_core::types::{AppState, PieChartId, ResetCycle};
+use ai_usage_core::types::{AppState, CommandPathStatus, PieChartId, ResetCycle};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DialogValidationError {
@@ -174,6 +175,8 @@ pub struct SettingsSnapshot {
     pub launch_at_login: bool,
     #[serde(default)]
     pub launch_at_login_requires_approval: bool,
+    #[serde(default)]
+    pub command_paths: Vec<CommandPathStatus>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -243,6 +246,7 @@ pub fn build_settings_snapshot(
         reset_cycle,
         launch_at_login: launch_state == LaunchAtLoginState::On,
         launch_at_login_requires_approval: launch_state == LaunchAtLoginState::RequiresApproval,
+        command_paths: command_path_statuses(&state.command_paths),
     }
 }
 
@@ -314,6 +318,13 @@ pub fn apply_settings_toggle_to_state(
                     fallback.baseline = None;
                     fallback
                 });
+        }
+        "commandPath" => {
+            let (id, raw_path) = req
+                .key
+                .split_once('=')
+                .ok_or_else(|| "commandPath key must use '<id>=<path>' format".to_owned())?;
+            next.command_paths.set(id, Some(raw_path.to_owned()))?;
         }
         "launchAtLogin" => return Ok(None),
         _ => return Err("invalid settings toggle kind".to_owned()),

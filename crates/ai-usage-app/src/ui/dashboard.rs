@@ -10,20 +10,24 @@ use emaki_gpui::kit::bento::{bento_card, BentoTheme};
 use emaki_gpui::kit::charts::{ChartTheme, StackedBarChart, StackedBarConfig, StackedBarEvent};
 use gpui::prelude::*;
 use gpui::{
-    div, px, AnyElement, Context, Div, DragMoveEvent, Entity, SharedString, Subscription, Task,
-    Window, WindowAppearance,
+    div, px, AnyElement, Context, DragMoveEvent, Entity, SharedString, Subscription, Task, Window,
+    WindowAppearance,
 };
+
+use ai_usage_core::types::CommandPathStatus;
 
 use crate::dashboard_model::{
     allocate_directory_labels, build_machine_breakdown, build_stacked_chart_data,
     format_compact_tokens, format_usd, DashboardFilterState, Granularity, MetricKind, RangePreset,
     StackBy,
 };
+use crate::settings_model::SettingsToggleRequest;
 use crate::ui::backend::{DashboardBundle, UiBackend};
+use crate::ui::command_paths::{CommandPathsEditor, CommandPathsEvent};
 use crate::ui::dashboard_layout::{
     classify_row_drop, render_ghost_section_placeholder, render_layout_settings_modal,
-    render_refresh_icon, render_section_shell, render_settings_gear_icon, DashboardLayoutPrefs,
-    DashboardSectionId, DragDropPreview, DraggedSection,
+    render_section_shell, DashboardLayoutPrefs, DashboardSectionId, DragDropPreview,
+    DraggedSection,
 };
 use crate::ui::dashboard_panes::{
     build_directory_breakdown_from_series, render_directories_body, render_kpi_row,
@@ -31,8 +35,8 @@ use crate::ui::dashboard_panes::{
 };
 use crate::ui::dashboard_sidebar::{
     active_window_label, disabled_header_icon_btn, header_icon_btn, pill_button,
-    render_chart_options_popup, render_dashboard_sidebar, render_sliders_icon, shift_filter_period,
-    sidebar_toggle_button,
+    render_chart_options_popup, render_dashboard_sidebar, render_sliders_icon, render_top_header,
+    shift_filter_period,
 };
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -65,9 +69,13 @@ pub struct DashboardView {
     layout_path: PathBuf,
     layout_settings_open: bool,
     chart_options_open: bool,
+    cmd_paths_open: bool,
+    command_paths: Vec<CommandPathStatus>,
+    cmd_editor: Entity<CommandPathsEditor>,
     drag_preview: Option<DragDropPreview>,
     load_generation: u64,
     _chart_sub: Subscription,
+    _cmd_sub: Subscription,
     _poll_task: Option<Task<()>>,
 }
 
@@ -110,6 +118,19 @@ impl DashboardView {
                 this.pan_period(i32::from(direction), cx);
             }
         });
+        let cmd_editor = cx.new(|cx| CommandPathsEditor::new(Vec::new(), true, cx));
+        let cmd_sub = cx.subscribe(
+            &cmd_editor,
+            |this, _, event: &CommandPathsEvent, cx| match event {
+                CommandPathsEvent::SavePath { id, path } => {
+                    this.save_command_path(id.clone(), path.clone(), cx);
+                }
+                CommandPathsEvent::Close => {
+                    this.cmd_paths_open = false;
+                    cx.notify();
+                }
+            },
+        );
 
         let layout_path = DashboardLayoutPrefs::default_path();
         let layout_prefs = DashboardLayoutPrefs::load_from_path(&layout_path);
@@ -132,12 +153,17 @@ impl DashboardView {
             layout_path,
             layout_settings_open: false,
             chart_options_open: false,
+            cmd_paths_open: false,
+            command_paths: Vec::new(),
+            cmd_editor,
             drag_preview: None,
             load_generation: 0,
             _chart_sub: chart_sub,
+            _cmd_sub: cmd_sub,
             _poll_task: None,
         };
         view.load_data(cx);
+        view.load_command_paths(cx);
         view.start_poll_loop(cx);
         view
     }
@@ -177,6 +203,65 @@ impl DashboardView {
     pub(crate) fn toggle_chart_options(&mut self, cx: &mut Context<Self>) {
         self.chart_options_open = !self.chart_options_open;
         cx.notify();
+    }
+
+    pub(crate) fn open_command_paths_modal(&mut self, cx: &mut Context<Self>) {
+        self.layout_settings_open = false;
+        self.chart_options_open = false;
+        self.cmd_paths_open = true;
+        self.load_command_paths(cx);
+        cx.notify();
+    }
+
+    fn load_command_paths(&mut self, cx: &mut Context<Self>) {
+        let backend = self.backend.clone();
+        let handle = self.tokio_handle.clone();
+        cx.spawn(async move |weak, cx| {
+            let res = handle
+                .spawn(async move { backend.load_settings().await })
+                .await;
+            let _ = weak.update(cx, |this, cx| {
+                if let Ok(Ok(snap)) = res {
+                    this.command_paths = snap.command_paths.clone();
+                    this.cmd_editor
+                        .update(cx, |ed, cx| ed.sync_statuses(snap.command_paths, cx));
+                    cx.notify();
+                }
+            });
+        })
+        .detach();
+    }
+
+    fn save_command_path(&mut self, id: String, path: String, cx: &mut Context<Self>) {
+        let req = SettingsToggleRequest {
+            kind: "commandPath".to_owned(),
+            key: format!("{id}={path}"),
+        };
+        let backend = self.backend.clone();
+        let handle = self.tokio_handle.clone();
+        cx.spawn(async move |weak, cx| {
+            let res = handle
+                .spawn(async move { backend.toggle_setting(req).await })
+                .await;
+            let _ = weak.update(cx, |this, cx| match res {
+                Ok(Ok(snap)) => {
+                    this.command_paths = snap.command_paths.clone();
+                    this.cmd_editor
+                        .update(cx, |ed, cx| ed.sync_statuses(snap.command_paths, cx));
+                    this.trigger_refresh(cx);
+                    cx.notify();
+                }
+                Ok(Err(err)) => {
+                    this.banner = Some(DashboardBanner {
+                        kind: BannerKind::Error,
+                        message: format!("Failed to save command path: {err}"),
+                    });
+                    cx.notify();
+                }
+                Err(_) => {}
+            });
+        })
+        .detach();
     }
 
     pub(crate) fn close_chart_options(&mut self, cx: &mut Context<Self>) {
@@ -379,7 +464,7 @@ impl DashboardView {
         .detach();
     }
 
-    fn trigger_refresh(&mut self, cx: &mut Context<Self>) {
+    pub(crate) fn trigger_refresh(&mut self, cx: &mut Context<Self>) {
         if self.is_refreshing {
             return;
         }
@@ -458,130 +543,6 @@ impl DashboardView {
             }
         });
         self._poll_task = Some(task);
-    }
-
-    fn render_top_header(&self, theme: &BentoTheme, cx: &mut Context<Self>) -> Div {
-        let model_summary = if self.filter.selected_models.is_empty() {
-            "All models".to_owned()
-        } else {
-            format!("{} model(s)", self.filter.selected_models.len())
-        };
-        let machine_summary = if self.filter.selected_machines.is_empty() {
-            "All machines".to_owned()
-        } else {
-            format!("{} machine(s)", self.filter.selected_machines.len())
-        };
-        let summary = format!(
-            "{} · {} · {} · {} · {}",
-            active_window_label(&self.filter),
-            self.filter.granularity.label(),
-            self.filter.metric.label(),
-            model_summary,
-            machine_summary
-        );
-
-        let icon_color = if self.is_refreshing {
-            theme.accent
-        } else {
-            theme.text_secondary
-        };
-        let refresh_btn = div()
-            .id("dashboard-refresh-btn")
-            .size(px(26.0))
-            .rounded(px(6.0))
-            .bg(if self.is_refreshing {
-                theme.accent_muted
-            } else {
-                theme.surface_subtle
-            })
-            .border_1()
-            .border_color(if self.is_refreshing {
-                theme.accent
-            } else {
-                theme.border_subtle
-            })
-            .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.trigger_refresh(cx);
-            }))
-            .child(render_refresh_icon(icon_color));
-
-        let mut header_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(10.0))
-            .w_full();
-
-        if self.sidebar_collapsed {
-            header_row = header_row.child(
-                sidebar_toggle_button(("sidebar-toggle", 1usize), true, theme).on_click(
-                    cx.listener(|this, _, _, cx| {
-                        this.toggle_sidebar(cx);
-                    }),
-                ),
-            );
-        }
-
-        let settings_active = self.layout_settings_open || !self.layout_prefs.hidden.is_empty();
-        let settings_btn = div()
-            .id("dashboard-layout-settings-btn")
-            .size(px(26.0))
-            .rounded(px(6.0))
-            .bg(if self.layout_settings_open {
-                theme.accent_muted
-            } else {
-                theme.surface_subtle
-            })
-            .border_1()
-            .border_color(if settings_active {
-                theme.accent
-            } else {
-                theme.border_subtle
-            })
-            .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
-            .flex()
-            .items_center()
-            .justify_center()
-            .cursor_pointer()
-            .on_click(cx.listener(|this, _, _, cx| {
-                this.toggle_layout_settings(cx);
-            }))
-            .child(render_settings_gear_icon(if settings_active {
-                theme.accent
-            } else {
-                theme.text_secondary
-            }));
-
-        header_row = header_row
-            .min_w_0()
-            .child(
-                div()
-                    .flex_1()
-                    .min_w_0()
-                    .overflow_hidden()
-                    .text_xs()
-                    .text_color(theme.text_secondary)
-                    .truncate()
-                    .child(summary),
-            )
-            .child(
-                div()
-                    .flex()
-                    .flex_row()
-                    .flex_none()
-                    .items_center()
-                    .gap(px(6.0))
-                    .child(settings_btn)
-                    .child(refresh_btn),
-            );
-
-        bento_card(theme).w_full().py(px(10.0)).child(header_row)
     }
 
     fn render_chart_card(&self, theme: &BentoTheme, cx: &mut Context<Self>) -> AnyElement {
@@ -747,7 +708,16 @@ impl Render for DashboardView {
             );
         }
 
-        content = content.child(self.render_top_header(&theme, cx));
+        content = content.child(render_top_header(
+            &self.filter,
+            &self.command_paths,
+            self.sidebar_collapsed,
+            self.is_refreshing,
+            self.layout_settings_open,
+            !self.layout_prefs.hidden.is_empty(),
+            &theme,
+            cx,
+        ));
 
         if let Some(bundle) = &self.bundle {
             let now = Utc::now();
@@ -820,9 +790,11 @@ impl Render for DashboardView {
                             DashboardSectionId::Subscription => {
                                 let (updated_sub, grid) = render_subscription_usage_body(
                                     Some(&bundle.rate_limits),
+                                    &self.command_paths,
                                     now,
                                     self.tz,
                                     &theme,
+                                    cx,
                                 );
                                 render_section_shell(
                                     DashboardSectionId::Subscription,
@@ -955,7 +927,9 @@ impl Render for DashboardView {
         }
 
         root = root.child(main_pane);
-        if self.layout_settings_open {
+        if self.cmd_paths_open {
+            root = root.child(self.cmd_editor.clone());
+        } else if self.layout_settings_open {
             root = root.child(render_layout_settings_modal(&self.layout_prefs, &theme, cx));
         } else if self.chart_options_open {
             root = root.child(render_chart_options_popup(&self.filter, &theme, cx));

@@ -14,11 +14,13 @@ pub struct TrayRenderState {
     pub entries: Vec<MenuBarStatusEntry>,
     pub is_usage_unavailable: bool,
     pub has_warnings: bool,
+    pub command_error_providers: Vec<RateLimitProvider>,
 }
 impl PartialEq for TrayRenderState {
     fn eq(&self, b: &Self) -> bool {
         self.is_usage_unavailable == b.is_usage_unavailable
             && self.has_warnings == b.has_warnings
+            && self.command_error_providers == b.command_error_providers
             && self.entries.len() == b.entries.len()
             && self.entries.iter().zip(&b.entries).all(|(a, b)| {
                 a.id == b.id
@@ -289,7 +291,8 @@ impl TrayIconRenderer {
                         &alpha_owned
                     }
                 } else {
-                    alpha_owned = match e.id.provider() {
+                    let provider = e.id.provider();
+                    let mut rendered = match provider {
                         Some(RateLimitProvider::Claude) => &self.claude,
                         Some(RateLimitProvider::Gemini) => &self.gemini,
                         Some(RateLimitProvider::Kiro) => &self.kiro,
@@ -297,6 +300,12 @@ impl TrayIconRenderer {
                         _ => &self.codex,
                     }
                     .render(e.fraction);
+                    if let Some(p) = provider {
+                        if state.command_error_providers.contains(&p) {
+                            overlay_exclamation_badge(&mut rendered);
+                        }
+                    }
+                    alpha_owned = rendered;
                     &alpha_owned
                 };
                 for y in 0..N {
@@ -322,6 +331,57 @@ impl TrayIconRenderer {
         })
     }
 }
+/// Overlays a crisp `!` badge in the bottom-right corner of a 36x36 provider icon
+/// with a transparent knockout halo so it remains readable over filled or outline artwork.
+fn overlay_exclamation_badge(alpha: &mut [u8]) {
+    let cx = 29.0_f64;
+    let stem_top = 14.0_f64;
+    let stem_bot = 24.0_f64;
+    let stem_hw = 2.0_f64;
+    let dot_cy = 31.5_f64;
+    let dot_r = 2.1_f64;
+    let halo = 2.4_f64;
+
+    let dist_to_stem = |px: f64, py: f64| -> f64 {
+        let dx = (px - cx).abs();
+        let dy = if py < stem_top {
+            stem_top - py
+        } else if py > stem_bot {
+            py - stem_bot
+        } else {
+            0.0
+        };
+        (dx * dx + dy * dy).sqrt() - stem_hw
+    };
+    let dist_to_dot =
+        |px: f64, py: f64| -> f64 { ((px - cx).powi(2) + (py - dot_cy).powi(2)).sqrt() - dot_r };
+
+    for y in 10..N {
+        for x in 22..N {
+            let mut in_glyph = 0.0_f64;
+            let mut in_halo = 0.0_f64;
+            for sy in 0..4 {
+                for sx in 0..4 {
+                    let px = x as f64 + (sx as f64 + 0.5) / 4.0;
+                    let py = y as f64 + (sy as f64 + 0.5) / 4.0;
+                    let d = dist_to_stem(px, py).min(dist_to_dot(px, py));
+                    if d <= 0.0 {
+                        in_glyph += 1.0;
+                    } else if d <= halo {
+                        in_halo += 1.0;
+                    }
+                }
+            }
+            if in_glyph > 0.0 || in_halo > 0.0 {
+                let clear_frac = ((in_glyph + in_halo) / 16.0).clamp(0.0, 1.0);
+                let base = f64::from(alpha[y * N + x]) * (1.0 - clear_frac);
+                let glyph_a = (in_glyph / 16.0) * 255.0;
+                alpha[y * N + x] = base.max(glyph_a).round().clamp(0.0, 255.0) as u8;
+            }
+        }
+    }
+}
+
 fn render_warning_mask() -> Vec<u8> {
     let mut out = vec![0; N * N];
     for y in 0..N {

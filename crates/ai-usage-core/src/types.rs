@@ -1,3 +1,4 @@
+pub use crate::rate_limits::command_paths::{CommandPathStatus, CommandPaths};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Deserializer, Serialize};
 
@@ -575,6 +576,8 @@ pub struct AppState {
     pub menu_bar_show_cost: bool,
     pub menu_bar_cost_only: bool,
     pub menu_usage_items: Vec<PieChartId>,
+    #[serde(default, skip_serializing_if = "CommandPaths::is_default")]
+    pub command_paths: CommandPaths,
 }
 fn normalize_pie_chart_ids(raw: Vec<String>) -> Vec<PieChartId> {
     let ids: Vec<PieChartId> = raw
@@ -615,6 +618,8 @@ impl<'de> Deserialize<'de> for AppState {
             #[serde(default)]
             menu_bar_cost_only: bool,
             menu_usage_items: Option<Vec<String>>,
+            #[serde(default)]
+            command_paths: CommandPaths,
         }
         let wire = Wire::deserialize(deserializer)?;
         let mut charts = normalize_pie_chart_ids(wire.menu_bar_pie_charts);
@@ -643,6 +648,7 @@ impl<'de> Deserialize<'de> for AppState {
             menu_bar_show_cost: show_cost,
             menu_bar_cost_only: wire.menu_bar_cost_only,
             menu_usage_items,
+            command_paths: wire.command_paths,
         })
     }
 }

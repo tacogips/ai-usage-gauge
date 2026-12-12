@@ -771,26 +771,53 @@ pub fn render_layout_settings_modal(
         .flex_row()
         .items_center()
         .justify_between()
+        .gap(px(6.0))
         .w_full()
         .pt(px(4.0))
         .child(
             div()
-                .id("layout-settings-reset")
-                .px(px(10.0))
-                .py(px(5.0))
-                .rounded(px(6.0))
-                .bg(theme.surface_subtle)
-                .border_1()
-                .border_color(theme.border_subtle)
-                .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
-                .text_xs()
-                .text_color(theme.text_secondary)
-                .cursor_pointer()
-                .on_click(cx.listener(|this, _, _, cx| {
-                    cx.stop_propagation();
-                    this.reset_layout_prefs(cx);
-                }))
-                .child("Reset Layout"),
+                .flex()
+                .flex_row()
+                .items_center()
+                .gap(px(6.0))
+                .child(
+                    div()
+                        .id("layout-settings-reset")
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .bg(theme.surface_subtle)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
+                        .text_xs()
+                        .text_color(theme.text_secondary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.reset_layout_prefs(cx);
+                        }))
+                        .child("Reset Layout"),
+                )
+                .child(
+                    div()
+                        .id("layout-settings-cmd-paths")
+                        .px(px(10.0))
+                        .py(px(5.0))
+                        .rounded(px(6.0))
+                        .bg(theme.surface_subtle)
+                        .border_1()
+                        .border_color(theme.border_subtle)
+                        .hover(|s| s.bg(theme.surface_elevated).border_color(theme.border))
+                        .text_xs()
+                        .text_color(theme.text_secondary)
+                        .cursor_pointer()
+                        .on_click(cx.listener(|this, _, _, cx| {
+                            cx.stop_propagation();
+                            this.open_command_paths_modal(cx);
+                        }))
+                        .child("Command Paths..."),
+                ),
         )
         .child(
             div()

@@ -24,7 +24,8 @@ Where it appears:
 - **macOS menu bar**: Claude, ChatGPT/Codex, Gemini, Muse, and Kiro icons that fill from bottom to
   top as subscription usage rises, optional percentages, spend or budget
   progress, per-vendor colored remaining-% gauge bars with reset countdowns in
-  the dropdown menu, and a hover tooltip with credits.
+  the dropdown menu, and a `!` badge overlay with a mouse-over warning tooltip
+  when a CLI command cannot be executed.
 - **Native GPUI Dashboard** (or `ai-usage-gauge serve` in a browser): a
   translucent Bento UI with a foldable filter sidebar, draggable 1-col / 2-col
   Bento sections (Overview KPIs with DonutGauge, Subscription Usage across all 5
@@ -477,6 +478,32 @@ select budget, Claude Code 5h, Claude Code weekly, Claude Code credit, Codex 5h,
 Codex weekly, Codex credit, Gemini 5h, Gemini weekly, and Kiro credit (`kiroCredit`).
 The selection controls both the charts and the provider summary text and is
 saved in dashboard state.
+
+### External CLI command paths and missing-command warnings
+
+By default, external CLI tools used for local subscription-limit collection
+(`agy` for Gemini, `codex` for Codex, `muse` for Meta Muse, and `kiro-cli` for
+Kiro) are resolved from `$PATH`.
+
+- **Warning icons**: If any of these commands cannot be found or executed:
+  - The corresponding **menu bar provider icon** overlays a `!` badge in the
+    bottom-right corner (distinct from the diagonal slash used for ordinary
+    unavailable state) and shows the failing command message in the menu bar
+    mouse-over tooltip (usage details are omitted from the hover tooltip).
+  - An amber warning triangle icon appears in the **Dashboard** top header, on
+    the affected provider card in **Subscription Usage**, and next to that
+    command in **Settings**. Hovering the icon shows which command or custom
+    path failed.
+- **Changing command paths**: Click any warning icon on the Dashboard, open
+  **Panel Settings -> Command Paths...**, or scroll to the **Command paths**
+  card in the **Settings** window to enter a custom executable path (supports
+  `~` expansion) and save. Changes take effect immediately and trigger a
+  rate-limit refresh.
+- **Resetting to `$PATH` default**: Click **Default** next to any command (or
+  save an empty path) to clear the override and revert to `$PATH` resolution.
+  Overrides are persisted in `commandPaths` inside
+  `~/.local/ai-usage-gauge/state.json` and omitted when all commands use their
+  `$PATH` defaults.
 
 Click the menu bar item and open **Usage icons** to show or hide individual
 icons. Checked items are visible. **Settings > Menu bar display…** also lets

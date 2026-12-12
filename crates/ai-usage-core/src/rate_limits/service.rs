@@ -1,6 +1,10 @@
 use super::{
-    claude::ClaudeFetcher, codex::CodexFetcher, gemini, kiro, muse,
-    store::RateLimitObservationFileStore, transport::ReqwestRateLimitTransport,
+    claude::ClaudeFetcher,
+    codex::CodexFetcher,
+    command_paths::{resolve_command_path, CommandPaths},
+    gemini, kiro, muse,
+    store::RateLimitObservationFileStore,
+    transport::ReqwestRateLimitTransport,
 };
 use crate::{
     paths::AppPaths,
@@ -42,42 +46,54 @@ impl RateLimitFetcher for CodexFetcher {
         CodexFetcher::fallback(self)
     }
 }
-struct GeminiFetcher;
+struct GeminiFetcher {
+    paths: Arc<std::sync::RwLock<CommandPaths>>,
+}
 impl RateLimitFetcher for GeminiFetcher {
     fn fetch(
         &self,
         _: DateTime<Utc>,
     ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
-        Box::pin(async {
-            let path = gemini::discover().ok_or(Code::CliMissing)?;
+        let override_path = self.paths.read().ok().and_then(|p| p.agy.clone());
+        Box::pin(async move {
+            let path =
+                resolve_command_path(override_path.as_deref(), "agy").ok_or(Code::CliMissing)?;
             tokio::task::spawn_blocking(move || gemini::fetch(&path, Duration::from_secs(12)))
                 .await
                 .map_err(|_| Code::InvalidResponse)?
         })
     }
 }
-struct KiroFetcher;
+struct KiroFetcher {
+    paths: Arc<std::sync::RwLock<CommandPaths>>,
+}
 impl RateLimitFetcher for KiroFetcher {
     fn fetch(
         &self,
         _: DateTime<Utc>,
     ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
-        Box::pin(async {
-            let path = kiro::discover().ok_or(Code::CliMissing)?;
+        let override_path = self.paths.read().ok().and_then(|p| p.kiro.clone());
+        Box::pin(async move {
+            let path = resolve_command_path(override_path.as_deref(), "kiro-cli")
+                .ok_or(Code::CliMissing)?;
             tokio::task::spawn_blocking(move || kiro::fetch(&path, Duration::from_secs(15)))
                 .await
                 .map_err(|_| Code::InvalidResponse)?
         })
     }
 }
-struct MuseFetcher;
+struct MuseFetcher {
+    paths: Arc<std::sync::RwLock<CommandPaths>>,
+}
 impl RateLimitFetcher for MuseFetcher {
     fn fetch(
         &self,
         _: DateTime<Utc>,
     ) -> Pin<Box<dyn Future<Output = Result<RateLimitObservation, Code>> + Send + '_>> {
-        Box::pin(async {
-            let path = muse::discover().ok_or(Code::CliMissing)?;
+        let override_path = self.paths.read().ok().and_then(|p| p.muse.clone());
+        Box::pin(async move {
+            let path =
+                resolve_command_path(override_path.as_deref(), "muse").ok_or(Code::CliMissing)?;
             tokio::task::spawn_blocking(move || muse::fetch(&path, Duration::from_secs(15)))
                 .await
                 .map_err(|_| Code::InvalidResponse)?
@@ -103,6 +119,7 @@ pub struct RateLimitUsageService {
     slots: Vec<Slot>,
     store: Option<RateLimitObservationFileStore>,
     store_lock: Mutex<()>,
+    command_paths: Arc<std::sync::RwLock<CommandPaths>>,
 }
 impl RateLimitUsageService {
     pub fn new(
@@ -112,6 +129,26 @@ impl RateLimitUsageService {
         kiro: Arc<dyn RateLimitFetcher>,
         muse: Arc<dyn RateLimitFetcher>,
         store: Option<RateLimitObservationFileStore>,
+    ) -> Self {
+        Self::new_with_command_paths(
+            claude,
+            codex,
+            gemini,
+            kiro,
+            muse,
+            store,
+            Arc::new(std::sync::RwLock::new(CommandPaths::default())),
+        )
+    }
+
+    fn new_with_command_paths(
+        claude: Arc<dyn RateLimitFetcher>,
+        codex: Arc<dyn RateLimitFetcher>,
+        gemini: Arc<dyn RateLimitFetcher>,
+        kiro: Arc<dyn RateLimitFetcher>,
+        muse: Arc<dyn RateLimitFetcher>,
+        store: Option<RateLimitObservationFileStore>,
+        command_paths: Arc<std::sync::RwLock<CommandPaths>>,
     ) -> Self {
         Self {
             slots: vec![
@@ -131,8 +168,16 @@ impl RateLimitUsageService {
             .collect(),
             store,
             store_lock: Mutex::new(()),
+            command_paths,
         }
     }
+
+    pub fn set_command_paths(&self, paths: CommandPaths) {
+        if let Ok(mut guard) = self.command_paths.write() {
+            *guard = paths;
+        }
+    }
+
     pub fn production(paths: &AppPaths) -> Result<Self, Code> {
         let transport = Arc::new(ReqwestRateLimitTransport::new()?);
         let home = std::env::var_os("HOME")
@@ -144,13 +189,21 @@ impl RateLimitUsageService {
         let codex = std::env::var_os("CODEX_HOME")
             .map(PathBuf::from)
             .unwrap_or_else(|| home.join(".codex"));
-        Ok(Self::new(
+        let command_paths = Arc::new(std::sync::RwLock::new(CommandPaths::default()));
+        Ok(Self::new_with_command_paths(
             Arc::new(ClaudeFetcher::new(claude, transport.clone())),
             Arc::new(CodexFetcher::new(codex, transport)),
-            Arc::new(GeminiFetcher),
-            Arc::new(KiroFetcher),
-            Arc::new(MuseFetcher),
+            Arc::new(GeminiFetcher {
+                paths: Arc::clone(&command_paths),
+            }),
+            Arc::new(KiroFetcher {
+                paths: Arc::clone(&command_paths),
+            }),
+            Arc::new(MuseFetcher {
+                paths: Arc::clone(&command_paths),
+            }),
             Some(RateLimitObservationFileStore::new(&paths.rate_limits_file)),
+            command_paths,
         ))
     }
     /// Load persisted rate-limit observations synchronously from disk (< 1ms, zero network)

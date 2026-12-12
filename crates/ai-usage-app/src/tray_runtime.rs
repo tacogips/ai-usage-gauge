@@ -279,7 +279,8 @@ mod macos {
                 state.tray_icon.set_title(Some(&title));
             }
             if let Some(tooltip) = update.tooltip {
-                let _ = state.tray_icon.set_tooltip(Some(&tooltip));
+                let value = (!tooltip.is_empty()).then_some(tooltip.as_str());
+                let _ = state.tray_icon.set_tooltip(value);
             }
             if state.last_budget_summary != update.budget_summary {
                 state.budget_summary_item.set_text(&update.budget_summary);

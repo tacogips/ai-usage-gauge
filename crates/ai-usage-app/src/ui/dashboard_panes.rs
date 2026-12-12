@@ -4,18 +4,23 @@ use chrono::{DateTime, Utc};
 use chrono_tz::Tz;
 use emaki_gpui::kit::bento::{bento_stat_tile, BentoTheme};
 use emaki_gpui::kit::charts::{DonutGauge, QuotaBar, QuotaBarMode, ThresholdStops};
+use emaki_gpui::kit::icon_button::tooltip_view;
 use gpui::prelude::*;
 use gpui::{div, px, relative, Context, Div, FontWeight, SharedString};
 use rust_decimal::prelude::ToPrimitive;
 
-use ai_usage_core::types::{MachineCollectionState, RateLimitsResponse, ResetCycle};
+use ai_usage_core::types::{
+    CommandPathStatus, MachineCollectionState, RateLimitsResponse, ResetCycle,
+};
 
 use crate::dashboard_model::{
     build_subscription_cards, format_compact_tokens, format_sessions_kpi, format_usd,
     CostSeriesApiPayload, DashboardFilterState, DirectoryBreakdownRow, MachineBreakdownRow,
 };
 use crate::ui::backend::DashboardBundle;
+use crate::ui::command_paths::{command_status_for_provider, render_warning_icon};
 use crate::ui::dashboard::DashboardView;
+use crate::ui::dashboard_layout::bento_icon_theme;
 
 fn reset_cycle_label(cycle: &ResetCycle) -> String {
     match cycle {
@@ -194,11 +199,14 @@ fn render_budget_tile(bundle: &DashboardBundle, theme: &BentoTheme) -> Div {
 
 pub fn render_subscription_usage_body(
     rl: Option<&RateLimitsResponse>,
+    command_paths: &[CommandPathStatus],
     now: DateTime<Utc>,
     tz: Tz,
     theme: &BentoTheme,
+    cx: &mut Context<DashboardView>,
 ) -> (Option<SharedString>, Div) {
     let cards = build_subscription_cards(rl, now, tz);
+    let icon_theme = bento_icon_theme(theme);
     let updated_subtitle = rl.map(|r| {
         SharedString::from(format!(
             "Updated {}",
@@ -208,23 +216,40 @@ pub fn render_subscription_usage_body(
 
     let mut grid = div().flex().flex_row().flex_wrap().gap(px(10.0)).w_full();
 
-    for card in cards {
-        let mut header_row = div()
-            .flex()
-            .flex_row()
-            .items_center()
-            .justify_between()
-            .gap(px(6.0))
-            .w_full()
-            .child(
+    for (card_idx, card) in cards.into_iter().enumerate() {
+        let cmd_warning = command_status_for_provider(command_paths, card.display_name)
+            .filter(|st| !st.executable);
+        let mut right_badges = div().flex().flex_row().items_center().gap(px(4.0));
+        if let Some(st) = cmd_warning {
+            let tip = if let Some(cfg) = &st.configured_path {
+                format!("Cannot execute '{cfg}' — click to set command path")
+            } else {
+                format!(
+                    "'{}' not found in $PATH — click to set command path",
+                    st.default_command
+                )
+            };
+            right_badges = right_badges.child(
                 div()
-                    .text_xs()
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(theme.text_primary)
-                    .child(card.display_name),
+                    .id(("provider-cmd-warn", card_idx))
+                    .size(px(20.0))
+                    .rounded(px(4.0))
+                    .bg(theme.surface)
+                    .border_1()
+                    .border_color(theme.warning.opacity(0.75))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .cursor_pointer()
+                    .tooltip(move |_, cx| tooltip_view(tip.clone(), icon_theme, cx))
+                    .on_click(cx.listener(|this, _, _, cx| {
+                        this.open_command_paths_modal(cx);
+                    }))
+                    .child(render_warning_icon(theme.warning)),
             );
+        }
         if let Some(badge) = card.status_badge {
-            header_row = header_row.child(
+            right_badges = right_badges.child(
                 div()
                     .px(px(6.0))
                     .py(px(1.0))
@@ -237,6 +262,21 @@ pub fn render_subscription_usage_body(
                     .child(badge),
             );
         }
+        let header_row = div()
+            .flex()
+            .flex_row()
+            .items_center()
+            .justify_between()
+            .gap(px(6.0))
+            .w_full()
+            .child(
+                div()
+                    .text_xs()
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(theme.text_primary)
+                    .child(card.display_name),
+            )
+            .child(right_badges);
 
         let donut = DonutGauge::from_percent(card.primary_remaining_percent.unwrap_or(0.0))
             .size(50.0)

@@ -141,7 +141,7 @@ dependencies = [
 
 [[package]]
 name = "ai-usage-cli"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ai-usage-core",
  "chrono",
@@ -158,7 +158,7 @@ dependencies = [
 
 [[package]]
 name = "ai-usage-core"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "chrono",
  "chrono-tz",
@@ -187,7 +187,7 @@ dependencies = [
 
 [[package]]
 name = "ai-usage-gauge-app"
-version = "0.9.0"
+version = "0.9.1"
 dependencies = [
  "ai-usage-core",
  "chrono",

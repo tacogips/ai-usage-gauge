@@ -103,10 +103,36 @@ impl TrayViewModel {
             });
         }
 
+        let cmd_statuses =
+            ai_usage_core::rate_limits::command_paths::command_path_statuses(&state.command_paths);
+        let mut command_error_providers = Vec::new();
+        let mut command_warning_lines = Vec::new();
+        for st in &cmd_statuses {
+            if !st.executable {
+                let provider = match st.id.as_str() {
+                    "agy" => Some(RateLimitProvider::Gemini),
+                    "codex" => Some(RateLimitProvider::Codex),
+                    "muse" => Some(RateLimitProvider::Muse),
+                    "kiro" => Some(RateLimitProvider::Kiro),
+                    _ => None,
+                };
+                if let Some(p) = provider {
+                    command_error_providers.push(p);
+                }
+                let detail = if let Some(cfg) = &st.configured_path {
+                    format!("cannot execute '{cfg}'")
+                } else {
+                    format!("'{}' not found in $PATH", st.default_command)
+                };
+                command_warning_lines.push(format!("Warning: {} ({detail})", st.label));
+            }
+        }
+
         let render_state = TrayRenderState {
             entries,
             is_usage_unavailable: snapshot.is_none(),
             has_warnings: has_error,
+            command_error_providers,
         };
 
         let cycle_label = match state.reset_cycle {
@@ -131,7 +157,6 @@ impl TrayViewModel {
         };
 
         let mut rate_limit_lines = Vec::new();
-        let mut credit_lines = Vec::new();
         if let Some(rl) = rate_limits {
             for p in &rl.providers {
                 let name = match p.provider {
@@ -147,26 +172,15 @@ impl TrayViewModel {
                 if let Some(w) = &p.weekly {
                     rate_limit_lines.push(format!("{name} weekly: {:.0}%", w.used_percent));
                 }
-                if let Some(c) = &p.credits {
-                    if c.enabled {
-                        if let Some(pct) = c.used_percent {
-                            credit_lines.push(format!("{name} credit: {pct:.0}%"));
-                        } else if let Some(bal) = c.balance {
-                            credit_lines.push(format!("{name} credit: {bal:.0} balance"));
-                        }
-                    }
-                }
             }
         }
 
-        let tooltip = if let Some(err) = error_message {
-            format!("AI Usage Gauge — Warning: {err}")
-        } else {
-            let mut lines = vec![format!("AI Usage Gauge — {budget_summary_line}")];
-            lines.extend(rate_limit_lines.iter().cloned());
-            lines.extend(credit_lines);
-            lines.join("\n")
-        };
+        let mut tooltip_lines = Vec::new();
+        if let Some(err) = error_message {
+            tooltip_lines.push(format!("Warning: {err}"));
+        }
+        tooltip_lines.extend(command_warning_lines);
+        let tooltip = tooltip_lines.join("\n");
 
         let checked_count = state.menu_bar_pie_charts.len();
         let usage_icon_items = PieChartId::menu_bar_cases()

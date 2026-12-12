@@ -322,7 +322,10 @@ pub async fn run_serve(
     let _ = collector.reconcile_registry(&registry, 1).await;
     collector.refresh_all(None, Utc::now()).await;
 
-    let rate_limits = RateLimitUsageService::production(paths).ok().map(Arc::new);
+    let rate_limits = RateLimitUsageService::production(paths).ok().map(|svc| {
+        svc.set_command_paths(state.command_paths.clone());
+        Arc::new(svc)
+    });
     let router = Arc::new(MachineDashboardRouter::new(
         paths.clone(),
         config.clone(),
@@ -384,6 +387,9 @@ pub async fn run_rate_limits(paths: &AppPaths, json: bool) -> Result<(), i32> {
         eprintln!("error: could not initialize rate limits");
         1
     })?;
+    if let Ok(state) = StateStore::new(paths.state_file.clone()).load(ResetCycle::Daily) {
+        service.set_command_paths(state.command_paths);
+    }
     let response = service.current().await;
     if json {
         let output = serde_json::to_string_pretty(&response).map_err(|_| 1)?;
