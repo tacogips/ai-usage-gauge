@@ -87,6 +87,32 @@ def snapshot() -> dict[str, str]:
     return out
 
 
+def lean_failure_matches(source: Path, output: str, expected: dict[str, str]) -> bool:
+    """Require proof failures in the mutated file at the specified declarations."""
+    lines = source.read_text(encoding="utf-8").splitlines()
+    locations = {}
+    current = None
+    for n, line in enumerate(lines, 1):
+        decl = re.match(r"^theorem (\w+)\b", line)
+        if decl:
+            current = decl[1]
+        elif line and not line[0].isspace():
+            current = None
+        locations[n] = current
+    seen = set()
+    for line in output.splitlines():
+        if "error:" not in line:
+            continue
+        m = re.fullmatch(r"(.+):(\d+):\d+: error: (.+)", line)
+        if not m or Path(m[1]).resolve() != source.resolve():
+            return False
+        name = locations.get(int(m[2]))
+        if expected.get(name) != m[3]:
+            return False
+        seen.add(name)
+    return seen == set(expected) and bool(seen)
+
+
 class Run:
     def __init__(self) -> None:
         RAVEN.mkdir(exist_ok=True)
@@ -132,7 +158,8 @@ class Run:
     # -- one foreground command ---------------------------------------------
     def stage(self, name: str, cmd: list, expect: int | None = 0, must_match: str | None = None,
               must_not_match: str | None = None, leak_scan: bool = False, env: dict | None = None,
-              timeout: int = STAGE_TIMEOUT, section: str | None = None) -> tuple[bool, str]:
+              timeout: int = STAGE_TIMEOUT, section: str | None = None,
+              lean_errors: dict[str, str] | None = None) -> tuple[bool, str]:
         """expect=None means 'any nonzero exit' (negative controls)."""
         path = self.dir / "logs" / f"{name}.log"
         # Index the log path before the command starts.
@@ -157,6 +184,8 @@ class Run:
         # bounds failure also exits nonzero and its leak dump can match loose patterns.
         if ok and expect is None and CRASH_RE.search(out):
             ok, out = False, out + "\n[crash instead of an assertion failure]"
+        if ok and lean_errors is not None and (rc != 1 or not lean_failure_matches(Path(cmd[-1]), out, lean_errors)):
+            ok, out = False, out + "\n[expected Lean proof failures: " + str(lean_errors) + "]"
         if ok and must_match and not re.search(must_match, out):
             ok, out = False, out + f"\n[missing expected output /{must_match}/]"
         if ok and must_not_match and re.search(must_not_match, out):
@@ -317,7 +346,9 @@ RUNTIME_MUTANTS = [
     ("change-scale", "paint.odin", "scale      = f64(vp.scale),", "scale      = f64(vp.scale) + 1,",
      "test_states_1x_and_2x", r"expected a\.width to be \d+, got \d+|expected err to be None, got (Bad_Input|Metal|Capacity)"),
     ("widen-clip", "paint.odin", "f32(l.clip.w), f32(l.clip.h)}", "f32(l.clip.w) + 400, f32(l.clip.h) + 400}",
-     "test_clip_cuts_ink", r"(?i)outside label coverage|label ink mismatch"),
+     "test_clip_cuts_ink",
+     # One outside-coverage report per scale; the second lies beyond the 320 px wide 1x image.
+     r"(?s)outside label coverage: [1-9]\d* first \(\d{1,3},\d+\).*outside label coverage: [1-9]\d* first \((?:3[2-9]\d|[4-9]\d\d),"),
     ("one-short-storage", "decide.odin", "return n >= 0 && n <= capacity", "return n >= 0 && n < capacity",
      "test_label_budget_boundaries", r"(?i)Capacity|expected"),
     ("suppress-scratch-clear", "paint.odin", "\t\tused[i] = {}\n\t}\n\tfor l, i in v.labels", "\t\t_ = i\n\t}\n\tfor l, i in v.labels",
@@ -329,10 +360,12 @@ RUNTIME_MUTANTS = [
      "test_allocation_sweep_with_recovery", r"(?i)expected|sequence"),
     ("leak-an-owner", "paint.odin", "\t\tdelete(st.scratch, allocator)\n", "\t\t_ = allocator\n",
      "test_label_budget_boundaries", r"(?i)leak|memory"),
-    # Mutates the fills-only CAPTURE (its committed window rendered over a different clear), keeping
-    # the independent oracle and its inputs intact: the oracle must disagree with it.
-    ("independent-fill-oracle", "paint_test.odin", "\t\tclear      = CLEAR,",
-     "\t\tclear      = [4]f32{0.5, 0.5, 0.5, 1},",
+    # Breaks the independent oracle's source-over blend (translucent fills lose the destination),
+    # keeping the real fills-only capture intact: the comparison must disagree. (A different clear
+    # color on the capture is NOT observable: opaque full-viewport fills cover it, which the
+    # previous version of this control demonstrated by passing.)
+    ("independent-fill-oracle", "paint_test.odin", "round_byte(src[ch] + d * (1 - a))",
+     "round_byte(src[ch] + d)",
      "test_states_1x_and_2x", r"fills differ from independent raster"),
     # A failed growth capture must not publish the new extent.
     ("publish-extent-before-paint", "paint.odin", "\te: gp.Error\n\tif has_frame {",
@@ -461,7 +494,8 @@ def main() -> int:
             run.stage(f"consumer-run-{mode}", [exe], must_match=r"consumer ok", leak_scan=True)
         odin_build(run, f"example-{mode}", EXAMPLE, mode)
     consumer_src = (PKG / "consumer" / "main.odin").read_text(encoding="utf-8")
-    anchor = '\tfmt.println("dashboard_paint consumer ok")'
+    # The anchor sits inside run(), where the scene `s` and painter `p` are in scope.
+    anchor = '\t// Host wiring through the typed Gekko Host, without running a window.'
     probes = [
         ("state", "_ = dp.State{}", r"State"),
         ("submit", "_, _ = dp.submit(&p, &s, {}, false, .Capture)", r"submit"),
@@ -591,7 +625,8 @@ def main() -> int:
         base = make_tree(run, "mut-lean")
         lf = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
         if mutate(lf, "(s = 1 ∨ s = 2) ∧ 1 ≤ w ∧ 1 ≤ h ∧", "(s = 1 ∨ s = 2) ∧ 1 ≤ h ∧ 1 ≤ h ∧", problems, "lean-bound"):
-            run.stage("control-lean-bound", [RAVEN / "raven", "lean", "prove", lf], expect=None, must_match=r"Verified\.lean:\d+:\d+: error: omega could not prove",
+            run.stage("control-lean-bound", [RAVEN / "raven", "lean", "prove", lf], expect=None,
+                      lean_errors={"view_products": "omega could not prove the goal:"},
                       env={**lenv, **lean_dirs(run, "mutant")})
         # Lean: break the ordered-admission semantics every list theorem is about.
         base = make_tree(run, "mut-lean-ff")
@@ -599,7 +634,8 @@ def main() -> int:
         if mutate(lf2, "| (b, e) :: rest, i => if b then (i, e) else ff rest (i + 1)",
                   "| (b, e) :: rest, i => if b then (i + 1, e) else ff rest (i + 1)", problems, "lean-ff-index"):
             run.stage("control-lean-ff-index", [RAVEN / "raven", "lean", "prove", lf2], expect=None,
-                      must_match=r"(?i)ff_fail|ff_bounds|ff_tail|error", env={**lenv, **lean_dirs(run, "mutant-ff")})
+                      lean_errors={"ff_fail": "unsolved goals", "ff_bounds": "omega could not prove the goal:"},
+                      must_match=r"(?m)^⊢ False$", env={**lenv, **lean_dirs(run, "mutant-ff")})
         # Oracle kills: production decision mutants that only the Lean-printed rows can see.
         # They need the vector define, which the runtime controls above do not pass.
         for name, rel, old, new in ORACLE_MUTANTS:

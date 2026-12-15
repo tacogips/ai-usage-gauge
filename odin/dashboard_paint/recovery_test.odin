@@ -262,8 +262,8 @@ test_failed_capture_after_resize_and_growth_sweep :: proc(t: ^testing.T) {
 		keep := make([]byte, len(prior.data))
 		copy(keep, prior.data)
 
-		_, rerr := scene.on_resize(&s, 640, 400, 2, 1280, 800)
-		testing.expect_value(t, rerr, scene.Error.None)
+		_, rerr_k := scene.on_resize(&s, 640, 400, 2, 1280, 800)
+		testing.expect_value(t, rerr_k, scene.Error.None)
 		pc.fail_at = pc.count + k
 		px, err := capture(&p, &s)
 		injected := pc.failed

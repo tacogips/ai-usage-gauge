@@ -132,3 +132,52 @@ The fresh run passed the clip witness (`test_clip_cuts_ink` from `.riela/workflo
 * `Retain == Release` after destroy is asserted in `hooks_test.odin`; Gekko's own tests do not assert it.
 * Whether the undersized prompt and every resize step contain label ink (required now at every step), that `Tab` focuses a control, and that focus loss clears focus, are read from the reducer source.
 * Imports unused under `-vet` when the hooks are off were guarded by keeping every import used outside the `when`.
+
+## Retry 7 (verify run `dashboard-paint.60d06a2cd975`, replay stages failed)
+
+Every stage before `replay-debug` passed in that run, including the tests, the hooks stages, the clip witness and the controls. `replay-debug` and `replay-speed` failed on `captureRetryTest` step 3 with `scene A mode: got Empty want Normal`. That is the mode comparison added in retry 6.
+
+Cause: the replay's own `fixture_make` put its four sessions on Mar 5, 10, 15 and 20. The scene's default range is the last 7 days ending Mar 31, so the real reducer correctly reported `Empty` for the `march` fixture while the Quint model says `Normal`. The replay fixture was wrong. The production code was right.
+
+Fix (`replay/main.odin`): the sessions now fall on Mar 25, 27, 29 and 31 (`u8(25 + 2 * i)`), inside the default range. No production, model or `check.py` change.
+
+**Unverified.** My `odin build` and `odin test` commands were refused by the sandbox, so I did not compile or run this edit. The command node must rerun `check.py`. The `empty` fixture has no sessions and should still give `Empty`. If another replay step reports a mode mismatch, check its fixture dates against the 7-day default range before suspecting production code.
+
+## Retry 8 (verify run `dashboard-paint.327cb2e167a9`, passed=false)
+
+Evidence from that run's logs: 17 of 18 tests passed in every test stage (`test-debug`, `test-speed`, `test-hooks-debug`, `test-hooks-speed`). The single failure was `test_hover_and_wheel`: `press and release must each change pixels`. The clip witness, the hooks test, the allocation checks and the recovery tests all passed there. A second failure was `probe-observation-enabled`: `odin check` reported `Undeclared name: p` and `s`.
+
+| Failure | Cause | Change |
+|---|---|---|
+| `test_hover_and_wheel` | The assertion was wrong. The reducer keeps `press` as state, but the scene never renders it (`press` appears only in `state/reducer.odin`). Pixels need not change on press. | `paint_test.odin` still oracle-checks the pressed view and still asserts `press.valid` and the committed `Days30` range. It now requires only `released != before`, which the range change guarantees. |
+| `probe-observation-enabled` | `check.py` inserted the probe statements after the tracking-allocator teardown in `main`, where `p` and `s` are out of scope. The hidden-symbol probes had the same anchor, so they matched the error text only by accident. | The anchor is now the `// Host wiring ...` comment inside `run()`, where `p` and `s` are live. The hidden-symbol probes now fail on the missing declaration itself. |
+
+The visual matrix, picks, allocation counts and mutant list (including `control-widen-clip`) are unchanged. The clip witness `test_clip_cuts_ink` from `.riela/workflows/dashboard-paint/clip.odin.in` was already integrated and passed in that run. The 93 and 246 pixel figures for the widened-clip mutant are the earlier measurement from AGENTS.md and the review. I did not re-measure them.
+
+**Unverified.** My own `python3`, `odin` and `mise` commands were refused (approval required), so neither edit has been compiled or run. The negative controls did not run in `327cb2e167a9` because a baseline stage failed, so they remain unexercised in this checkout. The command node must rerun `check.py`.
+
+## Retry 10 (verify run `dashboard-paint.a201720c2c36`, passed=false)
+
+Evidence read: `.raven/dashboard-paint-workflow.log` and the stage logs of that run. Every section passed (proof 4/4, model 30/30, pixels 2/2, resources 2/2, smoke 2/2). Every control was killed except `control-independent-fill-oracle`.
+
+**Cause.** The retry 9 mutant removed the only use of `d` in `expected_fills`. Odin reported `'d' declared but not used` at `paint_test.odin:156`, so the mutant never compiled and never reached its assertion. The control was defective. Production code and tests were not.
+
+**Clip witness.** `test_clip_cuts_ink` holds the `clip.odin.in` witness. The `control-widen-clip` log shows the widened clip caught at both scales: `outside label coverage: 93 first (300,641)` at 1x and `246 first (600,1282)` at 2x. These are measured values from that log.
+
+**Changes (`check.py` only).**
+1. `independent-fill-oracle` now rewrites the blend to `round_byte(src[ch] + d)`. `d` stays used, so the mutant compiles, and the oracle disagrees with the real fills-only capture.
+2. `widen-clip` now requires two outside-coverage reports, the second at x of at least 320, which only the 2x image has. A mutant caught at a single scale no longer passes.
+
+**Unverified.** `python3 check.py` needed approval and was not run, so neither edit has been executed. The command node's next run decides.
+
+## Retry 9 (verify run `dashboard-paint.7eff07a54896`, passed=false)
+
+Evidence read: `.raven/dashboard-paint-workflow.log`. Every stage passed (proof 4/4, model 30/30, pixels 2/2, resources 2/2, smoke 2/2), and every negative control was killed, including `control-widen-clip`. The one exception was `control-independent-fill-oracle`: it exited 0, so the mutant survived (`.raven/dashboard-paint.7eff07a54896/logs/control-independent-fill-oracle.log`).
+
+**Cause.** The mutant changed `clear` on the fills-only capture request in `paint_test.odin`. `test_states_1x_and_2x` still passed, so the clear color is not observable there. Inference, not measured: opaque full-viewport fills cover it. The defect is in the control, not in production code.
+
+**Clip witness.** `.riela/workflows/dashboard-paint/clip.odin.in` is integrated in `test_clip_cuts_ink`. It selects 30 days by pointer, wheels by `offset - sx` and keeps the 20 pt margin inside the capture. It compares picks before and after `check_view`. It resets `last_clipped_pixels` first and then requires it to be above 0 at 1x and 2x. The `widen-clip` mutant targets that test and was killed in the last run. The visual matrix, picks, allocation checks and other mutants are unchanged.
+
+**Change.** In `check.py`, mutant `independent-fill-oracle` now breaks the independent oracle's source-over blend in `expected_fills` (`round_byte(src[ch] + d * (1 - a))` becomes `round_byte(src[ch])`). The real fills-only capture is untouched, so "fills differ from independent raster" must fire if a translucent fill is painted.
+
+**Unverified.** Copy and build commands in my shell were refused, so I did not run the new mutant. If no state in `test_states_1x_and_2x` paints a translucent fill, this mutant also survives. The fallback is to mutate the fills-only request's `width`, which the extent check catches. The 93 and 246 pixel figures for the widened clip come from AGENTS.md and were not re-measured. The command node's next `check.py` run decides.

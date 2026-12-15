@@ -1,3 +1,7 @@
+Use file reading and editing tools only in this step. Do not invoke the shell or request command approval. The separate Riela verify step runs the executable checks after test. Treat execution instructions below as requirements for those checks. Read the latest verification log and review on retries. Preserve all required checks and report any unexecuted results as pending.
+
+Write executable tests and repair coverage gaps in the allowed files. Use the last failed case to add a regression when appropriate. Leave pass or fail decisions to the verify command.
+
 # Connect Gauge updates and actions to Gekko status items
 
 Build odin/tray_host, an actual main-thread host for odin/tray_model and vendor/gekko/status_item. Read both sources and Rust behavior. Use only Gekko public APIs for UI. Require the pending status_item/media/design.md contract (Image_Pair one/two, Spec.images, Row.images). Coordinator supplies real submodule changes during development. Never modify dependencies, fake missing APIs, truncate, or downgrade to one scale. Keep policy in Gauge. Map strip and row images, separators, disabled and checked rows, tooltips and all stable string actions. No retained borrowed view slices after a model publication. Reject stale handle/lifetime, native revision, instance, generation and unknown IDs. Preserve intents exactly once, surface overflow and errors. Test failed publication, resync, invalidation, rapid updates, detach and reattach. Avoid unnecessary allocations and native work on unchanged data.

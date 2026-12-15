@@ -205,7 +205,7 @@ fixture_make :: proc(populated: bool, with_offsets: bool) -> Fixture {
 		f.sessions = make([]uw.SessionRecord, 4)
 		for i in 0 ..< 4 {
 			cost, _ := uw.decimal_parse("1.50")
-			ord := uw.date_ordinal(uw.Date{2026, 3, u8(5 + 5 * i)})
+			ord := uw.date_ordinal(uw.Date{2026, 3, u8(25 + 2 * i)})
 			f.sessions[i] = uw.SessionRecord {
 				timestamp = uw.Instant{secs = ord * 86400 + 7200},
 				agent = "日本語プロバイダ" if i % 2 == 0 else "claude",

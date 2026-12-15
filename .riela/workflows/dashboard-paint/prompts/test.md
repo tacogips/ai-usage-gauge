@@ -1,3 +1,7 @@
+Use file reading and editing tools only in this step. Do not invoke the shell or request command approval. The separate Riela verify step runs the executable checks after test. Treat execution instructions below as requirements for those checks. Read the latest verification log and review on retries. Preserve all required checks and report any unexecuted results as pending.
+
+Write executable tests and repair coverage gaps in the allowed files. Use the last failed case to add a regression when appropriate. Leave pass or fail decisions to the verify command.
+
 # Render the Gauge dashboard with the Gekko scene painter
 
 Implement odin/dashboard_paint and migrate odin/dashboard_scene/example/main.odin to the real vendor/gekko/scene_paint draw path. Read the dashboard_scene and Gekko designs and source, preserve input/resize behavior. No changes to other code or dependencies. No app-side GPU or native access, including renderer fields, command buffers, encoder or render pass. Present all fills with the exact committed labels at their baseline and clip with correct tint, scale, font family and size, including Japanese. Use the same request for capture and live draw. Retain one painter per window, avoid per-frame scratch allocations, reject overflow explicitly without truncation, obey generation and lifetime rules, never retain borrowed strings past scene publication. Ensure scale and scene identity stay correct across resizes and failed replacements. Document any missing Gekko capability.

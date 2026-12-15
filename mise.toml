@@ -59,6 +59,7 @@ run = "python -B odin/resident_app/check.py"
 [tasks.test]
 depends = ["verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
+  "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
   "bin/raven verify",
   "python tests/build_paths.py",
