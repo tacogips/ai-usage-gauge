@@ -1,3 +1,7 @@
+Use file reading and editing tools only in this step. Do not invoke the shell or request command approval. The separate Riela verify step runs the executable checks after test. Treat execution instructions below as requirements for those checks. Read the latest verification log and review on retries. Preserve all required checks and report any unexecuted results as pending.
+
+Write the implementation and fix defects in the allowed sources. A status report alone does not implement the design.
+
 # Keep Gauge in the menu bar across dashboard sessions
 
 Build odin/resident_app and its runnable consumer. Study .raven/port-reference/crates when available. Integrate odin/tray_host and tray_model with dashboard_scene and dashboard_paint via vendor/gekko/window.run_resident and status_item. Use the actual reviewed dependency interfaces available in this checkout. Report missing capabilities to the coordinator. Do not edit dependencies, bypass Gekko, introduce native bindings, duplicate rendering, or invent working provider access. Accept injected usage snapshots and expose remaining app actions explicitly. Keep application policy here. Only edit odin/resident_app/.
