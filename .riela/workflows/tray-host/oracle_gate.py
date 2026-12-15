@@ -5,7 +5,7 @@ import re
 
 FAMILIES = {
     "geometry-doubling-skipped": "strip",
-    "numbering-off-by-one": "lookup",
+    "numbering-last-row-rejected": "lookup",
     "stale-revision-accepted": "route",
     "revision-ceiling-removed": "replace",
 }

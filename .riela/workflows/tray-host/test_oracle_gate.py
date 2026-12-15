@@ -38,7 +38,7 @@ class TestTrayGate(unittest.TestCase):
             audit(log, set())
             with self.assertRaises(ValueError):
                 audit(log, {manifest.resolve()})
-            record = next(r for r in records if r["name"] == "oracle-numbering-off-by-one-run")
+            record = next(r for r in records if r["name"] == "oracle-numbering-last-row-rejected-run")
             for rc in (-5, -11, 1, 3, 127, None):
                 record["rc"] = rc
                 save()
@@ -48,11 +48,11 @@ class TestTrayGate(unittest.TestCase):
             save()
             path = logs / (record["name"] + ".log")
             for bad in (corpus(), corpus("geometry-doubling-skipped"),
-                        corpus("numbering-off-by-one").rsplit("CASE", 1)[0]):
+                        corpus("numbering-last-row-rejected").rsplit("CASE", 1)[0]):
                 path.write_text(bad)
                 with self.assertRaises(ValueError):
                     audit(log, set())
-            path.write_text(corpus("numbering-off-by-one"))
+            path.write_text(corpus("numbering-last-row-rejected"))
             (logs / "oracle-lean.log").write_text(lean.replace("0 0", "0 1"))
             with self.assertRaises(ValueError):
                 audit(log, set())
