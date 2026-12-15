@@ -1,28 +1,19 @@
-min_version = "2026.8.3"
-
-[[hooks.enter]]
-shell = "bash"
-script = '''
-if command -v kinko >/dev/null 2>&1 && kinko hook --help >/dev/null 2>&1; then
-  eval "$(kinko --path "$MISE_PROJECT_ROOT" hook enter bash)"
-fi
-'''
-
-[[hooks.leave]]
-shell = "bash"
-script = '''
-if command -v kinko >/dev/null 2>&1 && kinko hook --help >/dev/null 2>&1; then
-  eval "$(kinko hook leave bash)"
-fi
-'''
-
 [tools]
-gitleaks = "latest"
-bun = "1.4.4"
-rust = "1.100.0"
-github-cli = "latest"
-pre-commit = "latest"
+python = "3.13.18"
+odin = "dev-2026-12"
+java = "temurin-21.0.13.1+2.0.LTS"
 
+[tools."github:quint-co/quint"]
+version = "0.35.0"
+format = "raw"
+bin = "quint"
+
+[tools."github:quint-co/quint".platforms]
+macos-x64 = { asset_pattern = "quint-macos-amd64" }
+macos-arm64 = { asset_pattern = "quint-macos-arm64" }
+linux-x64 = { asset_pattern = "quint-linux-amd64" }
+linux-arm64 = { asset_pattern = "quint-linux-arm64" }
+windows-x64 = { asset_pattern = "quint-pc-amd64.exe", bin = "quint.exe" }
 [tools."github:leanprover/lean4"]
 version = "4.36.0"
 strip_components = 1
@@ -36,230 +27,90 @@ linux-x64 = { asset_pattern = "lean-*-linux.tar.zst" }
 linux-arm64 = { asset_pattern = "lean-*-linux_aarch64.tar.zst" }
 windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
+[env]
+_.path = ["./bin"]
+
+[tasks.odin]
+description = "Build, run, or test an Odin package with output outside the checkout"
+raw_args = true
+run = "python scripts/odin-build.py"
+
+[tasks.build]
+depends = ["build:cli"]
+run = "bin/raven-lean build"
+
+[tasks.run]
+depends = ["build:cli"]
+run = "bin/raven-lean run"
+
+[tasks.verify]
+depends = ["build:cli"]
+run = "bin/raven verify"
+
+[tasks.test]
+depends = ["build:cli"]
+run = [
+  "bin/raven verify",
+  "python tests/build_paths.py",
+  "python tests/negative.py",
+  "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
+  "bin/raven-quint check .raven/gate.qnt",
+  "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
+  "bin/raven-lean olean .raven/Gate.lean",
+  "bin/raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
+  "bin/raven-quint check .raven/grid.qnt",
+  "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
+  "bin/raven-lean olean .raven/Grid.lean",
+]
+
+[tasks."test:itf"]
+depends = ["build:cli"]
+description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
+run = "python tests/stage2_itf.py"
+
+[tasks."test:quint"]
+depends = ["build:cli"]
+description = "Stage 3: codegen, typed drivers, mutants and shrinking"
+run = "python tests/stage3_quint_connect.py"
+
+[tasks.prove]
+depends = ["build:cli"]
+run = "bin/raven-lean prove"
+
+[tasks.replay]
+depends = ["build:cli"]
+run = "bin/raven-quint test"
+
+[tasks.model]
+depends = ["build:cli"]
+run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+
 [tasks."verify:lean"]
-description = "Check a Lean 4 proof (defaults to verification/AppInvariants.lean)"
-usage = 'arg "[file]" help="Lean proof file" default="verification/AppInvariants.lean"'
-run = 'lean -DwarningAsError=true -- "$usage_file"'
+depends = ["build:cli"]
+description = "Check the verified core or a standalone Lean proof"
+usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
+run = 'bin/raven-lean prove "$usage_file"'
 
-[tasks."default"]
-description = "Show available tasks"
-run = '''
-mise tasks ls
-'''
+# Native CLI (cli/): one binary plus raven-ir / raven-lean / raven-quint aliases in ignored bin/.
+[tasks."builds:prepare"]
+description = "Link Raven and Apalache scratch directories to per-checkout storage"
+run = "python cli/build_paths.py"
 
-[tasks."build"]
-description = "Build the Rust workspace"
-run = '''
-cargo build --workspace
-'''
+[tasks."builds:migrate"]
+description = "Move existing local scratch directories to per-checkout storage while idle"
+run = "python cli/build_paths.py --migrate"
 
-[tasks."run"]
-description = "Run the CLI executable"
-run = '''
-cargo run -p ai-usage-cli -- "$@"
-'''
+[tasks."build:cli"]
+depends = ["builds:prepare"]
+description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
+sources = ["cli/*.odin"]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = [
+  "odin build cli -out:cli/raven-boot",
+  "cli/raven-boot install bin",
+]
 
-[tasks."app:build"]
-description = "Build an ad-hoc signed local macOS app bundle with the application icon"
-depends = ["desktop:build"]
-run = '''
-scripts/build-local-app.sh
-'''
-
-[tasks."app:run"]
-description = "Build and launch the local macOS menu-bar app bundle"
-depends = ["app:build"]
-run = '''
-open target/AIUsageGauge.app
-'''
-
-[tasks."test"]
-description = "Run Rust workspace tests"
-run = '''
-cargo test --workspace
-'''
-
-[tasks."test:coverage"]
-description = "Measure Rust line coverage for ai-usage-core and ai-usage-cli"
-run = '''
-scripts/test-coverage.sh
-'''
-
-[tasks."clean"]
-description = "Clean Cargo and release artifacts"
-run = '''
-rm -rf target dist release
-'''
-
-[tasks."lint"]
-description = "Run clippy across the Rust workspace"
-run = '''
-cargo clippy --workspace --all-targets -- -D warnings
-'''
-
-[tasks."desktop:build"]
-description = "Build the GPUI app and CLI release binaries side-by-side"
-run = '''
-cargo build --release -p ai-usage-cli -p ai-usage-gauge-app
-'''
-
-[tasks."desktop:run"]
-description = "Build and open the dashboard without a web server"
-depends = ["desktop:build"]
-run = '''
-target/release/ai-usage-gauge dashboard
-'''
-
-[tasks."desktop:test"]
-description = "Test the GPUI desktop app"
-run = '''
-cargo test -p ai-usage-gauge-app
-'''
-
-[tasks."frontend:install"]
-description = "Install pinned dashboard dependencies"
-dir = "frontend"
-run = '''
-bun install --frozen-lockfile
-'''
-
-[tasks."frontend:check"]
-description = "Typecheck the SolidJS dashboard"
-depends = ["frontend:install"]
-dir = "frontend"
-run = '''
-bun run check
-'''
-
-[tasks."frontend:test"]
-description = "Run deterministic dashboard unit tests"
-depends = ["frontend:install"]
-dir = "frontend"
-run = '''
-bun test
-'''
-
-[tasks."frontend:build"]
-description = "Build the SolidJS dashboard assets"
-depends = ["frontend:install"]
-dir = "frontend"
-run = '''
-bun run build
-'''
-
-[tasks."smoke:assets"]
-description = "Verify supported packaged dashboard asset layouts"
-depends = ["frontend:build"]
-run = '''
-scripts/smoke-packaged-assets.sh --layout all
-scripts/smoke-packaged-assets.sh --layout all --expect-missing-diagnostics
-'''
-
-[tasks."smoke:isolated-runtime"]
-description = "Verify isolated config/state and local native runtime behavior"
-run = '''
-scripts/smoke-isolated-runtime.sh
-'''
-
-[tasks."smoke:dashboard"]
-description = "Verify dashboard routes, shutdown, and same-port restart"
-depends = ["frontend:build"]
-run = '''
-scripts/smoke-dashboard.sh --port 18181 --assets frontend/dist
-'''
-
-[tasks."emulation:config"]
-description = "Validate the standalone Docker Compose remote-machine topology"
-run = '''
-docker compose -f deploy/emulation/compose.yaml config
-'''
-
-[tasks."smoke:remote-machines"]
-description = "Verify remote-machine collection and ephemeral credential isolation under Colima"
-run = '''
-scripts/smoke-remote-machines.sh
-'''
-
-[tasks."e2e:build"]
-description = "Build an isolated macOS app bundle for fixture, missing, or unreachable E2E testing"
-depends = ["desktop:build"]
-run = '''
-scripts/build-e2e-app.sh "$@"
-'''
-
-[tasks."build:homebrew"]
-description = "Build standalone Homebrew formula archives for the current platform, or pass targets after --"
-run = '''
-scripts/build-homebrew-release.sh "$@"
-'''
-
-[tasks."homebrew:formula"]
-description = "Render Formula/ai-usage-gauge.rb from dist/homebrew checksums"
-run = '''
-scripts/render-homebrew-formula.sh "$@"
-'''
-
-[tasks."homebrew:tap-formula"]
-description = "Render the formula into the default sibling Homebrew tap checkout"
-run = '''
-set -euo pipefail
-if [ -z "$*" ]; then
-  echo "usage: mise run homebrew:tap-formula -- <version>" >&2
-  exit 2
-fi
-scripts/render-homebrew-formula.sh "$*" "../homebrew-tap/Formula/ai-usage-gauge.rb"
-'''
-
-[tasks."build:homebrew-cask"]
-description = "Build signed and notarized Homebrew Cask app archives, or pass targets after --"
-run = '''
-scripts/build-homebrew-cask-release.sh "$@"
-'''
-
-[tasks."homebrew:cask"]
-description = "Render Casks/ai-usage-gauge.rb from dist/homebrew-cask checksums"
-run = '''
-scripts/render-homebrew-cask.sh "$@"
-'''
-
-[tasks."homebrew:tap-cask"]
-description = "Render the cask into the default sibling Homebrew tap checkout"
-run = '''
-set -euo pipefail
-if [ -z "$*" ]; then
-  echo "usage: mise run homebrew:tap-cask -- <version>" >&2
-  exit 2
-fi
-scripts/render-homebrew-cask.sh "$*" "../homebrew-tap/Casks/ai-usage-gauge.rb"
-'''
-
-[tasks."release:homebrew-cask-local"]
-description = "Build, notarize, upload, and render the sibling tap cask for a v<version> tag"
-run = '''
-scripts/release-homebrew-cask-local.sh "$@"
-'''
-
-[tasks."build:mas"]
-description = "Build signed universal Mac App Store sandboxed .pkg (requires MAS_PROVISIONING_PROFILE)"
-run = '''
-scripts/build-mas-release.sh "$@"
-'''
-
-[tasks.install-git-hooks]
-description = "Install mise tools and the repository pre-commit hook"
-run = '''
-mise install
-
-hooks_path=$(git config --local --get core.hooksPath || true)
-if [ "$hooks_path" = ".git/hooks" ]; then
-  git config --local --unset-all core.hooksPath
-  hooks_path=""
-fi
-
-if [ -z "$hooks_path" ]; then
-  mise exec -- pre-commit install
-else
-  mise exec -- pre-commit validate-config .pre-commit-config.yaml
-  echo "Using existing custom Git hooks path: $hooks_path"
-fi
-'''
+[tasks."build:ir"]
+description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
+depends = ["build:cli"]
+run = "bin/raven ir build-worker"

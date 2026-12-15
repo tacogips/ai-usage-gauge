@@ -1,14 +1,7 @@
 {
   "variables": {
-    "AUTHOR_EMAIL": "",
-    "AUTHOR_NAME": "",
-    "DESCRIPTION": "AI usage dashboard, CLI, and macOS menu bar app",
-    "EDITION": 2021,
-    "HAS_AUTHOR": false,
-    "HOMEPAGE": "https://github.com/tacogips/ai-usage-gauge",
-    "PROJECT_NAME": "ai-usage-gauge",
-    "REPOSITORY": "https://github.com/tacogips/ai-usage-gauge",
-    "RUST_VERSION": "1.98.1",
-    "VERSION": "0.8.0"
+    "GITHUB_REPOSITORY": "tacogips/ai-usage-gauge",
+    "HOMEBREW_TAP": "tacogips/tap",
+    "PROJECT_NAME": "ai-usage-gauge"
   }
 }
