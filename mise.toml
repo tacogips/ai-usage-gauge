@@ -146,6 +146,8 @@ $r quint check "$d/core.qnt"
 $r ir extract-lean "$p" -o "$d/Core.lean"
 $r ir check-lean "$p" "$d/Core.lean"
 $r lean olean "$d/Core.lean"
+cat "$d/Core.lean" tests/usage_boundaries/Arithmetic.lean > "$d/Checked.lean"
+$r lean prove "$d/Checked.lean"
 '''
 
 [tasks."test:usage-boundaries"]
