@@ -83,9 +83,5 @@ floor_div_i64 :: proc(a: i64, b: i64) -> i64 {
 
 // Floor remainder in [0, b) for a positive divisor.
 floor_mod_i64 :: proc(a: i64, b: i64) -> i64 {
-	r := a % b
-	if r < 0 {
-		r += b
-	}
-	return r
+	return floor_remainder(a, b)
 }

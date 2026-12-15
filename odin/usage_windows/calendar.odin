@@ -261,6 +261,16 @@ offset_at :: proc(segments: []OffsetSegment, now: Instant) -> (i32, Error) {
 			return 0, .InvalidCalendar
 		}
 	}
+	// Segments must not overlap, even when their offsets agree: coverage of
+	// any instant has to be unambiguous.
+	for a, i in segments {
+		for j in i + 1 ..< len(segments) {
+			b := segments[j]
+			if instant_less(a.start, b.end) && instant_less(b.start, a.end) {
+				return 0, .InvalidCalendar
+			}
+		}
+	}
 	for seg in segments {
 		if instant_less_eq(seg.start, now) && instant_less(now, seg.end) {
 			return seg.offset_seconds, .None
@@ -304,7 +314,7 @@ aggregation_interval :: proc(
 		if cycle.hours == 0 {
 			return Instant{}, Instant{}, .InvalidCycle
 		}
-		s, ok := instant_add_seconds(now, -(i64(cycle.hours) * SECONDS_PER_HOUR))
+		s, ok := instant_add_seconds(now, -hours_to_seconds(cycle.hours))
 		if !ok {
 			return Instant{}, Instant{}, .InvalidTimestamp
 		}

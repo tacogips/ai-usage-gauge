@@ -11,10 +11,10 @@ package usage_windows
 // companion `*_fits` guard that callers must test first; the guard is itself
 // extracted and proved to be exactly the representability condition.
 
-I64_MIN          :: i64(-0x8000_0000_0000_0000)
-U64_MAX          :: u64(0xFFFF_FFFF_FFFF_FFFF)
+I64_MIN        :: i64(-0x8000_0000_0000_0000)
+U64_MAX        :: u64(0xFFFF_FFFF_FFFF_FFFF)
 BUCKET_SECONDS :: i64(900)
-HOUR_SECONDS :: i64(3600)
+HOUR_SECONDS   :: i64(3600)
 
 // Which contribution a (day, agent, model) partition uses. Evaluated in this
 // order; the first applicable rule wins.
@@ -102,8 +102,7 @@ add_u64 :: proc(a: u64, b: u64) -> u64 {
 	return a + b
 }
 
-// One step of a left fold of hours into seconds: hours * 3600 cannot overflow
-// i64 for any u32, so this stays total.
+// hours * 3600 cannot overflow i64 for any u32, so this stays total.
 @(raven_checked)
 hours_to_seconds :: proc(hours: u32) -> i64 {
 	return i64(hours) * 3600
@@ -116,6 +115,13 @@ watermark_aligned :: proc(secs: i64, nanos: u32) -> bool {
 
 // Live-day coverage split: a timestamp in [start, end) belongs to exactly one
 // of the cached range [start, w) and the live range [w, end).
-cached_part :: proc(t_secs: i64, t_nanos: u32, start_secs: i64, start_nanos: u32, w_secs: i64, w_nanos: u32) -> bool {
+cached_part :: proc(
+	t_secs: i64,
+	t_nanos: u32,
+	start_secs: i64,
+	start_nanos: u32,
+	w_secs: i64,
+	w_nanos: u32,
+) -> bool {
 	return in_half_open(t_secs, t_nanos, start_secs, start_nanos, w_secs, w_nanos)
 }
