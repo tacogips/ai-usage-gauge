@@ -27,3 +27,13 @@ if __name__ == "__main__":
         "odin/usage_windows", "--attribute", "raven_checked", "--attribute", "raven_wrap",
         "--forbid", "vendor/gekko",
     ], cwd=ROOT, check=True)
+
+    # The windowed example is a production consumer. Trace decoders belong
+    # only in tests and dedicated replay executables.
+    example = "odin/dashboard_scene/example"
+    if (ROOT / example / "main.odin").is_file():
+        subprocess.run([
+            sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py",
+            example, "--attribute", "raven_checked", "--attribute", "raven_wrap",
+            "--forbid", "quint-odin", "--forbid", "odin/dashboard_scene/replay",
+        ], cwd=ROOT, check=True)
