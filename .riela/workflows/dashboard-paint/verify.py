@@ -7,7 +7,7 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 os.chdir(root)
 Path(".raven").mkdir(exist_ok=True)
-log = Path(".raven/dashboard-paint-check.log")
+log = Path(".raven/dashboard-paint-workflow.log")
 commands = [['exec', '--', 'python', '-B', 'tests/ui_boundary.py'], ['exec', '--', 'python', '-B', 'odin/dashboard_paint/check.py']]
 passed = False
 with log.open("w") as out:

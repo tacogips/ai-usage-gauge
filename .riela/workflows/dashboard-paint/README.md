@@ -4,3 +4,13 @@ Implement odin/dashboard_paint and migrate odin/dashboard_scene/example/main.odi
 Verify normal, empty, loading, error, undersized, hover, wheel and resize views. Test 1x/2x with real BGRA comparisons against independently computed label ink and a fills-only negative control. Include a bounded real window smoke process that exits automatically. Require no leaks and injected-failure recovery. Provide odin/dashboard_paint/check.py with fresh debug and optimized tests, example build, public consumer, real pixel and smoke checks and baseline-first targeted negative controls. Prove new arithmetic or ownership decisions in Lean via Raven and exercise state transitions with Quint Rust replay against actual production behavior. Use unique .raven directories for outputs. The coordinator supplies the real development dependency in this isolated checkout. Never substitute mocks.
 
 Use odin/dashboard_paint/ for all new design, review and evidence documents. Read prior review and .raven/dashboard-paint-check.log on retries. Follow AGENTS.md, odin-coding and odin-package-design. No git writes. Keep scratch under .raven, never in the home directory. No dependencies outside existing submodules. If your own commands are refused keep writing the assigned files and mark checks unverified. The command node runs verification independently.
+
+## Clip regression
+
+Use [the narrow chart fixture](clip.odin.in) in the package test. The default
+seven-day view fits. Vertical scrolling against the viewport can only cut ink
+outside the image, which the pixel oracle cannot observe. Select 30 days by
+pointer and scroll over the cost plot. Subtract the target offset from the
+current offset because wheel deltas reduce it. Keep the 20 pt right margin
+inside the capture. Require nonzero clipped ink and unchanged picks at both
+scales. The widened-clip mutant must draw outside the independent coverage mask.

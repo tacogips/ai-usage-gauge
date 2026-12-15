@@ -7,7 +7,7 @@ import subprocess
 root = Path(__file__).resolve().parents[3]
 os.chdir(root)
 Path(".raven").mkdir(exist_ok=True)
-log = Path(".raven/dashboard-scene-check.log")
+log = Path(".raven/dashboard-scene-workflow.log")
 commands = [
     ["exec", "--", "python", "-B", "odin/dashboard_scene/check.py"],
 ]
