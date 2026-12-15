@@ -1,0 +1,85 @@
+/-
+Executable oracle. check.py concatenates proofs/Verified.lean and this file into
+one Lean source inside the run directory and runs `lean --run`, so the vectors
+come from the very definitions the theorems are about. Each row is
+`family|id|inputs...|result`. Error codes follow gp.Error ordinals:
+None 0, Bad_Input 1, Not_Ready 2, Already_Initialized 3, Stale 4, Capacity 5.
+oracle_test.odin recomputes every row from the production decisions.
+-/
+
+open DashboardPaint
+
+def submitGuards (m : Nat) : List (Bool × Nat) :=
+  [(m.testBit 0, 1), (m.testBit 1, 2), (m.testBit 2, 1), (m.testBit 3, 2),
+   (m.testBit 4, 5), (m.testBit 5, 1), (m.testBit 6, 5)]
+
+def initGuards (m : Nat) : List (Bool × Nat) :=
+  [(m.testBit 0, 1), (m.testBit 1, 3), (m.testBit 2, 1), (m.testBit 3, 5)]
+
+def attachGuards (m : Nat) : List (Bool × Nat) :=
+  [(m.testBit 0, 1), (m.testBit 1, 2), (m.testBit 2, 3), (m.testBit 3, 1)]
+
+def maxInt : Nat := 2 ^ 63 - 1
+
+def b2n (b : Bool) : Nat := if b then 1 else 0
+
+def strides : List Nat := [1, 7, 80, 128]
+
+def fitsCounts (s : Nat) : List Nat :=
+  [0, 1, 2, maxInt / s - 1, maxInt / s, maxInt / s + 1, maxInt]
+
+def listCases : List (Nat × Nat) :=
+  [(0, 0), (0, 1), (1, 0), (1, 1), (8191, 8192), (8192, 8192), (8193, 8192)]
+
+def axes : List Nat := [0, 1, 2, 319, 320, 8191, 8192, 8193, 16383, 16384, 16385]
+
+def main : IO Unit := do
+  let mut n := 0
+  let mut nsub := 0
+  let mut nini := 0
+  let mut natt := 0
+  let mut nfit := 0
+  let mut nlst := 0
+  let mut nvw := 0
+  let mut nseq := 0
+  for m in List.range 128 do
+    let (g, e) := ff (submitGuards m) 1
+    IO.println s!"submit|{n}|{m}|{g}|{e}"
+    n := n + 1
+    nsub := nsub + 1
+  for m in List.range 16 do
+    let (g, e) := ff (initGuards m) 1
+    IO.println s!"init|{n}|{m}|{g}|{e}"
+    n := n + 1
+    nini := nini + 1
+  for m in List.range 16 do
+    let (g, e) := ff (attachGuards m) 1
+    IO.println s!"attach|{n}|{m}|{g}|{e}"
+    n := n + 1
+    natt := natt + 1
+  for s in strides do
+    for c in fitsCounts s do
+      IO.println s!"fits|{n}|{c}|{s}|{b2n (decide (c * s ≤ maxInt))}"
+      n := n + 1
+      nfit := nfit + 1
+  for (c, cap) in listCases do
+    IO.println s!"list|{n}|{c}|{cap}|{b2n (decide (c ≤ cap))}"
+    n := n + 1
+    nlst := nlst + 1
+  for w in axes do
+    for h in axes do
+      for s in [0, 1, 2, 3] do
+        IO.println s!"view|{n}|{w}|{h}|{s}|{b2n (decide (ViewOk w h s))}"
+        n := n + 1
+        nvw := nvw + 1
+  for q in [0, 1, 2 ^ 64 - 2, 2 ^ 64 - 1] do
+    IO.println s!"seq|{n}|{q}|{b2n (decide (q < 2 ^ 64 - 1))}"
+    n := n + 1
+    nseq := nseq + 1
+  IO.println s!"count|submit|{nsub}"
+  IO.println s!"count|init|{nini}"
+  IO.println s!"count|attach|{natt}"
+  IO.println s!"count|fits|{nfit}"
+  IO.println s!"count|list|{nlst}"
+  IO.println s!"count|view|{nvw}"
+  IO.println s!"count|seq|{nseq}"

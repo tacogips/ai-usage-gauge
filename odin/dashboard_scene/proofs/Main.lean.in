@@ -1,0 +1,97 @@
+/-
+Executable oracle. check.py concatenates proofs/Verified.lean and this file
+into one Lean source inside the run directory and executes `lean --run`, so the
+vectors are computed by the very definitions the theorems are about. Each line
+is `family|case-id|inputs...|result`; `R` marks a rejected domain. The Odin
+consumer (oracle/main.odin) re-derives every result from the production
+procedures and compares by case id.
+-/
+
+open DashboardScene
+
+def pow96 : Nat := 2 ^ 96
+
+def barOut (h a sa b sb : Nat) : String :=
+  if h > 16384 ∨ sa > 28 ∨ sb > 28 ∨ pow96 ≤ a ∨ pow96 ≤ b then "R"
+  else if a * 10 ^ sb ≤ b * 10 ^ sa then toString (barLenDec h a sa b sb) else "R"
+
+def barCases : List (Nat × Nat × Nat × Nat) :=
+  [ (0, 0, 0, 0), (0, 0, 10, 0), (5, 0, 10, 0), (10, 0, 10, 0), (11, 0, 10, 0),
+    (1, 0, 1000000, 0), (3, 0, 7, 0), (1, 0, 3, 0), (7, 0, 7, 0),
+    (305, 3, 20001, 4), (20001, 4, 20001, 4), (20002, 4, 20001, 4),
+    (1, 28, 1, 0), (1, 0, 99, 2), (100, 2, 1, 0), (99, 2, 1, 0),
+    (5, 1, 1, 0), (50, 2, 1, 0), (1, 1, 1, 1),
+    (pow96 - 1, 28, pow96 - 1, 28), (pow96 - 1, 28, pow96 - 1, 0), (pow96 - 1, 0, pow96 - 1, 28),
+    (1, 28, pow96 - 1, 0), (1, 29, 1, 0), (1, 0, 1, 29), (pow96, 0, pow96, 0),
+    (18446744073709551615, 0, 18446744073709551615, 0),
+    (1, 0, 18446744073709551615, 0), (18446744073709551614, 0, 18446744073709551615, 0) ]
+
+def barHeights : List Nat := [0, 1, 2, 3, 7, 30, 120, 16383, 16384, 16385]
+
+def scrOffs : List Int := [0, 1, 5, 100, 496]
+def scrRems : List Int := [-255, -128, -1, 0, 1, 128, 200, 255]
+def scrQs : List Int := [-8192, -300, -256, -255, -1, 0, 1, 128, 255, 256, 300, 8192]
+def scrMax : List Int := [0, 1, 100, 496]
+
+def metricsOk (w h s : Nat) : Bool :=
+  (s == 1 || s == 2) && 1 ≤ w && 1 ≤ h && w * s ≤ 16384 && h * s ≤ 16384
+
+def main : IO Unit := do
+  let mut id := 0
+  let mut nbar := 0
+  let mut ncol := 0
+  let mut nscr := 0
+  let mut nmet := 0
+  let mut npix := 0
+  for h in barHeights do
+    for (a, sa, b, sb) in barCases do
+      IO.println s!"bar|{id}|{h}|{a}|{sa}|{b}|{sb}|{barOut h a sa b sb}"
+      id := id + 1
+      nbar := nbar + 1
+  -- columns: valid 1 <= n <= 30, i < n, plus invalid operands
+  for n in List.range 33 do
+    for i in List.range 33 do
+      for w in List.range 151 do
+        if n == 0 || n > 30 || i ≥ n then
+          if i ≤ 1 && w ≤ 2 then
+            IO.println s!"col|{id}|{i}|{n}|{w}|R"
+            id := id + 1
+            ncol := ncol + 1
+        else
+          let x0 := colEdge i n w + inset n w
+          let x1 := colEdge (i + 1) n w - inset n w
+          let ok := if x0 < x1 then 1 else 0
+          IO.println s!"col|{id}|{i}|{n}|{w}|{x0}|{x1}|{ok}"
+          id := id + 1
+          ncol := ncol + 1
+  for off in scrOffs do
+    for rem in scrRems do
+      for q in scrQs do
+        for mx in scrMax do
+          if off ≤ mx then
+            let (o, r) := scrollAxis off rem q mx
+            IO.println s!"scr|{id}|{off}|{rem}|{q}|{mx}|{o}|{r}"
+            id := id + 1
+            nscr := nscr + 1
+  for w in [0, 1, 2, 319, 320, 1024, 1025, 8192, 8193, 16384, 16385] do
+    for h in [0, 1, 199, 200, 760, 8192, 8193, 16384, 16385] do
+      for s in [0, 1, 2, 3] do
+        IO.println s!"met|{id}|{w}|{h}|{s}|{if metricsOk w h s then 1 else 0}"
+        id := id + 1
+        nmet := nmet + 1
+  for s in [1, 2] do
+    for l in [0, 3, 76] do
+      for wd in [1, 4, 129] do
+        let a := s * l
+        let b := s * (l + wd)
+        for px in List.range (b + 4) do
+          if a ≤ px + 2 then
+            let inside := a ≤ px ∧ px < b
+            IO.println s!"pix|{id}|{s}|{px}|{l}|{wd}|{if inside then 1 else 0}"
+            id := id + 1
+            npix := npix + 1
+  IO.println s!"count|bar|{nbar}"
+  IO.println s!"count|col|{ncol}"
+  IO.println s!"count|scr|{nscr}"
+  IO.println s!"count|met|{nmet}"
+  IO.println s!"count|pix|{npix}"

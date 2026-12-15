@@ -1,0 +1,643 @@
+#+build darwin
+package resident_app
+
+// Resident driver: one main-thread accessory scope, one status item, one bounded pump
+// per ordinary turn. All decisions are made by policy.step; this file executes each
+// authorized effect once and feeds its real outcome back. See ownership.md.
+
+import "core:mem"
+import "core:sync"
+import pol "policy"
+import th "../tray_host"
+import si "gekko:status_item"
+import win "gekko:window"
+
+@(private = "file")
+g_active: u32
+
+MAX_EFFECT_DEPTH :: 4
+
+Scope :: struct {
+	cfg:           Config,
+	allocator:     mem.Allocator,
+	s:             pol.State,
+	host:          ^th.Host,
+	accepted:      Snapshot, // top-level copy; nested data stays borrowed from the caller
+	have_accepted: bool,
+	attempt:       ^Attempt,
+	report:        Report,
+}
+
+// ---- reporting ---------------------------------------------------------------------
+
+@(private = "file")
+inc :: proc(sc: ^Scope, p: ^u64) {
+	if p^ == max(u64) {
+		sc.report.counter_overflow = true
+		return
+	}
+	p^ += 1
+}
+
+@(private = "file")
+fail :: proc(sc: ^Scope, f: Failure, fatal: bool) {
+	inc(sc, &sc.report.failures)
+	if sc.report.first_error.code == .None {
+		sc.report.first_error = f
+	}
+	if fatal && sc.report.first_terminal.code == .None {
+		sc.report.first_terminal = f
+	}
+}
+
+@(private = "file")
+view_of :: proc(sc: ^Scope) -> View {
+	v := View {
+		phase             = sc.s.phase,
+		attempt           = sc.s.serial,
+		accepted_revision = sc.s.accepted,
+		applied_revision  = sc.s.applied,
+		pending_open      = sc.s.pending_open,
+		quitting          = sc.s.quitting,
+	}
+	if a := sc.attempt; a != nil {
+		v.draw_sequence = a.mb.last_draw
+		if sc.s.phase == .Live && a.win != nil && !a.mb.closed {
+			v.gpu = win.gpu_snapshot(a.win)
+			v.gpu_valid = true
+		}
+	}
+	return v
+}
+
+@(private = "file")
+emit :: proc(sc: ^Scope, origin: Origin, stage: Stage, disp: Disposition, ev: Event = {}) {
+	if sc.cfg.observe == nil {
+		return
+	}
+	e := ev
+	e.view = view_of(sc)
+	e.origin = origin
+	e.stage = stage
+	e.disposition = disp
+	if a := sc.attempt; a != nil {
+		e.init_calls = a.mb.init_calls
+		e.accepted_inits = a.mb.init_accepted
+		e.draw_calls = a.mb.draws
+		e.close_calls = a.mb.close_calls
+	}
+	sc.cfg.observe(e, sc.cfg.user)
+}
+
+@(private = "file")
+feed :: proc(sc: ^Scope, in_: pol.Input) -> pol.Effects {
+	e: pol.Effects
+	sc.s, e = pol.step(sc.s, in_)
+	return e
+}
+
+@(private = "file")
+disp :: proc(ok: bool) -> Disposition {
+	if ok {
+		return .Accepted
+	}
+	return .Failed
+}
+
+@(private = "file")
+fault_if :: proc(bad: bool) -> pol.Fault {
+	if bad {
+		return .Terminal
+	}
+	return .None
+}
+
+@(private = "file")
+fault_error :: proc(f: pol.Fault) -> Error {
+	switch f {
+	case .Exhausted:
+		return .Exhaustion
+	case .Protocol, .Terminal, .Input, .Publish, .Attempt:
+		return .Protocol
+	case .Cleanup:
+		return .Cleanup
+	case .None:
+		return .None
+	}
+	return .Protocol
+}
+
+// ---- effects -------------------------------------------------------------------------
+
+@(private = "file")
+host_failure :: proc(sc: ^Scope, stage: Stage, rep: th.Report) -> Failure {
+	return Failure{code = .Host, stage = stage, attempt = sc.s.serial, revision = sc.s.accepted, status = rep.si_result, host = rep}
+}
+
+@(private = "file")
+drain_hooks :: proc(sc: ^Scope) {
+	a := sc.attempt
+	if a == nil || sc.s.outstanding != a.serial {
+		return
+	}
+	mb := &a.mb
+	fault := mb.fault && !mb.fault_reported
+	quit := mb.quit && !mb.quit_reported
+	changed := mb.changed
+	if !fault && !quit && !changed {
+		return
+	}
+	mb.fault_reported = mb.fault_reported || fault
+	mb.quit_reported = mb.quit_reported || quit
+	mb.changed = false
+	if fault {
+		fail(sc, Failure{code = mb.fault_code, stage = mb.fault_stage, attempt = a.serial, scene = mb.fault_scene, reject = mb.fault_reject, paint = mb.fault_paint}, false)
+	}
+	in_ := pol.Input{op = .Hook, attempt = a.serial, quit = quit, changed = changed}
+	if fault {
+		in_.fault = .Attempt
+	}
+	e := feed(sc, in_)
+	emit(sc, .Hook, .Input, .Observed)
+	if e.display && a.win != nil {
+		win.request_display(a.win)
+	}
+}
+
+@(private = "file")
+do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool) {
+	in_ := tray_input(snap, toggle)
+	rep := th.update(sc.host, &in_)
+	e := feed(sc, pol.Input {
+		op        = .Update,
+		host      = host_class(rep),
+		committed = rep.model_accepted,
+		toggle    = toggle,
+		behind    = rep.phase == .Behind,
+	})
+	if rep.model_accepted {
+		sc.accepted = snap^
+		sc.have_accepted = true
+		inc(sc, &sc.report.accepted_updates)
+		emit(sc, .Source, .Update, .Accepted, Event{has_host = true, host = rep})
+	} else {
+		inc(sc, &sc.report.rejected_updates)
+		emit(sc, .Source, .Update, .Rejected, Event{has_host = true, host = rep})
+	}
+	if e.fault != .None {
+		fail(sc, host_failure(sc, .Update, rep), pol.is_fatal(e.fault))
+	}
+}
+
+@(private = "file")
+do_correct :: proc(sc: ^Scope, toggle: bool, depth: int) {
+	in_ := tray_input(&sc.accepted, toggle)
+	rep := th.update(sc.host, &in_)
+	e := feed(sc, pol.Input {
+		op        = .Correct,
+		host      = host_class(rep),
+		committed = rep.model_accepted,
+		toggle    = toggle,
+		behind    = rep.phase == .Behind,
+	})
+	emit(sc, .Native_Host, .Correct, disp(rep.model_accepted), Event{has_host = true, host = rep})
+	if e.fault != .None {
+		fail(sc, host_failure(sc, .Correct, rep), pol.is_fatal(e.fault))
+	}
+	handle(sc, e, depth + 1)
+}
+
+@(private = "file")
+do_resync :: proc(sc: ^Scope, depth: int) {
+	rep := th.resync(sc.host)
+	e := feed(sc, pol.Input{op = .Resync, ok = rep.outcome == .Ok, behind = rep.phase == .Behind})
+	emit(sc, .Native_Host, .Resync, disp(rep.outcome == .Ok), Event{has_host = true, host = rep})
+	if e.fault != .None {
+		fail(sc, host_failure(sc, .Resync, rep), pol.is_fatal(e.fault))
+	}
+	handle(sc, e, depth + 1)
+}
+
+@(private = "file")
+do_apply :: proc(sc: ^Scope) {
+	a := sc.attempt
+	if a == nil {
+		return
+	}
+	err := apply_content(a, &sc.accepted, sc.allocator)
+	e := feed(sc, pol.Input{op = .Applied, ok = err == .None, changed = true})
+	emit(sc, .Internal, .Apply, disp(err == .None))
+	if err != .None {
+		fail(sc, Failure{code = .Scene, stage = .Apply, attempt = a.serial, revision = sc.accepted.revision, scene = err}, false)
+		if a.win != nil {
+			win.request_close(a.win)
+		}
+	}
+	if e.display && a.win != nil {
+		win.request_display(a.win)
+	}
+}
+
+@(private = "file")
+do_prepare :: proc(sc: ^Scope, depth: int) {
+	r := prepare_attempt(sc, sc.s.serial + 1)
+	e := feed(sc, pol.Input{op = .Prepared, ok = r.ok})
+	if !r.ok {
+		inc(sc, &sc.report.rollbacks)
+		fail(sc, Failure{code = r.code, stage = .Prepare, attempt = sc.s.serial + 1, revision = sc.accepted.revision, scene = r.scene, paint = r.paint}, false)
+		emit(sc, .Internal, .Prepare, .Failed)
+	} else {
+		emit(sc, .Internal, .Prepare, .Accepted)
+	}
+	handle(sc, e, depth + 1)
+}
+
+// Executes the authorized effects in the fixed order: rollback, prepare, apply,
+// authoritative correction, then resync.
+@(private = "file")
+handle :: proc(sc: ^Scope, e: pol.Effects, depth: int) {
+	if depth > MAX_EFFECT_DEPTH {
+		fail(sc, Failure{code = .Protocol, stage = .Protocol}, true)
+		return
+	}
+	if e.rollback {
+		release_attempt(sc)
+		inc(sc, &sc.report.rollbacks)
+	}
+	if e.prepare {
+		do_prepare(sc, depth)
+	}
+	if e.apply {
+		do_apply(sc)
+	}
+	if e.correct {
+		do_correct(sc, e.toggle, depth)
+	}
+	if e.resync {
+		do_resync(sc, depth)
+	}
+	if e.coalesced {
+		emit(sc, .Source, .Issue, .Coalesced)
+	}
+	if e.canceled {
+		emit(sc, .Source, .Issue, .Canceled)
+	}
+	if e.fault == .Exhausted || e.fault == .Protocol {
+		fail(sc, Failure{code = fault_error(e.fault), stage = .Protocol, attempt = sc.s.serial}, true)
+	}
+}
+
+@(private = "file")
+do_poll :: proc(sc: ^Scope) {
+	rep := th.poll_one(sc.host)
+	inc(sc, &sc.report.polls)
+	if rep.overflow_observed && rep.overflow {
+		inc(sc, &sc.report.overflows)
+	}
+	e := feed(sc, pol.Input {
+		op        = .Poll,
+		host      = host_class(rep),
+		consumed  = rep.event_consumed,
+		committed = rep.model_accepted,
+		behind    = rep.phase == .Behind,
+		intent    = policy_intent(rep.intent),
+	})
+	if rep.event_consumed && rep.outcome != .Ok {
+		inc(sc, &sc.report.drops)
+	}
+	emit(sc, .Native_Host, .Poll, .Observed, Event{has_host = true, host = rep, intent = rep.intent})
+	if e.fault != .None {
+		fail(sc, host_failure(sc, .Poll, rep), pol.is_fatal(e.fault))
+	}
+	if e.notify {
+		inc(sc, &sc.report.intents)
+		if external_intent(e.intent.kind) && sc.cfg.action != nil {
+			sc.cfg.action(tray_intent(e.intent), sc.cfg.user)
+			emit(sc, .Internal, .Action, .Accepted, Event{intent = tray_intent(e.intent)})
+		}
+	}
+}
+
+@(private = "file")
+offer :: proc(sc: ^Scope, snap: ^Snapshot) {
+	err := admit(snap, sc.allocator)
+	e := feed(sc, pol.Input{op = .Offer, revision = snap.revision if snap != nil else 0, ok = err == .None})
+	if e.rejected || e.canceled {
+		inc(sc, &sc.report.rejected_updates)
+		emit(sc, .Source, .Validate, .Rejected)
+		return
+	}
+	if e.update {
+		do_update(sc, snap, e.toggle)
+	}
+}
+
+@(private = "file")
+do_next :: proc(sc: ^Scope) {
+	if sc.cfg.next == nil {
+		return
+	}
+	in_ := sc.cfg.next(view_of(sc), sc.cfg.user)
+	switch in_.command {
+	case .None:
+	case .Open:
+		feed(sc, pol.Input{op = .Source, command = .Open, attempt = in_.attempt})
+	case .Close:
+		feed(sc, pol.Input{op = .Source, command = .Close, attempt = in_.attempt})
+	case .Quit:
+		feed(sc, pol.Input{op = .Source, command = .Quit})
+	}
+	if in_.replacement != nil {
+		offer(sc, in_.replacement)
+	}
+}
+
+@(private = "file")
+answer :: proc(sc: ^Scope) -> win.Resident_Request {
+	e := feed(sc, pol.Input{op = .Reply})
+	if e.rollback {
+		release_attempt(sc)
+		inc(sc, &sc.report.rollbacks)
+	}
+	switch e.reply {
+	case .Open:
+		a := sc.attempt
+		inc(sc, &sc.report.opens)
+		emit(sc, .Internal, .Issue, .Accepted)
+		return win.Resident_Request {
+			action = .Open,
+			config = win.Config{title = WINDOW_TITLE, width = WINDOW_WIDTH, height = WINDOW_HEIGHT, activate = true, key_mode = .Normal},
+			hooks = attempt_hooks(),
+			user = &a.host,
+		}
+	case .Close:
+		emit(sc, .Internal, .Close, .Accepted)
+		return win.Resident_Request{action = .Close}
+	case .Quit:
+		return win.Resident_Request{action = .Quit}
+	case .Wait:
+	}
+	return win.Resident_Request{action = .Wait}
+}
+
+@(private = "file")
+classify :: proc(r: win.Result) -> pol.Fault {
+	switch r.failure {
+	case .None:
+		return .None
+	case .Bad_Config, .Not_Main_Thread, .Nested_Run:
+		return .Terminal
+	case .Renderer, .Block, .Class, .Window, .View, .Delegate, .Tracking, .Timer, .Wake, .Init_Rejected, .Front, .Metrics, .Draw_Rejected, .Frame_Contract, .Command_Buffer, .Submission, .Gpu, .Drain_Timeout, .Loop_Exited:
+		return .Attempt
+	}
+	return .Attempt
+}
+
+@(private = "file")
+handle_ended :: proc(sc: ^Scope, ev: win.Resident_Event) {
+	drain_hooks(sc)
+	r := ev.result
+	sc.report.last_ended = r
+	sc.report.has_ended = true
+	inc(sc, &sc.report.ended)
+	fault := classify(r)
+	if r.failure != .None {
+		fail(sc, Failure{code = .Window, stage = .Ended, attempt = ev.attempt, window = r}, fault == .Terminal)
+	}
+	e := feed(sc, pol.Input{op = .Ended, attempt = ev.attempt, fault = fault})
+	emit(sc, .Driver, .Ended, .Observed, Event{has_result = true, result = r})
+	handle(sc, e, 0)
+}
+
+@(private = "file")
+begin_idle :: proc(sc: ^Scope) {
+	if sc.s.phase == .Retired {
+		e := feed(sc, pol.Input{op = .Idle})
+		if e.release {
+			release_attempt(sc)
+			inc(sc, &sc.report.releases)
+			emit(sc, .Internal, .Release, .Accepted)
+			feed(sc, pol.Input{op = .Released, attempt = e.serial})
+		}
+	}
+	feed(sc, pol.Input{op = .Idle})
+}
+
+@(private = "file")
+ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
+	if !sc.s.quitting {
+		status, res := si.pump_once(PUMP_TIMEOUT_MS)
+		inc(sc, &sc.report.pumps)
+		// Hook facts are delivered in order before the pump result.
+		drain_hooks(sc)
+		e := feed(sc, pol.Input{op = .Pump, ok = res == .Ok, fault = fault_if(res != .Ok)})
+		emit(sc, .Native_Host, .Pump, Disposition.Observed if res == .Ok else Disposition.Failed, Event{has_pump = true, pump = status, status = res})
+		if res != .Ok {
+			fail(sc, Failure{code = .Accessory, stage = .Pump, attempt = sc.s.serial, status = res}, true)
+		}
+		if e.poll {
+			do_poll(sc)
+		}
+	}
+	if !sc.s.quitting {
+		do_next(sc)
+	}
+	e := feed(sc, pol.Input{op = .Decide})
+	handle(sc, e, 0)
+	return answer(sc)
+}
+
+@(private = "file")
+turn :: proc(ev: win.Resident_Event, user: rawptr) -> win.Resident_Request {
+	sc := (^Scope)(user)
+	inc(sc, &sc.report.turns)
+	switch ev.phase {
+	case .Ended:
+		handle_ended(sc, ev)
+		return answer(sc)
+	case .Idle:
+		begin_idle(sc)
+	case .Live:
+		feed(sc, pol.Input{op = .Live, attempt = ev.attempt})
+	case .Draining:
+		feed(sc, pol.Input{op = .Draining, attempt = ev.attempt})
+	}
+	return ordinary_turn(sc)
+}
+
+// ---- run -----------------------------------------------------------------------------
+
+@(private = "file")
+finalize :: proc(sc: ^Scope) -> Report {
+	r := sc.report
+	r.serial = sc.s.serial
+	r.released = sc.s.released
+	r.quit_source = sc.s.quit_source
+	if sc.s.terminal != .None && r.first_terminal.code == .None {
+		r.first_terminal = Failure{code = fault_error(sc.s.terminal), stage = .Protocol}
+	}
+	if sc.s.first != .None && r.first_error.code == .None {
+		r.first_error = Failure{code = fault_error(sc.s.first), stage = .Protocol}
+	}
+	r.cleanup_complete = sc.s.phase == .Done && sc.s.clean
+	switch {
+	case !r.cleanup_complete:
+		r.severity = .Incomplete
+	case sc.s.terminal != .None:
+		r.severity = .Fatal
+	case sc.s.first != .None || r.first_error.code != .None:
+		r.severity = .Recovered
+	case:
+		r.severity = .Clean
+	}
+	return r
+}
+
+@(private = "file")
+close_scope :: proc(sc: ^Scope, r: win.Result, driver_ran: bool) -> Report {
+	ok := !driver_ran || r.failure == .None || (sc.report.has_ended && r.failure == sc.report.last_ended.failure)
+	in_ := pol.Input{op = .Return, ok = ok}
+	if !ok {
+		in_.fault = .Terminal
+		fail(sc, Failure{code = .Window, stage = .Return, window = r}, true)
+	}
+	e := feed(sc, in_)
+	for _ in 0 ..< 8 {
+		if sc.s.phase == .Done {
+			break
+		}
+		if e.release {
+			release_attempt(sc)
+			inc(sc, &sc.report.releases)
+			e = feed(sc, pol.Input{op = .Released, attempt = e.serial})
+			continue
+		}
+		if e.invalidate {
+			rep := th.invalidate(sc.host)
+			sc.report.cleanup = rep
+			sc.report.cleanup_attempted = true
+			if rep.detach_attempted {
+				inc(sc, &sc.report.detach_attempts)
+			}
+			good := rep.cleanup_complete && rep.phase == .Zero && !rep.has_installed
+			e = feed(sc, pol.Input{op = .Invalidated, ok = good, detached = rep.detach_attempted && rep.si_result == .Ok})
+			if !good {
+				sc.report.cleanup_error = host_failure(sc, .Invalidate, rep)
+				fail(sc, sc.report.cleanup_error, true)
+			}
+			emit(sc, .Internal, .Invalidate, disp(good), Event{has_host = true, host = rep})
+			continue
+		}
+		break
+	}
+	rep := finalize(sc)
+	if sc.s.phase == .Done && rep.cleanup_complete {
+		if sc.host != nil {
+			free(sc.host, sc.allocator)
+			sc.host = nil
+		}
+	}
+	return rep
+}
+
+run :: proc(cfg: Config) -> (rep: Report) {
+	if _, ok := sync.atomic_compare_exchange_strong(&g_active, 0, 1); !ok {
+		rep.severity = .Fatal
+		rep.first_error = Failure{code = .Reentry, stage = .Guard}
+		rep.first_terminal = rep.first_error
+		return
+	}
+	defer sync.atomic_store(&g_active, 0)
+
+	bad_config := cfg.instance == 0 || cfg.allocator.procedure == nil || cfg.initial == nil || cfg.action == nil
+	if bad_config {
+		rep.severity = .Fatal
+		rep.first_error = Failure{code = .Config, stage = .Guard}
+		rep.first_terminal = rep.first_error
+		return
+	}
+	if e := admit(cfg.initial, cfg.allocator); e != .None {
+		rep.severity = .Fatal
+		rep.first_error = Failure{code = e, stage = .Validate, revision = cfg.initial.revision}
+		rep.first_terminal = rep.first_error
+		return
+	}
+	sc, aerr := new(Scope, cfg.allocator)
+	if aerr != nil || sc == nil {
+		rep.severity = .Fatal
+		rep.first_error = Failure{code = .Allocation, stage = .Allocate}
+		rep.first_terminal = rep.first_error
+		return
+	}
+	defer free(sc, cfg.allocator)
+	sc.cfg = cfg
+	sc.allocator = cfg.allocator
+	host, herr := new(th.Host, cfg.allocator)
+	if herr != nil || host == nil {
+		rep.severity = .Fatal
+		rep.first_error = Failure{code = .Allocation, stage = .Allocate}
+		rep.first_terminal = rep.first_error
+		return
+	}
+	sc.host = host
+
+	// Startup: host init, detached initial update, accessory, attach. A failure at any
+	// prefix stops startup; only claimed resources are unwound.
+	irep := th.init(host, cfg.instance)
+	if irep.outcome != .Ok {
+		code := Error.Wrong_Thread if irep.outcome == .Wrong_Thread else Error.Host
+		f := Failure{code = code, stage = .Init, host = irep}
+		fail(sc, f, true)
+		feed(sc, pol.Input{op = .Init, ok = false, fault = .Terminal})
+		// Uninitialized storage needs no invalidation; the policy goes straight to Done.
+		out := close_scope(sc, {}, false)
+		if sc.host != nil {
+			free(sc.host, sc.allocator)
+			sc.host = nil
+		}
+		out.severity = .Fatal
+		out.cleanup_complete = true
+		return out
+	}
+	feed(sc, pol.Input{op = .Init, ok = true})
+	driver_ran := false
+	result: win.Result
+	startup_ok := false
+	if e := feed(sc, pol.Input{op = .Offer, revision = cfg.initial.revision, ok = true}); e.update {
+		do_update(sc, cfg.initial, false)
+		startup_ok = sc.s.accepted == cfg.initial.revision && !sc.s.quitting
+		if !startup_ok {
+			fail(sc, Failure{code = .Invalid_Snapshot, stage = .Update, revision = cfg.initial.revision}, true)
+			feed(sc, pol.Input{op = .Fail, fault = .Input})
+		}
+	}
+	if startup_ok {
+		if res := si.begin_accessory(); res != .Ok {
+			fail(sc, Failure{code = .Accessory, stage = .Launch, status = res}, true)
+			feed(sc, pol.Input{op = .Fail, fault = .Terminal})
+			startup_ok = false
+		}
+	}
+	if startup_ok {
+		arep := th.attach(host)
+		feed(sc, pol.Input{op = .Attach, ok = arep.outcome == .Ok, fault = fault_if(arep.outcome != .Ok)})
+		if arep.outcome != .Ok {
+			fail(sc, host_failure(sc, .Attach, arep), true)
+			startup_ok = false
+		} else {
+			inc(sc, &sc.report.attaches)
+			emit(sc, .Native_Host, .Attach, .Accepted, Event{has_host = true, host = arep})
+		}
+	}
+	if startup_ok {
+		result = win.run_resident(turn, sc)
+		driver_ran = true
+		sc.report.driver = result
+		sc.report.has_driver = true
+		if result.failure != .None && !sc.report.has_ended {
+			fail(sc, Failure{code = .Window, stage = .Return, window = result}, true)
+		}
+		emit(sc, .Driver, .Return, .Observed, Event{has_result = true, result = result})
+	}
+	return close_scope(sc, result, driver_ran)
+}
