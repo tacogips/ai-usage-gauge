@@ -85,6 +85,7 @@
     {
       "id": "verify",
       "nodeId": "verify",
+      "timeoutMs": 14400000,
       "role": "worker",
       "transitions": [
         {
