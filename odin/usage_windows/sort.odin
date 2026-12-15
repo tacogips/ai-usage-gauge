@@ -71,6 +71,7 @@ make_indices :: proc(n: int, allocator := context.allocator) -> ([]int, Error) {
 	return idx, .None
 }
 
+@(private)
 String_Ctx :: struct {
 	items: []string,
 }

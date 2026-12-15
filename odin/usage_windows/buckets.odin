@@ -51,27 +51,31 @@ Totals :: struct {
 
 // Cost first, then input, output, creation, read; the first failure wins.
 totals_add :: proc(t: ^Totals, e: PricedEvent) -> Error {
-	cost, cerr := decimal_add(t.cost, e.cost)
+	return totals_add_parts(t, e.cost, e.input_tokens, e.output_tokens, e.cache_creation_tokens, e.cache_read_tokens)
+}
+
+totals_add_parts :: proc(t: ^Totals, cost_in: Decimal, input, output, creation, read: u64) -> Error {
+	cost, cerr := decimal_add(t.cost, cost_in)
 	if cerr != .None {
 		return cerr
 	}
-	if !add_u64_fits(t.input, e.input_tokens) {
+	if !add_u64_fits(t.input, input) {
 		return .TokenOverflow
 	}
-	if !add_u64_fits(t.output, e.output_tokens) {
+	if !add_u64_fits(t.output, output) {
 		return .TokenOverflow
 	}
-	if !add_u64_fits(t.creation, e.cache_creation_tokens) {
+	if !add_u64_fits(t.creation, creation) {
 		return .TokenOverflow
 	}
-	if !add_u64_fits(t.read, e.cache_read_tokens) {
+	if !add_u64_fits(t.read, read) {
 		return .TokenOverflow
 	}
 	t.cost = cost
-	t.input = add_u64(t.input, e.input_tokens)
-	t.output = add_u64(t.output, e.output_tokens)
-	t.creation = add_u64(t.creation, e.cache_creation_tokens)
-	t.read = add_u64(t.read, e.cache_read_tokens)
+	t.input = add_u64(t.input, input)
+	t.output = add_u64(t.output, output)
+	t.creation = add_u64(t.creation, creation)
+	t.read = add_u64(t.read, read)
 	return .None
 }
 
@@ -91,6 +95,7 @@ totals_total :: proc(t: Totals) -> (u64, Error) {
 	return add_u64(s, t.read), .None
 }
 
+@(private)
 Agg_Ctx :: struct {
 	events: []PricedEvent,
 	bucket: []i64, // floored UTC bucket seconds per event

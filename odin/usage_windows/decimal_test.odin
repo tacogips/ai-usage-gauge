@@ -173,10 +173,17 @@ test_decimal_to_string_roundtrip :: proc(t: ^testing.T) {
 	cases := []string{"0", "1", "-1", "0.05", "-12.375", "79228162514264337593543950335", "0.0000000000000000000000000001"}
 	for text in cases {
 		d := dec(t, text)
-		s := decimal_to_string(d)
+		s, err := decimal_to_string(d)
 		defer delete(s)
+		testing.expect_value(t, err, Error.None)
 		testing.expect_value(t, s, text)
 	}
+	f := Fail_Alloc {
+		backing = context.allocator,
+		limit   = 0,
+	}
+	_, ferr := decimal_to_string(dec(t, "1.5"), fail_allocator(&f))
+	testing.expect_value(t, ferr, Error.AllocationFailure)
 }
 
 @(test)

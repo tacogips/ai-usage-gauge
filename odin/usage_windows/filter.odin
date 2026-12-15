@@ -47,6 +47,12 @@ dir_matches :: proc(s: DirSet, directory: OptString) -> bool {
 	if len(s.items) == 0 {
 		return true
 	}
+	return dirset_contains(s, directory)
+}
+
+// Strict membership: a present directory byte-equal to a member. An empty set
+// contains nothing.
+dirset_contains :: proc(s: DirSet, directory: OptString) -> bool {
 	if !directory.present {
 		return false
 	}

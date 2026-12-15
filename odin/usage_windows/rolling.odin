@@ -350,18 +350,21 @@ RollingInputs :: struct {
 	live_day_watermark: Instant, // cached sessions cover [today_start, w), raw covers [w, now)
 }
 
+@(private)
 Src_Kind :: enum u8 {
 	Raw,
 	Daily,
 	Session,
 }
 
+@(private)
 Item :: struct {
 	day: int, // index into the day table
 	src: Src_Kind,
 	idx: int, // index into the source slice
 }
 
+@(private)
 Item_Ctx :: struct {
 	items:    []Item,
 	raw:      []PricedEvent,

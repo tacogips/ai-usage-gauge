@@ -311,7 +311,7 @@ decimal_mul_div :: proc(c, w, r: Decimal) -> (Decimal, Error) {
 }
 
 // Decimal text, for diagnostics and tests. The caller owns the result.
-decimal_to_string :: proc(d: Decimal, allocator := context.allocator) -> string {
+decimal_to_string :: proc(d: Decimal, allocator := context.allocator) -> (string, Error) {
 	digits: [48]u8
 	n := 0
 	m := d.mag
@@ -329,15 +329,29 @@ decimal_to_string :: proc(d: Decimal, allocator := context.allocator) -> string 
 		digits[n] = '0'
 		n += 1
 	}
-	buf := make([dynamic]u8, 0, 52, allocator)
+	out_len := n
 	if d.neg {
-		append(&buf, '-')
+		out_len += 1
+	}
+	if d.scale > 0 {
+		out_len += 1
+	}
+	buf, aerr := make([]u8, out_len, allocator)
+	if aerr != nil {
+		return "", .AllocationFailure
+	}
+	used := 0
+	if d.neg {
+		buf[used] = '-'
+		used += 1
 	}
 	for i := n - 1; i >= 0; i -= 1 {
-		append(&buf, digits[i])
+		buf[used] = digits[i]
+		used += 1
 		if i == int(d.scale) && d.scale > 0 {
-			append(&buf, '.')
+			buf[used] = '.'
+			used += 1
 		}
 	}
-	return string(buf[:])
+	return string(buf[:used]), .None
 }

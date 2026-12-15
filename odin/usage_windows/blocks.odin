@@ -15,6 +15,7 @@ import "core:mem"
 
 BLOCK_SECONDS :: i64(5 * 3600)
 
+@(private)
 Block_Acc :: struct {
 	start:  Instant,
 	last:   Instant,
@@ -22,6 +23,7 @@ Block_Acc :: struct {
 	models: [dynamic]string, // borrowed from the events
 }
 
+@(private)
 Block_Ctx :: struct {
 	events: []PricedEvent,
 }

@@ -320,3 +320,67 @@ test_interval_midnight_gap_adapter_boundaries :: proc(t: ^testing.T) {
 	testing.expect_value(t, s, at(2018, 11, 4, 3))
 	testing.expect_value(t, e, at(2018, 11, 5, 2))
 }
+
+nepal_zone :: proc(d: Date) -> i64 {
+	return 20_700 // +05:45
+}
+
+@(test)
+test_interval_quarter_hour_zone :: proc(t: ^testing.T) {
+	// Nepal (+05:45): 00:10 UTC on Jan 10 is 05:55 local, so the local hour
+	// began at 05:00 local = 23:15 UTC on Jan 9. The day starts 18:15 UTC.
+	days := build_days(Date{2026, 1, 8}, 6, nepal_zone)
+	defer delete(days)
+	table := DayTable{days}
+	offs := [1]OffsetSegment{{start = at(2026, 1, 1), end = at(2026, 2, 1), offset_seconds = 20_700}}
+	now := at(2026, 1, 10, 0, 10, 30, 5)
+	s, e, err := aggregation_interval(Cycle{kind = .Hourly}, now, table, offs[:])
+	testing.expect_value(t, err, Error.None)
+	testing.expect_value(t, s, at(2026, 1, 9, 23, 15))
+	testing.expect_value(t, e, at(2026, 1, 10, 0, 15))
+	ds, de, derr := aggregation_interval(Cycle{kind = .Daily}, now, table, offs[:])
+	testing.expect_value(t, derr, Error.None)
+	testing.expect_value(t, ds, at(2026, 1, 9, 18, 15))
+	testing.expect_value(t, de, at(2026, 1, 10, 18, 15))
+	// UTC-only arithmetic would wrongly start the hour at 00:00 UTC.
+	testing.expect(t, s != at(2026, 1, 10, 0), "hour start honors the quarter-hour offset")
+}
+
+@(test)
+test_interval_midnight_fold_adapter_boundaries :: proc(t: ^testing.T) {
+	// Clocks go back from 01:00 to 00:00 on Jan 10 (offset -4h then -5h), so
+	// local midnight occurs twice. The adapter resolves it to the earlier
+	// instant, 04:00 UTC, and the day is 25 hours long.
+	days := []DayBoundary {
+		{date = Date{2026, 1, 9}, start = at(2026, 1, 9, 4), end = at(2026, 1, 10, 4)},
+		{date = Date{2026, 1, 10}, start = at(2026, 1, 10, 4), end = at(2026, 1, 11, 5)},
+		{date = Date{2026, 1, 11}, start = at(2026, 1, 11, 5), end = at(2026, 1, 12, 5)},
+	}
+	table := DayTable{days}
+	testing.expect_value(t, day_table_validate(table), Error.None)
+	offs := [2]OffsetSegment {
+		{start = at(2026, 1, 1), end = at(2026, 1, 10, 5), offset_seconds = -4 * 3600},
+		{start = at(2026, 1, 10, 5), end = at(2026, 2, 1), offset_seconds = -5 * 3600},
+	}
+	// Both occurrences of 00:30 local keep their own hour.
+	s1, e1, err1 := aggregation_interval(Cycle{kind = .Hourly}, at(2026, 1, 10, 4, 30), table, offs[:])
+	testing.expect_value(t, err1, Error.None)
+	testing.expect_value(t, s1, at(2026, 1, 10, 4))
+	testing.expect_value(t, e1, at(2026, 1, 10, 5))
+	s2, e2, err2 := aggregation_interval(Cycle{kind = .Hourly}, at(2026, 1, 10, 5, 30), table, offs[:])
+	testing.expect_value(t, err2, Error.None)
+	testing.expect_value(t, s2, at(2026, 1, 10, 5))
+	testing.expect_value(t, e2, at(2026, 1, 10, 6))
+	// The daily cycle spans the earlier midnight through the next one for
+	// an instant in the repeated hour as well.
+	ds, de, derr := aggregation_interval(Cycle{kind = .Daily}, at(2026, 1, 10, 5, 30), table, offs[:])
+	testing.expect_value(t, derr, Error.None)
+	testing.expect_value(t, ds, at(2026, 1, 10, 4))
+	testing.expect_value(t, de, at(2026, 1, 11, 5))
+	// A table that starts the day at the later midnight leaves a gap.
+	bad := []DayBoundary {
+		{date = Date{2026, 1, 9}, start = at(2026, 1, 9, 4), end = at(2026, 1, 10, 4)},
+		{date = Date{2026, 1, 10}, start = at(2026, 1, 10, 5), end = at(2026, 1, 11, 5)},
+	}
+	testing.expect_value(t, day_table_validate(DayTable{bad}), Error.InvalidCalendar)
+}

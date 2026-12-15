@@ -252,31 +252,43 @@ OffsetSegment :: struct {
 	offset_seconds: i32, // local = UTC + offset
 }
 
-offset_at :: proc(segments: []OffsetSegment, now: Instant) -> (i32, Error) {
+// Structure check: valid instants and offsets, positive lengths and no
+// overlap, even when offsets agree, so coverage of any instant is unambiguous.
+offsets_validate :: proc(segments: []OffsetSegment) -> Error {
 	for seg in segments {
 		if !instant_valid(seg.start) || !instant_valid(seg.end) || !instant_less(seg.start, seg.end) {
-			return 0, .InvalidCalendar
+			return .InvalidCalendar
 		}
 		if seg.offset_seconds <= -i32(SECONDS_PER_DAY) || seg.offset_seconds >= i32(SECONDS_PER_DAY) {
-			return 0, .InvalidCalendar
+			return .InvalidCalendar
 		}
 	}
-	// Segments must not overlap, even when their offsets agree: coverage of
-	// any instant has to be unambiguous.
 	for a, i in segments {
 		for j in i + 1 ..< len(segments) {
 			b := segments[j]
 			if instant_less(a.start, b.end) && instant_less(b.start, a.end) {
-				return 0, .InvalidCalendar
+				return .InvalidCalendar
 			}
 		}
 	}
+	return .None
+}
+
+// Offset of the segment covering `now`; the segments must already be valid.
+offset_lookup :: proc(segments: []OffsetSegment, now: Instant) -> (i32, Error) {
 	for seg in segments {
 		if instant_less_eq(seg.start, now) && instant_less(now, seg.end) {
 			return seg.offset_seconds, .None
 		}
 	}
 	return 0, .MissingBoundary
+}
+
+offset_at :: proc(segments: []OffsetSegment, now: Instant) -> (i32, Error) {
+	if e := offsets_validate(segments); e != .None {
+		return 0, e
+	}
+	return offset_lookup(segments, now)
 }
 
 // --------------------------------------------------------------- reset cycles

@@ -113,6 +113,7 @@ micros_dec :: proc(m: i64) -> Decimal {
 }
 
 dec_micros :: proc(d: Decimal) -> i128 {
+	assert(d.scale <= 6, "oracle costs carry at most six fractional digits")
 	v := i128(d.mag)
 	for _ in 0 ..< 6 - int(d.scale) {
 		v *= 10
@@ -974,6 +975,9 @@ test_differential_aggregate_events :: proc(t: ^testing.T) {
 					matched = true
 					testing.expect_value(t, dec_micros(row.cost), i128(g.micros))
 					testing.expect_value(t, row.input_tokens, g.tok[0])
+					testing.expect_value(t, row.output_tokens, g.tok[1])
+					testing.expect_value(t, row.cache_creation_tokens, g.tok[2])
+					testing.expect_value(t, row.cache_read_tokens, g.tok[3])
 					testing.expect_value(t, row.total_tokens, g.tok[0] + g.tok[1] + g.tok[2] + g.tok[3])
 				}
 			}

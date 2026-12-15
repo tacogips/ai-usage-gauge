@@ -19,6 +19,7 @@ SessionTotal :: struct {
 	events:     int,
 }
 
+@(private)
 Total_Ctx :: struct {
 	events: []PricedEvent,
 }
