@@ -117,5 +117,14 @@
       "nodeId": "accepted",
       "role": "worker"
     }
-  ]
+  ],
+  "loop": {
+    "kind": "design-implement-review",
+    "required": false,
+    "description": "Only an affirmative Neon review may terminate successfully.",
+    "budget": {
+      "maxWallClockMs": 28800000,
+      "onExceeded": "fail"
+    }
+  }
 }

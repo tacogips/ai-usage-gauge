@@ -26,11 +26,16 @@ with tempfile.TemporaryDirectory(dir=".raven") as tmp:
         path.write_text(json.dumps(scenario))
         p = run("run", "--mock-scenario", str(path))
         result = json.loads(p.stdout)
-        history = [e["stepId"] for e in result["session"]["executions"]]
-        print(name, result["status"], history, flush=True)
         if order is None:
-            assert result["status"] == "failed" and p.returncode != 0 and "accepted" not in history
-            assert len(history) == inspection["defaultMaxSteps"], result.get("error")
+            assert result["status"] == "failed" and p.returncode != 0
+            assert result["failureKind"] == "maxStepsExceeded"
+            diag = result["stepBudgetDiagnostic"]
+            counts = diag["perStepExecutionCounts"]
+            assert counts.get("accepted", 0) == 0 and counts["review"] > 1
+            assert diag["executionCount"] == inspection["defaultMaxSteps"]
+            print(name, "blocked after repeated rejection", counts, flush=True)
         else:
+            history = [e["stepId"] for e in result["session"]["executions"]]
+            print(name, result["status"], history, flush=True)
             assert p.returncode == 0 and result["status"] == "completed" and history == order
             assert result["rootOutput"]["accepted"] is True
