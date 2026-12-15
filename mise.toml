@@ -48,7 +48,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["build:cli"]
+depends = ["build:cli", "build:port-raven"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -114,3 +114,18 @@ run = [
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
 depends = ["build:cli"]
 run = "bin/raven ir build-worker"
+
+[tasks."build:port-raven"]
+description = "Build the pinned Raven CLI used for the application port"
+depends = ["builds:prepare"]
+run = "odin build vendor/raven/cli -out:.raven/raven"
+
+[tasks."port:reference"]
+description = "Restore the read-only Rust reference sources for the migration workflow"
+depends = ["builds:prepare"]
+run = '''
+set -eu
+mkdir -p .raven/port-reference
+git archive --format=tar --output=.raven/port-reference/source.tar fd49d63bc8cd93e786330232bb70f795c546c930 crates/ai-usage-core/src crates/ai-usage-core/tests
+tar -xf .raven/port-reference/source.tar -C .raven/port-reference
+'''

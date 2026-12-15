@@ -8,3 +8,8 @@ trace under tests when it becomes a regression test.
 
 Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
 Homebrew, tap formula updates and installation checks.
+
+Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
+for package boundaries. Keep runtime code independent of verification tooling.
+Use `mise run build:port-raven` and `.raven/raven` for application checks.
+Use the standalone Quint CLI with the Rust simulator and TLC for model checking.

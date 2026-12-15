@@ -1,5 +1,23 @@
 # ai-usage-gauge
 
+## Odin migration
+
+The [design contract](odin/usage_windows/design.md) covers the first application
+package. The migration workflow is [`usage-windows`](.riela/workflows/usage-windows).
+Use a checkout with Git history to prepare the archived Rust sources for review.
+The application tests use the pinned Raven submodule.
+
+```sh
+git submodule update --init --recursive
+mise install
+mise run build:port-raven
+mise run port:reference
+riela workflow validate usage-windows --workflow-definition-dir .riela/workflows
+```
+
+## Verification examples
+
+
 Proof-driven Odin starter for macOS with Xcode command line tools and mise.
 Run from the project root. Review the configuration before trusting it.
 

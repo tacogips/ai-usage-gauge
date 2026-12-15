@@ -7,5 +7,7 @@ jobs:
     runs-on: macos-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          submodules: recursive
       - uses: jdx/mise-action@v3
       - run: mise run test
