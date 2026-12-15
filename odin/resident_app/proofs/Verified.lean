@@ -689,7 +689,7 @@ theorem replyS_first (p : SE) (h : p.1.first ≠ .None) :
     (replyS p).1.first = p.1.first := by
   unfold replyS; split_all <;> simp_all [fatalS_first]
 
-theorem route_first (n : State) (i : Intent) (h : n.first ≠ .None) :
+theorem route_first (n : State) (i : Intent) :
     (route n i).first = n.first := by
   unfold route; split_all <;> simp_all
 
@@ -699,7 +699,7 @@ attribute [simp] record_first fatalS_first protoS_first hostFatal_first wantResy
 /-- The first recorded failure is sticky across every transition. -/
 theorem first_sticky (s : State) (i : Input) (h : s.first ≠ .None) :
     (step s i).1.first = s.first := by
-  unfold step; split_all <;> simp_all [beginTurn]
+  unfold step; split_all <;> simp_all [beginTurn] <;> simp_all [reconcileS, wantResync, fatalS, quitS, record] <;> split_all <;> simp_all
 
 -- ---- effect frames ----------------------------------------------------------
 
@@ -765,7 +765,8 @@ theorem step_fr (s : State) (i : Input) (hd : s.phase ≠ .Done) (h1 : i.op ≠ 
     (step s i).1.serial = s.serial ∧ (step s i).1.outstanding = s.outstanding ∧
     (step s i).1.ended = s.ended ∧ (step s i).1.released = s.released ∧
     (cls (step s i).1.phase = cls s.phase ∨ cls (step s i).1.phase = 3) := by
-  unfold step; split_all <;> simp_all [beginTurn, cls, decideS_cls]
+  unfold step; split_all <;> simp_all [beginTurn]
+  all_goals first | exact decideS_cls (s, {}) | simp_all [cls]
 
 theorem inv_step_ended (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Ended) : Inv (step s i).1 := by
@@ -775,7 +776,14 @@ theorem inv_step_ended (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .D
 theorem inv_step_released (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Released) : Inv (step s i).1 := by
   obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
-  unfold step; split_all <;> simp_all [Inv, cls] <;> omega
+  simp only [step, hd, hop, ↓reduceIte]
+  split
+  · exact ⟨c1, c2, c3, ha, hb, hc⟩
+  · rename_i h
+    simp at h
+    have hret : s.phase = .Retired := h.1.1
+    obtain ⟨ho, he, _⟩ := hc (by simp [hret, cls])
+    split_all <;> simp_all [Inv, closeout, cls] <;> split_all <;> simp_all
 
 theorem inv_step_reply (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Reply) : Inv (step s i).1 := by
@@ -826,7 +834,7 @@ theorem notify_authority (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (h : (step s i).2.notify = true) :
     i.op = .Poll ∧ s.routeDue = true ∧ i.consumed = true ∧ i.committed = true ∧
     (i.host = .Ok ∨ i.host = .ReplaceFailed) ∧ i.intent.kind ≠ .None := by
-  unfold step; split_all <;> simp_all [beginTurn]
+  revert h; unfold step; split_all <;> simp_all
 
 /-- A Poll consumes its routing grant. -/
 theorem poll_consumes_route (s : State) (i : Input) (hd : s.phase ≠ .Done)
@@ -861,7 +869,7 @@ theorem ended_fatal_no_correct (s : State) (i : Input) (hd : s.phase ≠ .Done)
   unfold step; split_all <;> simp_all [isFatal]
 
 /-- A failed Live hook closes the attempt in the same turn. -/
-theorem failed_hook_closes (s : State) (i : Input) (hd : s.phase ≠ .Done)
+theorem failed_hook_closes (s : State) (i : Input) (_hd : s.phase ≠ .Done)
     (hop : i.op = .Hook) (hph : s.phase = .Live) (ha : i.attempt = s.serial)
     (ho : s.outstanding = s.serial) (hf : i.fault ≠ .None) :
     (step s i).1.phase = .Closing := by
@@ -886,11 +894,12 @@ theorem desired_closing_false (s : State)
 
 -- ---- teardown at most once --------------------------------------------------
 
+set_option maxHeartbeats 800000 in
 /-- Invalidate is authorized only when it was not claimed before, and claims it. -/
 theorem invalidate_once (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (h : (step s i).2.invalidate = true) :
     s.invalidateClaimed = false ∧ (step s i).1.invalidateClaimed = true := by
-  unfold step; split_all <;> simp_all [closeout_invalidate_pre, closeout_invalidate_post]
+  revert h; unfold step; split_all <;> simp_all <;> simp_all [closeout] <;> split_all <;> simp_all
 
 /-- Invalidated records cleanup only from Returned with a claim. -/
 theorem invalidated_requires_claim (s : State) (i : Input) (hop : i.op = .Invalidated)
@@ -898,7 +907,7 @@ theorem invalidated_requires_claim (s : State) (i : Input) (hop : i.op = .Invali
     step s i = (s, {}) := by
   by_cases hp : s.phase = .Returned
   · have hc : s.invalidateClaimed = false := by simpa [hp] using h
-    simp [step, hd, hop, hp, hc]
+    simp [step, hop, hp, hc]
   · simp [step, hd, hop, hp]
 
 -- ---- near-limit family and positive reachability ------------------------------
