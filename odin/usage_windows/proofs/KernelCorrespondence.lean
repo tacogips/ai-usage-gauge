@@ -245,6 +245,27 @@ theorem floor_multiple_fits_some (secs width : Int64) (hw : 0 < width.toInt) :
   rw [hr]
   rfl
 
+/-- Representability converse: whenever the floored value is representable the
+guard accepts it. With `floor_multiple_spec` (guard true implies the value
+`secs - r` is returned and representable) this makes the guard succeed
+exactly when `secs - r` fits in `Int64`. -/
+theorem floor_multiple_fits_of_representable (secs width : Int64) (hw : 0 < width.toInt)
+    (hrep : ∀ r : Int64, floor_remainder secs width = some r →
+      -9223372036854775808 ≤ secs.toInt - r.toInt) :
+    floor_multiple_fits secs width = some true := by
+  obtain ⟨r, hr, h0, h1, -⟩ := floor_remainder_spec secs width hw
+  have hmax := i64_bounds width
+  have hminval : (-9223372036854775808 : Int64).toInt = -9223372036854775808 := by decide
+  have hge : -9223372036854775808 ≤ secs.toInt - r.toInt := hrep r hr
+  unfold floor_multiple_fits
+  rw [hr]
+  have hle : (-9223372036854775808 : Int64) + r ≤ secs := by
+    rw [Int64.le_iff_toInt_le, Int64.toInt_add, hminval,
+        Int.bmod_eq_of_le (by omega) (by omega)]
+    omega
+  change some (decide (secs ≥ (-9223372036854775808 : Int64) + r)) = some true
+  exact congrArg some (decide_eq_true hle)
+
 /-! ### checked u64 addition and hour conversion -/
 
 theorem token_guard_exact (a b : UInt64) :

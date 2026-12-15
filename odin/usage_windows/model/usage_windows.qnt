@@ -4,9 +4,14 @@
 // [0, 86400) with one agent and one model, a flat directory filter, cached
 // session rows and raw rows, and the half-open interval rules of
 // exact_event_cost, selected_period_cost (the "today" rules, with and without
-// a live watermark) and the 15-minute bucket floor. Legacy allocation,
-// retention and exact decimal arithmetic are NOT in this model; they are
-// covered by Lean (abstract conservation) and by the differential oracle.
+// a live watermark), the 15-minute bucket floor including i64 underflow
+// (fault 6), and the production source selector (`Choose`, replayed against
+// choose_source) whose interior and legacy inputs stand for the retention and
+// legacy-completeness decisions. Computing those decisions from dates and
+// rows, daily rows, legacy cost allocation, aggregate_events grouping and
+// exact decimal arithmetic are NOT in this model; they are covered by Lean
+// (abstract conservation and kernel correspondence) and by the differential
+// oracle (oracle_test.odin, dashboard_daily_test.odin).
 //
 // Encodings (bijective, documented in the replay driver):
 //   t  seconds since the day start, 0 <= t < 86400
@@ -30,7 +35,10 @@ module usage_windows {
     | Exact({ lo: int, hi: int, dirs: Set[int] })
     | Today({ lo: int, hi: int, wm: int, has_wm: bool, dirs: Set[int] })
     | Bucket(int)
+    | Choose({ is_today: bool, interior: bool, has_wm: bool, legacy: bool,
+               has_raw: bool, has_sess: bool })
 
+  val I64_MIN = -9223372036854775807 - 1
   val DAY = 86400
   val QUARTER = 900
   val MAX_STEPS = 8
@@ -79,6 +87,28 @@ module usage_windows {
       exactOf(ss, lo, hi, dirs)
     else
       exactOf(rs, lo, hi, dirs)
+
+  // Floor toward negative infinity to a multiple of the quarter hour, over
+  // unbounded integers.
+  pure def floorQ(t: int): int =
+    t - (if (t % QUARTER < 0) t % QUARTER + QUARTER else t % QUARTER)
+
+  // Source ordinal chosen for one partition, numbered like the production
+  // Source enum: 0 Interior, 1 TodayWatermark, 2 TodaySessions, 3 TodayRaw,
+  // 4 HistoricalRaw, 5 HistoricalSessions, 6 Legacy. First applicable rule
+  // wins: interior (retention) shortcut, then today rules, then legacy, then
+  // historical raw over cached sessions. The retention interior test and the
+  // legacy completeness decision are inputs here; computing them from dates
+  // and rows is covered by the differential oracle, not by this model.
+  pure def sourceOf(is_today: bool, interior: bool, has_wm: bool, legacy: bool,
+                    has_raw: bool, has_sess: bool): int =
+    if (interior) 0
+    else if (is_today and has_wm) 1
+    else if (is_today and not(has_raw) and has_sess) 2
+    else if (is_today) 3
+    else if (legacy) 6
+    else if (not(has_wm) and has_raw) 4
+    else 5
 
   // --------------------------------------------------------------- actions
 
@@ -156,13 +186,26 @@ module usage_windows {
     sessions' = sessions,
     prev_raw' = raw,
     prev_sessions' = sessions,
-    // Floor toward negative infinity for negative instants (-1 -> -900). The
-    // i64 underflow guard is scalar-only and covered by directed Odin tests
-    // and the Lean contract, not by this unbounded-integer model.
-    result' = t - (if (t % QUARTER < 0) t % QUARTER + QUARTER else t % QUARTER),
-    fault' = 0,
+    // Floor toward negative infinity for negative instants (-1 -> -900). A
+    // floor below the i64 minimum is InvalidBucket (6) with no result.
+    result' = if (floorQ(t) < I64_MIN) 0 else floorQ(t),
+    fault' = if (floorQ(t) < I64_MIN) 6 else 0,
     steps' = steps + 1,
     last' = Bucket(t),
+  }
+
+  action choose(is_today: bool, interior: bool, has_wm: bool, legacy: bool,
+                has_raw: bool, has_sess: bool): bool = all {
+    steps < MAX_STEPS,
+    raw' = raw,
+    sessions' = sessions,
+    prev_raw' = raw,
+    prev_sessions' = sessions,
+    result' = sourceOf(is_today, interior, has_wm, legacy, has_raw, has_sess),
+    fault' = 0,
+    steps' = steps + 1,
+    last' = Choose({ is_today: is_today, interior: interior, has_wm: has_wm,
+                     legacy: legacy, has_raw: has_raw, has_sess: has_sess }),
   }
 
   action step = {
@@ -175,12 +218,18 @@ module usage_windows {
     nondet wm = Set(-900, 0, 900, 28800, 28801, 86400, 87300).oneOf()
     nondet has_wm = Set(true, false).oneOf()
     nondet dirs = Set(Set(), Set(1), Set(2), Set(1, 2)).oneOf()
+    nondet b1 = Set(true, false).oneOf()
+    nondet b2 = Set(true, false).oneOf()
+    nondet b3 = Set(true, false).oneOf()
+    nondet b4 = Set(true, false).oneOf()
+    nondet b5 = Set(true, false).oneOf()
     any {
       add_raw(t, c, d),
       add_session(t, c, d),
       exact(lo, hi, dirs),
       today(lo, hi, wm, has_wm, dirs),
       bucket(bt),
+      choose(b1, b2, has_wm, b3, b4, b5),
     }
   }
 
@@ -253,9 +302,33 @@ module usage_windows {
                           and not(a.has_wm and (a.wm < 0 or a.wm > DAY or a.wm % QUARTER != 0))),
       }
     | Bucket(t) => and {
-        // Floor characterisation: a multiple of 900 in (t - 900, t].
-        result <= t, t < result + QUARTER, result % QUARTER == 0, fault == 0,
         raw == prev_raw, sessions == prev_sessions,
+        or { fault == 0, fault == 6 },
+        // Floor characterisation: a multiple of 900 in (t - 900, t] that is
+        // representable as an i64 second count.
+        (fault == 0) implies (and {
+          result <= t, t < result + QUARTER, result % QUARTER == 0, result >= I64_MIN,
+        }),
+        // Underflow is only possible within one bucket of the i64 minimum and
+        // leaves no partial result.
+        (fault == 6) implies (result == 0 and t < I64_MIN + QUARTER),
+      }
+    | Choose(a) => and {
+        raw == prev_raw, sessions == prev_sessions, fault == 0,
+        result >= 0, result <= 6,
+        // Retention interior shortcut beats every other rule.
+        a.interior implies result == 0,
+        // Today never selects a historical or legacy source; the watermark
+        // rule applies exactly to non-interior today partitions with one.
+        (a.is_today and not(a.interior)) implies (result >= 1 and result <= 3),
+        (result == 1) iff (a.is_today and not(a.interior) and a.has_wm),
+        (result == 2) iff (a.is_today and not(a.interior) and not(a.has_wm)
+                           and not(a.has_raw) and a.has_sess),
+        // Historical partitions: legacy overrides cached sessions and raw.
+        (not(a.is_today) and not(a.interior)) implies (result >= 4),
+        (result == 6) iff (not(a.is_today) and not(a.interior) and a.legacy),
+        (result == 4) iff (not(a.is_today) and not(a.interior) and not(a.legacy)
+                           and not(a.has_wm) and a.has_raw),
       }
   }
 
@@ -288,6 +361,9 @@ module usage_windows {
     | Exact(a) => not(a.dirs != Set() and result > 0)
     | _ => true
   }
+
+  val w_legacy_source = match last { | Choose(_) => result != 6 | _ => true }
+  val w_interior_source = match last { | Choose(_) => result != 0 | _ => true }
 
   // ------------------------------------------------------ directed traces
   // Run with `quint test`. Each is a concrete scenario from the design.
@@ -334,6 +410,66 @@ module usage_windows {
       .then(today(86400, 87300, 28801, true, Set()))   // lo < hi and out of day: still a fault
       .then(today(28800, 28800, 28801, true, Set()))   // empty window: zero, no validation
       .expect(result == 0 and fault == 0)
+  }
+
+  // Floor toward negative infinity: -1 -> -900, -900 stays, -901 -> -1800.
+  // The i64 underflow fault of the scalar kernel is outside this unbounded
+  // integer model; directed Odin tests and the Lean contract cover it.
+  run bucketNegativeFloorRun = {
+    init
+      .then(bucket(-1))
+      .expect(result == -900)
+      .then(bucket(-900))
+      .expect(result == -900)
+      .then(bucket(-901))
+      .expect(result == -1800)
+  }
+
+  // Legacy fallback: a complete-partition legacy decision wins over cached
+  // sessions and raw rows on historical days, but never over today or the
+  // retention interior shortcut.
+  run legacyFallbackRun = {
+    init
+      .then(choose(false, false, false, true, true, true))    // legacy beats raw
+      .expect(result == 6 and fault == 0)
+      .then(choose(false, false, true, true, false, true))    // and sessions
+      .expect(result == 6)
+      .then(choose(true, false, false, true, true, true))     // today ignores legacy
+      .expect(result == 3)
+      .then(choose(false, false, false, false, false, true))  // no legacy: sessions
+      .expect(result == 5)
+      .then(choose(false, false, false, false, true, true))   // no legacy: raw
+      .expect(result == 4)
+      .then(choose(false, false, true, false, true, true))    // watermark suppresses raw
+      .expect(result == 5)
+  }
+
+  // Retention interior shortcut: cached daily totals win regardless of today,
+  // watermark, legacy and row availability. Today rules follow otherwise.
+  run retentionInteriorRun = {
+    init
+      .then(choose(false, true, false, true, true, true))
+      .expect(result == 0)
+      .then(choose(true, true, true, true, true, true))
+      .expect(result == 0)
+      .then(choose(true, false, true, false, false, false))   // today with watermark
+      .expect(result == 1)
+      .then(choose(true, false, false, false, false, true))   // preseed
+      .expect(result == 2)
+      .then(choose(true, false, false, false, true, true))    // raw wins
+      .expect(result == 3)
+  }
+
+  // Overflow: the floor of the i64 minimum leaves the representable range,
+  // while the maximum and the first fitting bucket do not.
+  run bucketOverflowRun = {
+    init
+      .then(bucket(I64_MIN))
+      .expect(result == 0 and fault == 6)
+      .then(bucket(9223372036854775807))
+      .expect(fault == 0 and result % QUARTER == 0 and result <= 9223372036854775807)
+      .then(bucket(-1))
+      .expect(result == -900 and fault == 0)
   }
 
   run bucketFloorRun = {

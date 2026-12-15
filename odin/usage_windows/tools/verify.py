@@ -49,6 +49,8 @@ WITNESSES = [
     "w_row_at_watermark",
     "w_bucket_rounds_down",
     "w_filtered",
+    "w_legacy_source",
+    "w_interior_source",
 ]
 
 

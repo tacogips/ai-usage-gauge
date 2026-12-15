@@ -193,6 +193,11 @@ apply_step :: proc(s: ^State, a: Action) -> bool {
 			s.result = 0
 			s.fault = i64(uw.Error.InvalidBucket)
 		}
+	case Action_Choose:
+		// The production source selector; result is the Source ordinal.
+		src := uw.choose_source(act.is_today, act.interior, act.has_wm, act.legacy, act.has_raw, act.has_sess)
+		s.result = i64(src)
+		s.fault = 0
 	}
 	// The temp arena is released by the runner after each step; freeing it here
 	// would invalidate the action text the runner formats for failure reports.
@@ -224,6 +229,8 @@ action_name :: proc(a: Action) -> string {
 		return "Today"
 	case Action_Bucket:
 		return "Bucket"
+	case Action_Choose:
+		return "Choose"
 	}
 	return "?"
 }

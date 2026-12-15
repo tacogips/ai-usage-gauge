@@ -36,6 +36,7 @@ REQUIRED_BINS = [".raven/raven"]  # pinned CLI from vendor/raven (mise run build
 WITNESSES = (
     "w_exact_positive", "w_watermark_cost", "w_preseed", "w_bad_watermark",
     "w_missing_boundary", "w_row_at_watermark", "w_bucket_rounds_down", "w_filtered",
+    "w_legacy_source", "w_interior_source",
 )
 REQUIRED_STAGES = [
     "native-tests", "ir-check", "ir-obligations", "ir-extract-quint", "ir-check-quint",
@@ -49,7 +50,7 @@ REQUIRED_STAGES = [
     "build-runner-mutant_root", "mutant-replay", "mutant-ir-extract-lean", "mutant-lean",
     "mutant-native-tests", "build-bench", "bench",
 ]
-REQUIRED_ACTIONS = {"Exact", "Today", "Bucket"}
+REQUIRED_ACTIONS = {"Exact", "Today", "Bucket", "Choose"}
 
 
 def fail(msg: str) -> int:
