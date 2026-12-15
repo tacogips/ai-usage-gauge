@@ -40,12 +40,14 @@ WITNESSES = (
 REQUIRED_STAGES = [
     "native-tests", "ir-check", "ir-obligations", "ir-extract-quint", "ir-check-quint",
     "quint-check-kernel", "ir-extract-lean", "ir-check-lean", "ir-lean-olean", "lean-prove",
+    "lean-correspondence",
     "quint-typecheck", "quint-directed", "quint-run-safe",
     *[f"quint-witness-{w}" for w in WITNESSES],
-    "codegen", "check-codegen", "replay-clean",
+    "codegen", "check-codegen", "build-runner-clean_root", "replay-clean",
     "tamper-result", "tamper-fault", "tamper-boundary", "tamper-missing_field",
     "tamper-unknown_action", "shrink", "shrunk-still-fails",
-    "mutant-replay", "mutant-native-tests",
+    "build-runner-mutant_root", "mutant-replay", "mutant-ir-extract-lean", "mutant-lean",
+    "mutant-native-tests",
 ]
 REQUIRED_ACTIONS = {"Exact", "Today", "Bucket"}
 
@@ -106,11 +108,11 @@ def audit(seed: int) -> list[str]:
     missing = REQUIRED_ACTIONS - seen
     if traces and missing:
         problems.append(f"traces never exercised actions: {sorted(missing)}")
-    directed = SCRATCH / "logs"
     ran = 0
-    for log in directed.glob("*-quint-directed.log"):
-        m = re.search(r"(\d+) passing", log.read_text(encoding="utf-8", errors="replace"))
-        ran += int(m.group(1)) if m else 0
+    directed = by_stage.get("quint-directed")  # only this run's log, never a stale one
+    if directed is not None and Path(directed["log"]).exists():
+        m = re.search(r"(\d+) passing", Path(directed["log"]).read_text(encoding="utf-8", errors="replace"))
+        ran = int(m.group(1)) if m else 0
     if ran == 0:
         problems.append("no directed Quint test reported passing")
     print(f"coverage: {len(traces)} traces, {states_total} states, actions {sorted(seen)}, "
@@ -128,6 +130,8 @@ def main() -> int:
     summary = SCRATCH / "summary.json"
     if summary.exists():
         summary.unlink()  # a stale summary must never count as evidence
+    if subprocess.run([sys.executable, "-B", f"{PKG}/tools/test_verdict.py"]).returncode:
+        return fail("mutation verdict regression")
     proc = subprocess.run(
         [sys.executable, "-B", f"{PKG}/tools/verify.py", "--seed", str(args.seed)],
     )

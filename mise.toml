@@ -50,6 +50,7 @@ run = "bin/raven verify"
 [tasks.test]
 depends = ["build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
+  "python -B odin/usage_windows/tools/test_verdict.py",
   "bin/raven verify",
   "python tests/build_paths.py",
   "python tests/negative.py",

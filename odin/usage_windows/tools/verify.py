@@ -23,6 +23,7 @@ verification harness, not product code.
 import argparse
 import glob
 import json
+import re
 import shutil
 import tempfile
 import subprocess
@@ -33,6 +34,7 @@ PKG = "odin/usage_windows"
 KERNEL = f"{PKG}/scalar.odin"
 MODEL = f"{PKG}/model/usage_windows.qnt"
 PROOFS = f"{PKG}/proofs/UsageWindowsProofs.lean"
+CORRESPONDENCE = f"{PKG}/proofs/KernelCorrespondence.lean"
 ATTR = "-custom-attribute:raven_checked,raven_wrap"
 RAVEN = ".raven/raven"  # pinned CLI built from vendor/raven by `mise run build:port-raven`
 STRICT = ["-vet", "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"]
@@ -50,10 +52,34 @@ WITNESSES = [
 ]
 
 
+def boundary_failure(source: Path, output: str) -> bool:
+    """Only accept a counterexample inside the extracted membership proof."""
+    lines = source.read_text(encoding="utf-8").splitlines()
+    in_spec = False
+    proof_lines = set()
+    for number, line in enumerate(lines, 1):
+        if line.startswith("theorem "):
+            in_spec = line.startswith("theorem in_half_open_spec ")
+        if in_spec:
+            proof_lines.add(number)
+    diagnostics = re.findall(
+        r"^(.+?):(\d+):\d+: error(?:\([^)]*\))?: (.*)$", output, re.MULTILINE,
+    )
+    return bool(diagnostics) and all(
+        path == str(source) and int(line) in proof_lines
+        and message.startswith("omega could not prove the goal")
+        for path, line, message in diagnostics
+    )
+
+
 class Harness:
-    def __init__(self) -> None:
+    def __init__(self, clear_logs: bool = True) -> None:
         self.logs = SCRATCH / "logs"
         self.logs.mkdir(parents=True, exist_ok=True)
+        if clear_logs:
+            # Logs from an earlier run must never be mistaken for evidence.
+            for old in self.logs.glob("*.log"):
+                old.unlink()
         self.results = []
         self.n = 0
 
@@ -69,10 +95,19 @@ class Harness:
             status, out = proc.returncode, proc.stdout
         except OSError as exc:
             status, out = 127, f"cannot start {argv[0]}: {exc}\n"
-        ok = (status != 0) if expect_fail else (status == 0)
+        ok = status == (1 if expect_fail else 0)
+        if expect_fail and name != "mutant-lean" and not must_contain:
+            ok = False
+            out += "\n[verify] missing expected failure diagnostic\n"
         if ok and must_contain is not None and must_contain not in out:
             ok = False
             out += f"\n[verify] expected output to contain: {must_contain!r}\n"
+        if name == "mutant-lean":
+            boundary_source = Path(argv[-1])
+            clean = any(r["stage"] == "lean-correspondence" and r["ok"] for r in self.results)
+            if not clean or not expect_fail or not boundary_failure(boundary_source, out):
+                ok = False
+                out += "\n[verify] need a passing clean proof and only the interval counterexample\n"
         log.write_text(
             f"$ {' '.join(argv)}\n(cwd={cwd or '.'}) expect_fail={expect_fail}\n\n{out}\n"
             f"[exit status {status}] [{'ok' if ok else 'FAILED'}]\n",
@@ -132,7 +167,9 @@ def write_tampered(src: Path, dst: Path, how: str) -> bool:
     if len(states) < 2:
         return False
     if how == "result":
-        for st in states[1:]:
+        # Tamper at step index >= 2 so that shrinking has a multi-step trace
+        # to minimize; steps 0..1 cannot be dropped without changing the failure.
+        for st in states[2:]:
             if st["last"].get("tag") in ("Exact", "Today", "Bucket"):
                 st["result"] = itf_int(st["result"], 1)
                 break
@@ -185,8 +222,8 @@ def main() -> int:
         print("run from the repository root after `mise run build:port-raven`", file=sys.stderr)
         return 2
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    h = Harness()
     skip = set(args.skip)
+    h = Harness(clear_logs=not skip)  # a partial run keeps the other stages' logs
     traces_dir = SCRATCH / "traces"
 
     if "native" not in skip:
@@ -202,8 +239,23 @@ def main() -> int:
         h.run("ir-check-lean", [RAVEN, "ir", "check-lean", KERNEL, f"{SCRATCH}/Kernel.lean"])
         h.run("ir-lean-olean", [RAVEN, "lean", "olean", f"{SCRATCH}/Kernel.lean"])
 
+    # Use the identical proof text for both extractions even during a concurrent edit.
+    proof = Path(CORRESPONDENCE).read_text(encoding="utf-8") if not {"lean", "mutants"} <= skip else ""
     if "lean" not in skip:
         h.run("lean-prove", [RAVEN, "lean", "prove", PROOFS])
+        # Correspondence: the independent contracts are proved about the
+        # extracted production kernel itself, not about a re-statement of it.
+        if (SCRATCH / "Kernel.lean").exists():
+            checked = SCRATCH / "Checked.lean"
+            checked.write_text(
+                (SCRATCH / "Kernel.lean").read_text(encoding="utf-8")
+                + "\n"
+                + proof,
+                encoding="utf-8",
+            )
+            h.run("lean-correspondence", [RAVEN, "lean", "prove", str(checked)])
+        else:
+            h.run("lean-correspondence", ["false"])  # no extracted kernel: recorded as FAILED
 
     if "quint" not in skip:
         h.run("quint-typecheck", [RAVEN, "quint", "check", MODEL])
@@ -228,7 +280,7 @@ def main() -> int:
                     "--invariant", name, "--max-steps", "8", "--max-samples", "3000",
                     "--seed", str(args.seed),
                 ],
-                expect_fail=True,
+                expect_fail=True, must_contain=f"❌ {name}\n",
             )  # fmt: skip
 
     if "replay" not in skip:
@@ -285,11 +337,28 @@ def main() -> int:
             return 2
         # The runner stops at the first failing trace and exits 1; exit 0 here
         # means the mutant survived every clean trace and is recorded as FAILED.
-        h.run("mutant-replay", [str(mrunner), *traces], expect_fail=True)
+        h.run("mutant-replay", [str(mrunner), *traces], expect_fail=True, must_contain="field result: expected")
+        # The same mutant must also falsify a Lean theorem about the extracted
+        # kernel (the lower bound is inclusive).
+        mlean = mroot / "lean"
+        mlean.mkdir(parents=True, exist_ok=True)
+        ok, _ = h.run(
+            "mutant-ir-extract-lean",
+            [RAVEN, "ir", "extract-lean", str(mroot / KERNEL), "-o", str(mlean / "Kernel.lean")],
+        )
+        if ok:
+            mchecked = mlean / "Checked.lean"
+            mchecked.write_text(
+                (mlean / "Kernel.lean").read_text(encoding="utf-8")
+                + "\n"
+                + proof,
+                encoding="utf-8",
+            )
+            h.run("mutant-lean", [RAVEN, "lean", "prove", str(mchecked)], expect_fail=True)
         h.run(
             "mutant-native-tests",
             ["odin", "test", str(mroot / PKG), ATTR, *STRICT, f"-out:{mroot}/usage_windows_test"],
-            expect_fail=True,
+            expect_fail=True, must_contain="test_exact_event_cost_half_open_windows()] expected",
         )
 
     summary = SCRATCH / "summary.json"
