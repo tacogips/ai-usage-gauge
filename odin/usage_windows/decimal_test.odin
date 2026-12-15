@@ -1,3 +1,4 @@
+#+test
 package usage_windows
 
 import "core:testing"
