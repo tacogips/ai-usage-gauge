@@ -1,3 +1,6 @@
 [submodule "vendor/raven"]
 	path = vendor/raven
 	url = https://github.com/tacogips/raven.git
+[submodule "vendor/gekko"]
+	path = vendor/gekko
+	url = https://github.com/tacogips/gekko.git

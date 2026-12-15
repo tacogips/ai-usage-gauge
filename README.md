@@ -7,6 +7,13 @@ package. The migration workflow is [`usage-windows`](.riela/workflows/usage-wind
 Use a checkout with Git history to prepare the archived Rust sources for review.
 The application tests use the pinned Raven submodule.
 
+The native UI port uses [Gekko](https://github.com/tacogips/gekko).
+The [tray model](.riela/workflows/tray-model) owns usage text, icon pixels,
+menu selections and app commands. Gekko owns the macOS status item and
+native menu lifecycle. The [dashboard](.riela/workflows/dashboard-scene)
+maps usage aggregates to interactive Gekko scenes. These UI workflows are
+in progress. The Rust application remains available on the main branch.
+
 ```sh
 git submodule update --init --recursive
 mise install
