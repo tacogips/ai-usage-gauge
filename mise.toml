@@ -48,7 +48,7 @@ depends = ["build:cli"]
 run = "bin/raven verify"
 
 [tasks.test]
-depends = ["build:cli", "build:port-raven"]
+depends = ["build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
   "bin/raven verify",
   "python tests/build_paths.py",
@@ -129,3 +129,25 @@ mkdir -p .raven/port-reference
 git archive --format=tar --output=.raven/port-reference/source.tar fd49d63bc8cd93e786330232bb70f795c546c930 crates/ai-usage-core/src crates/ai-usage-core/tests
 tar -xf .raven/port-reference/source.tar -C .raven/port-reference
 '''
+[tasks."verify:usage-scalar"]
+description = "Check the extracted usage window decisions against the pinned Raven toolchain"
+depends = ["build:port-raven"]
+run = '''
+set -eu
+d=$(mktemp -d .raven/core-check.XXXXXXXX)
+
+p=odin/usage_windows/scalar.odin
+r=.raven/raven
+$r ir check "$p"
+$r ir obligations "$p"
+$r ir extract-quint "$p" -o "$d/core.qnt"
+$r ir check-quint "$p" "$d/core.qnt"
+$r quint check "$d/core.qnt"
+$r ir extract-lean "$p" -o "$d/Core.lean"
+$r ir check-lean "$p" "$d/Core.lean"
+$r lean olean "$d/Core.lean"
+'''
+
+[tasks."test:usage-boundaries"]
+depends = ["builds:prepare"]
+run = "odin test tests/usage_boundaries -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/usage-boundaries"
