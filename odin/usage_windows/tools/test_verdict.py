@@ -2,12 +2,14 @@
 
 import contextlib
 import io
+import json
 import subprocess
 import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+import bench
 import verify
 
 
@@ -47,6 +49,25 @@ class MutationVerdict(unittest.TestCase):
                                             expect_fail=True)
                     self.assertEqual(ok, expected)
                     self.assertEqual(harness.results[-1]["ok"], expected)
+
+
+class BenchmarkVerdict(unittest.TestCase):
+    def test_full_matrix_requires_distinct_cells(self):
+        lines = [json.dumps({"seed": 20261215, "days": 14})]
+        for rows in (1000, 10000, 100000):
+            for order in ("sorted", "shuffled"):
+                for keys in ("dense", "sparse"):
+                    for op in ("setup_aggregate", "scan_raw", "scan_sessions"):
+                        for queries in ((0,) if op == "setup_aggregate" else (1, 100)):
+                            lines.append(json.dumps(dict(rows=rows, order=order, keys=keys, op=op,
+                                                         queries=queries, median_ns=1, result=0,
+                                                         allocations=0, peak_bytes=0)))
+        lines.append(json.dumps({"done": True}))
+        self.assertEqual(len(bench.parse_matrix("\n".join(lines))[1]), 60)
+        for broken in (lines[1:], lines[:-1], lines[:1] + lines[2:],
+                       lines[:2] + lines[1:2] + lines[3:], lines + lines[-1:]):
+            with self.assertRaises(ValueError):
+                bench.parse_matrix("\n".join(broken))
 
 
 if __name__ == "__main__":

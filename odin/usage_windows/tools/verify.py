@@ -361,6 +361,22 @@ def main() -> int:
             expect_fail=True, must_contain="test_exact_event_cost_half_open_windows()] expected",
         )
 
+    if "bench" not in skip:
+        # Synthetic 1k/10k/100k matrix (sparse/dense, sorted/shuffled, 1 and 100
+        # overlapping queries). The binary checks every cell against an inline
+        # oracle; the runner records flags, hardware and seed in the report.
+        bench_dir = SCRATCH / "bench"
+        bench_dir.mkdir(parents=True, exist_ok=True)
+        bench_bin = bench_dir / "bench"
+        flags = ["-o:speed", ATTR, "-vet"]
+        built, _ = h.run("build-bench", ["odin", "build", f"{PKG}/bench", *flags, f"-out:{bench_bin}"])
+        if built:
+            h.run(
+                "bench",
+                [sys.executable, "-B", f"{PKG}/tools/bench.py", "--binary", str(bench_bin),
+                 "--flags", " ".join(["odin", "build", f"{PKG}/bench", *flags])],
+            )
+
     summary = SCRATCH / "summary.json"
     summary.write_text(json.dumps(h.results, indent=2), encoding="utf-8")
     failed = [r for r in h.results if not r["ok"]]

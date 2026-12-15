@@ -47,7 +47,7 @@ REQUIRED_STAGES = [
     "tamper-result", "tamper-fault", "tamper-boundary", "tamper-missing_field",
     "tamper-unknown_action", "shrink", "shrunk-still-fails",
     "build-runner-mutant_root", "mutant-replay", "mutant-ir-extract-lean", "mutant-lean",
-    "mutant-native-tests",
+    "mutant-native-tests", "build-bench", "bench",
 ]
 REQUIRED_ACTIONS = {"Exact", "Today", "Bucket"}
 
