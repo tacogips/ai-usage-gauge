@@ -47,8 +47,12 @@ run = "bin/raven-lean run"
 depends = ["build:cli"]
 run = "bin/raven verify"
 
+[tasks."verify:ui-boundary"]
+depends = ["builds:prepare"]
+run = "python -B tests/ui_boundary.py"
+
 [tasks.test]
-depends = ["build:cli", "verify:usage-scalar", "test:usage-boundaries"]
+depends = ["verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
   "python -B odin/usage_windows/tools/test_verdict.py",
   "bin/raven verify",
