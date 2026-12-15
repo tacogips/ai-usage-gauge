@@ -45,6 +45,9 @@ def fmt (xs : List Nat) : String := " ".intercalate (xs.map toString)
 def line (id : String) (s : State) (i : Input) (s' : State) (e : Effects) : String :=
   s!"V {id};{fmt (stateInts s)};{fmt (inputInts i)};{fmt (stateInts s')};{fmt (effectInts e)}"
 
+-- Idle identifies the current attempt even after the window has retired.
+def idleAt (k : Nat) : Input := { op := .Idle, attempt := k }
+
 def inp (op : Op) : Input := { op := op }
 
 def allOps : List Op :=
@@ -76,7 +79,7 @@ def startup : List Input :=
 
 /-- One accepted open turn from Idle with serial k. Ends with the attempt Issued. -/
 def openTurn (k : Nat) : List Input :=
-  [inp .Idle, { op := .Pump, ok := true }, pollOk openInput,
+  [idleAt k, { op := .Pump, ok := true }, pollOk openInput,
    { op := .Source, command := .Open, attempt := k }, inp .Decide,
    { op := .Prepared, ok := true }, { op := .Correct, committed := true, toggle := true },
    inp .Reply]
@@ -91,11 +94,11 @@ def closeTurn (k : Nat) : List Input :=
    { op := .Source, command := .Close, attempt := k }, inp .Decide, inp .Reply,
    { op := .Draining, attempt := k }, { op := .Pump, ok := true },
    { op := .Ended, attempt := k }, { op := .Correct, committed := true, toggle := false },
-   inp .Idle, { op := .Released, attempt := k }]
+   idleAt k, { op := .Released, attempt := k }]
 
 def seqLifecycle : List Input :=
   startup ++ openTurn 0 ++ liveTurn 1 ++ closeTurn 1 ++
-  [inp .Idle, { op := .Pump, ok := true },
+  [idleAt 1, { op := .Pump, ok := true },
    { op := .Offer, revision := 2, ok := true }, { op := .Offer, revision := 2, ok := true },
    { op := .Update, committed := true, toggle := false }] ++
   openTurn 1 ++ liveTurn 2 ++
@@ -113,11 +116,11 @@ def seqFailRecover : List Input :=
    inp .Reply,
    { op := .Ended, attempt := 1, fault := .Attempt },
    { op := .Correct, committed := true, toggle := false },
-   inp .Idle, { op := .Released, attempt := 1 },
-   inp .Idle, { op := .Source, command := .Open, attempt := 1 }, inp .Decide,
+   idleAt 1, { op := .Released, attempt := 1 },
+   idleAt 1, { op := .Source, command := .Open, attempt := 1 }, inp .Decide,
    { op := .Prepared, ok := true }, { op := .Correct, committed := true, toggle := true },
    inp .Reply, { op := .Live, attempt := 2 }, { op := .Ended, attempt := 2 },
-   { op := .Return, ok := true }, inp .Idle, { op := .Released, attempt := 2 },
+   { op := .Return, ok := true }, idleAt 2, { op := .Released, attempt := 2 },
    { op := .Invalidated, ok := false, detached := false }]
 
 def seqBehind : List Input :=
@@ -149,7 +152,7 @@ def seqStaleAndFaults : List Input :=
    { op := .Source, command := .Open, attempt := 1 }, inp .Decide, inp .Reply,
    { op := .Live, attempt := 1 }, { op := .Ended, attempt := 2 },
    { op := .Ended, attempt := 1 }, { op := .Ended, attempt := 1 },
-   { op := .Released, attempt := 1 }, inp .Idle, { op := .Released, attempt := 1 },
+   { op := .Released, attempt := 1 }, idleAt 1, { op := .Released, attempt := 1 },
    { op := .Released, attempt := 1 }, { op := .Fail, fault := .Terminal },
    { op := .Return, ok := false, fault := .Terminal }]
 
@@ -183,10 +186,10 @@ def seqNear : List Input :=
    { op := .Update, committed := true, toggle := false },
    { op := .Offer, revision := M, ok := true }] ++
   openTurn (M - 2) ++ [{ op := .Live, attempt := M - 1 }, { op := .Ended, attempt := M - 1 },
-   inp .Idle, { op := .Released, attempt := M - 1 }] ++
+   idleAt (M - 1), { op := .Released, attempt := M - 1 }] ++
   openTurn (M - 1) ++ [{ op := .Live, attempt := M }, { op := .Ended, attempt := M },
-   inp .Idle, { op := .Released, attempt := M }] ++
-  [inp .Idle, { op := .Source, command := .Open, attempt := M }, inp .Decide, inp .Reply,
+   idleAt M, { op := .Released, attempt := M }] ++
+  [idleAt M, { op := .Source, command := .Open, attempt := M }, inp .Decide, inp .Reply,
    { op := .Return, ok := true }, { op := .Invalidated, ok := true, detached := true }]
 
 def flagSets : List Input :=
@@ -220,6 +223,11 @@ def scripts : List (String × State × List Input) :=
    ("intents", {}, seqIntents), ("near", nearState, seqNear)]
 
 def main : IO Unit := do
+  -- Require this directed path itself to reach exhaustion, independently
+  -- of the exhaustive one-step probes over previously seen states.
+  let limit := runL nearState seqNear
+  unless limit.serial == M && limit.released == M && limit.terminal == .Exhausted do
+    throw (IO.userError "near-limit script failed to release the last attempt and exhaust")
   IO.println "resident-vectors v1"
   let mut count := 0
   let mut seen : List State := []
