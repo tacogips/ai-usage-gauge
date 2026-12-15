@@ -20,3 +20,4 @@ __pycache__/
 *.pyc
 /.riela/*
 !/.riela/workflows/
+/odin/tray_model/verification.local.txt
