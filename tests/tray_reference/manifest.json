@@ -1,0 +1,26 @@
+{
+  "commit": "163980da7b7c6e8ac473dd12a56a056b564994a3",
+  "Cargo.lock": "822f1d95aa9946cb11b319d95b2ad231ab76b0784827b643c424d5de349f21f4",
+  "tray_icons.rs": "701cea70a92e0dffe1cf07b31c11740d8d3303e6c867991d78e489806f79746d",
+  "rustc": "rustc 1.100.1 (20ddd0171 2026-11-25)\nbinary: rustc\ncommit-hash: 20ddd01716a87c0fcf06ae4752d85a4abc15bcdf\ncommit-date: 2026-11-25\nhost: aarch64-apple-darwin\nrelease: 1.100.1\nLLVM version: 23.1.5",
+  "cargo": "cargo 1.100.1 (3acc79c0c 2026-11-05)",
+  "inputs": {
+    "claude": "eb3faa1ffaf88cf6692a98e7b608cd481a2d202eab096d9dc9efd89dbac60597",
+    "chatgpt": "765aa1492d54ec0cf802fe376c58c64c49ed13eaeb01a838672c38f086fac45f"
+  },
+  "sha256": {
+    "bar-0.rgba": "be8b1c7fcd2dcca0c41f844a69d2129aa2c0acff404a83add77f7e367033733c",
+    "bar-1.rgba": "6f61e3aaea260fd86239e613f5a07583bf147f82e7a2d834b953cdc8a83d88fb",
+    "bar-10.rgba": "085503c53e83e2da919256b104e0bd095dc1ae97d0adcf44fae60a7989832293",
+    "bar-100.rgba": "ebe78421e0626d9452950f7b58233690ea2df77aac80f78eccff36db1ac2e678",
+    "bar-30.rgba": "5e878612bd4e18d2d5f10dd06fbc1487c8a8e6fa5610780e026c2065b2c3181e",
+    "bar-55.rgba": "708a3ff1ee7fddab3baca01a02c310a847d2f1b228704310bb13793974cf53c4",
+    "bar-85.rgba": "0867af51eb7707942077e76b8bc8c59c90b55cf85ee6ea679b774f555d68733c",
+    "bar-missing.rgba": "be8b1c7fcd2dcca0c41f844a69d2129aa2c0acff404a83add77f7e367033733c",
+    "claude.alpha": "25b9c0b12518278536d33d5a374015482e3bf0280603923417f362dc43241e5c",
+    "codex.alpha": "23fc3f16b4a38b4ecfb8c1ce800e79db41b6525f1151f292c2d7d431321c5da8",
+    "gemini.alpha": "99440636b6aaa051335363328cb1138cfd34fb0dcd38c0907c353699c0a12657",
+    "kiro.alpha": "72b54403f8097a578ff00816c399454073288c0143713db6c4803bd8148fd43a",
+    "muse.alpha": "fc895c20b34e2bf86bd9872c6e57a97fa8b2a3435dbd7b5ff4a4279736549cde"
+  }
+}
