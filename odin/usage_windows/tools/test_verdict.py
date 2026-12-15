@@ -14,6 +14,37 @@ import verify
 
 
 class MutationVerdict(unittest.TestCase):
+    def test_real_raven_rejects_two_broken_proofs(self):
+        """Exercise the actual CLI, its exit codes and Lean's diagnostic format."""
+        verify.SCRATCH.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(dir=verify.SCRATCH) as tmp, \
+                patch.object(verify, "SCRATCH", Path(tmp)), contextlib.redirect_stdout(io.StringIO()):
+            root = Path(tmp)
+            clean, mutant = root / "Original.lean", root / "Mutant.lean"
+            proof = ("theorem in_half_open_spec (x stop : Nat) : "
+                     "x < stop ↔ x < stop := by\n  omega\n")
+            clean.write_text(proof, encoding="utf-8")
+            mutant.write_text(proof.replace("x < stop", "x ≤ stop", 1), encoding="utf-8")
+
+            def prove(harness, source):
+                bad = source == mutant
+                ok, output = harness.run("mutant-lean" if bad else "lean-correspondence",
+                                         [verify.RAVEN, "lean", "prove", str(source)], expect_fail=bad)
+                if bad or not ok:
+                    self.assertEqual(harness.results[-1]["status"], 1, output)
+                    self.assertTrue(verify.boundary_failure(source, output), output)
+                return ok
+
+            run = verify.Harness()
+            self.assertTrue(prove(run, clean))
+            self.assertTrue(prove(run, mutant))
+            clean.write_bytes(mutant.read_bytes())
+            self.assertFalse(prove(run, clean))
+            self.assertFalse(prove(run, mutant))
+            fresh = verify.Harness()
+            self.assertFalse(prove(fresh, clean))
+            self.assertFalse(prove(fresh, mutant))
+
     def test_only_target_failure_after_clean_success_counts(self):
         verify.SCRATCH.mkdir(parents=True, exist_ok=True)
         with tempfile.TemporaryDirectory(dir=verify.SCRATCH) as tmp:

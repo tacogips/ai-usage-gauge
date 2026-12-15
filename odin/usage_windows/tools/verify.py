@@ -104,7 +104,8 @@ class Harness:
             out += f"\n[verify] expected output to contain: {must_contain!r}\n"
         if name == "mutant-lean":
             boundary_source = Path(argv[-1])
-            clean = any(r["stage"] == "lean-correspondence" and r["ok"] for r in self.results)
+            # Reject ambiguous runs, including a failed retry after a previous success.
+            clean = [r["ok"] for r in self.results if r["stage"] == "lean-correspondence"] == [True]
             if not clean or not expect_fail or not boundary_failure(boundary_source, out):
                 ok = False
                 out += "\n[verify] need a passing clean proof and only the interval counterexample\n"
