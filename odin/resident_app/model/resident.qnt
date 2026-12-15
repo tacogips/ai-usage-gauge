@@ -108,8 +108,9 @@ module resident {
 
   pure def desired(s: State): bool =
     if (s.quitting or s.trayModelClosed) false
-    else if (s.phase == "Idle" or s.phase == "Closing" or s.phase == "Draining" or s.phase == "Retired")
+    else if (s.phase == "Idle")
       (s.request == "Open" or s.pendingOpen) and s.request != "Close"
+    else if (s.phase == "Closing" or s.phase == "Draining" or s.phase == "Retired") false
     else if (s.phase == "Preparing" or s.phase == "Issued" or s.phase == "Live")
       s.request != "Close"
     else false
@@ -128,11 +129,14 @@ module resident {
 
   pure def reconcile(n: State, e: Effects): SE = {
     val want = desired(n)
-    if ((n.modelToggle != want or n.modelPrefsDirty) and not(n.trayModelClosed))
+    if (n.quitting) { s: n, e: e }
+    else if ((n.modelToggle != want or n.modelPrefsDirty) and not(n.trayModelClosed))
       { s: n, e: { ...e, correct: true, toggle: want } }
     else if (n.hostBehind) wantResync({ s: n, e: e })
     else { s: n, e: e }
   }
+
+  pure def protoS(s: State): SE = fatalS({ s: s, e: E0 }, "Protocol")
 
   pure def decideS(p: SE): SE = {
     val n = p.s
@@ -152,7 +156,7 @@ module resident {
       if (n.request == "Open") reconcile(n, { ...e, coalesced: true })
       else if (n.request == "Close") reconcile({ ...n, phase: "Closing", closeDue: true }, e)
       else if (n.phase == "Live" and n.applied < n.accepted)
-        reconcile(n, { ...e, apply: true, revision: n.accepted })
+        { s: n, e: { ...e, apply: true, revision: n.accepted } }
       else reconcile(n, e)
     } else {
       // Closing, Draining, Retired
@@ -200,25 +204,26 @@ module resident {
       else if (i.ok) { s: { ...s, attached: true }, e: E0 }
       else fatalS(none, nonzero(i.fault, "Terminal"))
     } else if (i.op == "Idle") {
-      if (s.phase == "Idle") {
-        if (s.outstanding != NONE or s.releaseClaimed) none
+      if (i.attempt != s.serial) protoS(s)
+      else if (s.phase == "Idle") {
+        if (s.outstanding != NONE or s.releaseClaimed) protoS(s)
         else { s: beginTurn(s), e: E0 }
       } else if (s.phase == "Retired") {
         if (s.releaseClaimed) none
         else { s: { ...s, releaseClaimed: true }, e: { ...E0, release: true, serial: s.serial } }
-      } else none
+      } else protoS(s)
     } else if (i.op == "Live") {
-      if (stale) none
+      if (stale) protoS(s)
       else if (s.phase == "Issued") { s: beginTurn({ ...s, phase: "Live" }), e: E0 }
       else if (s.phase == "Live" or s.phase == "Closing") { s: beginTurn(s), e: E0 }
-      else none
+      else protoS(s)
     } else if (i.op == "Draining") {
-      if (stale) none
+      if (stale) protoS(s)
       else if (s.phase == "Issued" or s.phase == "Live" or s.phase == "Closing" or s.phase == "Draining")
         { s: beginTurn({ ...s, phase: "Draining" }), e: E0 }
-      else none
+      else protoS(s)
     } else if (i.op == "Ended") {
-      if (stale) none
+      if (stale) protoS(s)
       else if (s.phase == "Issued" or s.phase == "Live" or s.phase == "Closing" or s.phase == "Draining") {
         val n = { ...s, phase: "Retired", ended: s.serial, outstanding: NONE, resyncUsed: false,
                   pollDue: false, routeDue: false, closeDue: false, request: "Wait" }
@@ -228,10 +233,8 @@ module resident {
             val q: SE = { s: record(p0.s, i.fault), e: { ...p0.e, fault: i.fault } }
             if (isFatal(i.fault)) fatalS(q, i.fault) else q
           } else p0
-        if (not(p1.s.quitting) and p1.s.modelToggle and not(p1.s.trayModelClosed))
-          { s: p1.s, e: { ...p1.e, correct: true, toggle: false } }
-        else p1
-      } else none
+        reconcile(p1.s, p1.e)
+      } else protoS(s)
     } else if (i.op == "Pump") {
       if (not(isOrdinary(s.phase)) or not(s.pollDue)) none
       else {
@@ -306,19 +309,13 @@ module resident {
     else if (i.op == "Prepared") {
       if (s.phase != "Preparing") none
       else if (i.ok and not(s.quitting) and s.request != "Close") {
-        val n = { ...s, prepared: true }
-        if (not(n.modelToggle) and not(n.trayModelClosed))
-          { s: n, e: { ...E0, correct: true, toggle: true } }
-        else if (n.hostBehind) wantResync({ s: n, e: E0 })
-        else { s: n, e: E0 }
+        reconcile({ ...s, prepared: true }, E0)
       } else {
         val n = { ...s, prepared: false, phase: "Idle", request: "Wait", pendingOpen: false }
         val p: SE =
           if (not(i.ok)) { s: record(n, "Attempt"), e: { ...E0, rollback: true, fault: "Attempt" } }
           else { s: n, e: { ...E0, rollback: true, canceled: true } }
-        if (p.s.modelToggle and not(p.s.quitting) and not(p.s.trayModelClosed))
-          { s: p.s, e: { ...p.e, correct: true, toggle: false } }
-        else p
+        reconcile(p.s, p.e)
       }
     } else if (i.op == "Correct") {
       val p: SE =
@@ -338,10 +335,10 @@ module resident {
     } else if (i.op == "Applied") {
       if (s.phase != "Live" or s.quitting) none
       else if (i.ok) {
-        if (s.applied < s.accepted) { s: { ...s, applied: s.accepted }, e: { ...E0, display: i.changed } }
-        else none
+        if (s.applied < s.accepted) reconcile({ ...s, applied: s.accepted }, { ...E0, display: i.changed })
+        else reconcile(s, E0)
       } else
-        { s: record({ ...s, phase: "Closing", closeDue: true }, "Attempt"), e: { ...E0, fault: "Attempt" } }
+        reconcile(record({ ...s, phase: "Closing", closeDue: true }, "Attempt"), { ...E0, fault: "Attempt" })
     } else if (i.op == "Reply") replyS({ s: s, e: E0 })
     else if (i.op == "Released") {
       if (s.phase != "Retired" or not(s.releaseClaimed) or i.attempt != s.serial) none
@@ -451,7 +448,8 @@ module resident {
   val tlcFaults = Set("None", "Attempt", "Publish", "Exhausted", "Terminal", "Cleanup")
   val tlcHosts = Set("Ok", "Drop", "ReplaceFailed")
   val tlcStamps = Set(NONE, 0, 1, 2)
-  val tlcIdle = Set(I("Idle"))
+  // Driver Idle boundaries carry the last serial; any other stamp is a protocol fault.
+  val tlcIdle = Set({ ...I("Idle"), attempt: st.serial })
   val tlcReply = Set(I("Reply"))
   val tlcDecide = Set(I("Decide"))
   val tlcReturn = tuples(tlcFaults, Bool).map(((f, b)) => { ...I("Return"), fault: f, ok: b })
@@ -496,11 +494,6 @@ module resident {
     else if (op == "Pump" or op == "Poll") (if (st.quitting) tlcDecide else tlcNext)
     else if (op == "Source") tlcOffer.union(tlcDecide)
     else if (eff.apply) tuples(Bool, Bool).map(((b, c)) => { ...I("Applied"), ok: b, changed: c })
-    else if (op == "Applied" and (pre.modelPrefsDirty or pre.modelToggle != desired(pre)) and not(pre.trayModelClosed))
-      tuples(tlcHosts, Bool, Bool).map(((h, m, b)) =>
-        { ...I("Correct"), host: h, committed: m, behind: b, toggle: desired(pre) })
-    else if (op == "Applied" and pre.hostBehind)
-      tuples(Bool, Bool).map(((b, h)) => { ...I("Resync"), ok: b, behind: h })
     else if (eff.update or eff.correct)
       tuples(tlcHosts, Bool, Bool).map(((h, m, b)) =>
         { ...I(if (eff.update) "Update" else "Correct"), host: h, committed: m, behind: b, toggle: eff.toggle })
@@ -512,6 +505,62 @@ module resident {
   action tlcStep = any {
     all { st.phase == "Done", st' = st, pre' = st, inp' = inp, eff' = E0, op' = op },
     all { st.phase != "Done", { nondet i = tlcChoices.oneOf() apply(i) } },
+  }
+
+  // ---- guided random walk ---------------------------------------------------
+  // Same executor discipline as tlcChoices, but the "good" pool uses only successful
+  // outcomes, matching stamps and no quit, so random traces reach opens, retirements and
+  // releases. Faults, drops and quits come only from the occasional full-pool pick.
+  val gStamp = Set(st.serial)
+  val gRevs = Set(st.accepted + 1).filter(x => x <= CAP)
+  val gCmds = tuples(Set("Open", "Close"), gStamp).map(((c, a)) =>
+    { ...I("Source"), command: c, attempt: a })
+  val gSource = Set(I("Source")).union(gCmds)
+  val gOffer = gRevs.map(r => { ...I("Offer"), revision: r, ok: true })
+  val gPoll =
+    tuples(Set("None", "OpenDashboard", "CloseDashboard", "SetShowCost", "Refresh"), Bool, Set(0, 1))
+      .map(((k, flag, mask)) =>
+        { ...I("Poll"), consumed: true, committed: true, ikind: k, iflag: flag, imask: mask })
+  val gPump = Set({ ...I("Pump"), ok: true })
+  val gHooks = Bool.map(c => { ...I("Hook"), attempt: st.serial, changed: c })
+  val gNext = gSource.union(gOffer).union(tlcDecide)
+  val gBoundary =
+    if (st.phase == "Idle" or st.phase == "Retired") tlcIdle
+    else {
+      val ends = Set({ ...I("Ended"), attempt: st.serial })
+      val drain = Set({ ...I("Draining"), attempt: st.serial })
+      if (st.phase == "Draining") ends.union(drain)
+      else ends.union(drain).union(Set({ ...I("Live"), attempt: st.serial }))
+    }
+  val goodChoices =
+    if (op == "init") tlcIdle
+    else if (eff.invalidate) Set({ ...I("Invalidated"), ok: true, detached: true })
+    else if (eff.release) Set({ ...I("Released"), attempt: eff.serial })
+    else if (op == "Released") tlcIdle
+    else if (op == "Reply") gBoundary
+    else if (op == "Idle" or op == "Live" or op == "Draining" or op == "Hook")
+      (if (op == "Live" or op == "Draining") gPump.union(gHooks) else gPump)
+    else if (eff.poll) gPoll
+    else if (op == "Pump" or op == "Poll") gNext
+    else if (op == "Source") gOffer.union(tlcDecide)
+    else if (eff.apply) Bool.map(c => { ...I("Applied"), ok: true, changed: c })
+    else if (eff.update or eff.correct)
+      Set({ ...I(if (eff.update) "Update" else "Correct"), committed: true, toggle: eff.toggle })
+    else if (op == "Offer" or op == "Update") tlcDecide
+    else if (eff.prepare) Set({ ...I("Prepared"), ok: true })
+    else if (eff.resync) Set({ ...I("Resync"), ok: true })
+    else tlcReply
+
+  action guidedStep = any {
+    all { st.phase == "Done", st' = st, pre' = st, inp' = inp, eff' = E0, op' = op },
+    all {
+      st.phase != "Done",
+      {
+        nondet roll = 0.to(19).oneOf()
+        nondet i = (if (roll < 19 and not(st.quitting) and goodChoices.size() > 0) goodChoices else tlcChoices).oneOf()
+        apply(i)
+      },
+    },
   }
 
 
@@ -586,12 +635,17 @@ module resident {
     .then(apply({ ...I("Offer"), revision: 1, ok: true }))
     .then(apply({ ...I("Update"), committed: true }))
 
-  action openTurn(k: int): bool =
-    apply(I("Idle"))
+  // Idle boundary, a successful pump, a committed tray click and one Open for serial k,
+  // decided but not yet prepared.
+  action openAttempt(k: int): bool =
+    apply({ ...I("Idle"), attempt: k })
       .then(apply({ ...I("Pump"), ok: true }))
       .then(apply({ ...I("Poll"), consumed: true, committed: true, ikind: "OpenDashboard" }))
       .then(apply({ ...I("Source"), command: "Open", attempt: k }))
       .then(apply(I("Decide")))
+
+  action openTurn(k: int): bool =
+    openAttempt(k)
       .then(apply({ ...I("Prepared"), ok: true }))
       .then(apply({ ...I("Correct"), committed: true, toggle: true }))
       .then(apply(I("Reply")))
@@ -604,11 +658,18 @@ module resident {
       .then(apply({ ...I("Draining"), attempt: k }))
       .then(apply({ ...I("Ended"), attempt: k }))
       .then(apply({ ...I("Correct"), committed: true }))
-      .then(apply(I("Idle")))
+      .then(apply({ ...I("Idle"), attempt: k }))
       .then(apply({ ...I("Released"), attempt: k }))
 
+  // Includes an idle replacement (revision 2 accepted while no attempt exists) followed by a
+  // fresh reopen that starts from the latest revision.
   run lifecycleTest =
-    startup.then(openTurn(0)).then(closeRetire(1)).then(openTurn(1))
+    startup.then(openTurn(0)).then(closeRetire(1))
+      .then(apply({ ...I("Offer"), revision: 2, ok: true }))
+      .then(apply({ ...I("Update"), committed: true }))
+      .expect(st.phase == "Idle" and st.accepted == 2 and eff.fault == "None")
+      .then(openTurn(1))
+      .expect(st.phase == "Issued" and st.applied == 2 and st.serial == 2)
       .then(apply({ ...I("Live"), attempt: 2 }))
       .then(apply({ ...I("Source"), command: "Quit" }))
       .then(apply(I("Decide"))).then(apply(I("Reply")))
@@ -616,7 +677,7 @@ module resident {
       .then(apply({ ...I("Return"), ok: true }))
       .then(apply({ ...I("Released"), attempt: 2 }))
       .then(apply({ ...I("Invalidated"), ok: true, detached: true }))
-      .expect(st.phase == "Done" and st.clean and st.serial == 2 and st.released == 2)
+      .expect(st.phase == "Done" and st.clean and st.serial == 2 and st.released == 2 and st.accepted == 2)
 
   run staleRejectTest =
     startup
@@ -652,7 +713,7 @@ module resident {
     startup.then(openTurn(0))
       .then(apply({ ...I("Ended"), attempt: 1, fault: "Attempt" }))
       .then(apply({ ...I("Correct"), committed: true }))
-      .then(apply(I("Idle")))
+      .then(apply({ ...I("Idle"), attempt: 1 }))
       .then(apply({ ...I("Released"), attempt: 1 }))
       .then(openTurn(1))
       .then(apply({ ...I("Live"), attempt: 2 }))
@@ -697,6 +758,54 @@ module resident {
       .then(apply(I("Reply")))
       .expect(eff.reply == "Close" and not(eff.apply) and not(eff.display))
 
+  // A queued reopen during drain stays labeled Open (toggle false) until it is admitted.
+  run queuedReopenKeepsToggleFalseTest =
+    startup.then(openTurn(0))
+      .then(apply({ ...I("Live"), attempt: 1 }))
+      .then(apply({ ...I("Draining"), attempt: 1 }))
+      .then(apply({ ...I("Source"), command: "Open", attempt: 1 }))
+      .then(apply(I("Decide")))
+      .expect(st.pendingOpen and not(desired(st)) and eff.correct and not(eff.toggle))
+
+  // Quit dominates: an accepted but unapplied revision is not applied once quitting.
+  run quitSuppressesApplyTest =
+    startup.then(openTurn(0))
+      .then(apply({ ...I("Live"), attempt: 1 }))
+      .then(apply({ ...I("Offer"), revision: 2, ok: true }))
+      .then(apply({ ...I("Update"), committed: true, toggle: true }))
+      .then(apply({ ...I("Source"), command: "Quit" }))
+      .then(apply(I("Decide")))
+      .expect(st.quitting and not(eff.apply) and not(eff.correct) and st.applied < st.accepted)
+
+  // A stale Ended stamp is an impossible driver boundary: protocol fault, no retirement.
+  run staleEndedIsProtocolFaultTest =
+    startup.then(openTurn(0))
+      .then(apply({ ...I("Ended"), attempt: 5 }))
+      .expect(eff.fault == "Protocol" and not(eff.retire) and st.phase == "Issued"
+              and st.quitting and st.terminal == "Protocol" and st.ended == 0)
+
+  // Released before a matching Ended consumed the loan is ignored.
+  run prematureReleasedIgnoredTest =
+    startup.then(openTurn(0))
+      .then(apply({ ...I("Released"), attempt: 1 }))
+      .expect(st.released == 0 and st.phase == "Issued" and st.outstanding == 1
+              and not(eff.release))
+
+  // A failed live application closes the attempt and corrects the toggle to false.
+  run failedAppliedClosesTest =
+    startup.then(openTurn(0))
+      .then(apply({ ...I("Live"), attempt: 1 }))
+      .then(apply({ ...I("Offer"), revision: 2, ok: true }))
+      .then(apply({ ...I("Update"), committed: true, toggle: true }))
+      .then(apply(I("Decide")))
+      .expect(eff.apply and not(eff.correct))
+      .then(apply({ ...I("Applied"), ok: false }))
+      .expect(st.phase == "Closing" and st.first == "Attempt" and eff.correct and not(eff.toggle)
+              and st.applied < st.accepted)
+
+  // Near-limit family (offsets 0..2 in resident_near, unshifted counters in resident_normal):
+  // duplicate rejection, the last legal serial increment 1 -> 2 after a full
+  // open/close/release cycle, then exhaustion on the next Open at the limit.
   run nearLimitTest =
     nearInit
       .then(apply({ ...I("Offer"), revision: 1, ok: true }))
@@ -705,6 +814,18 @@ module resident {
       .then(apply({ ...I("Update"), committed: true }))
       .then(apply({ ...I("Offer"), revision: 2, ok: true }))
       .expect(eff.rejected and st.accepted == 2)
+      .then(openTurn(0))
+      .then(closeRetire(1))
+      .expect(st.serial == 1 and st.released == 1 and st.phase == "Idle")
+      .then(openTurn(1))
+      .expect(st.serial == 2 and st.phase == "Issued" and eff.reply == "Open")
+      .then(closeRetire(2))
+      .expect(st.serial == 2 and st.released == 2 and st.phase == "Idle")
+      .then(openAttempt(2))
+      .expect(if (MAXV == 2)
+                (eff.fault == "Exhausted" and st.quitting and st.terminal == "Exhausted"
+                 and not(eff.prepare) and st.serial == 2)
+              else eff.prepare)
 }
 
 module resident_normal {

@@ -55,6 +55,11 @@ stop; they never run a driver, publish the tray, or free owners.
    and return Quit at the earliest boundary. Final `Ended` is still consumed.
 6. Severity: incomplete cleanup > other terminal failure > recovered error > clean. An
    injected failure is still a reported error; only its test accepts it.
+   An impossible driver boundary (stale, future or duplicate stamp, wrong phase, `Idle` with a
+   loan outstanding) is a `Protocol` fault: it never retires or releases anything, is not
+   counted as an `Ended`, and latches quit.
+   The tray toggle is false in Closing, Draining and Retired: a queued reopen stays labeled Open
+   until it is admitted.
 7. After the driver returns, `th.invalidate` runs exactly once (detach included). Cleanup
    is complete only if the host reports `cleanup_complete`, phase Zero, no installation,
    and an actual successful detach when still attached. Otherwise the host storage is

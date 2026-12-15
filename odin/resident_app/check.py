@@ -19,10 +19,9 @@ Gates, in order:
   3. dependent         vet/check, debug+speed tests, deps closure, consumer, native smoke
   4. negative controls only after every baseline passed
 
-STATUS: UNVERIFIED. This driver was written in a session that could not execute
-any tool. Its first real run may expose mistakes in the commands (quint output
-naming, odin flags, raven lean arguments) as well as in the code under test.
-Nothing here is evidence until a run directory with a PASS manifest exists.
+Evidence is the PASS manifest of a run directory, nothing else. Expected test
+names and counts are derived from the *_test.odin sources (see discover_tests)
+and bounded below by MIN_TESTS, so deleting a test fails the run.
 """
 
 from __future__ import annotations
@@ -57,14 +56,22 @@ MODES = (("debug", "-debug"), ("speed", "-o:speed"))
 # Bare -vet also vets upstream quint-odin and dependency test files, which fail under the
 # pinned compiler and are not editable here. Vet only the packages this directory owns.
 VET = ["-vet", "-vet-packages:resident_app,policy,replay,api_test,main"]
-POLICY_TESTS = ",".join(
-    "policy." + n
-    for n in (
-        "open_close_release_cycle", "release_requires_claim_and_ended", "quit_cancels_pending_during_drain",
-        "failed_preparation_needs_a_fresh_open", "exhausted_serial_quits", "hook_failure_closes_without_apply",
-        "done_is_absorbing", "random_walk_invariants",
-    )
-)
+# Lower bounds on the number of @(test) procedures per package (one table to update).
+# The exact executed names are discovered from the sources and the `Finished N tests`
+# line of every test stage must equal the discovered count.
+MIN_TESTS = {"policy": 8, "app": 3, "api": 3}
+# Native smoke scenarios are staged and run one per process, never in the inline suites.
+SMOKE_FILES = {"native_smoke_test.odin"}
+TEST_RE = re.compile(r"@\(test\)\s*\n\s*(\w+)\s*::\s*proc", re.M)
+
+
+def discover_tests(directory: Path, package: str, skip_files: set[str] = frozenset()) -> list[str]:
+    names: list[str] = []
+    for f in sorted(directory.glob("*_test.odin")):
+        if f.name in skip_files:
+            continue
+        names += [f"{package}.{n}" for n in TEST_RE.findall(f.read_text(encoding="utf-8"))]
+    return names
 INDEP_SETS = {
     "policy": {"odin/resident_app/policy"},
     "replay": {"odin/resident_app/replay", "odin/resident_app/policy", "quint-odin"},
@@ -113,6 +120,11 @@ class Run:
         self.problems: list[str] = []
         self.started = time.time()
         self.tools: dict[str, str] = {}
+        self.notes: dict[str, object] = {}
+        self.write_manifest("running")
+
+    def record_note(self, key: str, value: object) -> None:
+        self.notes[key] = value
         self.write_manifest("running")
 
     # ---- manifest (atomic) -------------------------------------------------
@@ -123,6 +135,7 @@ class Run:
             "elapsed": round(time.time() - self.started, 1),
             "tools": self.tools,
             "problems": sorted(set(self.problems)),
+            "notes": self.notes,
             "stages": self.stages,
         }
         for target in (self.R / "manifest.json", STATUS):
@@ -209,6 +222,25 @@ class Run:
         self.write_manifest("running")
         return ok, out
 
+    def synthetic(self, name: str, ok: bool, detail: str, *, rejected: bool = True) -> bool:
+        """Record an in-process checker control as a manifest stage with a complete log.
+
+        `rejected` controls: the checker is expected to reject the mutated evidence, so a
+        stage is `ok` when it did (exit 1 == expected 1)."""
+        log = self.R / "logs" / f"{name}.log"
+        exit_code = 1 if rejected else 0
+        log.write_text(f"$ (in-process evidence checker) {name}\n{detail}\n[exit {exit_code}]\n[{'ok' if ok else 'FAIL'}]\nEND-OF-LOG\n",
+                       encoding="utf-8")
+        rec = {
+            "stage": name, "argv": ["(in-process)", name], "cwd": str(ROOT), "exit": exit_code if ok else 0,
+            "expected_exit": exit_code, "timeout": False, "timeout_s": 0, "ok": ok, "why": "" if ok else detail,
+            "secs": 0.0, "log": str(log), "log_sha256": sha256_file(log), "artifacts": {},
+        }
+        self.stages.append(rec)
+        print(f"[{'ok' if ok else 'FAIL'}] {name} (in-process) {log}", flush=True)
+        self.write_manifest("running")
+        return ok
+
     # ---- odin wrappers ---------------------------------------------------------
     def odin_build(self, name: str, package: Path, opt: str, extra: list[str] | None = None, **kw) -> tuple[bool, Path]:
         argv = [sys.executable, "-B", "scripts/odin-build.py", "build", str(package), COLLECTION, ATTRS, *VET, opt, *(extra or [])]
@@ -252,6 +284,21 @@ def mirror(run: Run, name: str) -> Path:
     return dest
 
 
+def api_test_dependencies(report: Path) -> set[str]:
+    # ODIN_TEST includes tagged test files of imported packages. Require their
+    # exact entry files in this export before accounting for test-only imports.
+    exported = {Path(f).resolve() for f in json.loads(report.read_text())["source_files"]}
+    extras = set()
+    for entry, dirs in (
+        ("odin/dashboard_scene/replay_test.odin", {"odin/dashboard_scene/replay/decode", "quint-odin"}),
+        ("vendor/gekko/text/interleave_test.odin", {"vendor/gekko/paths"}),
+    ):
+        source = ROOT / entry
+        if source in exported and "#+test" in source.read_text().split("package ", 1)[0].splitlines():
+            extras.update(dirs)
+    return extras
+
+
 def deps_set(report: Path) -> set[str]:
     sources = json.loads(report.read_text())["source_files"]
     out = set()
@@ -286,6 +333,80 @@ def check_closure(run: Run, label: str, got: set[str], required: set[str], exact
     for bad in FORBIDDEN_IN_PRODUCTION:
         if label in ("policy", "resident_app", "consumer") and any(d == bad or d.startswith(bad + "/") for d in got):
             run.problem(f"{label}: production closure includes {bad}")
+
+
+# ---- public API probes -----------------------------------------------------------------
+
+GAUGE_COLLECTION = f"-collection:gauge={ROOT / 'odin'}"
+# Valid importing probe: public vocabulary only.
+PUBLIC_PROBE = """package probe
+
+import ra "gauge:resident_app"
+
+main :: proc() {
+	cfg: ra.Config
+	snap: ra.Snapshot
+	in_ := ra.Input{command = .Open}
+	view: ra.View
+	ev: ra.Event
+	rep: ra.Report
+	f: ra.Failure
+	runner := ra.run
+	_, _, _, _, _, _, _ = cfg, snap, in_, view, ev, rep, f
+	_ = runner
+	_ = ra.WINDOW_TITLE
+	_ = ra.MAX_SESSIONS
+}
+"""
+# Internal symbols that must be package-private: (name, kind) with kind in type|const|proc.
+PRIVATE_SYMBOLS = (
+    ("Scope", "type"), ("MAX_EFFECT_DEPTH", "const"), ("admit", "proc"), ("tray_input", "proc"),
+    ("host_class", "proc"), ("policy_intent", "proc"), ("tray_intent", "proc"), ("external_intent", "proc"),
+    ("Mailbox", "type"), ("Attempt", "type"), ("attempt_hooks", "proc"), ("apply_content", "proc"),
+    ("Prepare_Result", "type"), ("prepare_attempt", "proc"), ("release_attempt", "proc"),
+)
+
+
+def private_probe(sym: str, kind: str) -> str:
+    body = {
+        "type": f"\tv: ra.{sym}\n\t_ = v\n",
+        "const": f"\tv := ra.{sym}\n\t_ = v\n",
+        "proc": f"\tp := ra.{sym}\n\t_ = p\n",
+    }[kind]
+    return f"package probe\n\nimport ra \"gauge:resident_app\"\n\nmain :: proc() {{\n{body}}}\n"
+
+
+def probe_dir(run: Run, stage: str) -> Path:
+    return hashed_dir(run.R / stage, ROOT / PKG) / "probe"
+
+
+def write_probe(run: Run, stage: str, source: str) -> None:
+    d = probe_dir(run, stage)
+    d.mkdir(parents=True, exist_ok=True)
+    (d / "probe.odin").write_text(source, encoding="utf-8")
+
+
+def probe_argv(run: Run, stage: str) -> list[str]:
+    return ["odin", "check", str(probe_dir(run, stage)), COLLECTION, GAUGE_COLLECTION, ATTRS]
+
+
+def itf_effect_counts(paths: list[Path]) -> dict[str, int]:
+    """Count lifecycle effects (Open replies, retirements, releases) in exported ITF traces."""
+    counts = {"open": 0, "retire": 0, "release": 0, "states": 0}
+    for path in paths:
+        try:
+            states = json.loads(path.read_text(encoding="utf-8")).get("states", [])
+        except (OSError, ValueError):
+            continue
+        for st in states:
+            eff = next((v for k, v in st.items() if k == "eff" or k.endswith("::eff")), None)
+            if not isinstance(eff, dict):
+                continue
+            counts["states"] += 1
+            counts["open"] += eff.get("reply") == "Open"
+            counts["retire"] += eff.get("retire") is True
+            counts["release"] += eff.get("release") is True
+    return counts
 
 
 # ---- native evidence ------------------------------------------------------------------
@@ -386,6 +507,39 @@ def verify_native(case: str, log: str) -> list[str]:
                 p.append(f"missing or out-of-order evidence: {tag}")
                 break
             pos = nxt
+        # Healthy driver results report completed == submitted == finished with no failure.
+        for e in ended:
+            try:
+                if not (int(e["submitted"]) == int(e["finished"]) == int(e["completed"]) > 0 and int(e["failed"]) == 0):
+                    p.append(f"Ended attempt {e.get('attempt')}: completed != submitted or failed frames")
+            except (KeyError, ValueError):
+                p.append(f"Ended attempt {e.get('attempt')}: incomplete GPU counters")
+        # The scene aggregate observed through ds.query_view must follow the accepted snapshot:
+        # attempt 1 renders A, attempt 2 renders the different aggregate B.
+        queries: dict[str, str] = {}
+        for l in lines:
+            if "scene-query" in l:
+                d = kv(l)
+                if "attempt" in d and "total" in d:
+                    queries.setdefault(d["attempt"], d["total"])
+        if set(queries) != {"1", "2"}:
+            p.append(f"scene-query evidence for attempts {sorted(queries)}, want ['1', '2']")
+        elif queries["1"] == queries["2"]:
+            p.append("scene-query: attempt 2 aggregate equals attempt 1 (replacement not rendered)")
+        # Positive-wait pumps while Live (not only while Idle).
+        live_pumps = 0
+        for l in native:
+            m_live = re.search(r"\bpump\b.*\blive=(\d+)", l)
+            if m_live:
+                live_pumps += int(m_live.group(1))
+            elif " pump phase=Live" in l:
+                live_pumps += 1
+        if live_pumps < 1:
+            p.append("no successful positive-wait pump observed while Live")
+        # Idle draw counts are observed, not asserted by a constant string.
+        idle_draws = [kv(l).get("idle_draws") for l in lines if "idle_draws=" in l]
+        if not idle_draws or any(v != "0" for v in idle_draws):
+            p.append(f"idle draw counts {idle_draws}, want at least one observation and all 0")
         if r.get("severity") != "Clean":
             p.append(f"baseline severity {r.get('severity')}")
     else:
@@ -467,9 +621,22 @@ def main() -> int:
     if not pre_ok:
         run.problem("prerequisite gate failed: odin/tray_host does not compile; dependent stages are blocked (coordinator action)")
 
-    # 2a. Policy tests (independent of tray_host).
+    # 2a. Policy tests (independent of tray_host). Exact count from the discovered sources.
+    suites = {
+        "policy": discover_tests(ROOT / PKG / "policy", "policy"),
+        "app": discover_tests(ROOT / PKG, "resident_app", SMOKE_FILES),
+        "api": discover_tests(ROOT / PKG / "api_test", "api_test"),
+    }
+    for key, names in suites.items():
+        if len(names) < MIN_TESTS[key] or len(set(names)) != len(names):
+            run.problem(f"{key} tests: found {len(names)} ({len(set(names))} distinct), need at least {MIN_TESTS[key]} unique")
+
+    def finished(key: str) -> str:
+        return rf"Finished {len(suites[key])} tests?\b"
+
     for mode, opt in MODES:
-        run.odin_test(f"test-policy-{mode}", PKG / "policy", opt, POLICY_TESTS, extra=[], match=None)
+        run.odin_test(f"test-policy-{mode}", PKG / "policy", opt, ",".join(suites["policy"]), extra=[],
+                      match=finished("policy"))
 
     # 2b. Lean: prove, olean, audit, vectors.
     mir = mirror(run, "mirror")
@@ -523,22 +690,40 @@ def main() -> int:
                                  f"--out-itf={traces}/directed/{{test}}.itf.json"], cwd=qwork["dir"], env=qenv, match=r"[1-9]\d* passing")
     run.stage("quint-directed-near", ["quint", "test", str(model), "--main", "resident_near", "--backend", "rust", "--match", "nearLimitTest",
                                       f"--out-itf={traces}/directed-near/{{test}}.itf.json"], cwd=qwork["dirn"], env=qenv, match=r"[1-9]\d* passing")
+    # Random walks use the guided executor-discipline step so lifecycles are exercised:
+    # the unguided `step` mostly hits protocol faults and quits within a few steps.
     for seed, sub, w in ((7, "seed7", "r7"), (20261216, "seed20261216", "r2026")):
         run.stage(f"quint-random-{seed}", ["quint", "run", str(model), "--main", "resident_normal", "--backend", "rust", "--invariant", "safe",
+                                           "--step", "guidedStep",
                                            "--max-samples", "100", "--max-steps", "60", "--n-traces", "5", "--seed", str(seed),
                                            f"--out-itf={traces}/{sub}/random_{{seq}}.itf.json"], cwd=qwork[w], env=qenv)
     run.stage("quint-random-near", ["quint", "run", str(model), "--main", "resident_near", "--backend", "rust", "--invariant", "safe",
-                                    "--init", "nearInit", "--max-samples", "100", "--max-steps", "40", "--n-traces", "5", "--seed", "7",
+                                    "--init", "nearInit", "--step", "guidedStep", "--max-samples", "100", "--max-steps", "40",
+                                    "--n-traces", "5", "--seed", "7",
                                     f"--out-itf={traces}/near/near_{{seq}}.itf.json"], cwd=qwork["near"], env=qenv)
     run.stage("quint-tlc-near", ["quint", "verify", str(model), "--main", "resident_near", "--backend", "tlc", "--init", "nearInit",
                                  "--step", "tlcStep", "--invariant", "safe", "--max-steps", "12"], cwd=qwork["tlc"], env=qenv, timeout=3000,
                                  match=r"(?s)Model checking completed\. No error has been found\..*?\n[1-9][0-9,]* states generated, [1-9][0-9,]* distinct states found, 0 states left on queue\.\s+The depth of the complete state graph search is (?:1[2-9]|[2-9][0-9]|[1-9][0-9]{2,})\..*?\[ok\] No violation found")
     directed = sorted((traces / "directed").glob("*.itf.json"))
     needed = {"lifecycleTest", "staleRejectTest", "coalesceTest", "delayedDrainTest", "failedPreparationTest",
-              "rejectedInitRecoveryTest", "committedBehindResyncTest", "quitDuringDrainTest", "detachFailureTest", "hookFailureClosesTest"}
+              "rejectedInitRecoveryTest", "committedBehindResyncTest", "quitDuringDrainTest", "detachFailureTest", "hookFailureClosesTest",
+              "queuedReopenKeepsToggleFalseTest", "staleEndedIsProtocolFaultTest", "prematureReleasedIgnoredTest",
+              "failedAppliedClosesTest", "quitSuppressesApplyTest", "nearLimitTest"}
     have = {p.name.split("::")[-1].split(".")[0] for p in directed}
     if needed - have:
         run.problem(f"missing directed traces: {sorted(needed - have)}")
+    near_directed = {p.name.split("::")[-1].split(".")[0] for p in (traces / "directed-near").glob("*.itf.json")}
+    if "nearLimitTest" not in near_directed:
+        run.problem("missing near-limit directed trace (final serial increment and exhaustion witness)")
+    # Random walks must not be vacuous: lifecycle effects must occur in the random traces alone.
+    rnd = itf_effect_counts(sorted((traces / "seed7").glob("*.itf.json")) + sorted((traces / "seed20261216").glob("*.itf.json")))
+    for label in ("open", "retire", "release"):
+        if rnd.get(label, 0) < 1:
+            run.problem(f"random Quint traces never exercised {label} (counts {rnd})")
+    rnd_near = itf_effect_counts(sorted((traces / "near").glob("*.itf.json")))
+    if rnd_near.get("open", 0) < 1:
+        run.problem(f"near random Quint traces never opened an attempt (counts {rnd_near})")
+    run.record_note("random-itf-effect-counts", {"normal": rnd, "near": rnd_near})
     for sub, count in (("seed7", 5), ("seed20261216", 5), ("near", 5)):
         got = len(list((traces / sub).glob("*.itf.json")))
         if got != count:
@@ -581,10 +766,19 @@ def main() -> int:
         run.stage("check-resident-app", ["odin", "check", str(PKG), "-no-entry-point", COLLECTION, ATTRS, *VET])
         run.stage("check-policy", ["odin", "check", str(PKG / "policy"), "-no-entry-point", ATTRS, *VET])
         for mode, opt in MODES:
-            run.odin_test(f"test-app-{mode}", PKG, opt,
-                          "resident_app.host_class_table,resident_app.intent_round_trip,resident_app.external_intents_exclude_internal_ones")
-            run.odin_test(f"test-api-{mode}", PKG / "api_test", opt,
-                          "api_test.config_is_validated,api_test.initial_snapshot_is_admitted,api_test.admit_accepts_bounds")
+            run.odin_test(f"test-app-{mode}", PKG, opt, ",".join(suites["app"]), match=finished("app"))
+            api_deps = run.R / f"deps-api-{mode}.json"
+            run.odin_test(f"test-api-{mode}", PKG / "api_test", opt, ",".join(suites["api"]), match=finished("api"),
+                          extra=["-export-dependencies:json", f"-export-dependencies-file:{api_deps}"])
+            if api_deps.is_file():
+                got = deps_set(api_deps)
+                check_closure(run, f"api_test-{mode}", got, APP_DIRS | TRANSITIVE_DIRS | {"odin/resident_app/api_test"} | api_test_dependencies(api_deps),
+                              exact=False, extra_ok=set())
+                for bad in ("odin/resident_app/consumer", "odin/resident_app/replay"):
+                    if any(d == bad or d.startswith(bad + "/") for d in got):
+                        run.problem(f"api_test-{mode}: closure includes {bad}")
+            else:
+                run.problem(f"test-api-{mode}: no dependency export")
         consumers = {}
         for mode, opt in MODES:
             ok, exe = run.odin_build(f"consumer-{mode}", PKG / "consumer", opt)
@@ -608,8 +802,8 @@ def main() -> int:
                 if label == "policy":
                     check_closure(run, label, got, INDEP_SETS["policy"], exact=True)
                 else:
-                    need = set(APP_DIRS) | ({"odin/resident_app/consumer"} if label == "consumer" else set())
-                    check_closure(run, label, got, need, exact=False, extra_ok=TRANSITIVE_DIRS | {"odin/resident_app/consumer"})
+                    need = set(APP_DIRS) | TRANSITIVE_DIRS | ({"odin/resident_app/consumer"} if label == "consumer" else set())
+                    check_closure(run, label, got, need, exact=False, extra_ok=set())
         # External consumer: finite public-API invocation.
         for mode in ("debug", "speed"):
             exe = consumers.get(mode)
@@ -632,9 +826,10 @@ def main() -> int:
                 run.problem(f"smoke {case}: {prob}")
             if ok_d:
                 (run.R / f"smoke-{case}.evidence").write_text(out_d, encoding="utf-8")
-        probe_dir = run.R / "probe"
-        probe_dir.mkdir()
-        run.stage("probe-public-api", ["odin", "check", str(PKG / "consumer"), COLLECTION, ATTRS, "-no-entry-point"])
+        # A valid importing probe over the public vocabulary only; the privacy and
+        # production-absence probes (negative controls) run after every baseline passed.
+        write_probe(run, "valid", PUBLIC_PROBE)
+        run.stage("probe-public-api", probe_argv(run, "valid"))
 
     # 4. Negative controls only from a clean baseline.
     if any(not s["ok"] for s in run.stages if s["expected_exit"] == 0) or run.problems:
@@ -674,26 +869,33 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
         run.problem("control tree does not reproduce the passing baseline")
         return
     # Policy mutations: each must produce the predicted first replay mismatch.
+    # The Lean-vector replay and the Quint ITF replay must BOTH detect each mutation: the ITF
+    # replay through a dedicated directed witness, the vectors through the enumerated cases.
     muts = [
         ("stale-routing", "policy/transition.odin",
          "\tcase .Ended:\n\t\tif i.attempt != s.serial || s.outstanding != s.serial {",
          "\tcase .Ended:\n\t\tif s.outstanding != s.serial {",
-         r"(first divergence: trace .+ step \d+ op Ended|vector \S+ \([^)]+\) op Ended)"),
+         "Ended"),
         ("release-before-ended", "policy/transition.odin",
          "\t\tif s.phase != .Retired || !s.release_claimed || i.attempt != s.serial {",
          "\t\tif i.attempt != s.serial {",
-         r"(first divergence: trace .+ step \d+ op Released|vector \S+ \([^)]+\) op Released)"),
+         "Released"),
         ("quit-dominance", "policy/transition.odin",
          "\tif n.quitting {\n\t\treturn\n\t}\n\tswitch n.phase {\n\tcase .Idle:",
          "\tswitch n.phase {\n\tcase .Idle:",
-         r"(first divergence: trace .+ step \d+ op Decide|vector \S+ \([^)]+\) op Decide)"),
+         "Decide"),
     ]
-    for name, rel, old, new, expect in muts:
+    for name, rel, old, new, op in muts:
         tree = make_ctl_tree(run, name)
         if mutate(run, tree / PKG / rel, old, new, name):
-            ok, _, _ = run.odin_test(f"ctl-{name}", tree / PKG / "replay", "-debug", names, env=renv, expect=1, match=expect)
+            itf_pat = rf"first divergence: trace \S+ step \d+ op {op}"
+            vec_pat = rf"vector \S+ \([^)]+\) op {op}"
+            # Both tests run in one process; both patterns must appear in the same log.
+            both = rf"^(?=[\s\S]*{itf_pat})(?=[\s\S]*{vec_pat})"
+            ok, _, _ = run.odin_test(f"ctl-{name}", tree / PKG / "replay", "-debug", names, env=renv, expect=1, match=both)
             if not ok:
-                run.problem(f"control {name}: mutated policy did not fail with the predicted divergence")
+                run.problem(f"control {name}: mutated policy was not detected by BOTH the ITF and the vector replay")
+    privacy_controls(run)
     # Falsified theorem.
     tree = make_ctl_tree(run, "theorem")
     vl = tree / PKG / "proofs" / "Verified.lean"
@@ -737,6 +939,7 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
         if verify_native(case, good + "\nEND-OF-LOG"):
             run.problem(f"control evidence: pristine {case} log does not verify")
             continue
+        trailer = "\nEND-OF-LOG"
         variants = {
             "baseline": [
                 ("revision-lost", lambda t: re.sub(r"installed_revision=\d+", "installed_revision=0", t), "advance the installed revision"),
@@ -746,15 +949,64 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
                 ("serial-reused", lambda t: t.replace("ended attempt=2", "ended attempt=1"), "Ended attempts"),
                 ("truncated", lambda t: t.split("SMOKE_END")[0], "truncated"),
                 ("leak-injected", lambda t: t + "\nleak of 32 bytes\n", "memory or panic"),
+                ("completion-mismatch", lambda t: re.sub(r"(source=driver ended attempt=2 .*?completed=)(\d+)",
+                                                         lambda m: m.group(1) + str(int(m.group(2)) + 1), t), "completed != submitted"),
+                ("scene-query-lost", lambda t: "\n".join(l for l in t.splitlines() if "scene-query" not in l), "scene-query"),
+                ("scene-query-stale", _same_query, "aggregate equals"),
+                ("live-pump-lost", lambda t: "\n".join(l for l in t.splitlines() if not re.search(r"\bpump\b.*(live=|phase=Live)", l)),
+                 "while Live"),
+                ("idle-draws-nonzero", lambda t: re.sub(r"idle_draws=0", "idle_draws=3", t), "idle draw counts"),
             ],
             "recovery": [
                 ("recovery-failure-lost", lambda t: t.replace("failure=Init_Rejected", "failure=None"), "Init_Rejected"),
             ],
         }[case]
         for vname, fn, expect in variants:
-            probs = verify_native(case, fn(good))
-            if not any(expect in x for x in probs):
+            mutated = fn(good)
+            if mutated == good:
+                run.synthetic(f"ctl-evidence-{case}-{vname}", False, "mutation did not change the passing log")
+                continue
+            # A truncated log has, by definition, lost its trailer too; every other variant keeps it.
+            probs = verify_native(case, mutated if vname == "truncated" else mutated + trailer)
+            hit = any(expect in x for x in probs)
+            run.synthetic(f"ctl-evidence-{case}-{vname}", hit,
+                          f"expected rejection /{expect}/; checker reported {probs}")
+            if not hit:
                 run.problem(f"control {case}/{vname}: checker did not reject with /{expect}/ (got {probs})")
+
+
+def _same_query(text: str) -> str:
+    """Give attempt 2 the same scene aggregate as attempt 1 (replacement not rendered)."""
+    m = re.search(r"scene-query attempt=1 .*?total=(\S+)", text)
+    if not m:
+        return text
+    return re.sub(r"(scene-query attempt=2 .*?total=)\S+", lambda x: x.group(1) + m.group(1), text)
+
+
+def privacy_controls(run: Run) -> None:
+    """Negative visibility probes. The valid importing probe already passed as a baseline."""
+    for sym, kind in PRIVATE_SYMBOLS:
+        stage = f"probe-private-{sym}"
+        write_probe(run, stage, private_probe(sym, kind))
+        ok, _ = run.stage(stage, probe_argv(run, stage), expect=1,
+                          match=rf"'?{re.escape(sym)}'? is not exported by '?resident_app'?")
+        if not ok:
+            run.problem(f"privacy probe: {sym} is reachable or failed with an unrelated error")
+    # Production absence of the ODIN_TEST-only refusal seam: pristine check first, then the probe.
+    tree = make_ctl_tree(run, "absence")
+    gk = f"-collection:gekko={tree / 'vendor' / 'gekko'}"
+    pkg = tree / PKG
+    ok, _ = run.stage("probe-absence-pristine", ["odin", "check", str(pkg), "-no-entry-point", gk, ATTRS])
+    if not ok:
+        run.problem("absence probe: pristine production copy does not compile")
+        return
+    (pkg / "zz_absence_probe.odin").write_text(
+        "#+build darwin\npackage resident_app\n\nabsence_probe :: proc() -> u64 {\n\treturn test_refuse_init_serial\n}\n",
+        encoding="utf-8")
+    ok, _ = run.stage("probe-absence", ["odin", "check", str(pkg), "-no-entry-point", gk, ATTRS], expect=1,
+                      match=r"Undeclared name: test_refuse_init_serial")
+    if not ok:
+        run.problem("absence probe: test_refuse_init_serial is visible to production builds")
 
 
 def finish(run: Run, before: dict) -> int:

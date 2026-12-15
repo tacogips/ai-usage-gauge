@@ -12,11 +12,13 @@ import th "../tray_host"
 import si "gekko:status_item"
 import win "gekko:window"
 
-@(private = "file")
+@(private = "package")
 g_active: u32
 
+@(private = "package")
 MAX_EFFECT_DEPTH :: 4
 
+@(private = "package")
 Scope :: struct {
 	cfg:           Config,
 	allocator:     mem.Allocator,
@@ -48,6 +50,13 @@ fail :: proc(sc: ^Scope, f: Failure, fatal: bool) {
 	if fatal && sc.report.first_terminal.code == .None {
 		sc.report.first_terminal = f
 	}
+}
+
+// True when the policy newly latched a terminal fault since `before` was sampled.
+// Whether a fault is terminal is a policy fact, never inferred from the fault name.
+@(private = "file")
+became_terminal :: proc(sc: ^Scope, before: pol.Fault) -> bool {
+	return before == .None && sc.s.terminal != .None
 }
 
 @(private = "file")
@@ -168,6 +177,7 @@ drain_hooks :: proc(sc: ^Scope) {
 do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool) {
 	in_ := tray_input(snap, toggle)
 	rep := th.update(sc.host, &in_)
+	before := sc.s.terminal
 	e := feed(sc, pol.Input {
 		op        = .Update,
 		host      = host_class(rep),
@@ -185,7 +195,7 @@ do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool) {
 		emit(sc, .Source, .Update, .Rejected, Event{has_host = true, host = rep})
 	}
 	if e.fault != .None {
-		fail(sc, host_failure(sc, .Update, rep), pol.is_fatal(e.fault))
+		fail(sc, host_failure(sc, .Update, rep), became_terminal(sc, before))
 	}
 }
 
@@ -193,6 +203,7 @@ do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool) {
 do_correct :: proc(sc: ^Scope, toggle: bool, depth: int) {
 	in_ := tray_input(&sc.accepted, toggle)
 	rep := th.update(sc.host, &in_)
+	before := sc.s.terminal
 	e := feed(sc, pol.Input {
 		op        = .Correct,
 		host      = host_class(rep),
@@ -202,7 +213,7 @@ do_correct :: proc(sc: ^Scope, toggle: bool, depth: int) {
 	})
 	emit(sc, .Native_Host, .Correct, disp(rep.model_accepted), Event{has_host = true, host = rep})
 	if e.fault != .None {
-		fail(sc, host_failure(sc, .Correct, rep), pol.is_fatal(e.fault))
+		fail(sc, host_failure(sc, .Correct, rep), became_terminal(sc, before))
 	}
 	handle(sc, e, depth + 1)
 }
@@ -210,16 +221,17 @@ do_correct :: proc(sc: ^Scope, toggle: bool, depth: int) {
 @(private = "file")
 do_resync :: proc(sc: ^Scope, depth: int) {
 	rep := th.resync(sc.host)
+	before := sc.s.terminal
 	e := feed(sc, pol.Input{op = .Resync, ok = rep.outcome == .Ok, behind = rep.phase == .Behind})
 	emit(sc, .Native_Host, .Resync, disp(rep.outcome == .Ok), Event{has_host = true, host = rep})
 	if e.fault != .None {
-		fail(sc, host_failure(sc, .Resync, rep), pol.is_fatal(e.fault))
+		fail(sc, host_failure(sc, .Resync, rep), became_terminal(sc, before))
 	}
 	handle(sc, e, depth + 1)
 }
 
 @(private = "file")
-do_apply :: proc(sc: ^Scope) {
+do_apply :: proc(sc: ^Scope, depth: int) {
 	a := sc.attempt
 	if a == nil {
 		return
@@ -236,6 +248,9 @@ do_apply :: proc(sc: ^Scope) {
 	if e.display && a.win != nil {
 		win.request_display(a.win)
 	}
+	// Applied owns the correction or resync that follows the live outcome. A failed
+	// application has already forced the desired toggle to false.
+	handle(sc, e, depth + 1)
 }
 
 @(private = "file")
@@ -268,7 +283,7 @@ handle :: proc(sc: ^Scope, e: pol.Effects, depth: int) {
 		do_prepare(sc, depth)
 	}
 	if e.apply {
-		do_apply(sc)
+		do_apply(sc, depth)
 	}
 	if e.correct {
 		do_correct(sc, e.toggle, depth)
@@ -294,6 +309,7 @@ do_poll :: proc(sc: ^Scope) {
 	if rep.overflow_observed && rep.overflow {
 		inc(sc, &sc.report.overflows)
 	}
+	before := sc.s.terminal
 	e := feed(sc, pol.Input {
 		op        = .Poll,
 		host      = host_class(rep),
@@ -307,7 +323,7 @@ do_poll :: proc(sc: ^Scope) {
 	}
 	emit(sc, .Native_Host, .Poll, .Observed, Event{has_host = true, host = rep, intent = rep.intent})
 	if e.fault != .None {
-		fail(sc, host_failure(sc, .Poll, rep), pol.is_fatal(e.fault))
+		fail(sc, host_failure(sc, .Poll, rep), became_terminal(sc, before))
 	}
 	if e.notify {
 		inc(sc, &sc.report.intents)
@@ -322,9 +338,21 @@ do_poll :: proc(sc: ^Scope) {
 offer :: proc(sc: ^Scope, snap: ^Snapshot) {
 	err := admit(snap, sc.allocator)
 	e := feed(sc, pol.Input{op = .Offer, revision = snap.revision if snap != nil else 0, ok = err == .None})
-	if e.rejected || e.canceled {
+	if e.canceled {
+		// Quitting: the offer is dropped without being judged.
+		emit(sc, .Source, .Validate, .Canceled)
+		return
+	}
+	if e.rejected {
 		inc(sc, &sc.report.rejected_updates)
-		emit(sc, .Source, .Validate, .Rejected)
+		f := Failure {
+			code     = err if err != Error.None else Error.Revision,
+			stage    = .Validate,
+			attempt  = sc.s.serial,
+			revision = snap.revision if snap != nil else 0,
+		}
+		fail(sc, f, false)
+		emit(sc, .Source, .Validate, .Rejected, Event{failure = f})
 		return
 	}
 	if e.update {
@@ -395,40 +423,50 @@ classify :: proc(r: win.Result) -> pol.Fault {
 
 @(private = "file")
 handle_ended :: proc(sc: ^Scope, ev: win.Resident_Event) {
+	// Earlier startup, draw and close facts precede the classification of Ended.
 	drain_hooks(sc)
 	r := ev.result
+	fault := classify(r)
+	e := feed(sc, pol.Input{op = .Ended, attempt = ev.attempt, fault = fault})
+	if !e.retire {
+		// An impossible Ended is a protocol fault, never a retirement: it must not
+		// overwrite the retained last Ended or count as one.
+		emit(sc, .Driver, .Ended, .Failed, Event{has_result = true, result = r})
+		handle(sc, e, 0)
+		return
+	}
 	sc.report.last_ended = r
 	sc.report.has_ended = true
 	inc(sc, &sc.report.ended)
-	fault := classify(r)
 	if r.failure != .None {
 		fail(sc, Failure{code = .Window, stage = .Ended, attempt = ev.attempt, window = r}, fault == .Terminal)
 	}
-	e := feed(sc, pol.Input{op = .Ended, attempt = ev.attempt, fault = fault})
 	emit(sc, .Driver, .Ended, .Observed, Event{has_result = true, result = r})
 	handle(sc, e, 0)
 }
 
 @(private = "file")
-begin_idle :: proc(sc: ^Scope) {
-	if sc.s.phase == .Retired {
-		e := feed(sc, pol.Input{op = .Idle})
-		if e.release {
-			release_attempt(sc)
-			inc(sc, &sc.report.releases)
-			emit(sc, .Internal, .Release, .Accepted)
-			feed(sc, pol.Input{op = .Released, attempt = e.serial})
-		}
+begin_idle :: proc(sc: ^Scope, attempt: u64) {
+	e := feed(sc, pol.Input{op = .Idle, attempt = attempt})
+	if e.release {
+		release_attempt(sc)
+		inc(sc, &sc.report.releases)
+		emit(sc, .Internal, .Release, .Accepted)
+		feed(sc, pol.Input{op = .Released, attempt = e.serial})
+		// The saved Idle boundary is applied once after the release acknowledgment.
+		feed(sc, pol.Input{op = .Idle, attempt = attempt})
 	}
-	feed(sc, pol.Input{op = .Idle})
+	handle(sc, e, 0)
 }
 
 @(private = "file")
 ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
+	// Flush earlier startup, draw and close records before any latched stop is acted on.
+	drain_hooks(sc)
 	if !sc.s.quitting {
 		status, res := si.pump_once(PUMP_TIMEOUT_MS)
 		inc(sc, &sc.report.pumps)
-		// Hook facts are delivered in order before the pump result.
+		// Hook facts from the pump are delivered in order before the pump result.
 		drain_hooks(sc)
 		e := feed(sc, pol.Input{op = .Pump, ok = res == .Ok, fault = fault_if(res != .Ok)})
 		emit(sc, .Native_Host, .Pump, Disposition.Observed if res == .Ok else Disposition.Failed, Event{has_pump = true, pump = status, status = res})
@@ -456,11 +494,11 @@ turn :: proc(ev: win.Resident_Event, user: rawptr) -> win.Resident_Request {
 		handle_ended(sc, ev)
 		return answer(sc)
 	case .Idle:
-		begin_idle(sc)
+		begin_idle(sc, ev.attempt)
 	case .Live:
-		feed(sc, pol.Input{op = .Live, attempt = ev.attempt})
+		handle(sc, feed(sc, pol.Input{op = .Live, attempt = ev.attempt}), 0)
 	case .Draining:
-		feed(sc, pol.Input{op = .Draining, attempt = ev.attempt})
+		handle(sc, feed(sc, pol.Input{op = .Draining, attempt = ev.attempt}), 0)
 	}
 	return ordinary_turn(sc)
 }
@@ -521,11 +559,13 @@ close_scope :: proc(sc: ^Scope, r: win.Result, driver_ran: bool) -> Report {
 			}
 			good := rep.cleanup_complete && rep.phase == .Zero && !rep.has_installed
 			e = feed(sc, pol.Input{op = .Invalidated, ok = good, detached = rep.detach_attempted && rep.si_result == .Ok})
-			if !good {
+			// The policy decides cleanliness: a still-attached host without a real
+			// successful detach is unclean even when the host report looks complete.
+			if !sc.s.clean {
 				sc.report.cleanup_error = host_failure(sc, .Invalidate, rep)
 				fail(sc, sc.report.cleanup_error, true)
 			}
-			emit(sc, .Internal, .Invalidate, disp(good), Event{has_host = true, host = rep})
+			emit(sc, .Internal, .Invalidate, disp(sc.s.clean), Event{has_host = true, host = rep})
 			continue
 		}
 		break
@@ -570,6 +610,14 @@ run :: proc(cfg: Config) -> (rep: Report) {
 		return
 	}
 	defer free(sc, cfg.allocator)
+	when ODIN_TEST {
+		test_scope = sc
+	}
+	defer {
+		when ODIN_TEST {
+			test_scope = nil
+		}
+	}
 	sc.cfg = cfg
 	sc.allocator = cfg.allocator
 	host, herr := new(th.Host, cfg.allocator)
@@ -613,7 +661,8 @@ run :: proc(cfg: Config) -> (rep: Report) {
 	}
 	if startup_ok {
 		if res := si.begin_accessory(); res != .Ok {
-			fail(sc, Failure{code = .Accessory, stage = .Launch, status = res}, true)
+			code := Error.Wrong_Thread if res == .Wrong_Thread else Error.Accessory
+			fail(sc, Failure{code = code, stage = .Launch, status = res}, true)
 			feed(sc, pol.Input{op = .Fail, fault = .Terminal})
 			startup_ok = false
 		}

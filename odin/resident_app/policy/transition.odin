@@ -87,9 +87,16 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 			fatal(&n, &e, nonzero(i.fault, .Terminal))
 		}
 	case .Idle:
+		// Driver boundaries cannot disagree with the executor's own loan accounting:
+		// an impossible one is a protocol fault, never a silent no-op.
+		if i.attempt != s.serial {
+			fatal(&n, &e, .Protocol)
+			return
+		}
 		switch s.phase {
 		case .Idle:
 			if s.outstanding != 0 || s.release_claimed {
+				fatal(&n, &e, .Protocol)
 				return
 			}
 			begin_turn(&n)
@@ -101,9 +108,11 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 				e.serial = s.serial
 			}
 		case .Preparing, .Issued, .Live, .Closing, .Draining, .Returned, .Done:
+			fatal(&n, &e, .Protocol)
 		}
 	case .Live:
 		if i.attempt != s.serial || s.outstanding != s.serial {
+			fatal(&n, &e, .Protocol)
 			return
 		}
 		switch s.phase {
@@ -113,9 +122,11 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 		case .Live, .Closing:
 			begin_turn(&n)
 		case .Idle, .Preparing, .Draining, .Retired, .Returned, .Done:
+			fatal(&n, &e, .Protocol)
 		}
 	case .Draining:
 		if i.attempt != s.serial || s.outstanding != s.serial {
+			fatal(&n, &e, .Protocol)
 			return
 		}
 		switch s.phase {
@@ -123,9 +134,11 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 			n.phase = .Draining
 			begin_turn(&n)
 		case .Idle, .Preparing, .Retired, .Returned, .Done:
+			fatal(&n, &e, .Protocol)
 		}
 	case .Ended:
 		if i.attempt != s.serial || s.outstanding != s.serial {
+			fatal(&n, &e, .Protocol)
 			return
 		}
 		switch s.phase {
@@ -147,11 +160,9 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 					fatal(&n, &e, i.fault)
 				}
 			}
-			if !n.quitting && n.model_toggle && !n.tray_model_closed {
-				e.correct = true
-				e.toggle = false
-			}
+			reconcile(&n, &e)
 		case .Idle, .Preparing, .Retired, .Returned, .Done:
+			fatal(&n, &e, .Protocol)
 		}
 	case .Pump:
 		if !ordinary(s.phase) || !s.poll_due {
@@ -279,12 +290,7 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 		}
 		if i.ok && !s.quitting && s.request != .Close {
 			n.prepared = true
-			if !n.model_toggle && !n.tray_model_closed {
-				e.correct = true
-				e.toggle = true
-			} else if n.host_behind {
-				want_resync(&n, &e)
-			}
+			reconcile(&n, &e)
 		} else {
 			n.prepared = false
 			n.phase = .Idle
@@ -297,10 +303,7 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 			} else {
 				e.canceled = true
 			}
-			if n.model_toggle && !n.quitting && !n.tray_model_closed {
-				e.correct = true
-				e.toggle = false
-			}
+			reconcile(&n, &e)
 		}
 	case .Correct:
 		if i.committed {
@@ -344,6 +347,7 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 			n.phase = .Closing
 			n.close_due = true
 		}
+		reconcile(&n, &e)
 	case .Reply:
 		e.respond = true
 		reply(&n, &e)
@@ -564,8 +568,10 @@ decide :: proc(n: ^State, e: ^Effects) {
 			n.close_due = true
 		case .Wait, .Quit:
 			if n.phase == .Live && n.applied < n.accepted {
+				// Applied reconciles once the live publication outcome is known.
 				e.apply = true
 				e.revision = n.accepted
+				return
 			}
 		}
 	case .Closing, .Draining, .Retired:
@@ -583,6 +589,16 @@ decide :: proc(n: ^State, e: ^Effects) {
 		case .Wait, .Quit:
 		}
 	case .Preparing, .Returned, .Done:
+		return
+	}
+	reconcile(n, e)
+}
+
+// One authoritative correction (toggle or optimistic preferences) takes precedence
+// over one resync. Never runs for a quitting scope or a quit-closed model.
+@(private)
+reconcile :: proc(n: ^State, e: ^Effects) {
+	if n.quitting {
 		return
 	}
 	want := desired(n^)
@@ -662,8 +678,11 @@ desired :: proc(s: State) -> bool {
 		return false
 	}
 	switch s.phase {
-	case .Idle, .Closing, .Draining, .Retired:
+	case .Idle:
 		return (s.request == .Open || s.pending_open) && s.request != .Close
+	case .Closing, .Draining, .Retired:
+		// A queued reopen stays labeled Open (toggle false) until it is admitted.
+		return false
 	case .Preparing, .Issued, .Live:
 		return s.request != .Close
 	case .Returned, .Done:

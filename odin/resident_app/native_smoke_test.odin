@@ -98,6 +98,29 @@ Smoke :: struct {
 	live_frames: [3]bool,
 	a, b:        Snapshot,
 	quit_sent:   bool,
+	// Evidence gathered from real observations.
+	pumps_idle, pumps_live:       int,
+	idle_views, idle_draw_views:  int, // Idle views seen / of those with a draw sequence
+	scene_tokens:                 [3]u64, // per attempt, from the real scene query
+	scene_ok:                     [3]bool,
+	want_tokens:                  [3]u64, // per attempt, computed from the injected fixture
+}
+
+fixture_tokens :: proc(f: Fixture) -> (sum: u64) {
+	for r in f.sessions {
+		sum += r.input_tokens + r.output_tokens + r.cache_creation_tokens + r.cache_read_tokens
+	}
+	return
+}
+
+// Records the live scene aggregate for this attempt (real ds.query_view result).
+record_scene :: proc(s: ^Smoke, attempt: u64) {
+	tokens, present, ok := test_scene_total()
+	if attempt < u64(len(s.scene_tokens)) {
+		s.scene_tokens[attempt] = tokens
+		s.scene_ok[attempt] = ok && present
+	}
+	fmt.printfln("EVIDENCE source=adapter scene-query attempt=%d total=%d present=%v ok=%v", attempt, tokens, present, ok)
 }
 
 elapsed :: proc(s: ^Smoke) -> f64 {
@@ -105,7 +128,10 @@ elapsed :: proc(s: ^Smoke) -> f64 {
 }
 
 frame_done :: proc(v: View) -> bool {
-	return v.draw_sequence > 0 && v.gpu_valid && v.gpu.settled && v.gpu.completed > 0 && v.gpu.submitted == v.gpu.finished && v.gpu.failed == 0
+	if v.draw_sequence == 0 || !v.gpu_valid || !v.gpu.settled || v.gpu.failed != 0 {
+		return false
+	}
+	return v.gpu.completed > 0 && v.gpu.completed == v.gpu.submitted && v.gpu.submitted == v.gpu.finished
 }
 
 evidence_view :: proc(tag: string, v: View) {
@@ -127,8 +153,30 @@ observe :: proc(e: Event, user: rawptr) {
 			e.close_calls, e.result.gpu.submitted, e.result.gpu.finished, e.result.gpu.completed, e.result.gpu.failed,
 		)
 	case .Pump:
-		if e.view.phase == .Idle && e.has_pump && e.status == .Ok {
-			fmt.printfln("EVIDENCE source=native pump phase=Idle attempt=%d status=%v", e.view.attempt, e.pump)
+		if e.has_pump && e.status == .Ok {
+			// Successful positive-wait pumps: the first few per phase are logged, the
+			// complete count is in the Report.
+			logged := false
+			#partial switch e.view.phase {
+			case .Idle:
+				s.pumps_idle += 1
+				logged = s.pumps_idle <= 3
+			case .Live:
+				s.pumps_live += 1
+				logged = s.pumps_live <= 3
+			}
+			if logged {
+				fmt.printfln(
+					"EVIDENCE source=native pump phase=%v attempt=%d status=%v timeout_ms=%d",
+					e.view.phase, e.view.attempt, e.pump, PUMP_TIMEOUT_MS,
+				)
+			}
+		}
+		if e.view.phase == .Idle {
+			s.idle_views += 1
+			if e.view.draw_sequence != 0 || e.draw_calls != 0 {
+				s.idle_draw_views += 1
+			}
 		}
 	case .Poll:
 		fmt.printfln("EVIDENCE source=native poll phase=%v outcome=%v empty=%v", e.view.phase, e.host.outcome, e.host.outcome == .Empty)
@@ -165,7 +213,11 @@ next_baseline :: proc(v: View, user: rawptr) -> Input {
 		if v.phase == .Idle && v.attempt == 0 {
 			s.idle_turns += 1
 			if s.idle_turns >= 3 {
-				fmt.println("EVIDENCE source=injected command=Open attempt=0 (idle draws: none)")
+				fmt.printfln(
+					"EVIDENCE source=native idle_interval attempt=%d draw_seq=%d idle_views=%d idle_draws=%d",
+					v.attempt, v.draw_sequence, s.idle_views, s.idle_draw_views,
+				)
+				fmt.println("EVIDENCE source=injected command=Open attempt=0")
 				s.stage = 1
 				return Input{command = .Open, attempt = 0}
 			}
@@ -173,6 +225,7 @@ next_baseline :: proc(v: View, user: rawptr) -> Input {
 	case 1:
 		if v.phase == .Live && v.attempt == 1 && frame_done(v) {
 			evidence_view("source=native live1", v)
+			record_scene(s, 1)
 			fmt.println("EVIDENCE source=injected command=Open attempt=1 (duplicate)")
 			s.stage = 2
 			return Input{command = .Open, attempt = 1}
@@ -186,6 +239,7 @@ next_baseline :: proc(v: View, user: rawptr) -> Input {
 			s.idle_turns += 1
 			if s.idle_turns >= 6 {
 				evidence_view("source=native idle_after_close", v)
+				fmt.printfln("EVIDENCE source=native idle_after_close_draws attempt=%d draw_seq=%d", v.attempt, v.draw_sequence)
 				fmt.println("EVIDENCE source=injected replacement revision=2")
 				s.stage = 4
 				return Input{replacement = &s.b}
@@ -201,6 +255,7 @@ next_baseline :: proc(v: View, user: rawptr) -> Input {
 	case 5:
 		if v.phase == .Live && v.attempt == 2 && frame_done(v) {
 			evidence_view("source=native live2", v)
+			record_scene(s, 2)
 			fmt.println("EVIDENCE source=injected command=Quit")
 			s.stage = 6
 			return quit_now(s)
@@ -237,6 +292,7 @@ next_recovery :: proc(v: View, user: rawptr) -> Input {
 	case 2:
 		if v.phase == .Live && v.attempt == 2 && frame_done(v) {
 			evidence_view("source=native live_recovered", v)
+			record_scene(s, 2)
 			fmt.println("EVIDENCE source=injected command=Quit")
 			s.stage = 3
 			return quit_now(s)
@@ -269,6 +325,12 @@ smoke_run :: proc(t: ^testing.T, scenario: string) {
 		a        = snapshot_for(fa, 1, 25),
 		b        = snapshot_for(fb, 2, 99),
 	}
+	s.want_tokens[1] = fixture_tokens(fa) // attempt 1 renders snapshot A
+	s.want_tokens[2] = fixture_tokens(fb) // attempt 2 renders snapshot B (baseline)
+	if scenario == "recovery" {
+		s.want_tokens[2] = fixture_tokens(fa) // recovery never replaces the data
+	}
+	testing.expect(t, s.want_tokens[1] != fixture_tokens(fb), "fixtures must be distinguishable")
 	cfg := Config {
 		instance  = 1,
 		initial   = &s.a,
@@ -300,6 +362,16 @@ smoke_run :: proc(t: ^testing.T, scenario: string) {
 	testing.expect_value(t, rep.serial, rep.released)
 	testing.expect_value(t, rep.opens, u64(2))
 	testing.expect_value(t, rep.ended, u64(2))
+	fmt.printfln("EVIDENCE source=native idle_totals idle_views=%d idle_draws=%d pumps_idle=%d pumps_live=%d", s.idle_views, s.idle_draw_views, s.pumps_idle, s.pumps_live)
+	testing.expect(t, s.idle_views > 0 && s.idle_draw_views == 0, "idle intervals must not draw")
+	testing.expect(t, s.pumps_idle > 0 && s.pumps_live > 0, "need successful idle and live pumps")
+	if scenario == "baseline" {
+		testing.expect(t, s.scene_ok[1] && s.scene_tokens[1] == s.want_tokens[1], "attempt 1 scene must match snapshot A")
+		testing.expect(t, s.scene_ok[2] && s.scene_tokens[2] == s.want_tokens[2], "attempt 2 scene must match snapshot B")
+		testing.expect(t, s.scene_tokens[1] != s.scene_tokens[2], "the reopened scene must differ from the first")
+	} else {
+		testing.expect(t, s.scene_ok[2] && s.scene_tokens[2] == s.want_tokens[2], "recovered attempt must render snapshot A")
+	}
 	if scenario == "baseline" {
 		testing.expect_value(t, rep.severity, Severity.Clean)
 		testing.expect_value(t, s.stage, 6)

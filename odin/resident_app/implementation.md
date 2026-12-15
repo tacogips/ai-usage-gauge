@@ -1,181 +1,149 @@
 # Implementation status: odin/resident_app
 
-**Nothing in this change has been compiled, type-checked, proved or run.** Every attempt
-to execute a tool (odin, quint, lean, mise, python) from this session was refused by the
-sandbox, so all files were written from reading the real dependency sources
-(`tray_host`, `tray_model`, `dashboard_scene`, `dashboard_paint`, `vendor/gekko/{window,
-status_item,scene_paint}`, `quint-odin`, `scripts/odin-build.py`, `deps.py`,
-`lean-odin/audit_axioms.py`, `vendor/raven/cli/lean.odin`). The command node must run
-`mise exec -- python -B odin/resident_app/check.py`; treat every claim below as unverified
-until its PASS manifest exists. No git writes, no edits outside `odin/resident_app/`.
+## Verification status of this revision
+
+**None of the changes in the "Retry 5" section was compiled, type-checked, proved or run by the
+implementing session.** Its own shell commands (python, odin, lean, quint, mise) were refused for
+approval, so every edit was made with the file tools only. The command node runs
+`mise exec -- python -B odin/resident_app/check.py`; its PASS manifest under
+`.raven/resident-app.<nonce>/manifest.json` is the only acceptable evidence. The previous real run
+(`.raven/resident-app.8d7a0c85f14f905b`, 46 stages, `VERDICT PASS`) is evidence only for the code
+before Retry 5, and that code was rejected in review (`review.md`).
+
+No git writes. No edits outside `odin/resident_app/`.
 
 ## Coordinator items (not actionable here)
 
-* **Upstream blocker still open.** `odin/tray_host/portable/portable_test.odin:410,417` lacks
-  `#+test` and reads the private `tm.CHARTS`; it breaks `odin check odin/tray_host`, its
-  portable subdirectory and the tray_host consumer build, and therefore resident_app and its
-  consumer. `check.py` runs these as the first gate, records the failure, blocks the dependent
-  stages, fails the run and still runs the policy / Lean / Quint / replay stages.
-* **Missing public capabilities** (unchanged from design.md): no menu-selection injector, no
-  accessory end operation, no red-button simulator, no compositor visibility receipt.
-  Native evidence therefore cannot include a native click, a native close or physical
-  visibility; the smoke labels commands, the replacement and the `on_init` refusal as
-  `source=injected` and labels pump/poll/driver/GPU data by their real source.
+* **Dependency edits outside this directory.** `git status` shows `odin/tray_host/portable/portable_test.odin`
+  (`#+test`, `expected_chart_bit`) and `odin/tray_model/proofs/OracleDriver.lean` (`trimAscii.toString`)
+  modified in the working tree. They were not made by this work and may not be edited or reverted
+  here. They are what lets `pre-tray-host*` pass (the portable test otherwise lacks `#+test` and reads
+  the private `tm.CHARTS`). The coordinator must either commit them as a separate reviewed
+  dependency change or restore them and provide another fix, so that the resident_app diff touches
+  only `odin/resident_app/`.
+* **Missing public capabilities** (unchanged): no menu-selection injector, no accessory end
+  operation, no red-button simulator, no compositor visibility receipt. Native evidence therefore
+  cannot include a native click, a native close or physical visibility; the smoke labels commands,
+  the replacement and the `on_init` refusal `source=injected` and labels pump, poll, driver, scene
+  query and GPU data by their real source.
+* `odin/dashboard_paint/recovery_test.odin:265` (`rerr` shadowing) and `quint-odin` vet errors are
+  upstream; `-vet-packages` avoids them.
 
 ## What exists
 
 | Path | Content |
 |---|---|
-| `policy/transition.odin` | Allocation-free `step(State, Input) -> (State, Effects)`: lifecycle, snapshot freshness, routing authority, retirement/release, quit, correction/resync, near-limit exhaustion. No imports. (Routing helpers live in this file; there is no separate `route.odin`.) |
-| `policy/transition_test.odin` | Direct table tests plus a seeded 200×60 random walk asserting counters, absorbing Done, quit dominance, Open authority, sticky first fault, release authority. |
-| `types.odin`, `admit.odin`, `tray.odin`, `dashboard.odin`, `app.odin` | Public API (`run`, `Config`, `Snapshot`, `View`, `Event`, `Report`), admission, host-report translation, attempt/hooks/painter lifetime, executor. Darwin only. |
-| `consumer/main.odin` | External executable: unavailable-data snapshot, prints unhandled requests with values, `--once` for the finite public-API run, tracking allocator. |
-| `api_test/public_test.odin`, `tray_test.odin`, `native_smoke_test.odin` | External refusal tests (no native work), report-translation tables, and the two native scenarios (`baseline`, `recovery`). All `#+test`. |
-| `proofs/Verified.lean`, `proofs/Eval.lean` | Lean port of `step` with theorems, and a deterministic vector emitter (8 scripted lifecycles plus ~590 probe inputs per visited state). |
-| `model/resident.qnt` | Quint port of `step`, independent `safe` invariants over pre/post facts, 11 directed runs, `resident_normal` and `resident_near` instances (offset domain, `nearInit`, `tlcStep`). |
-| `replay/replay_test.odin` | `#+test` replay of Lean vectors and every Quint ITF trace against production `policy.step`; never seeds production from expected values; reports first divergence with path, step, op, field, expected, actual; fails when a manifest is unset or empty. |
-| `check.py` | The gate described below. |
-| `ownership.md` | Ownership and failure precedence. |
+| `policy/transition.odin` | Allocation-free `step(State, Input) -> (State, Effects)`. No imports. |
+| `policy/transition_test.odin` | Direct table tests plus a seeded random walk. |
+| `types.odin` | Public API only: `run`, `Config`, `Snapshot`, `Input`, `Command`, `View`, `Event`, `Report`, limits, enums. |
+| `admit.odin`, `tray.odin`, `dashboard.odin`, `app.odin` | Package-private: admission, host-report and intent translation, attempt/hooks/painter lifetime, executor. Darwin only. |
+| `consumer/main.odin` | External executable using the public API only (`--once` finite mode). |
+| `api_test/public_test.odin` | External refusal tests through the public surface (no native work). |
+| `admit_test.odin`, `tray_test.odin`, `lifetime_test.odin`, `native_smoke_test.odin` | Internal `#+test` files: admission bounds, translation tables, allocator-refusal rollback, reentry refusal, hook guards, and the two native scenarios. |
+| `proofs/Verified.lean`, `proofs/Eval.lean` | Lean port of `step`, theorems, vector emitter. |
+| `model/resident.qnt` | Quint port of `step`, independent `safe` invariants, directed runs, normal and near instances. |
+| `replay/replay_test.odin` | Replays Lean vectors and every Quint ITF trace against production `policy.step`. |
+| `check.py` | The gate. |
+| `ownership.md`, `design.md`, `design-review.md`, `review.md`, `tests.md` | Documents. |
 
-## Proved (to be confirmed by Lean)
+## Retry 5: repairs for the seven blocking review findings
 
-`inv_init`, `step_done` (Done absorbing), `reply_open_needs_prepared` (Open reply needs a
-prepared, synchronized, non-quitting preparation), `quitS_quitting`, `quitS_clears_pending`,
-`decide_quitting` (no decision once quitting), `ended_stale` (only the matching serial
-retires), `released_requires_claim`, `offer_stale_rejected`, `poll_without_grant`.
+### B1 policy and executor defects (fixed, unverified)
 
-**Not proved:** preservation of `Inv` by every operation (only its initialization is proved),
-progress conditions, dirty-clears-on-accepted-reprojection, and finite-trace induction. The
-random walk and the Quint `safe` invariants cover these by testing, not by proof. These proofs
-use plain `simp`/`split` tactics and were never elaborated; a failing proof is the likeliest
-first `check.py` failure.
+Policy (`policy/transition.odin`, mirrored in `proofs/Verified.lean` and `model/resident.qnt`):
 
-## Deviations from design.md
+* `desired` is false in `Closing`, `Draining` and `Retired`. A queued reopen stays labeled Open
+  (toggle false) until admission; only `Idle` with a selected open and `Preparing/Issued/Live`
+  can be true. (design.md:125)
+* One `reconcile` (authoritative correction, then at most one resync, never while quitting)
+  is the single tail of `Decide`, `Prepared` (success and failure), `Applied` (success and failure)
+  and `Ended`. Prepared and Ended now also honor `model_prefs_dirty` and `host_behind`.
+* `Decide` with a live apply to run returns after emitting `apply` and no correct/resync;
+  `Applied` emits the correction or resync once the real publication outcome is known. A failed
+  application moves to `Closing` and therefore corrects the toggle to false first.
+  The executor runs `handle(Applied effects)` from `do_apply`.
+* Impossible driver boundaries are protocol faults, not silent no-ops: `Idle` with a stamp that
+  is not the last serial, with an outstanding loan or a pending release claim, or in any phase
+  other than Idle/Retired; `Live`, `Draining`, `Ended` with a stale or future stamp or in a wrong phase,
+  including a duplicate `Ended`. They latch `Protocol`, quit, and never release or retire.
 
-* One policy file; `Op.Hook`, `Op.Applied` and a small `Op.Fail` are used as described, but
-  hook quit/fault/changed are scalar facts only.
-* A hook-reported interaction change is drained at the next boundary (at most one 16 ms pump
-  later) before `request_display`; hooks themselves never request display.
-* `Event`/`Failure` carry the typed detail but observer events are emitted at stage
-  granularity (attach, pump, poll, update, correct, resync, apply, issue, ended, release,
-  invalidate, return), not per hook or per draw. There is no draw-sequence event.
-* Quint exhaustion/`MAXV` and the `CAP` filter implement the exploration bound; the model is a
-  port of the production transition with independent invariants, not an independently written
-  second transition function. Reachability is shown by directed runs with final assertions, not
-  by negated-invariant witnesses.
-* `Issued` + Close replies Close immediately (the driver may ignore it before Live).
-* `check.py` implements: prerequisite gate, mirror + `mise run build:port-raven`, Lean
-  prove/olean/audit/vectors, Quint typecheck/directed/random (seeds 7, 20261216, near)/TLC,
-  replay, vet/check, debug+speed tests, `deps.py` and compiler-JSON closure, consumer builds and
-  `--once` runs, staged-then-direct native smoke per case, evidence checker, and controls (three
-  policy mutations with predicted first divergence, a falsified theorem, a corrupted vector,
-  evidence mutations: second completion removed, serial reused, recovery failure lost, truncated
-  log, injected leak).
-* **Not implemented:** the visibility/privacy probe pair (only the public consumer is compiled),
-  allocator-refusal and reverse-rollback tests, executor-level table tests for startup prefixes,
-  turn conflicts, data/rendering matrix, hook mapping and synthetic `portable.Core` routing
-  rows, `ui_boundary.py` token scan of the new sources beyond running the script, and source/
-  executable hashing of every artifact (only listed artifacts and logs are hashed).
-  `tests/` regression fixtures were not added because no divergence has been observed.
+Executor (`app.odin`, `dashboard.odin`):
+
+* `ordinary_turn` drains hook facts before the pump (a startup hook quit or fault skips the pump)
+  and again after it. `handle_ended` flushes hooks, feeds `Ended` first, and counts/records the
+  last Ended only when the policy retired (`e.retire`).
+* `begin_idle` carries `ev.attempt`, applies the saved Idle exactly once after the release ack.
+  `Live` and `Draining` boundary feeds report protocol faults.
+* `close_scope` decides cleanliness from the policy (`!sc.s.clean`), not a local copy.
+* Fatality of a failure is `became_terminal` (a newly latched `terminal`), so a non-fatal
+  `Invalid_Input` update rejection no longer sets `first_terminal`.
+* `offer` reports `Failure` (code `Invalid_Snapshot` or `Revision`, stage `Validate`) in both
+  `first_error` and `Event.failure`, and counts a quitting-canceled offer as `Canceled`, not
+  rejected.
+* `hook_outcome` only records fault detail for the first fault, does not record `fault_reject`
+  for ordinary ignored input (only a refused resize is a fault). `h_init`, `h_close`, `h_draw`
+  use the same guard as the auxiliary hooks: non-nil host/user, active scope attempt, matching
+  `&a.host`, matching window, phase in Issued/Live/Closing/Draining and `outstanding == serial`.
+* Small notes from the review: `admit` maps `ds.Error.Alloc` to `Allocation`; `begin_accessory`
+  `Wrong_Thread` is reported as `Wrong_Thread`.
+
+### B2 Lean proofs (see the Proofs section; written by a delegated pass, unverified)
+
+### B3 Quint and controls (see the Quint section; unverified)
+
+### B4 visibility
+
+`Scope`, `MAX_EFFECT_DEPTH`, `g_active`, `admit`, `tray_input`, `host_class`, `policy_intent`,
+`tray_intent`, `external_intent`, `Mailbox`, `Attempt`, `attempt_hooks`, `apply_content`,
+`Prepare_Result`, `prepare_attempt`, `release_attempt` are `@(private = "package")`. The
+test seams `test_refuse_init_serial`, `test_scope`, `test_scene_total` are `when ODIN_TEST` and
+`@(private = "package")`. `policy_intent`/`tray_intent` map enums by name (exhaustive switches), not
+by ordinal. `api_test` no longer calls `admit`; its admission bounds moved to `admit_test.odin`.
+`probe-public-api` in `check.py` is described in the check.py section.
+
+### B5 native smoke evidence
+
+`native_smoke_test.odin` now: records the real `ds.query_view` 30-day all-provider token total of
+the live attempt (through the `ODIN_TEST` seam) and requires attempt 1 = fixture A, attempt 2 = fixture B
+(different token totals by construction; recovery requires A); logs successful positive-wait pumps
+in Idle and Live phases with the timeout; derives idle-draw evidence from the observed `draw_sequence`
+and `draw_calls` of every Idle observation instead of a fixed string and fails if any Idle view drew;
+and `frame_done` requires `completed == submitted == finished`.
+
+### B6 test matrix (partial; remaining gaps are listed)
+
+Added: policy table tests (protocol faults, queued reopen, apply-then-reconcile, prepared/ended
+dirty and behind, quit on Ended); `admit_test.odin` (bounds including nil/negative slices and
+string limits); `lifetime_test.odin` (allocator refusal at every allocation of `prepare_attempt` with
+tracking-allocator leak and bad-free checks, reentry refusal without callbacks, hook phase/host/serial
+guards, unhandled-key and ignored-input non-tainting, resize fault precedence).
+
+**Still not covered** (honest gaps): a synthetic `tray_host/portable.Core` routing table through the
+production adapter; executor-level tables for startup prefixes, close during pump, direct Ended,
+delayed drain with a real driver; Ready snapshot bound matrix beyond the cases above and the
+`ds.source_build` failure matrix; multiline-reason fallback and display-count tests. These require
+either a native pump or a heap-backed `portable.Core` harness that was not written here.
+
+### B7 working-tree scope
+
+Not editable from here. See the coordinator items above; `tests.md` records the current state.
 
 ## Known risks to check first
 
-1. Compile errors anywhere (no compiler was available): ternaries with implicit enum selectors
-   were replaced by helpers, but others may remain.
-2. `dp.destroy` after Gekko's `host_close` already destroyed the embedded painter relies on
-   dashboard_paint's documented repeat-safety.
-3. `quint test --out-itf` file naming and `--main` with parameterized instance modules.
-4. `lean-vectors` can take long: ~100 visited states × 590 probes.
-5. `th.Report.intent` is the model intent of the latest poll; `host_class` treats any
-   `Native_Error` outside Replace-with-Behind as fatal.
+1. Compile errors anywhere: nothing was compiled. Likely places: `lifetime_test.odin` hook-table
+   calls (`h.pointer(nil, &a.host, ...)` signatures), `native_smoke_test.odin` struct field alignment, the
+   `test_scope` seam in `run`.
+2. The new protocol-fault policy changes many Quint directed runs and Lean vectors; the Lean
+   `Eval.lean` vectors are regenerated from the proved definitions, the Quint directed runs
+   and `tlcChoices` were edited to carry `attempt` on `Idle`.
+3. Gekko must deliver `Idle(k)` with `k` equal to the last admitted serial. The attempt field of
+   `Resident_Event` is documented as the latest admitted open, refused ones included; a refused
+   open never increments the policy serial but also never issues, so a divergence would show as a
+   protocol fault in the native smoke recovery scenario first.
+4. `dp.destroy` after Gekko's close relies on dashboard_paint's repeat safety.
 
-## Verification evidence
+## History (older retries, condensed)
 
-None. Commands intended by `check.py` are in that file; its first PASS manifest under
-`.raven/resident-app.<nonce>/manifest.json` is the only acceptable evidence.
-
-## Retry 1 repairs (from `.raven/resident-app.7f08f5c952579b0c`)
-
-Fixed from the failing logs. None of these was re-run: this session's own Odin, Lean, Quint and
-mise commands were refused, so every item below is **unverified** until the command node reruns
-`check.py`.
-
-* `tray.odin` `host_class`: the switch over `th.Report.outcome` is now `#partial switch`
-  (compile error, "Unhandled switch cases"; it blocked every stage that compiles the package).
-* `native_smoke_test.odin` `snapshot_for`: `Decimal.mag` is `u128`; the `u64` argument is converted.
-* `proofs/Verified.lean`: `Phase.Live` is qualified inside the `(n, e)` pattern in `decideS`
-  (invalid dotted identifier; it cascaded into the `decide_quitting` "uses sorry" errors).
-  `reply_open_needs_prepared` was false as stated, because `replyS` passes an incoming `reply`
-  through in the phases that do not reply. It now assumes `e.reply ≠ .Open`, which holds for the
-  fresh effects record each step starts from.
-* `check.py`:
-  * `VET` is `-vet -vet-packages:resident_app,policy,replay,api_test,main`, the repository
-    pattern (`odin/dashboard_paint/check.py`). Bare `-vet` also vets `quint-odin` and dependency
-    test files and fails on code this directory cannot edit.
-  * `deps_set` ignores the toolchain's implicit `base/runtime` so the policy closure is exactly
-    `odin/resident_app/policy`. Any other directory outside the tree still fails the comparison.
-  * Directed-trace names are parsed from Quint's `module::instance::test.itf.json` file names, so
-    the ten required directed traces are found.
-  * `JAVA_TOOL_OPTIONS` quotes the paths (the build root contains a space), which unblocks
-    `quint verify --backend tlc`.
-
-## Open for the coordinator
-
-* `odin/tray_host/portable/portable_test.odin` (lines ~410 and ~417: missing `#+test`, private
-  `tm.CHARTS`) is an upstream compile blocker for any dependent test build. It has a working-tree
-  modification that I did not touch and may not edit.
-* `odin/dashboard_paint/recovery_test.odin:265` (`rerr` shadowing) and `quint-odin` vet errors are
-  upstream. `-vet-packages` avoids them; they still break bare `-vet` and should be fixed upstream.
-
-## Retry 3 (after verify attempt 2, run `resident-app.0e8dc052f28fbe97`)
-
-Verified status: **none of the items below was re-run**; this session's Lean, Quint, Odin and
-`check.py` commands needed approval and were refused. The command node must rerun `check.py`.
-
-Failures in that run and what changed:
-
-* `lean-prove`/`lean-olean`/`lean-audit` (`reply_open_needs_prepared`, unsolved goals): the
-  `proofs/Verified.lean` on disk already differs from the mirrored copy that failed. It replaces
-  the `unfold`/`split` script with explicit case analysis on `n.quitting`, `n.phase`, `n.prepared`,
-  `n.hostBehind` and `n.closeDue`. Not yet checked by Lean; if it still fails, the next step is to
-  state the lemma on `replyS` over `Phase.Preparing` only and `cases` the four booleans.
-  `Verified.olean missing` was a consequence of the same failure.
-* `quint-tlc-near` timed out at 3000 s: 811k distinct states at depth 4 (280M generated) because
-  `tlcStep` branched over 22 ops times large input domains. `tlcStep` now draws attempts and
-  revisions from `{NONE, 1}`, commands from `{Wait, Open, Quit}`, intents from
-  `{None, OpenDashboard, Quit}`, host results from `{Ok, ReplaceFailed}` and faults from
-  `{None, Attempt, Terminal}`, with `--max-steps 6` and a 1500 s timeout. The free-exploration
-  `step` (random Rust-backend runs) and the directed traces keep the full domains; the Lean
-  proofs cover the unbounded counters. TLC is therefore a bounded cross-check, not the proof.
-* `closure-resident_app` / `closure-consumer` (unexpected directories): `deps_set` now drops
-  Odin toolchain packages (`.../installs/odin/<ver>/{core,base,vendor}/...`). Repository
-  directories still compare exactly (policy) or as required + reviewed transitive set (app,
-  consumer), so a dependency outside the tree other than the toolchain still fails.
-* `smoke baseline: no increased installed revision` came from an older `check.py`; the current
-  rule is `installed_revision > attach revision > 0` with equal lifetime and slot, which the
-  recorded evidence (attach 1, replacement 4) satisfies.
-* `package sources changed during the run` was caused by edits made while the run was in
-  flight; the driver hashes the package before and after and must see no change.
-* `negative controls skipped` and `replay inputs missing` were consequences of the above and
-  rerun once the baselines are clean.
-
-Still open for the coordinator: `odin/tray_host/portable/portable_test.odin` (`#+test`, private
-`tm.CHARTS`) remains an upstream edit I may not make.
-
-## Retry 4 (run `resident-app.17caf1eb193baf29`)
-
-All positive stages passed (policy, app, API, consumer, native baseline and recovery, Lean,
-Quint directed/random/TLC, replay). Only the negative controls failed, and the controls
-themselves misbehaved: the mutated policies, the falsified theorem and the corrupted vector were
-all rejected as intended, but the checker's expected-output regexes used `\(\S+\)` for the vector
-file path, which cannot match this checkout's path (`/Volumes/Samsung SSD/...` contains a space).
-The logs show the predicted divergences, for example
-`vector stale.19 (...) op Ended: state field phase expected Closing actual Retired` and
-`vector lifecycle.0 (...) op Init: state field serial expected 4294967296 actual 0`.
-
-Change: `check.py` now matches the path as `\([^)]+\)` in the three mutation controls and the
-corrupted-vector control. No production, proof or model file changed, and the controls still
-require the predicted op and field, so a control that fails for another reason is still rejected.
-
-Status: this fix is **unverified**. My own re-run of `check.py` was refused by the sandbox in
-this session; the command node must rerun `mise exec -- python -B odin/resident_app/check.py`.
+* Retries 1 to 4 fixed compile errors, Lean proof scripts, TLC bounds, closure checks and the
+  path-with-space regexes in the negative controls; the run `resident-app.8d7a0c85f14f905b`
+  passed all 46 stages before review rejected the design-level defects above.

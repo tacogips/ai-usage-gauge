@@ -28,6 +28,7 @@ opt_string_ok :: proc(o: uw.OptString, max_len: int) -> bool {
 }
 
 // Admission result with the stage that refused. Nil error means admitted.
+@(private = "package")
 admit :: proc(s: ^Snapshot, allocator: mem.Allocator) -> Error {
 	if s == nil || s.revision == 0 {
 		return .Revision
@@ -80,6 +81,9 @@ admit :: proc(s: ^Snapshot, allocator: mem.Allocator) -> Error {
 		mem.dynamic_arena_init(&arena, allocator, allocator)
 		defer mem.dynamic_arena_destroy(&arena)
 		built, err := ds.source_build(src^, allocator, mem.dynamic_arena_allocator(&arena))
+		if err == .Alloc {
+			return .Allocation
+		}
 		if err != .None {
 			return .Invalid_Snapshot
 		}

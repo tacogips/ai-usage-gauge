@@ -18,8 +18,29 @@ when ODIN_TEST {
 	// Test seam: refuse Host.on_init for this attempt serial after real binding.
 	@(private = "package")
 	test_refuse_init_serial: u64
+
+	// Test observation seam: the scope of the running `run`, valid only between its
+	// start and return and only on the main thread inside callbacks.
+	@(private = "package")
+	test_scope: ^Scope
+
+	// Read-only aggregate of the live scene (30-day, all providers) from the real
+	// dashboard_scene query, used to prove which snapshot a live attempt rendered.
+	@(private = "package")
+	test_scene_total :: proc() -> (tokens: u64, present, ok: bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
+			return
+		}
+		v, vok := ds.query_view(&sc.attempt.sc, .Days30, 0)
+		if !vok || v == nil {
+			return
+		}
+		return v.total.tokens, v.total.present, true
+	}
 }
 
+@(private = "package")
 Mailbox :: struct {
 	init_calls, init_accepted, draws, close_calls, resizes, inputs: u64,
 	last_draw:                                                      u64,
@@ -33,6 +54,7 @@ Mailbox :: struct {
 	close_reason:                                                   win.Reason,
 }
 
+@(private = "package")
 Attempt :: struct {
 	scope:                                   ^Scope,
 	serial:                                  u64,
@@ -59,6 +81,15 @@ attempt_of :: proc(user: rawptr, w: ^win.Window) -> ^Attempt {
 	if a.win != nil && a.win != w {
 		return nil
 	}
+	// Only the issued, still outstanding attempt may be called back.
+	switch a.scope.s.phase {
+	case .Issued, .Live, .Closing, .Draining:
+	case .Idle, .Preparing, .Retired, .Returned, .Done:
+		return nil
+	}
+	if a.scope.s.outstanding != a.serial {
+		return nil
+	}
 	return a
 }
 
@@ -75,15 +106,25 @@ hook_fault :: proc(a: ^Attempt, code: Error, stage: Stage) {
 }
 
 @(private = "file")
-hook_outcome :: proc(a: ^Attempt, out: ds.Outcome, err: ds.Error, stage: Stage) -> bool {
+hook_outcome :: proc(a: ^Attempt, out: ds.Outcome, err: ds.Error, stage: Stage, reject_is_fault := false) -> bool {
 	a.mb.inputs += 1
 	if err != .None {
-		a.mb.fault_scene = err
+		if !a.mb.fault {
+			a.mb.fault_scene = err
+		}
 		hook_fault(a, .Scene, stage)
 		return false
 	}
 	if out.reject != .None {
-		a.mb.fault_reject = out.reject
+		// An ordinary ignored input leaves the mailbox untouched; only a refused
+		// resize is an attempt fault, and only the first fault records detail.
+		if reject_is_fault {
+			if !a.mb.fault {
+				a.mb.fault_reject = out.reject
+				a.mb.fault_scene = .Rejected
+			}
+			hook_fault(a, .Scene, stage)
+		}
 		return false
 	}
 	if out.changed {
@@ -100,7 +141,10 @@ hook_outcome :: proc(a: ^Attempt, out: ds.Outcome, err: ds.Error, stage: Stage) 
 
 @(private = "file")
 h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
-	a := (^Attempt)(host.user)
+	a := attempt_of(host, w)
+	if a == nil || w == nil {
+		return false
+	}
 	a.mb.init_calls += 1
 	when ODIN_TEST {
 		if test_refuse_init_serial != 0 && test_refuse_init_serial == a.serial {
@@ -114,7 +158,10 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 
 @(private = "file")
 h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
-	a := (^Attempt)(host.user)
+	a := attempt_of(host, w)
+	if a == nil || a.win != w {
+		return
+	}
 	a.mb.close_calls += 1
 	a.mb.closed = true
 	a.mb.close_reason = reason
@@ -123,8 +170,8 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 
 @(private = "file")
 h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
-	a := (^Attempt)(host.user)
-	if a.mb.fault || a.win != w {
+	a := attempt_of(host, w)
+	if a == nil || a.mb.fault || a.win != w {
 		return false
 	}
 	if e := dp.draw(&a.painter, &a.sc, frame); e != .None {
@@ -148,9 +195,7 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	a.mb.resizes += 1
 	prior := a.mb.changed
 	out, err := ds.on_resize(&a.sc, m.width, m.height, m.scale, m.pixel_w, m.pixel_h)
-	if !hook_outcome(a, out, err, .Resize) && !a.mb.fault {
-		hook_fault(a, .Scene, .Resize)
-	}
+	hook_outcome(a, out, err, .Resize, true)
 	// Never request display from resize: Gekko owns geometry invalidation.
 	a.mb.changed = prior
 }
@@ -224,6 +269,7 @@ h_focus :: proc(w: ^win.Window, user: rawptr, active: bool) {
 }
 
 // The adapter's init/draw/close trio plus the empty-slot auxiliary hooks.
+@(private = "package")
 attempt_hooks :: proc() -> win.Hooks {
 	h := gp.hooks()
 	h.resize = h_resize
@@ -237,6 +283,7 @@ attempt_hooks :: proc() -> win.Hooks {
 // ---- content ----------------------------------------------------------------------
 
 // Applies the accepted snapshot to the attempt's one scene.
+@(private = "package")
 apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error {
 	switch s.content {
 	case .Ready:
@@ -254,6 +301,7 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 
 // ---- lifetime ---------------------------------------------------------------------
 
+@(private = "package")
 Prepare_Result :: struct {
 	ok:    bool,
 	code:  Error,
@@ -263,6 +311,7 @@ Prepare_Result :: struct {
 
 // Prepares an unissued attempt. On failure every acquired resource is released in
 // reverse order and nothing remains in the scope.
+@(private = "package")
 prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 	a, aerr := new(Attempt, sc.allocator)
 	if aerr != nil || a == nil {
@@ -313,6 +362,7 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 
 // Releases a retired or unissued attempt. Only after its Ended callback returned (or
 // never issued). Destroys the painter while Host and scene remain valid.
+@(private = "package")
 release_attempt :: proc(sc: ^Scope) {
 	a := sc.attempt
 	if a == nil {

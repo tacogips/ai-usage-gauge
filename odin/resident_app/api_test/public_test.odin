@@ -78,13 +78,10 @@ initial_snapshot_is_admitted :: proc(t: ^testing.T) {
 }
 
 @(test)
-admit_accepts_bounds :: proc(t: ^testing.T) {
-	s := good_snapshot()
-	s.reason = string(make([]u8, 160, context.temp_allocator))
-	// 160 bytes of NUL is not valid single-line text, but admission only bounds it:
-	// the scene substitutes its default message.
-	testing.expect_value(t, ra.admit(&s, context.allocator), ra.Error.None)
-	providers := make([]tm.Provider, ra.MAX_PROVIDERS, context.temp_allocator)
-	s.tray.providers = providers
-	testing.expect_value(t, ra.admit(&s, context.allocator), ra.Error.None)
+public_limits_are_documented_constants :: proc(t: ^testing.T) {
+	testing.expect_value(t, ra.MAX_PROVIDERS, 5)
+	testing.expect_value(t, ra.MAX_COMMANDS, 5)
+	testing.expect_value(t, ra.REQUIRED_DAYS, 30)
+	testing.expect_value(t, ra.MAX_SESSIONS, 256)
+	testing.expect_value(t, ra.MAX_OFFSETS, 64)
 }

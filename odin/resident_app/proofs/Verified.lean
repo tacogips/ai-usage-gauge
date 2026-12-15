@@ -154,6 +154,8 @@ def fatalS (p : SE) (f : Fault) : SE :=
   let n := { n with terminal := firstOf n.terminal f }
   (quitS n .Fatal, { p.2 with fault := f })
 
+def protoS (s : State) : SE := fatalS (s, {}) .Protocol
+
 def hostFatal (p : SE) (h : HostResult) : SE :=
   match h with
   | .Lost => fatalS ({ p.1 with attached := false }, p.2) .Protocol
@@ -179,8 +181,8 @@ def merge (a b : Action) : Action := if rank b ≤ rank a then a else b
 def desired (s : State) : Bool :=
   if s.quitting || s.trayModelClosed then false
   else match s.phase with
-    | .Idle | .Closing | .Draining | .Retired =>
-        (s.request = .Open || s.pendingOpen) && s.request ≠ .Close
+    | .Idle => (s.request = .Open || s.pendingOpen) && s.request ≠ .Close
+    | .Closing | .Draining | .Retired => false
     | .Preparing | .Issued | .Live => s.request ≠ .Close
     | .Returned | .Done => false
 
@@ -201,6 +203,15 @@ def beginTurn (n : State) : State :=
     pollDue := true
     routeDue := false }
 
+/-- One authoritative correction takes precedence over one resync; never when quitting. -/
+def reconcileS (p : SE) : SE :=
+  if p.1.quitting then p
+  else
+    let want := desired p.1
+    if (p.1.modelToggle ≠ want || p.1.modelPrefsDirty) && !p.1.trayModelClosed then
+      (p.1, { p.2 with correct := true, toggle := want })
+    else if p.1.hostBehind then wantResync p else p
+
 def decideS (p : SE) : SE :=
   let n := p.1
   let e := p.2
@@ -216,24 +227,15 @@ def decideS (p : SE) : SE :=
           if n.serial = M then fatalS (n, e) .Exhausted
           else ({ n with phase := .Preparing, pendingOpen := false, prepared := false },
                 { e with prepare := true, revision := n.accepted })
-        else
-          let want := desired n
-          if (n.modelToggle ≠ want || n.modelPrefsDirty) && !n.trayModelClosed then
-            (n, { e with correct := true, toggle := want })
-          else if n.hostBehind then wantResync (n, e) else (n, e)
+        else reconcileS (n, e)
     | .Issued | .Live =>
-        let (n, e) :=
-          match n.request with
-          | .Open => (n, { e with coalesced := true })
-          | .Close => ({ n with phase := .Closing, closeDue := true }, e)
-          | .Wait | .Quit =>
-              if n.phase = Phase.Live && n.applied < n.accepted then
-                (n, { e with apply := true, revision := n.accepted })
-              else (n, e)
-        let want := desired n
-        if (n.modelToggle ≠ want || n.modelPrefsDirty) && !n.trayModelClosed then
-          (n, { e with correct := true, toggle := want })
-        else if n.hostBehind then wantResync (n, e) else (n, e)
+        match n.request with
+        | .Open => reconcileS (n, { e with coalesced := true })
+        | .Close => reconcileS ({ n with phase := .Closing, closeDue := true }, e)
+        | .Wait | .Quit =>
+            if n.phase = Phase.Live && n.applied < n.accepted then
+              (n, { e with apply := true, revision := n.accepted })
+            else reconcileS (n, e)
     | .Closing | .Draining | .Retired =>
         let (n, e) :=
           match n.request with
@@ -242,10 +244,7 @@ def decideS (p : SE) : SE :=
           | .Close => ({ n with pendingOpen := false },
                        if n.pendingOpen then { e with canceled := true } else e)
           | .Wait | .Quit => (n, e)
-        let want := desired n
-        if (n.modelToggle ≠ want || n.modelPrefsDirty) && !n.trayModelClosed then
-          (n, { e with correct := true, toggle := want })
-        else if n.hostBehind then wantResync (n, e) else (n, e)
+        reconcileS (n, e)
 
 def replyS (p : SE) : SE :=
   let n := p.1
@@ -285,28 +284,30 @@ def step (s : State) (i : Input) : SE :=
         else if i.ok then ({ s with attached := true }, {})
         else fatalS (s, {}) (nonzero i.fault .Terminal)
     | .Idle =>
-        match s.phase with
-        | .Idle =>
-            if s.outstanding ≠ 0 || s.releaseClaimed then (s, {}) else (beginTurn s, {})
-        | .Retired =>
-            if s.releaseClaimed then (s, {})
-            else ({ s with releaseClaimed := true }, { release := true, serial := s.serial })
-        | _ => (s, {})
+        if i.attempt ≠ s.serial then protoS s
+        else
+          match s.phase with
+          | .Idle =>
+              if s.outstanding ≠ 0 || s.releaseClaimed then protoS s else (beginTurn s, {})
+          | .Retired =>
+              if s.releaseClaimed then (s, {})
+              else ({ s with releaseClaimed := true }, { release := true, serial := s.serial })
+          | _ => protoS s
     | .Live =>
-        if i.attempt ≠ s.serial || s.outstanding ≠ s.serial then (s, {})
+        if i.attempt ≠ s.serial || s.outstanding ≠ s.serial then protoS s
         else
           match s.phase with
           | .Issued => (beginTurn { s with phase := .Live }, {})
           | .Live | .Closing => (beginTurn s, {})
-          | _ => (s, {})
+          | _ => protoS s
     | .Draining =>
-        if i.attempt ≠ s.serial || s.outstanding ≠ s.serial then (s, {})
+        if i.attempt ≠ s.serial || s.outstanding ≠ s.serial then protoS s
         else
           match s.phase with
           | .Issued | .Live | .Closing | .Draining => (beginTurn { s with phase := .Draining }, {})
-          | _ => (s, {})
+          | _ => protoS s
     | .Ended =>
-        if i.attempt ≠ s.serial || s.outstanding ≠ s.serial then (s, {})
+        if i.attempt ≠ s.serial || s.outstanding ≠ s.serial then protoS s
         else
           match s.phase with
           | .Issued | .Live | .Closing | .Draining =>
@@ -319,10 +320,8 @@ def step (s : State) (i : Input) : SE :=
                   let q : SE := (record p.1 i.fault, { p.2 with fault := i.fault })
                   if isFatal i.fault then fatalS q i.fault else q
                 else p
-              if !p.1.quitting && p.1.modelToggle && !p.1.trayModelClosed then
-                (p.1, { p.2 with correct := true, toggle := false })
-              else p
-          | _ => (s, {})
+              reconcileS p
+          | _ => protoS s
     | .Pump =>
         if !ordinary s.phase || !s.pollDue then (s, {})
         else
@@ -397,18 +396,13 @@ def step (s : State) (i : Input) : SE :=
     | .Prepared =>
         if s.phase ≠ .Preparing then (s, {})
         else if i.ok && !s.quitting && s.request ≠ .Close then
-          let n := { s with prepared := true }
-          if !n.modelToggle && !n.trayModelClosed then (n, { correct := true, toggle := true })
-          else if n.hostBehind then wantResync (n, {})
-          else (n, {})
+          reconcileS ({ s with prepared := true }, {})
         else
           let n := { s with prepared := false, phase := .Idle, request := .Wait, pendingOpen := false }
           let p : SE :=
             if !i.ok then (record n .Attempt, { rollback := true, fault := .Attempt })
             else (n, { rollback := true, canceled := true })
-          if p.1.modelToggle && !p.1.quitting && !p.1.trayModelClosed then
-            (p.1, { p.2 with correct := true, toggle := false })
-          else p
+          reconcileS p
     | .Correct =>
         let p : SE :=
           if i.committed then
@@ -428,9 +422,9 @@ def step (s : State) (i : Input) : SE :=
         if s.phase ≠ .Live || s.quitting then (s, {})
         else if i.ok then
           if s.applied < s.accepted then
-            ({ s with applied := s.accepted }, { display := i.changed })
-          else (s, {})
-        else (record { s with phase := .Closing, closeDue := true } .Attempt, { fault := .Attempt })
+            reconcileS ({ s with applied := s.accepted }, { display := i.changed })
+          else reconcileS (s, {})
+        else reconcileS (record { s with phase := .Closing, closeDue := true } .Attempt, { fault := .Attempt })
     | .Reply => replyS (s, {})
     | .Released =>
         if s.phase ≠ .Retired || !s.releaseClaimed || i.attempt ≠ s.serial then (s, {})
@@ -475,18 +469,44 @@ def step (s : State) (i : Input) : SE :=
 
 -- ---- invariants -----------------------------------------------------------
 
-/-- Counter relations: R ≤ E ≤ I ≤ R + 1, with the loan states tied to the phase. -/
+/-- Loan class of a phase: 0 no loan (Idle, Preparing), 1 outstanding loan
+(Issued, Live, Closing, Draining), 2 retired storage, 3 returned or done. -/
+def cls : Phase → Nat
+  | .Idle | .Preparing => 0
+  | .Issued | .Live | .Closing | .Draining => 1
+  | .Retired => 2
+  | .Returned | .Done => 3
+
+/-- Counter relations: R ≤ E ≤ I ≤ R + 1, with the loan states tied to the phase class. -/
 def Inv (s : State) : Prop :=
   s.released ≤ s.ended ∧ s.ended ≤ s.serial ∧ s.serial ≤ s.released + 1 ∧
-  (s.phase = .Idle ∨ s.phase = .Preparing →
+  (cls s.phase = 0 →
       s.outstanding = 0 ∧ s.ended = s.serial ∧ s.released = s.serial) ∧
-  (s.phase = .Issued ∨ s.phase = .Live ∨ s.phase = .Closing ∨ s.phase = .Draining →
+  (cls s.phase = 1 →
       s.outstanding = s.serial ∧ s.ended + 1 = s.serial ∧ s.released = s.ended) ∧
-  (s.phase = .Retired →
+  (cls s.phase = 2 →
       s.outstanding = 0 ∧ s.ended = s.serial ∧ s.released + 1 = s.serial)
 
 theorem inv_init : Inv ({} : State) := by
-  simp [Inv]
+  simp [Inv, cls]
+
+/-- Inv depends on the phase only through its loan class. -/
+theorem inv_same {s t : State} (h : Inv s) (h1 : t.serial = s.serial)
+    (h2 : t.outstanding = s.outstanding) (h3 : t.ended = s.ended)
+    (h4 : t.released = s.released)
+    (hp : cls t.phase = cls s.phase ∨ cls t.phase = 3) : Inv t := by
+  obtain ⟨c1, c2, c3, ha, hb, hc⟩ := h
+  unfold Inv
+  rw [h1, h2, h3, h4]
+  refine ⟨c1, c2, c3, ?_, ?_, ?_⟩ <;> intro hx <;> rcases hp with hp | hp <;> rw [hp] at hx
+  all_goals first | exact ha hx | exact hb hx | exact hc hx | omega
+
+/-- Exclusivity: 0 ≤ R ≤ E ≤ I ≤ R + 1 (naturals, so 0 ≤ R is structural). -/
+theorem exclusivity {s : State} (h : Inv s) :
+    s.released ≤ s.ended ∧ s.ended ≤ s.serial ∧ s.serial ≤ s.released + 1 :=
+  ⟨h.1, h.2.1, h.2.2.1⟩
+
+macro "split_all" : tactic => `(tactic| repeat' (first | split | dsimp only))
 
 /-- Done is absorbing. -/
 theorem step_done (s : State) (i : Input) (h : s.phase = .Done) : step s i = (s, {}) := by
@@ -512,9 +532,10 @@ theorem quitS_clears_pending (n : State) (src : QuitSource) :
 theorem decide_quitting (p : SE) (h : p.1.quitting = true) : decideS p = p := by
   simp [decideS, h]
 
-/-- Retirement: only the matching serial retires a loan. -/
+/-- Retirement: only the matching serial retires a loan; any other Ended is an
+impossible driver boundary and a protocol fault. -/
 theorem ended_stale (s : State) (i : Input) (hop : i.op = .Ended) (hd : s.phase ≠ .Done)
-    (h : i.attempt ≠ s.serial) : step s i = (s, {}) := by
+    (h : i.attempt ≠ s.serial) : step s i = protoS s := by
   simp [step, hd, hop, h]
 
 /-- Release consumes one claim after retirement. -/
@@ -532,5 +553,461 @@ theorem offer_stale_rejected (s : State) (i : Input) (hop : i.op = .Offer)
 theorem poll_without_grant (s : State) (i : Input) (hop : i.op = .Poll)
     (hd : s.phase ≠ .Done) (h : s.routeDue = false) : step s i = (s, {}) := by
   simp [step, hd, hop, h]
+
+-- ---- helper frame lemmas ---------------------------------------------------
+-- Each helper leaves the loan counters, the phase and a few flags untouched.
+
+@[simp] theorem record_fr (n : State) (f : Fault) :
+    (record n f).phase = n.phase ∧ (record n f).serial = n.serial ∧
+    (record n f).outstanding = n.outstanding ∧ (record n f).ended = n.ended ∧
+    (record n f).released = n.released ∧ (record n f).routeDue = n.routeDue ∧
+    (record n f).modelPrefsDirty = n.modelPrefsDirty ∧
+    (record n f).invalidateClaimed = n.invalidateClaimed ∧
+    (record n f).initialized = n.initialized ∧ (record n f).quitting = n.quitting := by
+  unfold record; split <;> exact ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+@[simp] theorem quitS_fr (n : State) (src : QuitSource) :
+    (quitS n src).phase = n.phase ∧ (quitS n src).serial = n.serial ∧
+    (quitS n src).outstanding = n.outstanding ∧ (quitS n src).ended = n.ended ∧
+    (quitS n src).released = n.released ∧ (quitS n src).routeDue = n.routeDue ∧
+    (quitS n src).modelPrefsDirty = n.modelPrefsDirty ∧
+    (quitS n src).invalidateClaimed = n.invalidateClaimed ∧
+    (quitS n src).initialized = n.initialized ∧ (quitS n src).first = n.first :=
+  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+
+@[simp] theorem fatalS_fr (p : SE) (f : Fault) :
+    (fatalS p f).1.phase = p.1.phase ∧ (fatalS p f).1.serial = p.1.serial ∧
+    (fatalS p f).1.outstanding = p.1.outstanding ∧ (fatalS p f).1.ended = p.1.ended ∧
+    (fatalS p f).1.released = p.1.released ∧ (fatalS p f).1.routeDue = p.1.routeDue ∧
+    (fatalS p f).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
+    (fatalS p f).1.invalidateClaimed = p.1.invalidateClaimed ∧
+    (fatalS p f).1.initialized = p.1.initialized ∧ (fatalS p f).1.quitting = true := by
+  unfold fatalS; simp [quitS]
+
+@[simp] theorem protoS_fr (s : State) :
+    (protoS s).1.phase = s.phase ∧ (protoS s).1.serial = s.serial ∧
+    (protoS s).1.outstanding = s.outstanding ∧ (protoS s).1.ended = s.ended ∧
+    (protoS s).1.released = s.released ∧ (protoS s).1.routeDue = s.routeDue ∧
+    (protoS s).1.modelPrefsDirty = s.modelPrefsDirty ∧
+    (protoS s).1.invalidateClaimed = s.invalidateClaimed ∧
+    (protoS s).1.initialized = s.initialized ∧ (protoS s).1.quitting = true := by
+  unfold protoS fatalS; simp [quitS]
+
+@[simp] theorem hostFatal_fr (p : SE) (h : HostResult) :
+    (hostFatal p h).1.phase = p.1.phase ∧ (hostFatal p h).1.serial = p.1.serial ∧
+    (hostFatal p h).1.outstanding = p.1.outstanding ∧ (hostFatal p h).1.ended = p.1.ended ∧
+    (hostFatal p h).1.released = p.1.released ∧ (hostFatal p h).1.routeDue = p.1.routeDue ∧
+    (hostFatal p h).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
+    (hostFatal p h).1.invalidateClaimed = p.1.invalidateClaimed ∧
+    (hostFatal p h).1.initialized = p.1.initialized := by
+  unfold hostFatal; split_all <;> simp_all
+
+@[simp] theorem wantResync_fr (p : SE) :
+    (wantResync p).1.phase = p.1.phase ∧ (wantResync p).1.serial = p.1.serial ∧
+    (wantResync p).1.outstanding = p.1.outstanding ∧ (wantResync p).1.ended = p.1.ended ∧
+    (wantResync p).1.released = p.1.released ∧ (wantResync p).1.routeDue = p.1.routeDue ∧
+    (wantResync p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
+    (wantResync p).1.invalidateClaimed = p.1.invalidateClaimed ∧
+    (wantResync p).1.initialized = p.1.initialized := by
+  unfold wantResync; split_all <;> simp_all
+
+@[simp] theorem reconcileS_fr (p : SE) :
+    (reconcileS p).1.phase = p.1.phase ∧ (reconcileS p).1.serial = p.1.serial ∧
+    (reconcileS p).1.outstanding = p.1.outstanding ∧ (reconcileS p).1.ended = p.1.ended ∧
+    (reconcileS p).1.released = p.1.released ∧ (reconcileS p).1.routeDue = p.1.routeDue ∧
+    (reconcileS p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
+    (reconcileS p).1.invalidateClaimed = p.1.invalidateClaimed ∧
+    (reconcileS p).1.initialized = p.1.initialized := by
+  unfold reconcileS; split_all <;> simp_all
+
+@[simp] theorem route_fr (n : State) (i : Intent) :
+    (route n i).phase = n.phase ∧ (route n i).serial = n.serial ∧
+    (route n i).outstanding = n.outstanding ∧ (route n i).ended = n.ended ∧
+    (route n i).released = n.released ∧ (route n i).routeDue = n.routeDue := by
+  unfold route; split_all <;> simp_all
+
+@[simp] theorem closeout_fr (p : SE) :
+    (closeout p).1.serial = p.1.serial ∧ (closeout p).1.outstanding = p.1.outstanding ∧
+    (closeout p).1.ended = p.1.ended ∧ (closeout p).1.released = p.1.released ∧
+    (closeout p).1.routeDue = p.1.routeDue ∧
+    (closeout p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
+    (closeout p).1.initialized = p.1.initialized := by
+  unfold closeout; split_all <;> simp_all
+
+/-- Closing out a returned scope stays in the terminal loan class. -/
+@[simp] theorem closeout_returned (p : SE) (h : p.1.phase = .Returned) :
+    cls (closeout p).1.phase = 3 := by
+  unfold closeout; split_all <;> simp_all [cls]
+
+@[simp] theorem decideS_fr (p : SE) :
+    (decideS p).1.serial = p.1.serial ∧ (decideS p).1.outstanding = p.1.outstanding ∧
+    (decideS p).1.ended = p.1.ended ∧ (decideS p).1.released = p.1.released ∧
+    (decideS p).1.routeDue = p.1.routeDue ∧
+    (decideS p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
+    (decideS p).1.invalidateClaimed = p.1.invalidateClaimed ∧
+    (decideS p).1.initialized = p.1.initialized := by
+  unfold decideS; split_all <;> simp_all
+
+/-- Decide only moves Idle to Preparing or Issued/Live to Closing. -/
+theorem decideS_cls (p : SE) :
+    cls (decideS p).1.phase = cls p.1.phase ∨ cls (decideS p).1.phase = 3 := by
+  unfold decideS; split_all <;> simp_all [cls]
+
+-- ---- first-failure stickiness ----------------------------------------------
+
+theorem record_first (n : State) (f : Fault) (h : n.first ≠ .None) :
+    (record n f).first = n.first := by
+  unfold record; simp [h]
+
+theorem fatalS_first (p : SE) (f : Fault) (h : p.1.first ≠ .None) :
+    (fatalS p f).1.first = p.1.first := by
+  unfold fatalS; simp [record_first, h]
+
+theorem protoS_first (s : State) (h : s.first ≠ .None) : (protoS s).1.first = s.first := by
+  unfold protoS; exact fatalS_first _ _ h
+
+theorem hostFatal_first (p : SE) (hh : HostResult) (h : p.1.first ≠ .None) :
+    (hostFatal p hh).1.first = p.1.first := by
+  unfold hostFatal; split_all <;> simp_all [fatalS_first]
+
+theorem wantResync_first (p : SE) (h : p.1.first ≠ .None) :
+    (wantResync p).1.first = p.1.first := by
+  unfold wantResync; split_all <;> simp_all [fatalS_first]
+
+theorem reconcileS_first (p : SE) (h : p.1.first ≠ .None) :
+    (reconcileS p).1.first = p.1.first := by
+  unfold reconcileS; split_all <;> simp_all [wantResync_first]
+
+theorem closeout_first (p : SE) : (closeout p).1.first = p.1.first := by
+  unfold closeout; split_all <;> simp_all
+
+theorem decideS_first (p : SE) (h : p.1.first ≠ .None) :
+    (decideS p).1.first = p.1.first := by
+  unfold decideS; split_all <;> simp_all [fatalS_first, reconcileS_first]
+
+theorem replyS_first (p : SE) (h : p.1.first ≠ .None) :
+    (replyS p).1.first = p.1.first := by
+  unfold replyS; split_all <;> simp_all [fatalS_first]
+
+theorem route_first (n : State) (i : Intent) (h : n.first ≠ .None) :
+    (route n i).first = n.first := by
+  unfold route; split_all <;> simp_all
+
+attribute [simp] record_first fatalS_first protoS_first hostFatal_first wantResync_first
+  reconcileS_first closeout_first decideS_first replyS_first route_first
+
+/-- The first recorded failure is sticky across every transition. -/
+theorem first_sticky (s : State) (i : Input) (h : s.first ≠ .None) :
+    (step s i).1.first = s.first := by
+  unfold step; split_all <;> simp_all [beginTurn]
+
+-- ---- effect frames ----------------------------------------------------------
+
+@[simp] theorem fatalS_eff (p : SE) (f : Fault) :
+    (fatalS p f).2.notify = p.2.notify ∧ (fatalS p f).2.invalidate = p.2.invalidate ∧
+    (fatalS p f).2.correct = p.2.correct ∧ (fatalS p f).2.resync = p.2.resync ∧
+    (fatalS p f).2.apply = p.2.apply := by
+  unfold fatalS; simp
+
+@[simp] theorem protoS_eff (s : State) :
+    (protoS s).2.notify = false ∧ (protoS s).2.invalidate = false ∧
+    (protoS s).2.correct = false ∧ (protoS s).2.resync = false ∧
+    (protoS s).2.apply = false := by
+  unfold protoS fatalS; simp
+
+@[simp] theorem hostFatal_eff (p : SE) (h : HostResult) :
+    (hostFatal p h).2.notify = p.2.notify ∧ (hostFatal p h).2.invalidate = p.2.invalidate := by
+  unfold hostFatal; split_all <;> simp_all
+
+@[simp] theorem wantResync_eff (p : SE) :
+    (wantResync p).2.notify = p.2.notify ∧ (wantResync p).2.invalidate = p.2.invalidate ∧
+    (wantResync p).2.apply = p.2.apply := by
+  unfold wantResync; split_all <;> simp_all
+
+@[simp] theorem reconcileS_eff (p : SE) :
+    (reconcileS p).2.notify = p.2.notify ∧ (reconcileS p).2.invalidate = p.2.invalidate ∧
+    (reconcileS p).2.apply = p.2.apply := by
+  unfold reconcileS; split_all <;> simp_all
+
+@[simp] theorem decideS_eff (p : SE) :
+    (decideS p).2.notify = p.2.notify ∧ (decideS p).2.invalidate = p.2.invalidate := by
+  unfold decideS; split_all <;> simp_all
+
+@[simp] theorem replyS_eff (p : SE) :
+    (replyS p).2.notify = p.2.notify ∧ (replyS p).2.invalidate = p.2.invalidate := by
+  unfold replyS; split_all <;> simp_all
+
+@[simp] theorem closeout_notify (p : SE) : (closeout p).2.notify = p.2.notify := by
+  unfold closeout; split_all <;> simp_all
+
+theorem closeout_invalidate_pre (p : SE) (hp : p.2.invalidate = false) :
+    (closeout p).2.invalidate = true → p.1.invalidateClaimed = false := by
+  unfold closeout; split_all <;> simp_all
+
+theorem closeout_invalidate_post (p : SE) (hp : p.2.invalidate = false) :
+    (closeout p).2.invalidate = true → (closeout p).1.invalidateClaimed = true := by
+  unfold closeout; split_all <;> simp_all
+
+/-- A quitting scope ignores reconciliation entirely. -/
+theorem reconcileS_quit_pre (p : SE) (h : p.1.quitting = true) : reconcileS p = p := by
+  unfold reconcileS; simp [h]
+
+attribute [simp] reconcileS_quit_pre
+
+-- ---- loan invariant preserved by every transition ----------------------------
+
+theorem replyS_inv (p : SE) (hs : Inv p.1) : Inv (replyS p).1 := by
+  unfold replyS; split_all <;> simp_all [Inv, cls] <;> omega
+
+/-- Operations that keep the loan counters and class (or enter the terminal class). -/
+theorem step_fr (s : State) (i : Input) (hd : s.phase ≠ .Done) (h1 : i.op ≠ .Ended)
+    (h2 : i.op ≠ .Released) (h3 : i.op ≠ .Reply) :
+    (step s i).1.serial = s.serial ∧ (step s i).1.outstanding = s.outstanding ∧
+    (step s i).1.ended = s.ended ∧ (step s i).1.released = s.released ∧
+    (cls (step s i).1.phase = cls s.phase ∨ cls (step s i).1.phase = 3) := by
+  unfold step; split_all <;> simp_all [beginTurn, cls, decideS_cls]
+
+theorem inv_step_ended (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Ended) : Inv (step s i).1 := by
+  obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
+  unfold step; split_all <;> simp_all [Inv, cls] <;> omega
+
+theorem inv_step_released (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Released) : Inv (step s i).1 := by
+  obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
+  unfold step; split_all <;> simp_all [Inv, cls] <;> omega
+
+theorem inv_step_reply (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Reply) : Inv (step s i).1 := by
+  unfold step
+  split
+  · simp_all
+  · split
+    all_goals first | exact replyS_inv (s, {}) hs | (exfalso; simp_all)
+
+/-- Inv preservation across `step` for every operation. -/
+theorem inv_step (s : State) (i : Input) (hs : Inv s) : Inv (step s i).1 := by
+  by_cases hd : s.phase = .Done
+  · simpa [step, hd] using hs
+  · by_cases h1 : i.op = .Ended
+    · exact inv_step_ended s i hs hd h1
+    · by_cases h2 : i.op = .Released
+      · exact inv_step_released s i hs hd h2
+      · by_cases h3 : i.op = .Reply
+        · exact inv_step_reply s i hs hd h3
+        · obtain ⟨a, b, c, d, e⟩ := step_fr s i hd h1 h2 h3
+          exact inv_same hs a b c d e
+
+/-- Run a finite trace of inputs from a state. -/
+def runL (s : State) : List Input → State
+  | [] => s
+  | i :: is => runL (step s i).1 is
+
+/-- Finite-trace induction: the invariant holds along every trace. -/
+theorem inv_trace (is : List Input) : ∀ s : State, Inv s → Inv (runL s is) := by
+  induction is with
+  | nil => intro s h; exact h
+  | cons i is ih => intro s h; exact ih _ (inv_step s i h)
+
+/-- Every state reachable from the zero state satisfies the invariant. -/
+theorem inv_reachable (is : List Input) : Inv (runL {} is) :=
+  inv_trace is {} inv_init
+
+/-- Exclusivity along every trace: 0 ≤ R ≤ E ≤ I ≤ R + 1. -/
+theorem exclusivity_reachable (is : List Input) :
+    (runL {} is).released ≤ (runL {} is).ended ∧ (runL {} is).ended ≤ (runL {} is).serial ∧
+    (runL {} is).serial ≤ (runL {} is).released + 1 :=
+  exclusivity (inv_reachable is)
+
+-- ---- routing authority ------------------------------------------------------
+
+/-- A notification needs one consumed, committed, routable Poll with a grant. -/
+theorem notify_authority (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (h : (step s i).2.notify = true) :
+    i.op = .Poll ∧ s.routeDue = true ∧ i.consumed = true ∧ i.committed = true ∧
+    (i.host = .Ok ∨ i.host = .ReplaceFailed) ∧ i.intent.kind ≠ .None := by
+  unfold step; split_all <;> simp_all [beginTurn]
+
+/-- A Poll consumes its routing grant. -/
+theorem poll_consumes_route (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Poll) : (step s i).1.routeDue = false := by
+  unfold step; split_all <;> simp_all
+
+/-- Accepted reprojection clears the optimistic preference dirt (Update). -/
+theorem update_commit_clears_dirty (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Update) (hc : s.candidate ≠ 0) (hm : i.committed = true) :
+    (step s i).1.modelPrefsDirty = false := by
+  unfold step; split_all <;> simp_all
+
+/-- Accepted reprojection clears the optimistic preference dirt (Correct). -/
+theorem correct_commit_clears_dirty (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Correct) (hm : i.committed = true) :
+    (step s i).1.modelPrefsDirty = false := by
+  unfold step; split_all <;> simp_all
+
+-- ---- quit, reconciliation and failed hooks ----------------------------------
+
+/-- Quitting excludes correction and resync at Ended, Applied, Prepared and Decide. -/
+theorem quitting_excludes_reconcile (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Ended ∨ i.op = .Applied ∨ i.op = .Prepared ∨ i.op = .Decide)
+    (hq : s.quitting = true) :
+    (step s i).2.correct = false ∧ (step s i).2.resync = false := by
+  unfold step; split_all <;> simp_all [decideS]
+
+/-- A fatal Ended fault quits first, so Ended then neither corrects nor resyncs. -/
+theorem ended_fatal_no_correct (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Ended) (hf : isFatal i.fault = true) :
+    (step s i).2.correct = false ∧ (step s i).2.resync = false := by
+  unfold step; split_all <;> simp_all [isFatal]
+
+/-- A failed Live hook closes the attempt in the same turn. -/
+theorem failed_hook_closes (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Hook) (hph : s.phase = .Live) (ha : i.attempt = s.serial)
+    (ho : s.outstanding = s.serial) (hf : i.fault ≠ .None) :
+    (step s i).1.phase = .Closing := by
+  unfold step; split_all <;> simp_all
+
+/-- Decide in Closing never applies content. -/
+theorem decide_closing_no_apply (p : SE) (hph : p.1.phase = .Closing)
+    (ha : p.2.apply = false) : (decideS p).2.apply = false := by
+  unfold decideS; split_all <;> simp_all
+
+/-- Hence a failed Live hook is followed by a Decide without a live apply. -/
+theorem failed_hook_then_decide_no_apply (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Hook) (hph : s.phase = .Live) (ha : i.attempt = s.serial)
+    (ho : s.outstanding = s.serial) (hf : i.fault ≠ .None) :
+    (decideS ((step s i).1, {})).2.apply = false :=
+  decide_closing_no_apply _ (failed_hook_closes s i hd hop hph ha ho hf) rfl
+
+/-- A queued reopen during Closing, Draining or Retired never labels the tray Close. -/
+theorem desired_closing_false (s : State)
+    (h : s.phase = .Closing ∨ s.phase = .Draining ∨ s.phase = .Retired) : desired s = false := by
+  rcases h with h | h | h <;> simp [desired, h]
+
+-- ---- teardown at most once --------------------------------------------------
+
+/-- Invalidate is authorized only when it was not claimed before, and claims it. -/
+theorem invalidate_once (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (h : (step s i).2.invalidate = true) :
+    s.invalidateClaimed = false ∧ (step s i).1.invalidateClaimed = true := by
+  unfold step; split_all <;> simp_all [closeout_invalidate_pre, closeout_invalidate_post]
+
+/-- Invalidated records cleanup only from Returned with a claim. -/
+theorem invalidated_requires_claim (s : State) (i : Input) (hop : i.op = .Invalidated)
+    (hd : s.phase ≠ .Done) (h : ¬(s.phase = .Returned ∧ s.invalidateClaimed = true)) :
+    step s i = (s, {}) := by
+  by_cases hp : s.phase = .Returned
+  · have hc : s.invalidateClaimed = false := by simpa [hp] using h
+    simp [step, hd, hop, hp, hc]
+  · simp [step, hd, hop, hp]
+
+-- ---- near-limit family and positive reachability ------------------------------
+
+/-- The reviewed near-limit cut: startup done and every attempt released. -/
+def near (b : Nat) : State :=
+  { initialized := true, attached := true, serial := b, ended := b, released := b, accepted := b }
+
+def nearOpen (b : Nat) : List Input :=
+  [ { op := .Idle, attempt := b }, { op := .Source, command := .Open, attempt := b },
+    { op := .Decide }, { op := .Prepared, ok := true }, { op := .Reply } ]
+
+/-- For every serial below the limit a fresh Open issues the next serial. -/
+theorem near_open_issues (b : Nat) (hb : b < M) :
+    (runL (near b) (nearOpen b)).phase = .Issued ∧
+    (runL (near b) (nearOpen b)).serial = b + 1 ∧
+    (runL (near b) (nearOpen b)).outstanding = b + 1 := by
+  have hne : b ≠ M := by omega
+  simp [runL, nearOpen, near, step, beginTurn, decideS, reconcileS, replyS, desired, merge,
+    rank, ordinary, hne]
+
+/-- At the limit an Open is refused with exhaustion and quits before allocation. -/
+theorem near_exhausted :
+    (runL (near M) [{ op := .Idle, attempt := M }, { op := .Source, command := .Open, attempt := M },
+      { op := .Decide }]).quitting = true ∧
+    (runL (near M) [{ op := .Idle, attempt := M }, { op := .Source, command := .Open, attempt := M },
+      { op := .Decide }]).terminal = .Exhausted := by
+  simp [runL, near, step, beginTurn, decideS, fatalS, record, quitS, firstOf, merge, rank, ordinary]
+
+def exStartup : List Input :=
+  [ { op := .Init, ok := true }, { op := .Attach, ok := true },
+    { op := .Offer, revision := 1, ok := true }, { op := .Update, committed := true } ]
+
+def exOpen (k : Nat) : List Input :=
+  [ { op := .Idle, attempt := k }, { op := .Pump, ok := true },
+    { op := .Poll, consumed := true, committed := true, intent := { kind := .OpenDashboard } },
+    { op := .Source, command := .Open, attempt := k }, { op := .Decide },
+    { op := .Prepared, ok := true }, { op := .Reply } ]
+
+set_option maxRecDepth 100000
+
+/-- Positive example: startup then an admitted open reaches Issued(1). -/
+example : (runL {} (exStartup ++ exOpen 0)).phase = .Issued ∧
+    (runL {} (exStartup ++ exOpen 0)).serial = 1 ∧
+    (runL {} (exStartup ++ exOpen 0)).outstanding = 1 := by decide
+
+/-- Stale Ended is a protocol fault, never a retirement. -/
+example : (runL {} (exStartup ++ exOpen 0 ++ [{ op := .Ended, attempt := 7 }])).terminal
+    = .Protocol := by decide
+
+/-- Delayed drain: a reopen queued during Draining survives to Retired. -/
+example : (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Live, attempt := 1 }, { op := .Draining, attempt := 1 },
+        { op := .Source, command := .Open, attempt := 1 }, { op := .Decide },
+        { op := .Draining, attempt := 1 }, { op := .Ended, attempt := 1 } ])).phase = .Retired ∧
+    (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Live, attempt := 1 }, { op := .Draining, attempt := 1 },
+        { op := .Source, command := .Open, attempt := 1 }, { op := .Decide },
+        { op := .Draining, attempt := 1 }, { op := .Ended, attempt := 1 } ])).pendingOpen
+      = true := by decide
+
+/-- Quit while a reopen is pending clears it and is sticky. -/
+example : (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Live, attempt := 1 }, { op := .Draining, attempt := 1 },
+        { op := .Source, command := .Open, attempt := 1 }, { op := .Decide },
+        { op := .Source, command := .Quit } ])).pendingOpen = false ∧
+    (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Live, attempt := 1 }, { op := .Draining, attempt := 1 },
+        { op := .Source, command := .Open, attempt := 1 }, { op := .Decide },
+        { op := .Source, command := .Quit } ])).quitting = true := by decide
+
+/-- Failed admission: rollback to Idle without advancing the serial. -/
+example : (runL {} (exStartup ++
+      [ { op := .Idle, attempt := 0 }, { op := .Source, command := .Open, attempt := 0 },
+        { op := .Decide }, { op := .Prepared, ok := false } ])).phase = .Idle ∧
+    (runL {} (exStartup ++
+      [ { op := .Idle, attempt := 0 }, { op := .Source, command := .Open, attempt := 0 },
+        { op := .Decide }, { op := .Prepared, ok := false } ])).first = .Attempt ∧
+    (runL {} (exStartup ++
+      [ { op := .Idle, attempt := 0 }, { op := .Source, command := .Open, attempt := 0 },
+        { op := .Decide }, { op := .Prepared, ok := false } ])).serial = 0 := by decide
+
+/-- Rejected init followed by recovery: first attempt ends with a failure, the retry
+reaches a distinct serial and a second Ended with no terminal fault. -/
+example : (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Ended, attempt := 1, fault := .Attempt }, { op := .Idle, attempt := 1 },
+        { op := .Released, attempt := 1 } ] ++ exOpen 1 ++
+      [ { op := .Live, attempt := 2 }, { op := .Ended, attempt := 2 } ])).first = .Attempt ∧
+    (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Ended, attempt := 1, fault := .Attempt }, { op := .Idle, attempt := 1 },
+        { op := .Released, attempt := 1 } ] ++ exOpen 1 ++
+      [ { op := .Live, attempt := 2 }, { op := .Ended, attempt := 2 } ])).ended = 2 ∧
+    (runL {} (exStartup ++ exOpen 0 ++
+      [ { op := .Ended, attempt := 1, fault := .Attempt }, { op := .Idle, attempt := 1 },
+        { op := .Released, attempt := 1 } ] ++ exOpen 1 ++
+      [ { op := .Live, attempt := 2 }, { op := .Ended, attempt := 2 } ])).terminal = .None := by
+  decide
+
+/-- Committed but behind: a committed action survives a failed publication, is
+reported, leaves the host behind and marks the preferences dirty. -/
+example : (runL {} (exStartup ++ [ { op := .Idle, attempt := 0 }, { op := .Pump, ok := true },
+      { op := .Poll, host := .ReplaceFailed, consumed := true, committed := true, behind := true,
+        intent := { kind := .SetShowCost, flag := true } } ])).hostBehind = true ∧
+    (runL {} (exStartup ++ [ { op := .Idle, attempt := 0 }, { op := .Pump, ok := true },
+      { op := .Poll, host := .ReplaceFailed, consumed := true, committed := true, behind := true,
+        intent := { kind := .SetShowCost, flag := true } } ])).first = .Publish ∧
+    (runL {} (exStartup ++ [ { op := .Idle, attempt := 0 }, { op := .Pump, ok := true },
+      { op := .Poll, host := .ReplaceFailed, consumed := true, committed := true, behind := true,
+        intent := { kind := .SetShowCost, flag := true } } ])).modelPrefsDirty = true := by
+  decide
 
 end Resident

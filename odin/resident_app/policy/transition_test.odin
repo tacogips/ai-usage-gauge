@@ -19,7 +19,7 @@ started :: proc() -> State {
 }
 
 open_attempt :: proc(s: ^State) {
-	drive(s, Input{op = .Idle})
+	drive(s, Input{op = .Idle, attempt = s.serial})
 	drive(s, Input{op = .Source, command = .Open, attempt = s.serial})
 	drive(s, Input{op = .Decide})
 	drive(s, Input{op = .Prepared, ok = true})
@@ -36,17 +36,11 @@ open_close_release_cycle :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.outstanding, u64(1))
 	drive(&s, Input{op = .Live, attempt = 1})
 	testing.expect_value(t, s.phase, Phase.Live)
-	// A stale Ended never retires the loan.
-	drive(&s, Input{op = .Ended, attempt = 2})
-	testing.expect_value(t, s.phase, Phase.Live)
 	e := drive(&s, Input{op = .Ended, attempt = 1})
 	testing.expect(t, e.retire)
 	testing.expect_value(t, s.phase, Phase.Retired)
 	testing.expect_value(t, s.ended, u64(1))
-	// A duplicate Ended is ignored.
-	e = drive(&s, Input{op = .Ended, attempt = 1})
-	testing.expect(t, !e.retire)
-	e = drive(&s, Input{op = .Idle})
+	e = drive(&s, Input{op = .Idle, attempt = 1})
 	testing.expect(t, e.release)
 	// Released before the claim does nothing; after it, one release.
 	testing.expect_value(t, s.released, u64(0))
@@ -62,8 +56,147 @@ release_requires_claim_and_ended :: proc(t: ^testing.T) {
 	drive(&s, Input{op = .Released, attempt = 1})
 	testing.expect_value(t, s.released, u64(0))
 	drive(&s, Input{op = .Live, attempt = 1})
-	drive(&s, Input{op = .Idle})
-	testing.expect(t, !s.release_claimed)
+	// An Idle boundary during a live loan is impossible: a protocol fault, no release.
+	e := drive(&s, Input{op = .Idle, attempt = 1})
+	testing.expect(t, !s.release_claimed && !e.release)
+	testing.expect_value(t, e.fault, Fault.Protocol)
+	testing.expect_value(t, s.released, u64(0))
+}
+
+@(test)
+impossible_driver_boundaries_are_protocol_faults :: proc(t: ^testing.T) {
+	// Stale or future stamps never act on another loan and are never silent.
+	for op in ([]Op{.Live, .Draining, .Ended}) {
+		s := started()
+		open_attempt(&s)
+		drive(&s, Input{op = .Live, attempt = 1})
+		pre := s
+		e := drive(&s, Input{op = op, attempt = 2})
+		testing.expect_value(t, e.fault, Fault.Protocol)
+		testing.expect(t, !e.retire && s.quitting && s.terminal == .Protocol)
+		testing.expect_value(t, s.phase, pre.phase)
+		testing.expect_value(t, s.outstanding, pre.outstanding)
+		testing.expect_value(t, s.ended, pre.ended)
+	}
+	// A duplicate Ended finds no outstanding loan and cannot release anything.
+	s := started()
+	open_attempt(&s)
+	drive(&s, Input{op = .Ended, attempt = 1})
+	e := drive(&s, Input{op = .Ended, attempt = 1})
+	testing.expect(t, !e.retire && !e.release)
+	testing.expect_value(t, e.fault, Fault.Protocol)
+	testing.expect_value(t, s.released, u64(0))
+	// Idle with the wrong last serial is refused, with an outstanding loan too.
+	s = started()
+	e = drive(&s, Input{op = .Idle, attempt = 5})
+	testing.expect_value(t, e.fault, Fault.Protocol)
+	s = started()
+	open_attempt(&s)
+	e = drive(&s, Input{op = .Idle, attempt = 1})
+	testing.expect_value(t, e.fault, Fault.Protocol)
+}
+
+@(test)
+queued_reopen_stays_closed_labeled_until_admitted :: proc(t: ^testing.T) {
+	s := started()
+	open_attempt(&s)
+	drive(&s, Input{op = .Live, attempt = 1})
+	testing.expect(t, desired(s))
+	drive(&s, Input{op = .Draining, attempt = 1})
+	drive(&s, Input{op = .Source, command = .Open, attempt = 1})
+	e := drive(&s, Input{op = .Decide})
+	testing.expect(t, s.pending_open)
+	// The queued reopen is labeled Open (toggle false) while draining.
+	testing.expect(t, !desired(s))
+	testing.expect(t, e.correct && !e.toggle)
+	drive(&s, Input{op = .Correct, committed = true, toggle = false})
+	drive(&s, Input{op = .Ended, attempt = 1})
+	testing.expect(t, !desired(s))
+	e = drive(&s, Input{op = .Idle, attempt = 1})
+	testing.expect(t, e.release)
+	drive(&s, Input{op = .Released, attempt = 1})
+	drive(&s, Input{op = .Idle, attempt = 1})
+	// Only the admission itself makes the desired toggle true.
+	testing.expect(t, desired(s))
+	e = drive(&s, Input{op = .Decide})
+	testing.expect(t, e.prepare)
+	testing.expect(t, desired(s))
+}
+
+@(test)
+live_apply_reconciles_only_after_the_outcome :: proc(t: ^testing.T) {
+	for ok in ([]bool{true, false}) {
+		s := started()
+		open_attempt(&s)
+		drive(&s, Input{op = .Live, attempt = 1})
+		// A newer accepted revision with an optimistic preference edit pending.
+		drive(&s, Input{op = .Offer, revision = 2, ok = true})
+		drive(&s, Input{op = .Update, committed = true, toggle = true})
+		s.model_prefs_dirty = true
+		e := drive(&s, Input{op = .Decide})
+		testing.expect(t, e.apply)
+		testing.expect(t, !e.correct && !e.resync)
+		e = drive(&s, Input{op = .Applied, ok = ok, changed = true})
+		testing.expect(t, e.correct)
+		// A failed application forces the label false before the correction.
+		testing.expect_value(t, e.toggle, ok)
+		testing.expect_value(t, s.phase, Phase.Live if ok else Phase.Closing)
+		testing.expect_value(t, e.display, ok)
+	}
+}
+
+@(test)
+prepared_and_ended_reconcile_dirty_and_behind :: proc(t: ^testing.T) {
+	// Prepared success with a dirty preference edit, toggle already true.
+	s := started()
+	drive(&s, Input{op = .Idle, attempt = 0})
+	drive(&s, Input{op = .Source, command = .Open, attempt = 0})
+	drive(&s, Input{op = .Decide})
+	s.model_toggle = true
+	s.model_prefs_dirty = true
+	e := drive(&s, Input{op = .Prepared, ok = true})
+	testing.expect(t, e.correct && e.toggle)
+
+	// Prepared failure with host behind and the label already false: resync.
+	s = started()
+	drive(&s, Input{op = .Idle, attempt = 0})
+	drive(&s, Input{op = .Source, command = .Open, attempt = 0})
+	drive(&s, Input{op = .Decide})
+	s.host_behind = true
+	e = drive(&s, Input{op = .Prepared, ok = false})
+	testing.expect(t, e.rollback && e.resync && !e.correct)
+
+	// Failed preparation after a dirty edit corrects once, to false.
+	s = started()
+	drive(&s, Input{op = .Idle, attempt = 0})
+	drive(&s, Input{op = .Source, command = .Open, attempt = 0})
+	drive(&s, Input{op = .Decide})
+	s.model_prefs_dirty = true
+	e = drive(&s, Input{op = .Prepared, ok = false})
+	testing.expect(t, e.rollback && e.correct && !e.toggle)
+
+	// Ended with behind host resyncs; with a dirty edit corrects first; never quitting.
+	s = started()
+	open_attempt(&s)
+	s.model_toggle = false
+	s.host_behind = true
+	e = drive(&s, Input{op = .Ended, attempt = 1})
+	testing.expect(t, e.retire && !e.correct)
+	testing.expect(t, e.resync)
+
+	s = started()
+	open_attempt(&s)
+	s.model_prefs_dirty = true
+	e = drive(&s, Input{op = .Ended, attempt = 1})
+	testing.expect(t, e.retire && e.correct && !e.toggle && !e.resync)
+
+	s = started()
+	open_attempt(&s)
+	s.model_prefs_dirty = true
+	s.host_behind = true
+	drive(&s, Input{op = .Source, command = .Quit})
+	e = drive(&s, Input{op = .Ended, attempt = 1})
+	testing.expect(t, e.retire && !e.correct && !e.resync)
 }
 
 @(test)
@@ -111,7 +244,7 @@ failed_preparation_needs_a_fresh_open :: proc(t: ^testing.T) {
 exhausted_serial_quits :: proc(t: ^testing.T) {
 	s := started()
 	s.serial, s.ended, s.released = MAX, MAX, MAX
-	drive(&s, Input{op = .Idle})
+	drive(&s, Input{op = .Idle, attempt = MAX})
 	drive(&s, Input{op = .Source, command = .Open, attempt = MAX})
 	e := drive(&s, Input{op = .Decide})
 	testing.expect(t, !e.prepare)
