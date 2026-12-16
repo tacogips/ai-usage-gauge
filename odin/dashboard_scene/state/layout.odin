@@ -1,0 +1,146 @@
+package dashboard_state
+
+// Font-independent document layout in logical points (document coordinates,
+// before vertical scroll). Control slots, plot origins, row heights and the
+// document extent depend only on the viewport width and provider count, never
+// on text, so the Quint model can freeze the same literals.
+
+MIN_W :: 320
+MIN_H :: 200
+
+MARGIN :: 20
+GAP :: 12
+BTN_H :: 28
+BTN_GAP :: 8
+RANGE_W :: 88
+PROV_W :: 128
+TITLE_H :: 28
+SPAN_H :: 20
+CARD_H :: 64
+PLOT_H :: 120
+CHART_TITLE_H :: 22
+CHART_TICK_H :: 22
+CHART_H :: CHART_TITLE_H + PLOT_H + CHART_TICK_H
+DETAIL_H :: 84
+GUTTER :: 56
+BREAK_HEAD_H :: 28
+ROW_H_WIDE :: 36
+ROW_H_NARROW :: 56
+WIDE_W :: 480
+CARDS4_W :: 760
+RANGES :: 3
+CARDS :: 4
+
+Rect_I :: struct {
+	x, y, w, h: i64,
+}
+
+Layout :: struct {
+	w, h:           i64,
+	providers:      i64,
+	cw:             i64, // content width
+	per_row_range:  i64,
+	per_row_prov:   i64,
+	cols:           i64, // metric card columns
+	card_w:         i64,
+	row_h:          i64, // breakdown row height
+	title:          Rect_I,
+	span:           Rect_I,
+	range_top:      i64,
+	prov_top:       i64,
+	cards_top:      i64,
+	chart_top:      [2]i64, // title top of the cost and token charts
+	plot:           [2]Rect_I, // plot viewports (document coordinates)
+	detail:         Rect_I,
+	break_top:      i64,
+	rows_top:       i64,
+	content_h:      i64,
+}
+
+size_ok :: proc(w, h: i64) -> bool {
+	return w >= MIN_W && h >= MIN_H
+}
+
+@(private)
+ceil_div :: proc(a, b: i64) -> i64 {
+	return (a + b - 1) / b
+}
+
+layout_compute :: proc(w, h, providers: i64) -> (l: Layout, ok: bool) {
+	if !size_ok(w, h) || w > MAX_EXTENT || h > MAX_EXTENT || providers < 0 || providers > MAX_PROVIDERS {
+		return {}, false
+	}
+	l.w = w
+	l.h = h
+	l.providers = providers
+	l.cw = w - 2 * MARGIN
+	l.per_row_range = max(1, (l.cw + BTN_GAP) / (RANGE_W + BTN_GAP))
+	l.per_row_prov = max(1, (l.cw + BTN_GAP) / (PROV_W + BTN_GAP))
+	l.cols = 4 if w >= CARDS4_W else (2 if w >= WIDE_W else 1)
+	l.card_w = (l.cw - (l.cols - 1) * GAP) / l.cols
+	l.row_h = ROW_H_WIDE if w >= WIDE_W else ROW_H_NARROW
+	l.title = Rect_I{MARGIN, MARGIN, l.cw, TITLE_H}
+	l.span = Rect_I{MARGIN, MARGIN + TITLE_H, l.cw, SPAN_H}
+	l.range_top = MARGIN + TITLE_H + SPAN_H + BTN_GAP
+	rrows := ceil_div(RANGES, l.per_row_range)
+	l.prov_top = l.range_top + rrows * BTN_H + (rrows - 1) * BTN_GAP + BTN_GAP
+	prows := ceil_div(providers + 1, l.per_row_prov)
+	prov_bottom := l.prov_top + prows * BTN_H + (prows - 1) * BTN_GAP
+	l.cards_top = prov_bottom + GAP
+	crows := ceil_div(CARDS, l.cols)
+	cards_bottom := l.cards_top + crows * CARD_H + (crows - 1) * GAP
+	l.chart_top[0] = cards_bottom + GAP
+	l.chart_top[1] = l.chart_top[0] + CHART_H + GAP
+	for i in 0 ..< 2 {
+		l.plot[i] = Rect_I{MARGIN + GUTTER, l.chart_top[i] + CHART_TITLE_H, l.cw - GUTTER, PLOT_H}
+	}
+	l.detail = Rect_I{MARGIN, l.chart_top[1] + CHART_H + GAP, l.cw, DETAIL_H}
+	l.break_top = l.detail.y + DETAIL_H + GAP
+	l.rows_top = l.break_top + BREAK_HEAD_H
+	l.content_h = l.rows_top + providers * l.row_h + MARGIN
+	return l, true
+}
+
+range_slot :: proc(l: Layout, i: i64) -> Rect_I {
+	row := i / l.per_row_range
+	col := i % l.per_row_range
+	return Rect_I{MARGIN + col * (RANGE_W + BTN_GAP), l.range_top + row * (BTN_H + BTN_GAP), RANGE_W, BTN_H}
+}
+
+// Provider slot 0 is All; slot k is catalog entry k (one-based).
+provider_slot :: proc(l: Layout, i: i64) -> Rect_I {
+	row := i / l.per_row_prov
+	col := i % l.per_row_prov
+	return Rect_I{MARGIN + col * (PROV_W + BTN_GAP), l.prov_top + row * (BTN_H + BTN_GAP), PROV_W, BTN_H}
+}
+
+card_slot :: proc(l: Layout, i: i64) -> Rect_I {
+	row := i / l.cols
+	col := i % l.cols
+	return Rect_I{MARGIN + col * (l.card_w + GAP), l.cards_top + row * (CARD_H + GAP), l.card_w, CARD_H}
+}
+
+// Breakdown row k (0-based) in document coordinates.
+break_row :: proc(l: Layout, k: i64) -> Rect_I {
+	return Rect_I{MARGIN, l.rows_top + k * l.row_h, l.cw, l.row_h}
+}
+
+days_in_range :: proc(r: Range) -> i64 {
+	switch r {
+	case .Today:
+		return 1
+	case .Days7:
+		return 7
+	case .Days30:
+		return 30
+	}
+	return 1
+}
+
+max_scroll_x :: proc(l: Layout, n: i64) -> i64 {
+	return history_width(l.plot[0].w, n) - l.plot[0].w
+}
+
+max_scroll_y :: proc(l: Layout) -> i64 {
+	return max(0, l.content_h - l.h)
+}

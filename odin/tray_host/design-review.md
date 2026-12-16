@@ -1,0 +1,33 @@
+# Gauge Tray Host Design Review
+
+## Verdict
+
+**APPROVED**
+
+Independently audited revised [design.md](design.md) against:
+- Prior review findings in `odin/tray_host/design-review.md` (no `.raven/tray-host-check.log` present)
+- [odin/tray_model/types.odin](../tray_model/types.odin), [model.odin](../tray_model/model.odin), [project.odin](../tray_model/project.odin), [pixels.odin](../tray_model/pixels.odin), [consumer/main.odin](../tray_model/consumer/main.odin), and [check.py](../tray_model/check.py)
+- [vendor/gekko/status_item/status_item.odin](../../vendor/gekko/status_item/status_item.odin), [state/state.odin](../../vendor/gekko/status_item/state/state.odin), and [media/design.md](../../vendor/gekko/status_item/media/design.md)
+- Repository gates and tooling: [mise.toml](../../mise.toml), [tests/ui_boundary.py](../../tests/ui_boundary.py), [deps.py](../../.agents/skills/odin-package-design/scripts/deps.py), [vendor/raven/cli/lean.odin](../../vendor/raven/cli/lean.odin), [vendor/raven/quint-odin/shrink.py](../../vendor/raven/quint-odin/shrink.py), and `lean-odin/audit_axioms.py`
+- Pinned toolchain check: Odin `dev-2026-12-nightly:709b1cf` (verified `Host :: struct #align(16) { storage: [size_of(Impl)]u8 }` with `@(private = "package") Impl` compiles for external consumers with 16-byte alignment and rejects external access to `Impl`), preinstalled `~/.quint/{rust-evaluator-v0.8.0,apalache-dist-0.62.4}`.
+
+All five prior blocking findings are fully resolved with no remaining blocking defects.
+
+---
+
+## Resolution of Prior Blocking Findings
+
+1. **Fault-injection boundary contradiction (Resolved):** `design.md` now scopes `host.odin`'s `@(private = "package")` test-only `before_call` hook strictly to reachable Gekko boundary calls (`attach`, `take_overflow`, `poll`, `update` after input or `resync`, `detach`, `invalidate` retry, single-entry `Busy` reentry, and genuine `Invalid_Handle` via explicit detach of a test-owned item in a private fixture). Post-activation `si.update` failures, `poll_one` overflow+event/poll-error combinations, and stale routing are covered directly via `portable/` prepare/finish transitions and Quint Rust replay plus adapter result-translation tests. `tests/ui_boundary.py`'s regex ban across all `.odin` files (including comments and tests) is explicitly accounted for.
+2. **Public API, Odin storage/alignment/visibility, and lifecycle semantics (Resolved):** Concrete public Odin declarations (`Phase`, `Stage`, `Outcome`, `Model_Token`, `Native_Token`, `Report`, `Host`), guard precedence (including `Closed` before `Nil_Input`, `Dirty`, `Misaligned`, `Revision_Exhausted`, `Lost_Ownership`), `Invalid_Handle` post-state (`Detached` outside `invalidate` preserving `model_accepted`/`changes`/`intent`/`overflow`; `Zero` with `cleanup_complete = true` inside `invalidate`), `Host :: struct #align(16)` with opaque `storage: [size_of(Impl)]u8` and `#assert` alignment checks, caller-owned single heap allocation with failing-allocator coverage, pre-`tm.activate` short-circuiting (`Disabled` vs `Unknown` with `tm_attempted = false`), and `overflow` preservation across `si.poll` failures are all unambiguously specified and consistent with `odin/tray_model/model.odin`.
+3. **Executable image-validation predicate (Resolved):** `portable/map.odin`, `TrayHost.lean`, and both oracles share the exact **Gauge geometry** predicate (strip absent or `template == true`, `1 <= w1 <= 1533`, `h1 == 18`, `w2 == 2*w1`, `h2 == 36`; `.Gauge` required `template == false`, `w1 == 110`, `h1 == 18`, `w2 == 220`, `h2 == 36`, ≤ 9 bars; all other rows absent), with Lean deriving Gekko's `4096 × 512`, `512 × 512`, and `16 MiB` limits without widening acceptance. Canonical-zero and pre-indexing signed-length/nil-data/span-wrap checks match `vendor/gekko/status_item/media/design.md`.
+4. **Test runner (`ODIN_TEST_INLINE`), isolation, and `deps.py` mechanics (Resolved):** Worker vs inline main-thread test splits (`ODIN_TEST_INLINE=false` vs `ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=...`), fatal memory flags, and structured teardown (no `testing.fail_now` before cleanup) match Odin `dev-2026-12`. `check.py` runs `python -B tests/ui_boundary.py` directly without recursing into `mise run test` (leaving `mise run test` and `mise run build:port-raven` as separate coordinator gates). `deps.py` uses `--attribute raven_checked --attribute raven_wrap`, `--collection gekko=vendor/gekko`, exact canonical directory membership checks rather than subtree `--forbid odin/tray_host`, and staged snapshot CWDs so transient `.raven/*` directories from `deps.py`, `audit_axioms.py`, and `shrink.py` stay within `.raven/tray-host.<random>/` while preserving `HOME` read access to preinstalled `~/.quint/`.
+5. **Quint/TLC finite bounds, replay exhaustion correspondence, and shrinker contract (Resolved):** `MAX_REV = 16` with `REV_BASE = max(u64) - MAX_REV` lifts abstract serials so Witness #5 hits real `B.revision == max(u64)` exhaustion in `portable/host.odin` without mutating internals, while `tm.GenerationExhausted` is tested separately via a scalar probe and proved arithmetically. `tlcStep` bounds all monotonic state variables and shares the same transition relation and `safe` invariant as 60-step random Rust traces. `replay/main.odin` matches `vendor/raven/quint-odin/shrink.py`'s exact stderr diagnostic format (`<path> step <n> action <name> [kind <KIND>]`, exit 1), and `Eval.lean` uses `import odin.tray_host.proofs.TrayHost` under `RAVEN_LEAN_SRC=.` matching `vendor/raven/cli/lean.odin`.
+
+---
+
+## Non-Blocking Implementation Notes
+
+- **Pending Gekko media dependency:** Confirmed `vendor/gekko/status_item` in the current checkout still lacks `Image_Pair`, `Spec.images`, `Row.images`, and `MAX_TOOLTIP = 16384`. As specified, integration remains fail-closed until the coordinator supplies the real submodule update.
+- **Zero-scan and byte-level guard fields:** Because `Host` scans all `size_of(Host)` bytes for zero before first `init` and zeroes all bytes on `invalidate` completion, ensure `marker` and `busy` live at deterministic non-padding offsets in `Impl` and that `mem.zero(h, size_of(Host))` clears the full allocation (including any trailing alignment padding) after releasing the guard.
+- **Staged Lean axiom audit path:** `vendor/raven/cli/lean.odin` invokes `python lean-odin/audit_axioms.py` relative to CWD; keep root `lean-odin/` included in each staged snapshot (which the stated exclusion of `.git`, existing outputs, and recursive `.raven` preserves).
+- **No implementation or runtime verification claimed:** Only `odin/tray_host/design.md` and `odin/tray_host/design-review.md` exist at this design-review gate.
