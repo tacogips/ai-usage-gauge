@@ -369,6 +369,12 @@ release_attempt :: proc(sc: ^Scope) {
 		return
 	}
 	sc.attempt = nil
+	if a.mb.draws > max(u64) - sc.report.draws {
+		sc.report.draws = max(u64)
+		sc.report.counter_overflow = true
+	} else {
+		sc.report.draws += a.mb.draws
+	}
 	if a.painter_ready {
 		dp.destroy(&a.painter)
 	}

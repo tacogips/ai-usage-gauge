@@ -59,7 +59,7 @@ VET = ["-vet", "-vet-packages:resident_app,policy,replay,api_test,main"]
 # Lower bounds on the number of @(test) procedures per package (one table to update).
 # The exact executed names are discovered from the sources and the `Finished N tests`
 # line of every test stage must equal the discovered count.
-MIN_TESTS = {"policy": 8, "app": 3, "api": 3}
+MIN_TESTS = {"policy": 21, "app": 34, "api": 3}
 # Native smoke scenarios are staged and run one per process, never in the inline suites.
 SMOKE_FILES = {"native_smoke_test.odin"}
 TEST_RE = re.compile(r"@\(test\)\s*\n\s*(\w+)\s*::\s*proc", re.M)
@@ -86,6 +86,10 @@ TRANSITIVE_DIRS = {
     "odin/dashboard_scene/state", "odin/usage_windows", "vendor/gekko/bridge", "vendor/gekko/gpu",
     "vendor/gekko/metal", "vendor/gekko/status_item/state", "vendor/gekko/text", "vendor/gekko/ui",
 }
+# Directories that enter a `-test` closure only through dependency packages' own `#+test` files
+# (observed in verify attempt 5 for api_test in both modes). They are never in the production
+# closures, which stay checked without this allowance (closure-resident_app, closure-consumer).
+DEP_TEST_ONLY_DIRS = {"odin/dashboard_scene/replay/decode", "quint-odin", "vendor/gekko/paths"}
 FORBIDDEN_IN_PRODUCTION = (
     "odin/resident_app/replay", "odin/resident_app/api_test", "quint-odin", "vendor/raven/quint-odin",
 )
@@ -153,7 +157,9 @@ class Run:
         scratch = hashed_dir(build_root, ROOT / PKG)
         scratch.mkdir(parents=True, exist_ok=True)
         env = dict(os.environ)
-        env.update({"ODIN_BUILD_ROOT": str(build_root), "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch)})
+        env.update({"ODIN_BUILD_ROOT": str(build_root), "TMPDIR": str(scratch), "TMP": str(scratch), "TEMP": str(scratch),
+                    "MISE_STATE_DIR": str(scratch / "mise-state"), "MISE_CACHE_DIR": str(scratch / "mise-cache"),
+                    "MISE_TRUSTED_CONFIG_PATHS": str(ROOT)})
         env.update(extra or {})
         return env
 
@@ -179,7 +185,7 @@ class Run:
         try:
             proc = subprocess.Popen(
                 argv, cwd=cwd or ROOT, env=full_env, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                text=True, errors="replace", start_new_session=True,
+                text=True, errors="replace", process_group=0,
             )
             try:
                 out, _ = proc.communicate(timeout=timeout)
@@ -282,21 +288,6 @@ def mirror(run: Run, name: str) -> Path:
         if sha256_file(ROOT / rel) != sha256_file(dest / rel):
             run.problem(f"mirror input hash differs: {rel}")
     return dest
-
-
-def api_test_dependencies(report: Path) -> set[str]:
-    # ODIN_TEST includes tagged test files of imported packages. Require their
-    # exact entry files in this export before accounting for test-only imports.
-    exported = {Path(f).resolve() for f in json.loads(report.read_text())["source_files"]}
-    extras = set()
-    for entry, dirs in (
-        ("odin/dashboard_scene/replay_test.odin", {"odin/dashboard_scene/replay/decode", "quint-odin"}),
-        ("vendor/gekko/text/interleave_test.odin", {"vendor/gekko/paths"}),
-    ):
-        source = ROOT / entry
-        if source in exported and "#+test" in source.read_text().split("package ", 1)[0].splitlines():
-            extras.update(dirs)
-    return extras
 
 
 def deps_set(report: Path) -> set[str]:
@@ -772,8 +763,8 @@ def main() -> int:
                           extra=["-export-dependencies:json", f"-export-dependencies-file:{api_deps}"])
             if api_deps.is_file():
                 got = deps_set(api_deps)
-                check_closure(run, f"api_test-{mode}", got, APP_DIRS | TRANSITIVE_DIRS | {"odin/resident_app/api_test"} | api_test_dependencies(api_deps),
-                              exact=False, extra_ok=set())
+                check_closure(run, f"api_test-{mode}", got, APP_DIRS | TRANSITIVE_DIRS | {"odin/resident_app/api_test"},
+                              exact=False, extra_ok=DEP_TEST_ONLY_DIRS)
                 for bad in ("odin/resident_app/consumer", "odin/resident_app/replay"):
                     if any(d == bad or d.startswith(bad + "/") for d in got):
                         run.problem(f"api_test-{mode}: closure includes {bad}")
@@ -888,9 +879,11 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
     for name, rel, old, new, op in muts:
         tree = make_ctl_tree(run, name)
         if mutate(run, tree / PKG / rel, old, new, name):
-            itf_pat = rf"first divergence: trace \S+ step \d+ op {op}"
-            vec_pat = rf"vector \S+ \([^)]+\) op {op}"
+            itf_pat = rf"first divergence: trace [^\n]+? step \d+ op {op}"
+            vec_pat = rf"vector \S+ \([^\n]+?\) op {op}"
             # Both tests run in one process; both patterns must appear in the same log.
+            # proofs/Eval.lean carries Decide-after-Quit vectors (quitdecide, quitpending), so all
+            # three mutations require detection by BOTH replays.
             both = rf"^(?=[\s\S]*{itf_pat})(?=[\s\S]*{vec_pat})"
             ok, _, _ = run.odin_test(f"ctl-{name}", tree / PKG / "replay", "-debug", names, env=renv, expect=1, match=both)
             if not ok:
@@ -989,7 +982,7 @@ def privacy_controls(run: Run) -> None:
         stage = f"probe-private-{sym}"
         write_probe(run, stage, private_probe(sym, kind))
         ok, _ = run.stage(stage, probe_argv(run, stage), expect=1,
-                          match=rf"'?{re.escape(sym)}'? is not exported by '?resident_app'?")
+                          match=rf"'?{re.escape(sym)}'? is not exported by '?(?:ra|resident_app)'?")
         if not ok:
             run.problem(f"privacy probe: {sym} is reachable or failed with an unrelated error")
     # Production absence of the ODIN_TEST-only refusal seam: pristine check first, then the probe.
@@ -1001,12 +994,15 @@ def privacy_controls(run: Run) -> None:
         run.problem("absence probe: pristine production copy does not compile")
         return
     (pkg / "zz_absence_probe.odin").write_text(
-        "#+build darwin\npackage resident_app\n\nabsence_probe :: proc() -> u64 {\n\treturn test_refuse_init_serial\n}\n",
+        "#+build darwin\npackage resident_app\n\nabsence_probe :: proc() -> u64 {\n"
+        "\t_ = test_scope\n\t_, _, _ = test_scene_total()\n\treturn test_refuse_init_serial\n}\n",
         encoding="utf-8")
     ok, _ = run.stage("probe-absence", ["odin", "check", str(pkg), "-no-entry-point", gk, ATTRS], expect=1,
-                      match=r"Undeclared name: test_refuse_init_serial")
+                      match=r"^(?=[\s\S]*Undeclared name: test_refuse_init_serial)"
+                            r"(?=[\s\S]*Undeclared name: test_scope)"
+                            r"(?=[\s\S]*Undeclared name: test_scene_total)")
     if not ok:
-        run.problem("absence probe: test_refuse_init_serial is visible to production builds")
+        run.problem("absence probe: a test-only seam is visible to production builds")
 
 
 def finish(run: Run, before: dict) -> int:

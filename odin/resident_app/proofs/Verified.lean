@@ -6,6 +6,8 @@ Counters are mathematical naturals; the Odin executor refuses at M = 2^64 - 1
 This file proves the scalar policy only. It says nothing about native delivery,
 memory safety or GPU completion. No `sorry`, no axioms beyond the Lean core.
 -/
+set_option linter.unusedVariables false
+set_option linter.unusedSimpArgs false
 namespace Resident
 
 def M : Nat := 18446744073709551615
@@ -653,6 +655,11 @@ theorem decideS_cls (p : SE) :
     cls (decideS p).1.phase = cls p.1.phase ∨ cls (decideS p).1.phase = 3 := by
   unfold decideS; split_all <;> simp_all [cls]
 
+/-- `decideS_cls` at the empty-effects argument used by `step`, stated on the projected form. -/
+@[simp] theorem decideS_cls0 (s : State) :
+    cls (decideS (s, {})).1.phase = cls s.phase ∨ cls (decideS (s, {})).1.phase = 3 :=
+  decideS_cls (s, {})
+
 -- ---- first-failure stickiness ----------------------------------------------
 
 theorem record_first (n : State) (f : Fault) (h : n.first ≠ .None) :
@@ -689,7 +696,7 @@ theorem replyS_first (p : SE) (h : p.1.first ≠ .None) :
     (replyS p).1.first = p.1.first := by
   unfold replyS; split_all <;> simp_all [fatalS_first]
 
-theorem route_first (n : State) (i : Intent) :
+theorem route_first (n : State) (i : Intent) (h : n.first ≠ .None) :
     (route n i).first = n.first := by
   unfold route; split_all <;> simp_all
 
@@ -699,7 +706,8 @@ attribute [simp] record_first fatalS_first protoS_first hostFatal_first wantResy
 /-- The first recorded failure is sticky across every transition. -/
 theorem first_sticky (s : State) (i : Input) (h : s.first ≠ .None) :
     (step s i).1.first = s.first := by
-  unfold step; split_all <;> simp_all [beginTurn] <;> simp_all [reconcileS, wantResync, fatalS, quitS, record] <;> split_all <;> simp_all
+  unfold step
+  split_all <;> simp_all (config := { maxDischargeDepth := 12 }) [beginTurn]
 
 -- ---- effect frames ----------------------------------------------------------
 
@@ -748,6 +756,16 @@ theorem closeout_invalidate_post (p : SE) (hp : p.2.invalidate = false) :
     (closeout p).2.invalidate = true → (closeout p).1.invalidateClaimed = true := by
   unfold closeout; split_all <;> simp_all
 
+@[simp] theorem closeout_inv_iff (p : SE) :
+    (closeout p).2.invalidate = true ↔
+      (p.2.invalidate = true ∨ (p.1.initialized = true ∧ p.1.invalidateClaimed = false)) := by
+  unfold closeout; split_all <;> simp_all
+
+@[simp] theorem closeout_claimed_iff (p : SE) :
+    (closeout p).1.invalidateClaimed = true ↔
+      (p.1.invalidateClaimed = true ∨ p.1.initialized = true) := by
+  unfold closeout; split_all <;> simp_all
+
 /-- A quitting scope ignores reconciliation entirely. -/
 theorem reconcileS_quit_pre (p : SE) (h : p.1.quitting = true) : reconcileS p = p := by
   unfold reconcileS; simp [h]
@@ -765,25 +783,42 @@ theorem step_fr (s : State) (i : Input) (hd : s.phase ≠ .Done) (h1 : i.op ≠ 
     (step s i).1.serial = s.serial ∧ (step s i).1.outstanding = s.outstanding ∧
     (step s i).1.ended = s.ended ∧ (step s i).1.released = s.released ∧
     (cls (step s i).1.phase = cls s.phase ∨ cls (step s i).1.phase = 3) := by
-  unfold step; split_all <;> simp_all [beginTurn]
-  all_goals first | exact decideS_cls (s, {}) | simp_all [cls]
+  unfold step
+  split_all <;> simp_all [beginTurn, decideS_cls0] <;> try simp_all [cls]
 
 theorem inv_step_ended (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Ended) : Inv (step s i).1 := by
   obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
   unfold step; split_all <;> simp_all [Inv, cls] <;> omega
 
+/-- Frame of a `Released` step: counters keep their values; a real release sets
+`released := serial` from a Retired scope and lands in loan class 0 or 3. -/
+theorem step_released_fr (s : State) (i : Input) (hd : s.phase ≠ .Done)
+    (hop : i.op = .Released) :
+    (step s i).1.serial = s.serial ∧ (step s i).1.outstanding = s.outstanding ∧
+    (step s i).1.ended = s.ended ∧
+    ((step s i).1.released = s.released ∧
+        (cls (step s i).1.phase = cls s.phase ∨ cls (step s i).1.phase = 3) ∨
+     s.phase = .Retired ∧ (step s i).1.released = s.serial ∧
+        (cls (step s i).1.phase = 0 ∨ cls (step s i).1.phase = 3)) := by
+  unfold step
+  split_all <;> simp_all [beginTurn] <;> try simp_all [cls]
+
 theorem inv_step_released (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Released) : Inv (step s i).1 := by
-  obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
-  simp only [step, hd, hop, ↓reduceIte]
-  split
-  · exact ⟨c1, c2, c3, ha, hb, hc⟩
-  · rename_i h
-    simp at h
-    have hret : s.phase = .Retired := h.1.1
-    obtain ⟨ho, he, _⟩ := hc (by simp [hret, cls])
-    split_all <;> simp_all [Inv, closeout, cls] <;> split_all <;> simp_all
+  obtain ⟨f1, f2, f3, f4⟩ := step_released_fr s i hd hop
+  rcases f4 with ⟨f4, f5⟩ | ⟨hph, f4, f5⟩
+  · exact inv_same hs f1 f2 f3 f4 f5
+  · obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
+    obtain ⟨o1, o2, o3⟩ := hc (by simp [cls, hph])
+    unfold Inv
+    refine ⟨by omega, by omega, by omega, ?_, ?_, ?_⟩
+    · intro hx
+      refine ⟨?_, ?_, ?_⟩ <;> omega
+    · intro hx
+      rcases f5 with h | h <;> omega
+    · intro hx
+      rcases f5 with h | h <;> omega
 
 theorem inv_step_reply (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Reply) : Inv (step s i).1 := by
@@ -834,7 +869,9 @@ theorem notify_authority (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (h : (step s i).2.notify = true) :
     i.op = .Poll ∧ s.routeDue = true ∧ i.consumed = true ∧ i.committed = true ∧
     (i.host = .Ok ∨ i.host = .ReplaceFailed) ∧ i.intent.kind ≠ .None := by
-  revert h; unfold step; split_all <;> simp_all
+  revert h
+  unfold step
+  split_all <;> simp_all [beginTurn]
 
 /-- A Poll consumes its routing grant. -/
 theorem poll_consumes_route (s : State) (i : Input) (hd : s.phase ≠ .Done)
@@ -869,7 +906,7 @@ theorem ended_fatal_no_correct (s : State) (i : Input) (hd : s.phase ≠ .Done)
   unfold step; split_all <;> simp_all [isFatal]
 
 /-- A failed Live hook closes the attempt in the same turn. -/
-theorem failed_hook_closes (s : State) (i : Input) (_hd : s.phase ≠ .Done)
+theorem failed_hook_closes (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (hop : i.op = .Hook) (hph : s.phase = .Live) (ha : i.attempt = s.serial)
     (ho : s.outstanding = s.serial) (hf : i.fault ≠ .None) :
     (step s i).1.phase = .Closing := by
@@ -894,12 +931,13 @@ theorem desired_closing_false (s : State)
 
 -- ---- teardown at most once --------------------------------------------------
 
-set_option maxHeartbeats 800000 in
 /-- Invalidate is authorized only when it was not claimed before, and claims it. -/
 theorem invalidate_once (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (h : (step s i).2.invalidate = true) :
     s.invalidateClaimed = false ∧ (step s i).1.invalidateClaimed = true := by
-  revert h; unfold step; split_all <;> simp_all <;> simp_all [closeout] <;> split_all <;> simp_all
+  revert h
+  unfold step
+  split_all <;> simp_all [closeout_inv_iff, closeout_claimed_iff]
 
 /-- Invalidated records cleanup only from Returned with a claim. -/
 theorem invalidated_requires_claim (s : State) (i : Input) (hop : i.op = .Invalidated)
@@ -907,7 +945,7 @@ theorem invalidated_requires_claim (s : State) (i : Input) (hop : i.op = .Invali
     step s i = (s, {}) := by
   by_cases hp : s.phase = .Returned
   · have hc : s.invalidateClaimed = false := by simpa [hp] using h
-    simp [step, hop, hp, hc]
+    simp [step, hd, hop, hp, hc]
   · simp [step, hd, hop, hp]
 
 -- ---- near-limit family and positive reachability ------------------------------
@@ -936,6 +974,71 @@ theorem near_exhausted :
     (runL (near M) [{ op := .Idle, attempt := M }, { op := .Source, command := .Open, attempt := M },
       { op := .Decide }]).terminal = .Exhausted := by
   simp [runL, near, step, beginTurn, decideS, fatalS, record, quitS, firstOf, merge, rank, ordinary]
+
+/-- The near-limit cut satisfies the counter invariant for every serial. -/
+theorem inv_near (b : Nat) : Inv (near b) := by
+  unfold Inv
+  simp [near, cls]
+
+/-- Quiescent state at serial `k` with accepted revision `a`; `near b = quiet b b`. -/
+def quiet (k a : Nat) : State :=
+  { initialized := true, attached := true, serial := k, ended := k, released := k, accepted := a }
+
+theorem near_eq_quiet (b : Nat) : near b = quiet b b := rfl
+
+theorem runL_append (s : State) (xs ys : List Input) :
+    runL s (xs ++ ys) = runL (runL s xs) ys := by
+  induction xs generalizing s with
+  | nil => rfl
+  | cons x xs ih => exact ih (step s x).1
+
+/-- Startup accepting a (skipped) initial revision `a`. -/
+def startupAt (a : Nat) : List Input :=
+  [ { op := .Init, ok := true }, { op := .Attach, ok := true },
+    { op := .Offer, revision := a, ok := true }, { op := .Update, committed := true } ]
+
+set_option maxRecDepth 100000 in
+theorem startup_quiet (a : Nat) (ha : 0 < a) : runL {} (startupAt a) = quiet 0 a := by
+  have h0 : a ≠ 0 := by omega
+  have h1 : ¬ a ≤ 0 := by omega
+  simp [runL, startupAt, quiet, step, hostFatal, h0, h1]
+
+/-- One successful open, close, retire and release cycle at serial `b`. -/
+def cycleIn (b : Nat) : List Input :=
+  nearOpen b ++
+  [ { op := .Live, attempt := b + 1 },
+    { op := .Source, command := .Close, attempt := b + 1 }, { op := .Decide },
+    { op := .Reply }, { op := .Ended, attempt := b + 1 },
+    { op := .Idle, attempt := b + 1 }, { op := .Released, attempt := b + 1 } ]
+
+set_option maxRecDepth 100000 in
+theorem cycle_step (b a : Nat) (hb : b < M) :
+    runL (quiet b a) (cycleIn b) = quiet (b + 1) a := by
+  have hne : b ≠ M := by omega
+  simp [runL, cycleIn, nearOpen, quiet, step, beginTurn, decideS, reconcileS, replyS, desired,
+    merge, rank, ordinary, hne]
+
+/-- Every quiescent serial up to the limit is reachable from the zero state. -/
+theorem quiet_reachable (a : Nat) :
+    ∀ k : Nat, k ≤ M → ∃ is : List Input, runL (quiet 0 a) is = quiet k a := by
+  intro k
+  induction k with
+  | zero => intro _; exact ⟨[], rfl⟩
+  | succ k ih =>
+    intro hk
+    obtain ⟨is, h⟩ := ih (by omega)
+    refine ⟨is ++ cycleIn k, ?_⟩
+    rw [runL_append, h]
+    exact cycle_step k a (by omega)
+
+/-- Inductive reachability of the near-limit family from the zero state: for every positive
+`b ≤ M`, accepting initial revision `b` and iterating `b` successful cycles reaches `near b`. -/
+theorem near_reachable (b : Nat) (hpos : 0 < b) (hM : b ≤ M) :
+    ∃ is : List Input, runL {} is = near b := by
+  obtain ⟨is, h⟩ := quiet_reachable b b hM
+  refine ⟨startupAt b ++ is, ?_⟩
+  rw [runL_append, startup_quiet b hpos, h]
+  rfl
 
 def exStartup : List Input :=
   [ { op := .Init, ok := true }, { op := .Attach, ok := true },

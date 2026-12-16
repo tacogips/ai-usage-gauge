@@ -32,7 +32,7 @@ Scope :: struct {
 
 // ---- reporting ---------------------------------------------------------------------
 
-@(private = "file")
+@(private = "package")
 inc :: proc(sc: ^Scope, p: ^u64) {
 	if p^ == max(u64) {
 		sc.report.counter_overflow = true
@@ -143,7 +143,7 @@ host_failure :: proc(sc: ^Scope, stage: Stage, rep: th.Report) -> Failure {
 	return Failure{code = .Host, stage = stage, attempt = sc.s.serial, revision = sc.s.accepted, status = rep.si_result, host = rep}
 }
 
-@(private = "file")
+@(private = "package")
 drain_hooks :: proc(sc: ^Scope) {
 	a := sc.attempt
 	if a == nil || sc.s.outstanding != a.serial {
@@ -253,12 +253,12 @@ do_apply :: proc(sc: ^Scope, depth: int) {
 	handle(sc, e, depth + 1)
 }
 
-@(private = "file")
+@(private = "package")
 do_prepare :: proc(sc: ^Scope, depth: int) {
 	r := prepare_attempt(sc, sc.s.serial + 1)
 	e := feed(sc, pol.Input{op = .Prepared, ok = r.ok})
 	if !r.ok {
-		inc(sc, &sc.report.rollbacks)
+		// handle() owns the single rollback count for e.rollback.
 		fail(sc, Failure{code = r.code, stage = .Prepare, attempt = sc.s.serial + 1, revision = sc.accepted.revision, scene = r.scene, paint = r.paint}, false)
 		emit(sc, .Internal, .Prepare, .Failed)
 	} else {
@@ -269,7 +269,7 @@ do_prepare :: proc(sc: ^Scope, depth: int) {
 
 // Executes the authorized effects in the fixed order: rollback, prepare, apply,
 // authoritative correction, then resync.
-@(private = "file")
+@(private = "package")
 handle :: proc(sc: ^Scope, e: pol.Effects, depth: int) {
 	if depth > MAX_EFFECT_DEPTH {
 		fail(sc, Failure{code = .Protocol, stage = .Protocol}, true)
@@ -334,7 +334,7 @@ do_poll :: proc(sc: ^Scope) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 offer :: proc(sc: ^Scope, snap: ^Snapshot) {
 	err := admit(snap, sc.allocator)
 	e := feed(sc, pol.Input{op = .Offer, revision = snap.revision if snap != nil else 0, ok = err == .None})
@@ -360,7 +360,7 @@ offer :: proc(sc: ^Scope, snap: ^Snapshot) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 do_next :: proc(sc: ^Scope) {
 	if sc.cfg.next == nil {
 		return
@@ -369,9 +369,13 @@ do_next :: proc(sc: ^Scope) {
 	switch in_.command {
 	case .None:
 	case .Open:
-		feed(sc, pol.Input{op = .Source, command = .Open, attempt = in_.attempt})
+		if e := feed(sc, pol.Input{op = .Source, command = .Open, attempt = in_.attempt}); e.rejected {
+			emit(sc, .Source, .Issue, .Rejected)
+		}
 	case .Close:
-		feed(sc, pol.Input{op = .Source, command = .Close, attempt = in_.attempt})
+		if e := feed(sc, pol.Input{op = .Source, command = .Close, attempt = in_.attempt}); e.rejected {
+			emit(sc, .Source, .Close, .Rejected)
+		}
 	case .Quit:
 		feed(sc, pol.Input{op = .Source, command = .Quit})
 	}
@@ -380,7 +384,7 @@ do_next :: proc(sc: ^Scope) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 answer :: proc(sc: ^Scope) -> win.Resident_Request {
 	e := feed(sc, pol.Input{op = .Reply})
 	if e.rollback {
@@ -421,7 +425,7 @@ classify :: proc(r: win.Result) -> pol.Fault {
 	return .Attempt
 }
 
-@(private = "file")
+@(private = "package")
 handle_ended :: proc(sc: ^Scope, ev: win.Resident_Event) {
 	// Earlier startup, draw and close facts precede the classification of Ended.
 	drain_hooks(sc)
@@ -445,7 +449,7 @@ handle_ended :: proc(sc: ^Scope, ev: win.Resident_Event) {
 	handle(sc, e, 0)
 }
 
-@(private = "file")
+@(private = "package")
 begin_idle :: proc(sc: ^Scope, attempt: u64) {
 	e := feed(sc, pol.Input{op = .Idle, attempt = attempt})
 	if e.release {
@@ -505,7 +509,7 @@ turn :: proc(ev: win.Resident_Event, user: rawptr) -> win.Resident_Request {
 
 // ---- run -----------------------------------------------------------------------------
 
-@(private = "file")
+@(private = "package")
 finalize :: proc(sc: ^Scope) -> Report {
 	r := sc.report
 	r.serial = sc.s.serial
@@ -531,7 +535,7 @@ finalize :: proc(sc: ^Scope) -> Report {
 	return r
 }
 
-@(private = "file")
+@(private = "package")
 close_scope :: proc(sc: ^Scope, r: win.Result, driver_ran: bool) -> Report {
 	ok := !driver_ran || r.failure == .None || (sc.report.has_ended && r.failure == sc.report.last_ended.failure)
 	in_ := pol.Input{op = .Return, ok = ok}
@@ -549,6 +553,10 @@ close_scope :: proc(sc: ^Scope, r: win.Result, driver_ran: bool) -> Report {
 			inc(sc, &sc.report.releases)
 			e = feed(sc, pol.Input{op = .Released, attempt = e.serial})
 			continue
+		}
+		if e.rollback {
+			release_attempt(sc)
+			inc(sc, &sc.report.rollbacks)
 		}
 		if e.invalidate {
 			rep := th.invalidate(sc.host)

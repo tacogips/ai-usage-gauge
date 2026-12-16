@@ -165,6 +165,24 @@ def seqApply : List Input :=
    { op := .Update, committed := true, toggle := true }, inp .Decide,
    { op := .Applied, ok := false }, inp .Reply]
 
+/-- Quit dominance: Decide after Quit with an unapplied live revision (and, in the second
+script, an unapplied revision during a delayed drain with a queued reopen) must emit neither
+apply, correction nor prepare. Mirrors the Quint `quitSuppressesApplyTest`. -/
+def seqQuitDecide : List Input :=
+  startup ++ openTurn 0 ++
+  [{ op := .Live, attempt := 1 }, { op := .Offer, revision := 2, ok := true },
+   { op := .Update, committed := true, toggle := true },
+   { op := .Source, command := .Quit }, inp .Decide, inp .Decide, inp .Reply]
+
+def seqQuitPendingDecide : List Input :=
+  startup ++ openTurn 0 ++
+  [{ op := .Live, attempt := 1 }, { op := .Source, command := .Close, attempt := 1 },
+   inp .Decide, inp .Reply, { op := .Draining, attempt := 1 },
+   { op := .Source, command := .Open, attempt := 1 }, inp .Decide,
+   { op := .Offer, revision := 2, ok := true },
+   { op := .Update, committed := true, toggle := true },
+   { op := .Source, command := .Quit }, inp .Decide, inp .Decide]
+
 def seqPumpFail : List Input :=
   startup ++ [inp .Idle, { op := .Pump, ok := false, fault := .Terminal }, inp .Reply,
    { op := .Return, ok := true }, { op := .Invalidated, ok := true, detached := true }]
@@ -219,7 +237,8 @@ def probesFor (s : State) : List Input := Id.run do
 def scripts : List (String × State × List Input) :=
   [("lifecycle", {}, seqLifecycle), ("failrecover", {}, seqFailRecover),
    ("behind", {}, seqBehind), ("drainquit", {}, seqDrainQuit),
-   ("stale", {}, seqStaleAndFaults), ("apply", {}, seqApply), ("pumpfail", {}, seqPumpFail),
+   ("stale", {}, seqStaleAndFaults), ("apply", {}, seqApply), ("quitdecide", {}, seqQuitDecide),
+   ("quitpending", {}, seqQuitPendingDecide), ("pumpfail", {}, seqPumpFail),
    ("intents", {}, seqIntents), ("near", nearState, seqNear)]
 
 def main : IO Unit := do
