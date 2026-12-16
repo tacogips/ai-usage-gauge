@@ -55,7 +55,7 @@ mod macos {
     }
 
     type VendorRowFingerprint = (String, String, Option<u64>);
-    type VendorSectionFingerprint = (String, Vec<VendorRowFingerprint>);
+    type VendorSectionFingerprint = (String, bool, Vec<VendorRowFingerprint>);
 
     struct MainThreadTrayState {
         tray_icon: TrayIcon,
@@ -81,6 +81,7 @@ mod macos {
     struct VendorSectionUpdate {
         key: String,
         header_text: String,
+        needs_login: bool,
         rows: Vec<VendorRowUpdate>,
     }
 
@@ -186,6 +187,7 @@ mod macos {
             .map(|s| {
                 (
                     s.header_text.clone(),
+                    s.needs_login,
                     s.rows
                         .iter()
                         .map(|r| (r.label_text.clone(), r.reset_text.clone(), r.remaining_bits))
@@ -229,6 +231,18 @@ mod macos {
             let _ = state.menu.insert(&header, insert_at);
             insert_at += 1;
             state.dynamic_items.push(DynamicMenuItem::Text(header));
+
+            if section.needs_login {
+                let login = MenuItem::with_id(
+                    format!("login_{}", section.key),
+                    "Sign in again…",
+                    true,
+                    None,
+                );
+                let _ = state.menu.insert(&login, insert_at);
+                insert_at += 1;
+                state.dynamic_items.push(DynamicMenuItem::Text(login));
+            }
 
             for row in &section.rows {
                 let icon = MenuIcon::from_rgba(
@@ -411,10 +425,21 @@ mod macos {
                                         bar_icon: render_usage_bar_icon(row.remaining_percent),
                                     })
                                     .collect();
-                                if rows.is_empty() {
+                                let needs_login = !ai_usage_core::paths::is_sandboxed()
+                                    && rate_limits.as_ref().is_some_and(|limits| {
+                                        limits.providers.iter().any(|p| {
+                                            p.provider == section.provider && p.needs_login()
+                                        })
+                                    });
+                                let selected_icon = state
+                                    .menu_bar_pie_charts
+                                    .iter()
+                                    .any(|id| id.provider() == Some(section.provider));
+                                if rows.is_empty() && !(needs_login && selected_icon) {
                                     None
                                 } else {
                                     Some(VendorSectionUpdate {
+                                        needs_login,
                                         key: section.key.to_owned(),
                                         header_text: section.header_text,
                                         rows,
@@ -549,6 +574,7 @@ mod macos {
             let sd = shutdown.clone();
             let handle = tokio_rt.handle().clone();
             let token_for_menu = token.clone();
+            let login_lock = Arc::new(Mutex::new(()));
             MenuEvent::set_event_handler(Some(move |event: MenuEvent| match event.id.as_ref() {
                 MENU_ID_OPEN_DASHBOARD => {
                     let _ = cm.open_or_focus(UiWindowKind::Dashboard, port, &token_for_menu);
@@ -565,7 +591,17 @@ mod macos {
                 MENU_ID_QUIT => {
                     sd.trigger(&handle);
                 }
-                _ => {}
+                id => {
+                    if let Some(provider) = crate::vendor_login::provider(id) {
+                        if let Ok(guard) = login_lock.clone().try_lock_owned() {
+                            let runtime = rt.clone();
+                            handle.spawn(async move {
+                                let _guard = guard;
+                                crate::vendor_login::run(&runtime, provider).await;
+                            });
+                        }
+                    }
+                }
             }));
         }
 

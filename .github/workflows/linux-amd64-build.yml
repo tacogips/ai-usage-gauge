@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7.0.0
         with:
           repository: tacogips/emaki
-          ref: 73f8d12d64668c4738370ab59d9c7e6ff33578e0
+          ref: f91f6fe903e7d67a76052588ab0a485c6120dd01
           path: emaki
           token: ${{ secrets.EMAKI_READ_TOKEN || github.token }}
           persist-credentials: false

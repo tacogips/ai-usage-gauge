@@ -483,7 +483,11 @@ a subscription usage icon or subscription percentage is selected.
 The status `ok` indicates a successful observation; `stale` shows a previous
 observation with its "as of" time; `unauthorized` indicates a login problem;
 and `unavailable` means no usable observation is available. If a token is
-expired or authorization fails, run the relevant CLI to refresh its login.
+expired or authorization fails, choose **Sign in again…** under the affected
+provider in the macOS menu. Complete the CLI login in Terminal within ten minutes.
+Gauge then retries the provider immediately. Claude Code uses the Claude.ai
+subscription login. You can also sign in directly from your terminal and wait
+for the next scheduled check.
 
 In the dashboard's **Subscription usage** panel, use the upper-right buttons to
 select budget, Claude Code 5h, Claude Code weekly, Claude Code credit, Codex 5h,

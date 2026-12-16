@@ -11,6 +11,8 @@ pub mod state_lock;
 pub mod tray_icons;
 pub mod tray_menu;
 pub mod tray_runtime;
+#[cfg(target_os = "macos")]
+mod vendor_login;
 pub mod ui;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

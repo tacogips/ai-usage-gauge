@@ -574,6 +574,20 @@ async fn kiro_cache_expiry_and_error_boundaries() {
         .unwrap()
         .with_timezone(&chrono::Utc);
     let obs = kiro::parse("Estimated Usage | resets on 2027-01-01 | KIRO PRO+\nCredits (5 of 10 covered in plan), 50%", reset - chrono::Duration::seconds(300)).unwrap();
+    let auth = Arc::new(Fetch {
+        outcomes: std::sync::Mutex::new([Err(Code::TokenExpired), Ok(obs.clone())].into()),
+        calls: AtomicUsize::new(0),
+    });
+    let login_service = RateLimitUsageService::new(
+        auth.clone(), auth.clone(), auth.clone(), auth.clone(), auth.clone(), None,
+    );
+    use ai_usage_core::types::RateLimitProvider;
+    assert!(login_service.entry(0, reset).await.needs_login());
+    login_service.invalidate_login_error(RateLimitProvider::Codex).await;
+    assert!(login_service.entry(0, reset).await.needs_login());
+    login_service.invalidate_login_error(RateLimitProvider::Claude).await;
+    assert_eq!(login_service.entry(0, reset).await.status, Status::Ok);
+    assert_eq!(auth.calls.load(Ordering::SeqCst), 2);
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("rate-limits.json");
     RateLimitObservationFileStore::new(&path)

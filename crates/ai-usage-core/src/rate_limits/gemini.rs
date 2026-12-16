@@ -175,3 +175,38 @@ pub fn fetch(binary: &Path, timeout: Duration) -> Result<RateLimitObservation, R
     let _ = drain.join();
     result
 }
+
+// agy documents exit 1 for signed out. Older versions may reject the flag.
+pub(super) async fn signed_out(binary: &Path) -> bool {
+    use std::process::Stdio;
+    let mut command = tokio::process::Command::new(binary);
+    command
+        .args(["login", "--status"])
+        .kill_on_drop(true)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null());
+    matches!(tokio::time::timeout(Duration::from_secs(3), command.status()).await,
+        Ok(Ok(status)) if status.code() == Some(1))
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    #[tokio::test]
+    async fn status_distinguishes_signed_out_from_cli_failure() {
+        let dir = tempfile::tempdir().unwrap();
+        let cli = dir.path().join("agy");
+        for code in [0, 1, 2] {
+            std::fs::write(
+                &cli,
+                format!("#!/bin/sh\n[ \"$*\" = 'login --status' ] || exit 2\nexit {code}\n"),
+            )
+            .unwrap();
+            std::fs::set_permissions(&cli, std::fs::Permissions::from_mode(0o700)).unwrap();
+            assert_eq!(signed_out(&cli).await, code == 1);
+        }
+    }
+}

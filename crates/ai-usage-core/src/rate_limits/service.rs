@@ -61,9 +61,18 @@ impl RateLimitFetcher for GeminiFetcher {
             }
             let path =
                 resolve_command_path(override_path.as_deref(), "agy").ok_or(Code::CliMissing)?;
-            tokio::task::spawn_blocking(move || gemini::fetch(&path, Duration::from_secs(12)))
-                .await
-                .map_err(|_| Code::InvalidResponse)?
+            let binary = path.clone();
+            let result = tokio::task::spawn_blocking(move || {
+                gemini::fetch(&binary, Duration::from_secs(12))
+            })
+            .await
+            .map_err(|_| Code::InvalidResponse)?;
+            if matches!(result, Err(Code::InvalidResponse | Code::Timeout))
+                && gemini::signed_out(&path).await
+            {
+                return Err(Code::Unauthorized);
+            }
+            result
         })
     }
 }
@@ -246,6 +255,19 @@ impl RateLimitUsageService {
         })
     }
 
+    pub async fn invalidate_login_error(&self, provider: Provider) {
+        if let Some(slot) = self.slots.iter().find(|slot| slot.provider == provider) {
+            let mut state = slot.state.lock().await;
+            if state
+                .cached
+                .as_ref()
+                .is_some_and(ProviderRateLimits::needs_login)
+            {
+                state.last_attempt = None;
+            }
+        }
+    }
+
     pub async fn current(&self) -> RateLimitsResponse {
         let now = Utc::now();
         let (a, b, c, d, e) = tokio::join!(
@@ -414,4 +436,13 @@ fn entry(
         }
     }
     result
+}
+
+impl ProviderRateLimits {
+    pub fn needs_login(&self) -> bool {
+        matches!(
+            self.error_code,
+            Some(Code::CredentialsMissing | Code::Unauthorized | Code::TokenExpired)
+        ) || self.status == Status::Unauthorized
+    }
 }
