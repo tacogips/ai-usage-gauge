@@ -21,7 +21,7 @@ err_result :: proc(id, epoch: u64) -> Result {
 @(test)
 g6_vector_cancel_and_requeue :: proc(t: ^testing.T) {
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e: Effects
 	// Start -> dispatch job 1.
 	s, e = step(s, Event{kind = .Start, binding_key = 7})
 	testing.expect_value(t, e.dispatch, true)
@@ -58,7 +58,7 @@ g6_vector_cancel_and_requeue :: proc(t: ^testing.T) {
 @(test)
 g6_vector_edit_epoch_fencing :: proc(t: ^testing.T) {
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e: Effects
 	s, _ = step(s, Event{kind = .Start, binding_key = 1})
 	// Query edit while busy: epoch bumps, old work signaled, one pending.
 	patch := Patch{budget_set = true, budget_cents = 1000}
@@ -86,7 +86,7 @@ g6_vector_edit_epoch_fencing :: proc(t: ^testing.T) {
 @(test)
 g6_vector_offer_reject_and_recovery :: proc(t: ^testing.T) {
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e: Effects
 	// Initial revision 1 is accepted by definition; offering with an
 	// outstanding offer is inert.
 	s, e = step(s, Event{kind = .Offer})
@@ -108,7 +108,7 @@ g6_vector_offer_reject_and_recovery :: proc(t: ^testing.T) {
 @(test)
 g6_vector_double_reject_stops :: proc(t: ^testing.T) {
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e: Effects
 	s, _ = step(s, Event{kind = .Offer}) // rev 2
 	s, _ = step(s, Event{kind = .Reject, revision = 2})
 	s, _ = step(s, Event{kind = .Offer}) // rev 3
@@ -120,7 +120,7 @@ g6_vector_double_reject_stops :: proc(t: ^testing.T) {
 @(test)
 quit_is_absorbing :: proc(t: ^testing.T) {
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e: Effects
 	s, _ = step(s, Event{kind = .Start, binding_key = 1})
 	s, e = step(s, Event{kind = .Quit})
 	testing.expect_value(t, e.stop, true)
@@ -136,7 +136,7 @@ quit_is_absorbing :: proc(t: ^testing.T) {
 @(test)
 display_edit_never_advances_data :: proc(t: ^testing.T) {
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e: Effects
 	s, _ = step(s, Event{kind = .Start, binding_key = 1})
 	s, _ = step(s, Event{kind = .Complete, result = ok_result(1, 1)})
 	testing.expect_value(t, s.accepted_data_job, u64(1))
@@ -247,11 +247,31 @@ panel_invalid_apply_keeps_draft :: proc(t: ^testing.T) {
 }
 
 @(test)
+checked_counter_exhaustion_stops :: proc(t: ^testing.T) {
+	// Job-id exhaustion: Start dispatch must stop, not wrap.
+	s := init_state(test_settings())
+	s.issued_job = max(u64)
+	s2, e := step(s, Event{kind = .Start, binding_key = 1})
+	testing.expect(t, s2.stopping && e.stop && !e.dispatch)
+	// Epoch exhaustion: a valid query edit must stop instead of wrapping.
+	s = init_state(test_settings())
+	s.settings_epoch = max(u64)
+	patch := Patch{budget_set = true, budget_cents = 1000}
+	s2, e = step(s, Event{kind = .Edit_Query, patch = patch, configured = SRC_CLAUDE_BIT})
+	testing.expect(t, s2.stopping && e.stop && !e.dispatch)
+	// Revision exhaustion: Offer must stop instead of wrapping.
+	s = init_state(test_settings())
+	s.issued_revision = max(u64)
+	s2, e = step(s, Event{kind = .Offer})
+	testing.expect(t, s2.stopping && e.stop && e.offer_rev == 0)
+}
+
+@(test)
 trace_replay_observables :: proc(t: ^testing.T) {
 	// Replay a full G2-shaped trace through real step and assert every
 	// observable effect in order (G6 replay oracle).
 	s := init_state(test_settings())
-	e, e1, e2, e3, e4, e5: Effects
+	e1, e2, e3, e4, e5: Effects
 	events := [][3]Event_Kind{{.Start, .Complete, .Offer}, {.Ack, .Refresh, .Complete}, {.Offer, .Ack, .Quit}}
 	_ = events
 	s, e1 = step(s, Event{kind = .Start, binding_key = 9})
