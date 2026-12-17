@@ -279,10 +279,11 @@ def mirror(run: Run, name: str) -> Path:
         if (ROOT / f).is_file():
             shutil.copy2(ROOT / f, dest / f)
     (dest / ".raven").mkdir()
+    mirror_root = dest.resolve(strict=True)
     for link in dest.rglob("*"):
         if link.is_symlink():
             target = link.resolve()
-            if dest not in target.parents and target != dest:
+            if not target.is_relative_to(mirror_root):
                 run.problem(f"mirror contains escaping link {link} -> {target}")
     for rel in ("odin/resident_app/check.py", "odin/resident_app/policy/transition.odin", "scripts/odin-build.py"):
         if sha256_file(ROOT / rel) != sha256_file(dest / rel):

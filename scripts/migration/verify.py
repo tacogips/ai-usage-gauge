@@ -1,15 +1,17 @@
 """Riela's independent verification node for the usage ingestion packages."""
+import argparse
 import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 
 os.chdir(Path(__file__).resolve().parents[2])
-pkg = sys.argv[1]
-if pkg not in ("usage_sources", "usage_snapshot", "gauge_app"):
-    raise SystemExit("unknown package")
+parser = argparse.ArgumentParser()
+parser.add_argument("package", choices=("usage_sources", "usage_snapshot", "gauge_app"))
+parser.add_argument("--strict", action="store_true", help="Fail the process when a check fails")
+args = parser.parse_args()
+pkg = args.package
 path = f"odin/{pkg}"
 model = path + "/model.qnt"
 evidence = Path(tempfile.mkdtemp(prefix=pkg + ".", dir=".raven"))
@@ -41,3 +43,6 @@ with log.open("w") as out:
     else:
         ok = True
 print(json.dumps({"passed": ok}))
+# Riela uses the JSON verdict to route failed checks back to implementation.
+if args.strict and not ok:
+    raise SystemExit(f"Verification failed. See {log}")
