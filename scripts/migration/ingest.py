@@ -152,7 +152,7 @@ def expired_entry(base, pkg):
     return restart("gauge-" + pkg, tail)
 
 
-def main():
+def main(*, recheck_sources=False):
     os.chdir(ROOT)
     base = ROOT / ".raven/usage-migration"
     base.mkdir(parents=True, exist_ok=True)
@@ -161,7 +161,14 @@ def main():
     reference = prepare_reference(base)
     print("reference", BASE, reference, flush=True)
     for pkg in JOBS:
-        pending = expired_entry(base, pkg)
+        if pkg == "usage_sources" and recheck_sources:
+            stage = ROOT / "odin" / pkg
+            if ((stage / "design-review.md").read_text().splitlines()[0] != "APPROVED"
+                    or not (stage / "proofs/Verified.lean").is_file()):
+                raise SystemExit("source recheck requires a reviewed design and proof")
+            pending = None
+        else:
+            pending = expired_entry(base, pkg)
         while True:
             run = Path(tempfile.mkdtemp(prefix=pkg + ".", dir=base))
             definitions = run / "definitions"
@@ -169,7 +176,10 @@ def main():
             wf = "gauge-" + pkg
             args = [wf, "--workflow-definition-dir", str(definitions)]
             subprocess.run(["riela", "workflow", "validate", *args], check=True)
-            if pending:
+            if pkg == "usage_sources" and recheck_sources:
+                args.extend(["--entry-step", "verify"])
+                recheck_sources = False
+            elif pending:
                 old_session, entry = pending
                 print("Continuing expired session", old_session, "at", entry, flush=True)
                 args.extend(["--entry-step", entry])
@@ -201,4 +211,8 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    import argparse
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--recheck-sources", action="store_true",
+                        help="verify an existing approved scanner design after a workflow change")
+    main(**vars(parser.parse_args()))

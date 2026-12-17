@@ -30,3 +30,11 @@ a fresh reference tree under .raven/usage-migration and logs its commit and
 directory. Retries share that tree. Review the stage report against
 [the migration plan](../../docs/migration/README.md) and keep uncovered
 cases open even after the three ingestion stages pass.
+
+When changing workers on an existing checkout, wait for the prior job to
+finish or stop at the transition to verification. Check the approved design
+and proof against their reviewed revision, then run
+`mise exec -- python -B scripts/migration/ingest.py --recheck-sources`.
+The checkout lock still applies. The first source job starts with real
+verification. Failed checks go to Ember. Snapshot and application stages
+start with their own design reviews as usual.
