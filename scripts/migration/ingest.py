@@ -72,7 +72,7 @@ ROLES = {
     "implement": """Muse Ember: implement all production code per approved design. Preserve
     design, review and proofs. Include implementation.md. Address every prior issue.
     No placeholder or isolated demo can pass. Do not return after one small edit.""",
-    "test": """Terra: independently test the actual production code and failure paths.
+    "test": """Muse Ember: independently test the actual production code and failure paths.
     Add Odin tests, model.qnt (init, step, safe, and named _run tests), replay/ using production decisions, and check.py with
     strict exit status and tests.md. check.py must run Lean/Odin differential cases,
     allocation failures and pristine-mutant-restored controls. Keep proofs fixed.
