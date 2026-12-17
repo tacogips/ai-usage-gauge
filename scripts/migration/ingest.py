@@ -67,7 +67,7 @@ ROLES = {
     general theorems and no postulates or sorry. Check .raven/gauge-PACKAGE-check.log
     for compilation failures. Return when.approved and payload.findings. Never edit
     correct previously accepted files on a retry.""",
-    "implement": """Terra: implement all production code per approved design. Preserve
+    "implement": """Muse Ember: implement all production code per approved design. Preserve
     design, review and proofs. Include implementation.md. Address every prior issue.
     No placeholder or isolated demo can pass. Do not return after one small edit.""",
     "test": """Terra: independently test the actual production code and failure paths.
