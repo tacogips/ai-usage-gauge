@@ -1,3 +1,4 @@
+#+test
 package usage_sources
 
 import "core:testing"

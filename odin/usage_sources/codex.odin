@@ -59,6 +59,7 @@ decode_codex :: proc(line: string, scratch: []u8, depth: int) -> CodexRow {
   if found && raw != "null" {
    row.directory, valid = json_decode_string(raw, values[used:]); if !valid { return bad }
    row.has_directory = !cwd_blank(row.directory)
+   if !row.has_directory { row.directory = "" }
   }
   row.kind = .Session
   return row

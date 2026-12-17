@@ -70,6 +70,7 @@ decode_claude :: proc(line: string, scratch: []u8, depth: int) -> (ClaudeRow, Ro
   row.directory, valid = json_decode_string(raw, values[used:]); if !valid { return {}, .Malformed }
   used += len(row.directory)
   row.has_directory = !cwd_blank(row.directory)
+  if !row.has_directory { row.directory = "" }
  }
  // A string effort takes precedence even if normalization rejects it.
  effort_names := [2]string{"effort", "perTurnEffort"}
