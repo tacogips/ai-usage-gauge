@@ -9,6 +9,11 @@ package. The migration workflow is [`usage-windows`](.riela/workflows/usage-wind
 Use a checkout with Git history to prepare the archived Rust sources for review.
 The application tests use the pinned Raven submodule.
 
+The [local scanner](odin/usage_sources/design.md) reads explicitly selected
+Claude Code, Codex and Antigravity records. Run `mise run verify:usage-sources`
+to check incremental reads, file replacement, cancellation and replay. The
+snapshot and pricing stages still need to connect these results to the UI.
+
 The native UI port uses [Gekko](https://github.com/tacogips/gekko).
 The [tray model](.riela/workflows/tray-model) owns usage text, icon pixels,
 menu selections and app commands. Gekko owns the macOS status item and

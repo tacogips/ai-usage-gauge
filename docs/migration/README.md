@@ -28,7 +28,14 @@ No old database importer is required. Keep original user files untouched.
 
 ## Delivery order and gates
 
-1. **Sources**. Finish usage_sources. Accept explicit roots and deterministic
+1. **Sources**. The [scanner](../../odin/usage_sources/scanner.odin) at
+   `d45b867` passed [independent review](../../odin/usage_sources/review.md).
+   Its [incremental fixtures](../../odin/usage_sources/scanner_test.odin)
+   compare split records with a cold scan. The [I/O fault tests](../../odin/usage_sources/scanner_io_faults_test.odin)
+   cover truncated files, replaced files and early descriptor closure. At `0f84545`, `mise run verify:usage-sources`
+   passed 68 tests per build, 1,000 replayed traces, the bounded state search
+   and an audit of 280 Lean theorems. Keep these checks in the full suite.
+   Callers must provide explicit roots and deterministic
    file identities for Claude Code, Codex and Antigravity. Carry Codex context
    across split lines, distinguish request repeats from legitimate machine
    duplicates, report malformed records, and replace contributions on truncate
@@ -103,7 +110,7 @@ Require actual command success and explicit independent approval for each
 increment. Retry rejected work with the failure evidence.
 
 For each area link the implementation commit, fixture and observed result.
-Run Lean for arithmetic and reduction properties, Rust-backed Quint replay
+Run Lean for arithmetic and reduction properties, Quint replay
 for ownership and recovery, and debug and optimized Odin tests. Check a
 passing baseline, a targeted failing mutation and the restored baseline.
 Run the repository suite before merging implementation changes. Keep visual,
