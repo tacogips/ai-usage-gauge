@@ -51,10 +51,11 @@ def check():
 
         # A failed session repeats that same stage. An exit code alone does
         # not advance the queue without an explicit accepted result.
-        attempts = []
+        attempts, entries = [], []
         def fake(args, **kw):
             if args[2] == "run":
                 attempts.append(args[3])
+                entries.append(args[args.index("--entry-step")+1] if "--entry-step" in args else None)
                 ok = len(attempts) > 1
                 data = dict(status="completed" if ok else "failed", exitCode=0 if ok else 1,
                             workflowId=args[3], rootOutput=dict(accepted=ok))
@@ -64,6 +65,15 @@ def check():
                 mock.patch.object(queue.subprocess, "run", fake), mock.patch.object(queue.time, "sleep"):
             try:
                 queue.main()
+                assert entries == [None] * 4
+                attempts.clear()
+                entries.clear()
+                stage = root / "odin/usage_sources"
+                (stage / "proofs").mkdir(parents=True)
+                (stage / "proofs/Verified.lean").touch()
+                (stage / "design-review.md").write_text("APPROVED\n")
+                queue.main(recheck_sources=True)
+                assert entries == ["verify", None, None, None]
             finally:
                 queue.os.chdir(Path(__file__).resolve().parents[2])
         order = ["gauge-" + pkg for pkg in queue.JOBS]
