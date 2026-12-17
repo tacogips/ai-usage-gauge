@@ -11,7 +11,9 @@ sh scripts/migration/start.sh
 
 The queue holds a checkout lock and records one JSONL log per session
 under .raven/usage-migration. A rejected design goes back to Astra.
-Terra revises failed implementations. Neon reviews the resulting code.
+Riela 0.3.15 runs implementation and revisions with Muse Ember 1.1
+(`muse-agent`, `muse-ember-1.1`). Install the Muse CLI and sign in before
+starting the queue. Terra writes independent tests. Neon reviews the code.
 Only a completed session with a positive acceptance result advances.
 An explicitly failed session is retried after a minute. Cancellation
 or a missing final event requires inspection of the existing session.

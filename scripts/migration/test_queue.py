@@ -20,8 +20,11 @@ def check():
             graph = json.loads((base / "workflow.json").read_text())
             nodes = {n["id"]: json.loads((base / n["nodeFile"]).read_text()) for n in graph["nodes"]}
             steps = {s["id"]: s for s in graph["steps"]}
+            assert nodes["implement"]["executionBackend"] == "muse-agent"
+            assert nodes["implement"]["agentSandbox"] == "workspace-write"
+            assert nodes["test"]["executionBackend"] == "codex-agent"
             for key, model in {"design": "gpt-6.3-astra", "design-review": "gemini-4-neon",
-                               "implement": "gpt-6.1-terra", "test": "gpt-6.1-terra",
+                               "implement": "muse-ember-1.1", "test": "gpt-6.1-terra",
                                "review": "gemini-4-neon"}.items():
                 assert nodes[key]["model"] == model
                 prompt = (base / nodes[key]["promptTemplateFile"]).read_text()
