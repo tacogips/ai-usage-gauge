@@ -1,0 +1,276 @@
+package gauge_app
+
+// Headless resident coordinator: parse explicit file arguments, run one
+// bounded worker over usage_sources -> usage_snapshot, and project one
+// immutable replacement for resident_app. No UI, clock-owner, storage or
+// provider access lives here; the Darwin entry in ./app owns those.
+
+import "core:mem"
+import S "../usage_sources"
+import SW "../usage_snapshot/windows"
+
+MAX_FILES :: 128
+MAX_PATH_BYTES :: 2048
+MAX_CONVERSATION_BYTES :: 256
+MAX_REASON_BYTES :: 160
+MAX_CELLS :: 90 // 30 days x 3 sources
+DAYS :: 30
+GUARD_DAYS :: 7
+
+BUDGET_BIT :: u32(1)
+CHART_LEGACY_MASK :: u32(1 << 3 | 1 << 6)
+
+SRC_CLAUDE_BIT :: u32(1 << 0)
+SRC_CODEX_BIT :: u32(1 << 1)
+SRC_AGY_BIT :: u32(1 << 2)
+SRC_ALL_BITS :: u32(SRC_CLAUDE_BIT | SRC_CODEX_BIT | SRC_AGY_BIT)
+
+MACHINE :: "local"
+ZONE_UTC :: "UTC"
+RATE_REVISION :: u64(1)
+
+Config_Error :: enum u8 {
+	None,
+	Usage, // syntax: unknown/repeated scalar, bad shapes
+	Budget,
+	Refresh,
+	Path, // not absolute, too long, multiline, duplicate, symlink, special
+	Files, // count bounds, no kind, ambiguous mapping
+	State_Dir,
+	Disabled, // edit would enable no configured kind
+	Interval,
+	Allocation,
+}
+
+File_Spec :: struct {
+	path:         string, // owned clone, absolute, cleaned
+	source:       S.Source,
+	conversation: string, // owned clone; Antigravity only, else ""
+}
+
+Config :: struct {
+	state_dir:     string, // owned clone
+	files:         []File_Spec, // owned
+	has_budget:    bool,
+	budget_cents:  u64,
+	refresh_secs:  u32,
+	device_inodes: [MAX_FILES][2]u64, // (device, inode) per file, zero if unknown
+	ident_count:   int,
+	allocator:     mem.Allocator,
+}
+
+Cycle_Kind :: enum u8 { Daily, Weekly }
+
+Launch_Login :: enum u8 { Off, On, Requires_Approval, Unavailable }
+
+// Injected launch-at-login adapter. Read back before showing success; the
+// unbundled CLI adapter honestly returns Unavailable.
+Launch_Adapter :: struct {
+	get: proc(ctx: rawptr) -> Launch_Login,
+	set: proc(ctx: rawptr, on: bool) -> Launch_Login,
+	ctx: rawptr,
+}
+
+Settings :: struct {
+	has_budget:   bool,
+	budget_cents: u64, // valid only when has_budget; 1..=99_999_999
+	cycle:        Cycle_Kind,
+	refresh_secs: u32, // 1..=3600
+	pie_mask:     u32, // normalized: nonempty, legacy stripped
+	ratio_mask:   u32, // legacy stripped, empty preserved
+	show_cost:    bool,
+	cost_only:    bool,
+	enabled_mask: u32, // SRC_* bits over configured kinds
+	login:        Launch_Login,
+}
+
+default_settings :: proc(configured_mask: u32) -> Settings {
+	return Settings{
+		cycle = .Daily,
+		refresh_secs = 60,
+		pie_mask = BUDGET_BIT,
+		ratio_mask = BUDGET_BIT,
+		show_cost = true,
+		enabled_mask = configured_mask & SRC_ALL_BITS,
+		login = .Unavailable,
+	}
+}
+
+normalize_pie_mask :: proc(m: u32) -> u32 {
+	v := m &~ CHART_LEGACY_MASK
+	if v == 0 { return BUDGET_BIT }
+	return v
+}
+
+normalize_ratio_mask :: proc(m: u32) -> u32 {
+	return m &~ CHART_LEGACY_MASK
+}
+
+configured_mask :: proc(cfg: ^Config) -> u32 {
+	mask: u32
+	for f in cfg.files {
+		switch f.source {
+		case .Claude: mask |= SRC_CLAUDE_BIT
+		case .Codex: mask |= SRC_CODEX_BIT
+		case .Antigravity: mask |= SRC_AGY_BIT
+		}
+	}
+	return mask
+}
+
+source_enabled :: proc(mask: u32, src: S.Source) -> bool {
+	switch src {
+	case .Claude: return mask & SRC_CLAUDE_BIT != 0
+	case .Codex: return mask & SRC_CODEX_BIT != 0
+	case .Antigravity: return mask & SRC_AGY_BIT != 0
+	}
+	return false
+}
+
+source_bit_of :: proc(src: S.Source) -> u32 {
+	switch src {
+	case .Claude: return SRC_CLAUDE_BIT
+	case .Codex: return SRC_CODEX_BIT
+	case .Antigravity: return SRC_AGY_BIT
+	}
+	return 0
+}
+
+// Checked USD text (<=2 fraction digits, no exponent/rounding) -> cents.
+// Valid range 0.01..=999999.99.
+parse_budget_cents :: proc(text: string) -> (u64, bool) {
+	if len(text) == 0 || len(text) > 16 { return 0, false }
+	whole: u64
+	frac: u64
+	frac_digits := 0
+	seen_dot := false
+	seen_digit := false
+	for i in 0 ..< len(text) {
+		c := text[i]
+		if c == '.' {
+			if seen_dot { return 0, false }
+			seen_dot = true
+			continue
+		}
+		if c < '0' || c > '9' { return 0, false }
+		seen_digit = true
+		d := u64(c - '0')
+		if !seen_dot {
+			if whole > (max(u64) - d) / 10 { return 0, false }
+			whole = whole * 10 + d
+			if whole > 999_999 { return 0, false }
+		} else {
+			frac_digits += 1
+			if frac_digits > 2 { return 0, false }
+			frac = frac * 10 + d
+		}
+	}
+	if !seen_digit { return 0, false }
+	if seen_dot && frac_digits == 0 { return 0, false }
+	if frac_digits == 1 { frac *= 10 }
+	cents := whole * 100 + frac
+	if cents < 1 || cents > 99_999_999 { return 0, false }
+	return cents, true
+}
+
+budget_decimal :: proc(cents: u64) -> SW.Decimal {
+	// cents * 10^10 picodollars at scale 12, canonicalized.
+	d, err := SW.decimal_make(u128(cents) * 10_000_000_000, 12, false)
+	if err != .None { return {} } // unreachable for validated cents
+	return d
+}
+
+// Snapshot-windows values only: this package never imports
+// odin/usage_windows (identical package name, vendored copy in
+// usage_snapshot). The app entry converts field by field through
+// inferred resident/tray types without naming either package.
+
+// Calendar helpers re-exported in scalar form so the app entry never has
+// to name either windows package.
+floor_div :: proc(a, b: i64) -> i64 {
+	return SW.floor_div_i64(a, b)
+}
+
+ordinal_date :: proc(ord: i64) -> (year: i32, month: u8, day: u8) {
+	d := SW.date_from_ordinal(ord)
+	return d.year, d.month, d.day
+}
+
+Stage :: enum u8 {
+	None,
+	Config,
+	Allocation,
+	Clock,
+	Scan,
+	Snapshot,
+	Quality,
+	Projection,
+}
+
+// Fixed-width diagnostic. reason is sanitized by the producer: single line,
+// <=160 bytes, no paths or raw input content.
+Diagnostic :: struct {
+	stage:  Stage,
+	code:   u32,
+	reason: [MAX_REASON_BYTES]u8,
+	reason_len: u8,
+	unpriced: u64,
+	malformed: u64,
+}
+
+set_reason :: proc(d: ^Diagnostic, text: string) {
+	n := min(len(text), MAX_REASON_BYTES)
+	copy(d.reason[:], text[:n])
+	d.reason_len = u8(n)
+}
+
+reason_string :: proc(d: ^Diagnostic) -> string {
+	return string(d.reason[:d.reason_len])
+}
+
+Outcome :: enum u8 { Ok, Err, Canceled }
+
+Cell :: struct {
+	date_ordinal: i64,
+	agent:        [24]u8,
+	agent_len:    u8,
+	input:        u64,
+	output:       u64,
+	creation:     u64,
+	read:         u64,
+	total_tokens: u64,
+	cost:         SW.Decimal,
+	estimated:    bool,
+}
+
+// One worker result by value. No borrowed scanner/snapshot memory crosses
+// the thread boundary; every field is a fixed-width scalar or fixed array.
+Projection :: struct {
+	now_secs:     i64,
+	now_nanos:    u32,
+	has_spend:    bool,
+	spend:        SW.Decimal, // active-cycle spend
+	cells:        [MAX_CELLS]Cell,
+	cell_count:   int,
+	today_ordinal: i64,
+	sel_start:    SW.Instant, // 30-day window start (UTC midnight)
+	sel_end:      SW.Instant, // exclusive: tomorrow midnight
+}
+
+Job :: struct {
+	id:           u64,
+	epoch:        u64, // settings epoch
+	enabled_mask: u32,
+	cycle:        Cycle_Kind,
+	has_budget:   bool,
+	budget_cents: u64,
+	binding_key:  u64, // hash of locations+enabled for reinit detection
+}
+
+Result :: struct {
+	id:       u64,
+	epoch:    u64,
+	outcome:  Outcome,
+	diagnostic: Diagnostic,
+	projection: Projection, // valid only when outcome == .Ok
+}

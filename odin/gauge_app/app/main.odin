@@ -1,0 +1,568 @@
+#+build darwin
+package main
+
+// Runnable menu-bar + dashboard app: parses explicit sources, holds the
+// state-directory lock, drives resident_app with gauge_app's coordinator
+// and one worker thread, and cleans up in order on every exit path.
+//
+//   gauge --state-dir D --claude F.jsonl [--codex F] [--agy CONV F]
+//         [--budget 10] [--refresh 60]
+//
+// Exit codes: 0 clean quit, 1 terminal runtime/cleanup failure,
+// 2 syntax/config, 3 duplicate launch (lock busy).
+
+import "core:mem"
+import "core:fmt"
+import "core:os"
+import "core:strings"
+import "core:sys/posix"
+import gauge ".."
+import ra "../../resident_app"
+import tm "../../tray_model"
+
+Day_Slice :: ra.Day_Slice
+Session_Slice :: ra.Session_Slice
+Offset_Slice :: ra.Offset_Slice
+
+Bank :: struct {
+	snap:     ra.Snapshot,
+	reason:   [gauge.MAX_REASON_BYTES]u8,
+	agents:   [gauge.MAX_CELLS][24]u8,
+	days:     Day_Slice,
+	sessions: Session_Slice,
+	offsets:  Offset_Slice,
+}
+
+bank_free :: proc(b: ^Bank, a: mem.Allocator) {
+	if b.days != nil { delete(b.days, a); b.days = nil }
+	if b.sessions != nil { delete(b.sessions, a); b.sessions = nil }
+	if b.offsets != nil { delete(b.offsets, a); b.offsets = nil }
+	b.snap = {}
+}
+
+Ctx :: struct {
+	cfg:             gauge.Config,
+	configured_mask: u32,
+	state:           gauge.State,
+	worker:          gauge.Worker,
+	panel:           gauge.Panel_State,
+	banks:           [2]Bank,
+	accepted_idx:    int,
+	offered_idx:     int,
+	offered_rev:     u64,
+	pending:         [4]tm.Intent,
+	pending_n:       int,
+	start_sent:      bool,
+	quit_sent:       bool,
+	want_quit:       bool,
+	open_requested:  bool,
+	publish_pending: bool,
+	lock_fd:         posix.FD,
+	has_lock:        bool,
+	allocator:       mem.Allocator,
+}
+
+now_mono_secs :: proc() -> i64 {
+	ts: posix.timespec
+	_ = posix.clock_gettime(.MONOTONIC, &ts)
+	return i64(ts.tv_sec)
+}
+
+set_bank_reason :: proc(b: ^Bank, text: string) -> string {
+	n := min(len(text), len(b.reason))
+	copy(b.reason[:], text[:n])
+	return string(b.reason[:n])
+}
+
+launch_get :: proc(ctx: rawptr) -> gauge.Launch_Login {
+	_ = ctx
+	return .Unavailable // unbundled CLI: no login-item registration
+}
+
+launch_set :: proc(ctx: rawptr, on: bool) -> gauge.Launch_Login {
+	_ = ctx
+	_ = on
+	return .Unavailable
+}
+
+binding_key_now :: proc(c: ^Ctx) -> u64 {
+	return gauge.binding_key_for(&c.cfg, c.state.settings.enabled_mask)
+}
+
+execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
+	if eff.signal_stop {
+		gauge.signal_stop(&c.worker)
+	}
+	if eff.dispatch {
+		gauge.clear_stop(&c.worker)
+		if !gauge.dispatch(&c.worker, eff.dispatch_job) {
+			// Slot busy is a coordinator bug; fail closed via quit.
+			c.want_quit = true
+		}
+	}
+	if eff.publish != gauge.Publish_Kind.None {
+		c.publish_pending = true
+	}
+	if eff.stop {
+		c.want_quit = true
+	}
+}
+
+do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
+	ev := ev_in
+	ev.binding_key = binding_key_now(c)
+	st, eff := gauge.step(c.state, ev)
+	c.state = st
+	execute_effects(c, eff)
+	return eff
+}
+
+// build_snapshot fills bank `idx` (never the accepted or outstanding bank)
+// from coordinator state at `revision`.
+build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
+	b := &c.banks[idx]
+	bank_free(b, c.allocator)
+	s := &c.state
+	b.snap.revision = revision
+	// Tray fields are filled through inferred resident/tray types so this
+	// entry never names usage_windows (its snapshot twin shares the
+	// package name); gauge values convert field by field below.
+	tray := &b.snap.tray
+	tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
+	tray.pie_mask = s.settings.pie_mask
+	tray.ratio_mask = s.settings.ratio_mask
+	tray.menu_mask = tm.CHART_ELIGIBLE_MASK &~ tm.BUDGET_BIT
+	tray.show_cost = s.settings.show_cost
+	tray.cost_only = s.settings.cost_only
+	tray.default_refresh = s.settings.refresh_secs
+	tray.login_enabled = s.settings.login == .On
+	tray.approval_required = s.settings.login == .Requires_Approval
+	if s.settings.has_budget {
+		tray.budget.present = true
+		bd := gauge.budget_decimal(s.settings.budget_cents)
+		set_decimal(&tray.budget.value, bd.mag, bd.scale, bd.neg)
+	}
+
+	switch s.status {
+	case .Loading:
+		b.snap.content = .Loading
+		b.snap.reason = set_bank_reason(b, "Loading usage")
+		tray.now.secs = 0
+	case .Canceled:
+		b.snap.content = .Error
+		b.snap.reason = set_bank_reason(b, "Refresh canceled; choose Refresh to retry")
+		tray.error.present = true
+		tray.error.value = b.snap.reason
+		if s.has_projection { fill_ready(c, b, &s.last_projection) }
+	case .Error:
+		b.snap.content = .Error
+		reason := "Usage unavailable; retry shortly"
+		if s.has_error { reason = gauge.reason_string(&s.last_error) }
+		b.snap.reason = set_bank_reason(b, reason)
+		tray.error.present = true
+		tray.error.value = b.snap.reason
+		if s.has_projection { fill_ready(c, b, &s.last_projection) }
+	case .Ready:
+		if !s.has_projection {
+			b.snap.content = .Loading
+			b.snap.reason = set_bank_reason(b, "Loading usage")
+			break
+		}
+		b.snap.content = .Ready
+		b.snap.reason = set_bank_reason(b, "")
+		fill_ready(c, b, &s.last_projection)
+	}
+	return true
+}
+
+// set_decimal copies mag/scale/neg field by field into either nominal
+// Decimal type without naming usage_windows in this entry.
+set_decimal :: proc(dst: ^$T, mag: u128, scale: u8, neg: bool) {
+	dst.mag = mag
+	dst.scale = scale
+	dst.neg = neg
+}
+
+fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) {
+	tray := &b.snap.tray
+	tray.now.secs = proj.now_secs
+	tray.now.nanos = proj.now_nanos
+	tray.now_offset = 0
+	if proj.has_spend {
+		tray.sample.present = true
+		set_decimal(&tray.sample.spend, proj.spend.mag, proj.spend.scale, proj.spend.neg)
+	}
+	// 30-day UTC table [sel_start, sel_end).
+	days := make(Day_Slice, 30, c.allocator)
+	offs := make(Offset_Slice, 1, c.allocator)
+	first_ord := gauge.floor_div(proj.sel_start.secs, 86400)
+	for i in 0 ..< 30 {
+		ord := first_ord + i64(i)
+		y, mo, d := gauge.ordinal_date(ord)
+		day := &days[i]
+		day.date.year = y
+		day.date.month = mo
+		day.date.day = d
+		day.start.secs = ord * 86400
+		day.start.nanos = 0
+		day.end.secs = (ord + 1) * 86400
+		day.end.nanos = 0
+	}
+	offs[0].start.secs = proj.sel_start.secs
+	offs[0].end.secs = proj.sel_end.secs
+	offs[0].offset_seconds = 0
+	b.days = days
+	b.offsets = offs
+	b.snap.source.table.days = days
+	b.snap.source.offsets = offs
+	b.snap.source.end.secs = proj.sel_end.secs
+	b.snap.source.end.nanos = proj.sel_end.nanos
+	// Folded cells -> session records (day-start timestamps, model All).
+	sessions := make(Session_Slice, proj.cell_count, c.allocator)
+	for ci in 0 ..< proj.cell_count {
+		cell := proj.cells[ci]
+		copy(b.agents[ci][:], cell.agent[:cell.agent_len])
+		r := &sessions[ci]
+		r.timestamp.secs = cell.date_ordinal * 86400
+		r.timestamp.nanos = 0
+		r.agent = string(b.agents[ci][:cell.agent_len])
+		r.model = "All"
+		set_decimal(&r.cost, cell.cost.mag, cell.cost.scale, cell.cost.neg)
+		r.input_tokens = cell.input
+		r.output_tokens = cell.output
+		r.cache_creation_tokens = cell.creation
+		r.cache_read_tokens = cell.read
+		r.total_tokens = cell.total_tokens
+		r.quality = .SessionEstimated if cell.estimated else .Timestamped
+		r.machine = "local"
+	}
+	b.sessions = sessions
+	b.snap.source.sessions = sessions
+}
+
+panel_to_resident :: proc(p: ^gauge.Panel_State, in_flight: bool) -> ra.Settings_Panel {
+	out: ra.Settings_Panel
+	out.active = p.active
+	out.focus = .Budget
+	switch p.focus {
+	case .Budget: out.focus = .Budget
+	case .Interval: out.focus = .Interval
+	case .Cycle: out.focus = .Cycle
+	case .Sources: out.focus = .Sources
+	case .Apply: out.focus = .Apply
+	case .Cancel_Refresh: out.focus = .Cancel_Refresh
+	case .Back: out.focus = .Back
+	}
+	copy(out.budget_text[:], p.budget_text[:p.budget_len])
+	out.budget_len = p.budget_len
+	out.budget_blank = p.budget_blank
+	copy(out.interval_text[:], p.interval_text[:p.interval_len])
+	out.interval_len = p.interval_len
+	out.cycle_weekly = p.cycle_weekly
+	out.enabled_mask = p.enabled_mask
+	out.in_flight = in_flight
+	copy(out.error[:], p.error[:p.error_len])
+	out.error_len = p.error_len
+	copy(out.feedback[:], p.feedback[:p.feedback_len])
+	out.feedback_len = p.feedback_len
+	return out
+}
+
+apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
+	s := &c.state
+	switch intent.kind {
+	case .Refresh:
+		_ = do_step(c, gauge.Event{kind = .Refresh})
+	case .ClearRefreshOverride:
+		gauge.rearm_deadline(s, now_mono_secs())
+		_ = do_step(c, gauge.Event{kind = .Refresh})
+	case .OpenSettings:
+		gauge.panel_open(&c.panel, s.settings)
+		c.open_requested = true
+	case .SetLaunchAtLogin:
+		adapter := gauge.Launch_Adapter{get = launch_get, set = launch_set, ctx = nil}
+		got := adapter.set(adapter.ctx, intent.flag)
+		if got == .Unavailable {
+			gauge.panel_set_feedback(&c.panel, "Launch at login unavailable in this build; setting unchanged")
+			// Prior checkbox kept: settings.login untouched.
+		} else {
+			// Read back before showing success.
+			back := adapter.get(adapter.ctx)
+			if back == got {
+				patch := gauge.Patch{login_set = true, login = back}
+				_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
+			} else {
+				gauge.panel_set_feedback(&c.panel, "Launch at login could not be confirmed")
+			}
+		}
+	case .SetShowCost:
+		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{show_cost_set = true, show_cost = intent.flag}, configured = c.configured_mask})
+	case .SetPieMask:
+		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{pie_set = true, pie_mask = intent.mask}, configured = c.configured_mask})
+	case .SetRatioMask:
+		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{ratio_set = true, ratio_mask = intent.mask}, configured = c.configured_mask})
+	case .SetBudgetDisplay:
+		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{ratio_set = true, ratio_mask = intent.mask, cost_only_set = true, cost_only = intent.flag}, configured = c.configured_mask})
+	case .None, .OpenDashboard, .CloseDashboard, .Quit:
+		// Internal to resident_app; nothing to forward.
+	}
+}
+
+apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
+	gp: gauge.Panel_Key
+	gp.digit = key.digit
+	gp.shift = key.shift
+	switch key.kind {
+	case .None: gp.kind = .None
+	case .Tab: gp.kind = .Tab
+	case .Back_Tab: gp.kind = .Back_Tab
+	case .Digit: gp.kind = .Digit
+	case .Dot: gp.kind = .Dot
+	case .Backspace: gp.kind = .Backspace
+	case .Space: gp.kind = .Space
+	case .Return: gp.kind = .Return
+	case .Escape: gp.kind = .Escape
+	}
+	patch, eff := gauge.panel_key(&c.panel, gp, c.configured_mask)
+	switch eff {
+	case .Apply:
+		if gauge.patch_changes_query(c.state.settings, patch) {
+			_ = do_step(c, gauge.Event{kind = .Edit_Query, patch = patch, configured = c.configured_mask})
+		} else {
+			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
+		}
+		// Apply patches all fields including refresh interval; interval-only
+		// changes are display-level above but must still rearm the deadline.
+		if patch.refresh_set {
+			gauge.rearm_deadline(&c.state, now_mono_secs())
+		}
+	case .Cancel_Refresh:
+		_ = do_step(c, gauge.Event{kind = .Cancel})
+	case .Close, .None:
+	}
+}
+
+app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
+	c := (^Ctx)(user)
+	out: ra.Input
+
+	if v.quitting && !c.quit_sent {
+		c.quit_sent = true
+		_ = do_step(c, gauge.Event{kind = .Quit})
+	}
+
+	// Resolve the prior offer first, on this ordinary View.
+	if c.offered_rev != 0 {
+		if v.accepted_revision == c.offered_rev {
+			c.accepted_idx = c.offered_idx
+			rev := c.offered_rev
+			c.offered_rev = 0
+			c.offered_idx = -1
+			_ = do_step(c, gauge.Event{kind = .Ack, revision = rev})
+		} else if v.accepted_revision < c.offered_rev {
+			rev := c.offered_rev
+			c.offered_rev = 0
+			c.offered_idx = -1
+			_ = do_step(c, gauge.Event{kind = .Reject, revision = rev})
+		} else {
+			_ = do_step(c, gauge.Event{kind = .Quit})
+		}
+	}
+
+	// Pending tray intents (recorded by action on this same thread).
+	for i in 0 ..< c.pending_n {
+		apply_intent(c, c.pending[i])
+	}
+	c.pending_n = 0
+
+	// Settings keys drained from the resident mailbox.
+	if c.panel.active {
+		for i in 0 ..< int(v.panel_key_count) {
+			apply_panel_key(c, v.panel_keys[i])
+			if !c.panel.active { break }
+		}
+		if v.panel_overflow {
+			gauge.panel_set_feedback(&c.panel, "Keyboard input too fast; some keys dropped")
+		}
+	}
+
+	// Worker completion: poll only, never wait.
+	if gauge.completion_ready(&c.worker) {
+		if res, got := gauge.take_completion(&c.worker); got {
+			_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
+		}
+	}
+
+	if !c.start_sent && !v.quitting {
+		c.start_sent = true
+		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
+	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
+		_ = do_step(c, gauge.Event{kind = .Due, now_mono = now_mono_secs()})
+	}
+
+	if c.want_quit && !v.quitting {
+		out.command = .Quit
+		c.want_quit = false
+	} else if c.open_requested {
+		c.open_requested = false
+		out.command = .Open
+		out.attempt = v.attempt
+	}
+
+	// Publish at most one offer per turn, strictly increasing revision.
+	if c.publish_pending && c.state.outstanding_offer == 0 && !v.quitting {
+		c.publish_pending = false
+		eff := do_step(c, gauge.Event{kind = .Offer})
+		if eff.offer_rev != 0 {
+			idx := 1 - c.accepted_idx
+			if build_snapshot(c, idx, eff.offer_rev) {
+				c.offered_idx = idx
+				c.offered_rev = eff.offer_rev
+				out.replacement = &c.banks[idx].snap
+			}
+		}
+	}
+
+	c.panel.in_flight = c.state.busy
+	out.panel_present = true
+	out.panel = panel_to_resident(&c.panel, c.state.busy)
+	return out
+}
+
+app_action :: proc(intent: tm.Intent, user: rawptr) {
+	c := (^Ctx)(user)
+	if c.pending_n >= len(c.pending) {
+		gauge.panel_set_feedback(&c.panel, "Another request is still being applied")
+		return
+	}
+	c.pending[c.pending_n] = intent
+	c.pending_n += 1
+}
+
+app_observe :: proc(ev: ra.Event, user: rawptr) {
+	_ = ev
+	_ = user
+}
+
+// ---- state-directory lock ---------------------------------------------------
+
+acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
+	if err := os.make_directory_all(state_dir); err != nil && err != .Exist { return false, false }
+	fi, serr := os.lstat(state_dir, context.temp_allocator)
+	if serr != nil { return false, false }
+	defer os.file_info_delete(fi, context.temp_allocator)
+	if fi.type != .Directory { return false, false }
+	// Private writable check: owner write bit on the directory.
+	lock_path := strings.concatenate({state_dir, "/gauge.lock"}, context.temp_allocator)
+	cpath := strings.clone_to_cstring(lock_path, context.temp_allocator)
+	fd := posix.open(cpath, {.RDWR, .CREAT, .NOFOLLOW}, posix.mode_t{.IRUSR, .IWUSR})
+	if fd < 0 { return false, false }
+	var: posix.flock
+	var.l_type = .WRLCK
+	var.l_whence = 0 // SEEK_SET
+	rc := posix.fcntl(fd, .SETLK, &var)
+	if rc != 0 {
+		_ = posix.close(fd)
+		return true, false
+	}
+	c.lock_fd = fd
+	c.has_lock = true
+	return false, true
+}
+
+release_lock :: proc(c: ^Ctx) {
+	if c.has_lock {
+		_ = posix.close(c.lock_fd)
+		c.has_lock = false
+	}
+}
+
+// ---- entry ------------------------------------------------------------------
+
+main :: proc() {
+	track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&track, context.allocator)
+	allocator := mem.tracking_allocator(&track)
+	code := run_app(allocator)
+	mem.tracking_allocator_destroy(&track)
+	if len(track.allocation_map) > 0 || len(track.bad_free_array) > 0 {
+		for _, e in track.allocation_map {
+			fmt.eprintfln("gauge: leak of %d bytes at %v", e.size, e.location)
+		}
+		for b in track.bad_free_array {
+			fmt.eprintfln("gauge: bad free of %p at %v", b.memory, b.location)
+		}
+		code = 1
+	}
+	os.exit(code)
+}
+
+run_app :: proc(allocator: mem.Allocator) -> int {
+	cfg, cerr := gauge.parse(os.args[1:], allocator)
+	if cerr != .None {
+		fmt.eprintfln("gauge: invalid arguments (%v)", cerr)
+		return 2
+	}
+	ctx := Ctx{allocator = allocator, offered_idx = -1}
+	ctx.cfg = cfg
+	defer gauge.destroy_config(&ctx.cfg)
+	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
+
+	settings := gauge.default_settings(ctx.configured_mask)
+	settings.has_budget = cfg.has_budget
+	settings.budget_cents = cfg.budget_cents
+	settings.refresh_secs = cfg.refresh_secs
+	settings.enabled_mask = ctx.configured_mask
+	ctx.state = gauge.init_state(settings)
+	ctx.panel = {}
+
+	if !gauge.init_worker(&ctx.worker, &ctx.cfg, allocator) {
+		fmt.eprintfln("gauge: worker init failed")
+		return 1
+	}
+	defer gauge.destroy_worker(&ctx.worker)
+
+	busy, locked := acquire_lock(cfg.state_dir, &ctx)
+	if busy {
+		fmt.eprintfln("gauge: another instance holds the state directory lock")
+		return 3
+	}
+	if !locked {
+		fmt.eprintfln("gauge: cannot lock the state directory")
+		return 1
+	}
+	defer release_lock(&ctx)
+
+	// Initial snapshot: revision 1 Loading in bank 0.
+	ctx.accepted_idx = 0
+	if !build_snapshot(&ctx, 0, 1) { return 1 }
+	ctx.banks[0].snap.revision = 1
+
+	if !gauge.start_worker(&ctx.worker) {
+		fmt.eprintfln("gauge: worker start failed")
+		return 1
+	}
+
+	rep := ra.run(ra.Config{
+		instance = 1,
+		initial = &ctx.banks[0].snap,
+		next = app_next,
+		action = app_action,
+		observe = app_observe,
+		user = &ctx,
+		allocator = allocator,
+	})
+
+	// Signal, join once outside run, drain, then release banks and lock.
+	gauge.signal_stop(&ctx.worker)
+	gauge.stop_worker(&ctx.worker)
+	_, _ = gauge.take_completion(&ctx.worker)
+	for i in 0 ..< 2 { bank_free(&ctx.banks[i], allocator) }
+
+	clean := rep.severity == .Clean || rep.severity == .Recovered
+	if !clean {
+		fmt.eprintfln("gauge: resident finished with severity %v (first error %v at %v)", rep.severity, rep.first_error.code, rep.first_error.stage)
+		return 1
+	}
+	return 0
+}

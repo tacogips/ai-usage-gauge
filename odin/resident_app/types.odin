@@ -10,6 +10,7 @@ import dst "../dashboard_scene/state"
 import ds "../dashboard_scene"
 import th "../tray_host"
 import tm "../tray_model"
+import uw "../usage_windows"
 import gp "gekko:scene_paint"
 import si "gekko:status_item"
 import win "gekko:window"
@@ -68,12 +69,49 @@ Failure :: struct {
 	window:          win.Result,
 }
 
+// Settings-page vocabulary. Zero-valued additions keep existing callers
+// working: no panel is presented and no keys are captured until supplied.
+
+Panel_Focus :: enum u8 {Budget, Interval, Cycle, Sources, Apply, Cancel_Refresh, Back}
+
+Panel_Key_Kind :: enum u8 {None, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape}
+
+Panel_Key :: struct {
+	kind:  Panel_Key_Kind,
+	digit: u8,
+	shift: bool,
+}
+
+PANEL_MAX_KEYS :: 8
+PANEL_MAX_LABELS :: 32
+PANEL_MAX_TEXT :: 160
+
+Settings_Panel :: struct {
+	active:        bool,
+	focus:         Panel_Focus,
+	budget_text:   [16]u8,
+	budget_len:    u8,
+	budget_blank:  bool,
+	interval_text: [8]u8,
+	interval_len:  u8,
+	cycle_weekly:  bool,
+	enabled_mask:  u32,
+	in_flight:     bool,
+	error:         [PANEL_MAX_TEXT]u8,
+	error_len:     u8,
+	feedback:      [PANEL_MAX_TEXT]u8,
+	feedback_len:  u8,
+}
+
 // By-value observation handed to `next` at every ordinary turn.
 View :: struct {
 	phase:                                                   Phase,
 	attempt, accepted_revision, applied_revision, draw_sequence: u64,
 	pending_open, quitting, gpu_valid:                       bool,
 	gpu:                                                     win.Gpu_Snapshot,
+	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
+	panel_key_count:  u8,
+	panel_overflow:   bool,
 }
 
 Event :: struct {
@@ -114,6 +152,12 @@ Snapshot :: struct {
 	reason:   string,
 }
 
+// Slice aliases for the admitted snapshot vocabulary, so integrators can
+// own bank storage without naming usage_windows directly.
+Day_Slice :: []uw.DayBoundary
+Session_Slice :: []uw.SessionRecord
+Offset_Slice :: []uw.OffsetSegment
+
 Command :: enum u8 {None, Open, Close, Quit}
 
 // At most one replacement and one command per ordinary turn. Open and Close carry the
@@ -122,6 +166,8 @@ Input :: struct {
 	replacement: ^Snapshot,
 	command:     Command,
 	attempt:     u64,
+	panel_present: bool,
+	panel:       Settings_Panel,
 }
 
 Config :: struct {

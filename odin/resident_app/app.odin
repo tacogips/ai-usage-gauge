@@ -28,6 +28,8 @@ Scope :: struct {
 	have_accepted: bool,
 	attempt:       ^Attempt,
 	report:        Report,
+	panel_cur:     Settings_Panel,
+	have_panel:    bool,
 }
 
 // ---- reporting ---------------------------------------------------------------------
@@ -361,11 +363,57 @@ offer :: proc(sc: ^Scope, snap: ^Snapshot) {
 }
 
 @(private = "package")
+drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
+	// Drain the attempt mailbox exactly once, on the ordinary next turn.
+	a := sc.attempt
+	if a == nil { return }
+	mb := &a.mb
+	v.panel_keys = mb.panel_keys
+	v.panel_key_count = mb.panel_key_count
+	v.panel_overflow = mb.panel_overflow
+	mb.panel_keys = {}
+	mb.panel_key_count = 0
+	mb.panel_overflow = false
+}
+
+@(private = "package")
+panel_changed :: proc(a, b: Settings_Panel) -> bool {
+	if a.active != b.active || a.focus != b.focus || a.budget_len != b.budget_len ||
+	   a.budget_blank != b.budget_blank || a.interval_len != b.interval_len ||
+	   a.cycle_weekly != b.cycle_weekly || a.enabled_mask != b.enabled_mask ||
+	   a.in_flight != b.in_flight || a.error_len != b.error_len || a.feedback_len != b.feedback_len {
+		return true
+	}
+	for i in 0 ..< int(a.budget_len) { if a.budget_text[i] != b.budget_text[i] { return true } }
+	for i in 0 ..< int(a.interval_len) { if a.interval_text[i] != b.interval_text[i] { return true } }
+	for i in 0 ..< int(a.error_len) { if a.error[i] != b.error[i] { return true } }
+	for i in 0 ..< int(a.feedback_len) { if a.feedback[i] != b.feedback[i] { return true } }
+	return false
+}
+
+@(private = "package")
 do_next :: proc(sc: ^Scope) {
 	if sc.cfg.next == nil {
 		return
 	}
-	in_ := sc.cfg.next(view_of(sc), sc.cfg.user)
+	v := view_of(sc)
+	drain_panel_keys(sc, &v)
+	in_ := sc.cfg.next(v, sc.cfg.user)
+	if in_.panel_present {
+		changed := !sc.have_panel || panel_changed(sc.panel_cur, in_.panel)
+		sc.panel_cur = in_.panel
+		sc.have_panel = true
+		if a := sc.attempt; a != nil {
+			was := panel_changed(a.panel, in_.panel) || !a.panel_present
+			a.panel = in_.panel
+			a.panel_present = true
+			// Finding 4: request display on settings changes only in the
+			// gated live state.
+			if (changed || was) && sc.s.phase == .Live && a.win != nil && !a.mb.closed && !sc.s.quitting {
+				win.request_display(a.win)
+			}
+		}
+	}
 	switch in_.command {
 	case .None:
 	case .Open:
