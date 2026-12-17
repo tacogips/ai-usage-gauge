@@ -13,7 +13,7 @@ Use `--entry-step verify` after an existing implementation finishes. This
 starts with real checks and keeps the earlier design and reports in place.
 
 Astra designs. Neon can return the design to Astra. Muse Ember 1.1 implements
-and revises code. GPT 6.1 Terra tests independently. The command node saves
+and revises code. Muse Ember 1.1 tests independently. The command node saves
 the latest result in `.raven/port-check.log`. Neon inspects the evidence
 and the source. Only explicit approval reaches the terminal step. Require
 both a completed run and `rootOutput.accepted == true`. The default execution
