@@ -76,3 +76,37 @@ test_checkpoint_rejects_each_missing_prerequisite :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// A local reduction followed by a global reduction must match a single
+// traversal. Distinct time values include a tie and a backwards correction.
+@(test)
+test_winner_partition_equivalence :: proc(t: ^testing.T) {
+	times := [?]Instant{{-1, 999_999_999}, {0, 0}, {0, 0}, {0, 1}}
+	sources := [?]Source{.Claude, .Codex, .Antigravity}
+	for source in sources {
+		for a in 0..<len(times) {
+			for b in 0..<len(times) {
+				for c in 0..<len(times) {
+					rows := [?]int{a, b, c}
+					whole := 0
+					for i in 1..<len(rows) {
+						if winner_replaced(source, times[rows[whole]], times[rows[i]]) { whole = i }
+					}
+					for split in 1..<len(rows) {
+						left := 0
+						for i in 1..<split {
+							if winner_replaced(source, times[rows[left]], times[rows[i]]) { left = i }
+						}
+						right := split
+						for i in split+1..<len(rows) {
+							if winner_replaced(source, times[rows[right]], times[rows[i]]) { right = i }
+						}
+						merged := left
+						if winner_replaced(source, times[rows[left]], times[rows[right]]) { merged = right }
+						testing.expect_value(t, merged, whole)
+					}
+				}
+			}
+		}
+	}
+}
