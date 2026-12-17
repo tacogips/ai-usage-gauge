@@ -149,8 +149,10 @@ de-vendoring (review N1) remains out of scope.
 
 ## Verification
 
-Headless (`odin/gauge_app`, 13 tests, plain `odin test` as in
-`scripts/migration/verify.py`):
+Headless (`odin/gauge_app`, 15 tests, plain `odin test` as in
+`scripts/migration/verify.py`; retry fix: unused `e1..e5` declarations in
+`state_test.odin` removed so the suite also passes under `-vet`, the flag
+in the failing `.raven/gauge-gauge_app-check.log`):
 
 - G6 vectors from `Verified.lean` replayed through real `step`:
   cancel-and-requeue, edit-epoch fencing, offer reject/recovery, double
@@ -179,7 +181,14 @@ the gauge entry reports) and `quint-tlc-near` (Apalache `mktemp` under
 `odin/gauge_app/check.py` (headless debug+speed, app build, CLI exit-2
 asserted exactly, UI-boundary scan) passes fully; latest run
 `.raven/gauge-app-check.5d12656c13b6bb39` recorded in
-`.raven/gauge-gauge_app-check.log` (exit 0). The three resident settings
+`.raven/gauge-gauge_app-check.log` (exit 0). Retry focused evidence
+(`.raven/gauge-focus2/`, 2026-12-18): `odin test odin/gauge_app -vet`
+debug and `-o:speed` both exit 0 (15 tests, logs
+`test-vet-none.log`/`test-vet-speed.log`); app build with the Gekko
+collection exits 0 (`build-app.log`); `--bogus` exits exactly 2;
+replay builds under `-vet`, `--table` prints the differential rows and
+a bare run exits 0 (`build-replay.log`). Full `check.py` (Lean, Quint,
+mutant controls) and native G2 remain for the outside-sandbox runs. The three resident settings
 tests pass standalone (`.raven/gauge-settings-test.log`, exit 0); a bare
 `odin test odin/resident_app` additionally fails three harness tests that
 need the main thread / `RESIDENT_SMOKE` env their `check.py` provides, not
