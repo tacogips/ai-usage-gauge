@@ -1,0 +1,153 @@
+#+test
+package gauge_app
+
+import "core:fmt"
+import "core:mem"
+import "core:os"
+import "core:testing"
+import SW "../usage_snapshot/windows"
+
+@(private)
+g1_dir :: proc(t: ^testing.T, name: string) -> string {
+	td, err := os.temp_dir(context.temp_allocator)
+	testing.expect(t, err == nil)
+	dir := fmt.tprintf("%s/gauge-app-g1-%s", td, name)
+	os.remove_all(dir)
+	testing.expect(t, os.make_directory_all(dir) == nil)
+	return dir
+}
+
+@(private)
+g1_write :: proc(t: ^testing.T, path, data: string, append_mode := false) {
+	flags: os.File_Flags = {.Write, .Create}
+	if append_mode { flags += {.Append} } else { flags += {.Trunc} }
+	f, err := os.open(path, flags)
+	testing.expect(t, err == nil && f != nil)
+	_, werr := os.write(f, transmute([]u8)data)
+	testing.expect(t, werr == nil)
+	testing.expect(t, os.close(f) == nil)
+}
+
+// 2024-01-01T12:00:00Z as Unix seconds.
+G1_NOON :: i64(1704110400)
+
+@(private)
+claude_line :: proc(id: string, input: u64) -> string {
+	head := "{\"type\":\"assistant\",\"timestamp\":\"2024-01-01T12:00:00Z\",\"sessionId\":\"s1\",\"requestId\":\""
+	mid := "\",\"cwd\":\"/work\",\"message\":{\"role\":\"assistant\",\"id\":\""
+	tail := "\",\"model\":\"claude-opus-4\",\"usage\":{\"input_tokens\":"
+	end := ",\"output_tokens\":0}}}\n"
+	nums := fmt.tprintf("%d", input)
+	return fmt.tprintf("%s%s%s%s%s%s%s", head, id, mid, id, tail, nums, end)
+}
+
+@(test)
+g1_cold_incremental_and_rollback :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "main")
+	defer os.remove_all(dir)
+	cp := fmt.tprintf("%s/a.jsonl", dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	g1_write(t, cp, claude_line("r1", 100_000))
+
+	cfg, cerr := parse([]string{"--state-dir", state_dir, "--claude", cp, "--budget", "10"}, context.allocator)
+	testing.expect_value(t, cerr, Config_Error.None)
+	defer destroy_config(&cfg)
+
+	w: Worker
+	testing.expect(t, init_worker(&w, &cfg, context.allocator))
+	defer destroy_worker(&w)
+	w.fixed_now = true
+	w.fixed_secs = G1_NOON + 3600
+
+	job := Job{id = 1, epoch = 1, enabled_mask = SRC_CLAUDE_BIT, cycle = .Daily, has_budget = true, budget_cents = 1000, binding_key = binding_key_for(&cfg, SRC_CLAUDE_BIT)}
+	scratch := mem.arena_allocator(&w.arena)
+	res := refresh(&w, job, worker_stop(&w), scratch)
+	testing.expect_value(t, res.outcome, Outcome.Ok)
+	if res.outcome != .Ok {
+		testing.expect(t, false)
+		return
+	}
+	// 100000 input tokens at $15/M = $1.50 exactly (150% of $10? no: 15%).
+	d150, derr := SW.decimal_make(150 * 10_000_000_000, 12, false)
+	testing.expect(t, derr == .None)
+	testing.expect_value(t, SW.decimal_cmp(res.projection.spend, d150), 0)
+	testing.expect_value(t, res.projection.cell_count, 1)
+	testing.expect_value(t, res.projection.cells[0].input, u64(100_000))
+
+	// Append a distinct event while idle; same binding reuses the scanner.
+	g1_write(t, cp, claude_line("r2", 100_000), true)
+	mem.arena_free_all(&w.arena)
+	job.id = 2
+	res2 := refresh(&w, job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect_value(t, res2.outcome, Outcome.Ok)
+	d300, _ := SW.decimal_make(300 * 10_000_000_000, 12, false)
+	testing.expect_value(t, SW.decimal_cmp(res2.projection.spend, d300), 0)
+	testing.expect_value(t, res2.projection.cells[0].input, u64(200_000))
+
+	// Clock rollback within the same binding epoch fails at Clock stage.
+	w.fixed_secs = G1_NOON - 3600
+	job.id = 3
+	res3 := refresh(&w, job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect_value(t, res3.outcome, Outcome.Err)
+	testing.expect_value(t, res3.diagnostic.stage, Stage.Clock)
+}
+
+@(test)
+g1_parse_rejections :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "parse")
+	defer os.remove_all(dir)
+	cp := fmt.tprintf("%s/a.jsonl", dir)
+	testing.expect(t, os.make_directory_all(fmt.tprintf("%s/state", dir)) == nil)
+	g1_write(t, cp, claude_line("r1", 1))
+	state_dir := fmt.tprintf("%s/state", dir)
+
+	_, e := parse([]string{"--state-dir", state_dir, "--claude", cp, "--bogus"}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Usage)
+	_, e = parse([]string{"--state-dir", state_dir, "--claude", cp, "--claude", cp}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Path)
+	_, e = parse([]string{"--state-dir", state_dir, "--claude", cp, "--budget", "1.234"}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Budget)
+	_, e = parse([]string{"--state-dir", state_dir, "--claude", cp, "--refresh", "0"}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Refresh)
+	_, e = parse([]string{"--claude", cp}, context.allocator)
+	testing.expect_value(t, e, Config_Error.State_Dir)
+	_, e = parse([]string{"--state-dir", state_dir}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Files)
+	_, e = parse([]string{"--state-dir", state_dir, "--claude", "relative.jsonl"}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Path)
+	// Symlink input rejected before reads.
+	sym := fmt.tprintf("%s/sym.jsonl", dir)
+	if err := os.symlink(cp, sym); err == nil {
+		_, e2 := parse([]string{"--state-dir", state_dir, "--claude", sym}, context.allocator)
+		testing.expect_value(t, e2, Config_Error.Path)
+	}
+}
+
+@(test)
+g1_missing_file_is_recoverable_scan_error :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "missing")
+	defer os.remove_all(dir)
+	cp := fmt.tprintf("%s/nope.jsonl", dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	cfg, cerr := parse([]string{"--state-dir", state_dir, "--claude", cp}, context.allocator)
+	testing.expect_value(t, cerr, Config_Error.None) // admitted; fails at scan
+	defer destroy_config(&cfg)
+	w: Worker
+	testing.expect(t, init_worker(&w, &cfg, context.allocator))
+	defer destroy_worker(&w)
+	w.fixed_now = true
+	w.fixed_secs = G1_NOON + 3600
+	job := Job{id = 1, epoch = 1, enabled_mask = SRC_CLAUDE_BIT, cycle = .Daily, binding_key = binding_key_for(&cfg, SRC_CLAUDE_BIT)}
+	res := refresh(&w, job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect_value(t, res.outcome, Outcome.Err)
+	testing.expect_value(t, res.diagnostic.stage, Stage.Scan)
+	// Repair and retry succeeds (clean empty input shows zero).
+	g1_write(t, cp, "")
+	mem.arena_free_all(&w.arena)
+	job.id = 2
+	res2 := refresh(&w, job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect_value(t, res2.outcome, Outcome.Ok)
+	testing.expect_value(t, res2.projection.cell_count, 0)
+}
