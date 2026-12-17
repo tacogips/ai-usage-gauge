@@ -217,8 +217,9 @@ texpect :: proc(cond: bool, path, what: string, idx: int) {
 TState :: struct {
 	complete, observed, line_len, line_phys, winner_secs, winner_nanos, gen: i64,
 	committed_complete, committed_observed, committed_winner_secs, committed_winner_nanos, committed_gen: i64,
+	committed_line_len, committed_line_phys: i64,
 	op_secs, op_nanos, op_size, op_complete, op_observed: i64,
-	discarding, has_winner, committed_has_winner: bool,
+	discarding, has_winner, committed_has_winner, committed_discarding: bool,
 	session, model, effort, directory: string,
 	c_session, c_model, c_effort, c_directory: string,
 	res, op_byte, op_id, op_dir, op_model, op_effort, op_source: string,
@@ -266,6 +267,8 @@ decode_state :: proc(row: json.Object, path: string, idx: int) -> TState {
 	v, b = getn(stobj, "committed_winner_secs"); st.committed_winner_secs = v; good = good && b
 	v, b = getn(stobj, "committed_winner_nanos"); st.committed_winner_nanos = v; good = good && b
 	v, b = getn(stobj, "committed_gen"); st.committed_gen = v; good = good && b
+	v, b = getn(stobj, "committed_line_len"); st.committed_line_len = v; good = good && b
+	v, b = getn(stobj, "committed_line_phys"); st.committed_line_phys = v; good = good && b
 	v, b = getn(stobj, "op_secs"); st.op_secs = v; good = good && b
 	v, b = getn(stobj, "op_nanos"); st.op_nanos = v; good = good && b
 	v, b = getn(stobj, "op_size"); st.op_size = v; good = good && b
@@ -274,6 +277,7 @@ decode_state :: proc(row: json.Object, path: string, idx: int) -> TState {
 	st.discarding, b = tbool(stobj["discarding"]); good = good && b
 	st.has_winner, b = tbool(stobj["has_winner"]); good = good && b
 	st.committed_has_winner, b = tbool(stobj["committed_has_winner"]); good = good && b
+	st.committed_discarding, b = tbool(stobj["committed_discarding"]); good = good && b
 	ctx, is_ctx := stobj["ctx"].(json.Object)
 	cctx, is_cctx := stobj["committed_ctx"].(json.Object)
 	good = good && is_ctx && is_cctx
@@ -306,6 +310,8 @@ same_ctx_fields :: proc(session, model, effort, directory: string, other: TState
 
 same_committed :: proc(a, b: TState) -> bool {
 	return a.committed_complete == b.committed_complete && a.committed_observed == b.committed_observed &&
+		a.committed_line_len == b.committed_line_len && a.committed_line_phys == b.committed_line_phys &&
+		a.committed_discarding == b.committed_discarding &&
 		a.committed_gen == b.committed_gen && a.committed_has_winner == b.committed_has_winner &&
 		a.committed_winner_secs == b.committed_winner_secs && a.committed_winner_nanos == b.committed_winner_nanos &&
 		a.c_session == b.c_session && a.c_model == b.c_model && a.c_effort == b.c_effort && a.c_directory == b.c_directory
@@ -406,6 +412,7 @@ replay_trace :: proc(path: string) -> bool {
 			texpect(cur.gen == prev.gen + 1 && cur.committed_gen == cur.gen, path, "reuse publishes generation", idx)
 			texpect(cur.complete == prev.complete && cur.observed == prev.observed && cur.winner_secs == prev.winner_secs && cur.has_winner == prev.has_winner && same_ctx_fields(cur.session, cur.model, cur.effort, cur.directory, prev), path, "reuse keeps staged state", idx)
 			texpect(cur.committed_complete == cur.complete && cur.committed_observed == cur.observed && cur.c_session == cur.session && cur.c_model == cur.model, path, "reuse commits staged state", idx)
+			texpect(cur.committed_line_len == cur.line_len && cur.committed_line_phys == cur.line_phys && cur.committed_discarding == cur.discarding, path, "reuse commits staged tail", idx)
 		case "Resume":
 			d := us.checkpoint_decision({true, true, true, true, u64(prev.complete), u64(prev.observed), u64(cur.op_size), true})
 			texpect(d == .Verify_Growth, path, "production checkpoint_decision verifies growth", idx)
@@ -420,12 +427,13 @@ replay_trace :: proc(path: string) -> bool {
 			texpect(cur.gen == prev.gen + 1 && cur.committed_gen == cur.gen, path, "publish increments generation", idx)
 			texpect(cur.complete == prev.complete && cur.observed == prev.observed && cur.winner_secs == prev.winner_secs && cur.has_winner == prev.has_winner && same_ctx_fields(cur.session, cur.model, cur.effort, cur.directory, prev), path, "publish keeps staged state", idx)
 			texpect(cur.committed_complete == cur.complete && cur.committed_observed == cur.observed && cur.c_session == cur.session && cur.c_model == cur.model && cur.c_effort == cur.effort && cur.c_directory == cur.directory && cur.committed_winner_secs == cur.winner_secs && cur.committed_has_winner == cur.has_winner, path, "publish commits staged state", idx)
+			texpect(cur.committed_line_len == cur.line_len && cur.committed_line_phys == cur.line_phys && cur.committed_discarding == cur.discarding, path, "publish commits staged tail", idx)
 		case "Rollback":
 			texpect(cur.gen == prev.gen && cur.committed_gen == prev.committed_gen, path, "rollback keeps generation", idx)
 			texpect(cur.complete == prev.committed_complete && cur.observed == prev.committed_observed, path, "rollback restores committed offsets", idx)
 			texpect(cur.session == prev.c_session && cur.model == prev.c_model && cur.effort == prev.c_effort && cur.directory == prev.c_directory, path, "rollback restores committed context", idx)
 			texpect(cur.winner_secs == prev.committed_winner_secs && cur.winner_nanos == prev.committed_winner_nanos && cur.has_winner == prev.committed_has_winner, path, "rollback restores committed winner", idx)
-			texpect(cur.line_len == 0 && cur.line_phys == 0 && !cur.discarding && same_committed(cur, prev), path, "rollback clears framing, keeps committed", idx)
+			texpect(cur.line_len == prev.committed_line_len && cur.line_phys == prev.committed_line_phys && cur.discarding == prev.committed_discarding && same_committed(cur, prev), path, "rollback restores committed tail, keeps committed", idx)
 		case "Overflow":
 			d := us.checkpoint_decision({true, true, true, true, u64(cur.op_complete), u64(cur.op_observed), u64(cur.op_size), true})
 			texpect(d == .Rescan, path, "production checkpoint_decision rejects invalid bounds", idx)

@@ -511,13 +511,37 @@ split_parity_loop :: proc(t: ^testing.T, dir, name, path: string, content: strin
 		write_test_file(t, path, content[:cut])
 		testing.expect(t, refresh(&s, []Location{epoch_loc}, coverage_all(), {}) == .None)
 		pv, _ := view(&s)
-		if cut < len(content) {
-			testing.expect(t, len(pv.events) == 0 || len(pv.reports) == 1)
+		// Prefix parity: the incremental prefix view must exactly match a
+		// cold scan of content[:cut] — events, tail state and counts.
+		{
+			prefix: Scanner
+			testing.expect(t, init(&prefix, lim, context.allocator) == .None)
+			testing.expect(t, refresh(&prefix, []Location{loc}, coverage_all(), {}) == .None)
+			pov, _ := view(&prefix)
+			testing.expect(t, events_equal(pv.events, pov.events))
+			if len(pv.reports) == 1 && len(pov.reports) == 1 {
+				testing.expect(t, pv.reports[0].tail_state == pov.reports[0].tail_state)
+				testing.expect(t, pv.reports[0].counts == pov.reports[0].counts)
+				testing.expect(t, pv.reports[0].observed_size == u64(cut))
+				testing.expect(t, pv.reports[0].new_complete_offset == pov.reports[0].new_complete_offset)
+			} else {
+				testing.expect(t, len(pv.reports) == 1 && len(pov.reports) == 1)
+			}
+			destroy(&prefix)
 		}
 		write_test_file(t, path, content[cut:], true)
 		testing.expect(t, refresh(&s, []Location{epoch_loc}, coverage_all(), {}) == .None)
 		fv, _ := view(&s)
 		testing.expect(t, events_equal(fv.events, ov.events))
+		// Final counts/offsets must match the cold oracle exactly.
+		if len(fv.reports) == 1 && len(ov.reports) == 1 {
+			testing.expect(t, fv.reports[0].counts == ov.reports[0].counts)
+			testing.expect(t, fv.reports[0].new_complete_offset == ov.reports[0].new_complete_offset &&
+				fv.reports[0].observed_size == ov.reports[0].observed_size &&
+				fv.reports[0].tail_state == ov.reports[0].tail_state)
+		} else {
+			testing.expect(t, len(fv.reports) == 1 && len(ov.reports) == 1)
+		}
 	}
 	_ = dir
 }
@@ -900,16 +924,27 @@ scanner_constant_memory_corrections :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 	xp := fmt.tprintf("%s/sess.jsonl", dir)
 	token := "{\"timestamp\":\"2024-01-01T00:00:00Z\",\"type\":\"event_msg\",\"payload\":{\"type\":\"token_count\",\"info\":{\"last_token_usage\":{\"input_tokens\":10,\"cached_input_tokens\":3,\"output_tokens\":2,\"reasoning_output_tokens\":1},\"total_token_usage\":{\"input_tokens\":10,\"cached_input_tokens\":3,\"output_tokens\":2,\"reasoning_output_tokens\":1,\"total_tokens\":12}}}}\n"
-	content := "{\"timestamp\":\"2024-01-01T00:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"s\"}}\n{\"timestamp\":\"2024-01-01T00:00:00Z\",\"type\":\"turn_context\",\"payload\":{\"model\":\"m\"}}\n"
-	for _ in 0..<2000 { content = cat2(content, token) }
+	repeats := 20000
+	cb: strings.Builder
+	strings.builder_init(&cb, context.temp_allocator)
+	strings.write_string(&cb, "{\"timestamp\":\"2024-01-01T00:00:00Z\",\"type\":\"session_meta\",\"payload\":{\"id\":\"s\"}}\n{\"timestamp\":\"2024-01-01T00:00:00Z\",\"type\":\"turn_context\",\"payload\":{\"model\":\"m\"}}\n")
+	for _ in 0..<repeats { strings.write_string(&cb, token) }
+	content := strings.to_string(cb)
+	testing.expect(t, u64(len(content)) > 100 * 4096) // far beyond the variable budget below
 	write_test_file(t, xp, content)
 	s: Scanner
 	lim := test_limits(); lim.chunk_bytes = 4096
+	// Retained variable budget (4 KiB) and live-key budget (1) are both far
+	// below the ~4 MiB streamed input: success proves streaming with
+	// constant live keys, not retention of every row's strings.
+	lim.max_bank_variable_bytes = 4096
+	lim.max_local_entries = 1
 	testing.expect(t, init(&s, lim, context.allocator) == .None)
 	defer destroy(&s)
 	testing.expect(t, refresh(&s, []Location{{path = xp, source = .Codex}}, coverage_all(), {}) == .None)
 	v, _ := view(&s)
-	testing.expect(t, len(v.events) == 1 && v.reports[0].local_unique == 1 && v.reports[0].counts.candidate == 2000)
+	testing.expect(t, len(v.events) == 1 && v.reports[0].local_unique == 1 && v.reports[0].counts.candidate == u64(repeats))
+	testing.expect(t, s.current.variable <= lim.max_bank_variable_bytes)
 }
 
 @(test)
@@ -936,7 +971,21 @@ scanner_caller_poisoning_and_location_validation :: proc(t: ^testing.T) {
 	for i in 0..<len(zone_buf) { zone_buf[i] = 'y' }
 	v, _ := view(&s)
 	testing.expect(t, len(v.events) == 1 && v.events[0].model == "claude-x" && v.events[0].input_tokens == 4)
-	testing.expect(t, len(v.reports) == 1 && v.reports[0].path == v.reports[0].path)
+	// Retained report path is a deep copy of the canonical path, immune to
+	// the caller-buffer poisoning above.
+	{
+		info, serr := os.stat(cp, context.temp_allocator)
+		testing.expect(t, serr == nil)
+		testing.expect(t, len(v.reports) == 1 && v.reports[0].path == info.fullpath)
+		testing.expect(t, len(v.reports) == 1 && v.reports[0].path != string(path_buf))
+	}
+	// Retained zone_id is likewise a copy: refreshing with a fresh "UTC"
+	// must reuse the checkpoint, not rescan against poisoned bytes.
+	testing.expect(t, refresh(&s, []Location{{path = cp, source = .Claude}}, Coverage{zone_id = "UTC"}, {}) == .None)
+	{
+		zv, _ := view(&s)
+		testing.expect(t, len(zv.reports) == 1 && zv.reports[0].step == .Reuse)
+	}
 	// Location validation negatives (each must be InvalidInput, view intact).
 	ap := fmt.tprintf("%s/transcript.jsonl", dir)
 	write_test_file(t, ap, antigravity_row)
@@ -964,6 +1013,36 @@ scanner_caller_poisoning_and_location_validation :: proc(t: ^testing.T) {
 	testing.expect(t, refresh(&s, dup, coverage_all(), {}) == .InvalidInput)
 	v2, _ := view(&s)
 	testing.expect(t, len(v2.events) == 1 && v2.events[0].input_tokens == 4)
+}
+
+@(test)
+scanner_antigravity_poisoning :: proc(t: ^testing.T) {
+	dir := test_dir(t, "ag-poison")
+	defer os.remove_all(dir)
+	ap := fmt.tprintf("%s/transcript.jsonl", dir)
+	write_test_file(t, ap, antigravity_row)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	conv_buf := make([]u8, len("conv1"))
+	copy(conv_buf, transmute([]u8)string("conv1"))
+	defer delete(conv_buf)
+	ws_buf := make([]u8, len("/work/ag"))
+	copy(ws_buf, transmute([]u8)string("/work/ag"))
+	defer delete(ws_buf)
+	locs := []Location{{path = ap, source = .Antigravity, conversation = string(conv_buf), workspace = string(ws_buf), has_workspace = true}}
+	testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+	for i in 0..<len(conv_buf) { conv_buf[i] = 'x' }
+	for i in 0..<len(ws_buf) { ws_buf[i] = 'y' }
+	v, _ := view(&s)
+	testing.expect(t, len(v.events) == 1 && v.events[0].session_id == "conv1" &&
+		v.events[0].has_directory && v.events[0].directory == "/work/ag")
+	// Fresh identical strings must hit the retained binding (Reuse).
+	fresh := []Location{{path = ap, source = .Antigravity, conversation = "conv1", workspace = "/work/ag", has_workspace = true}}
+	testing.expect(t, refresh(&s, fresh, coverage_all(), {}) == .None)
+	v2, _ := view(&s)
+	testing.expect(t, len(v2.reports) == 1 && v2.reports[0].step == .Reuse &&
+		len(v2.events) == 1 && v2.events[0].session_id == "conv1" && v2.events[0].directory == "/work/ag")
 }
 
 @(test)

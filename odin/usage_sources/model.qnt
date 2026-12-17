@@ -24,6 +24,7 @@ module usage_sources {
     committed_complete: int, committed_observed: int, committed_ctx: Ctx,
     committed_winner_secs: int, committed_winner_nanos: int,
     committed_has_winner: bool, committed_gen: int,
+    committed_line_len: int, committed_line_phys: int, committed_discarding: bool,
     res: str,
     op_byte: str, op_id: str, op_dir: str, op_model: str, op_effort: str,
     op_source: str, op_secs: int, op_nanos: int, op_size: int,
@@ -84,7 +85,8 @@ module usage_sources {
       winner_secs: 0, winner_nanos: 0, has_winner: false,
       gen: 0, committed_complete: 0, committed_observed: 0,
       committed_ctx: initCtx, committed_winner_secs: 0, committed_winner_nanos: 0,
-      committed_has_winner: false, committed_gen: 0, res: "Init",
+      committed_has_winner: false, committed_gen: 0,
+      committed_line_len: 0, committed_line_phys: 0, committed_discarding: false, res: "Init",
       op_byte: "", op_id: "", op_dir: "",
       op_model: "", op_effort: "", op_source: "",
       op_secs: 0, op_nanos: 0, op_size: 0,
@@ -101,7 +103,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen + 1, committed_complete: s.complete, committed_observed: s.observed,
       committed_ctx: s.ctx, committed_winner_secs: s.winner_secs, committed_winner_nanos: s.winner_nanos,
-      committed_has_winner: s.has_winner, committed_gen: s.gen + 1, res: "Reuse",
+      committed_has_winner: s.has_winner, committed_gen: s.gen + 1,
+      committed_line_len: s.line_len, committed_line_phys: s.line_phys, committed_discarding: s.discarding, res: "Reuse",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: s.observed,
@@ -119,7 +122,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Resume",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Resume",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: fsize,
@@ -137,7 +141,8 @@ module usage_sources {
       winner_secs: 0, winner_nanos: 0, has_winner: false,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Rescan",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Rescan",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: fsize,
@@ -154,7 +159,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: act,
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: act,
       op_byte: byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: s.op_size,
@@ -169,7 +175,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Session",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Session",
       op_byte: s.op_byte, op_id: id, op_dir: dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: s.op_size,
@@ -184,7 +191,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Turn",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Turn",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: model, op_effort: effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: s.op_size,
@@ -201,7 +209,8 @@ module usage_sources {
       winner_secs: secs, winner_nanos: nanos, has_winner: true,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Candidate",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Candidate",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: source,
       op_secs: secs, op_nanos: nanos, op_size: s.op_size,
@@ -216,7 +225,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "CandidateIgnored",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "CandidateIgnored",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: source,
       op_secs: secs, op_nanos: nanos, op_size: s.op_size,
@@ -232,7 +242,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen + 1, committed_complete: s.complete, committed_observed: s.observed,
       committed_ctx: s.ctx, committed_winner_secs: s.winner_secs, committed_winner_nanos: s.winner_nanos,
-      committed_has_winner: s.has_winner, committed_gen: s.gen + 1, res: "Published",
+      committed_has_winner: s.has_winner, committed_gen: s.gen + 1,
+      committed_line_len: s.line_len, committed_line_phys: s.line_phys, committed_discarding: s.discarding, res: "Published",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: s.op_size,
@@ -242,12 +253,13 @@ module usage_sources {
   action doRollback(): bool = all {
     val s = st
     st' = {
-      complete: s.committed_complete, observed: s.committed_observed, line_len: 0,
-      line_phys: 0, discarding: false, ctx: s.committed_ctx,
+      complete: s.committed_complete, observed: s.committed_observed, line_len: s.committed_line_len,
+      line_phys: s.committed_line_phys, discarding: s.committed_discarding, ctx: s.committed_ctx,
       winner_secs: s.committed_winner_secs, winner_nanos: s.committed_winner_nanos, has_winner: s.committed_has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Rollback",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Rollback",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: s.op_size,
@@ -264,7 +276,8 @@ module usage_sources {
       winner_secs: s.winner_secs, winner_nanos: s.winner_nanos, has_winner: s.has_winner,
       gen: s.gen, committed_complete: s.committed_complete, committed_observed: s.committed_observed,
       committed_ctx: s.committed_ctx, committed_winner_secs: s.committed_winner_secs, committed_winner_nanos: s.committed_winner_nanos,
-      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen, res: "Overflow",
+      committed_has_winner: s.committed_has_winner, committed_gen: s.committed_gen,
+      committed_line_len: s.committed_line_len, committed_line_phys: s.committed_line_phys, committed_discarding: s.committed_discarding, res: "Overflow",
       op_byte: s.op_byte, op_id: s.op_id, op_dir: s.op_dir,
       op_model: s.op_model, op_effort: s.op_effort, op_source: s.op_source,
       op_secs: s.op_secs, op_nanos: s.op_nanos, op_size: oo,
@@ -274,7 +287,7 @@ module usage_sources {
   action step = any {
     doReuse,
     doResume(st.observed + 2),
-    doRescan(st.observed),
+    doRescan(st.observed - 1),
     doFrame("a"),
     doFrame("\n"),
     doSession("s2", "/work"),
@@ -282,6 +295,7 @@ module usage_sources {
     doTurn("m", "high"),
     doTurn("", "low"),
     doCandidate("claude", 5, 0),
+    doCandidate("claude", 2, 0),
     doCandidate("codex", 1, 0),
     doCandidate("antigravity", 1, 0),
     doPublish,
@@ -291,7 +305,9 @@ module usage_sources {
 
   val offsetsOk = st.complete >= 0 and st.complete <= st.observed and
     st.committed_complete >= 0 and st.committed_complete <= st.committed_observed and
-    st.observed <= MAX_OBSERVED and st.committed_observed <= MAX_OBSERVED
+    st.observed <= MAX_OBSERVED and st.committed_observed <= MAX_OBSERVED and
+    st.line_len >= 0 and st.line_phys >= 0 and
+    st.committed_line_len >= 0 and st.committed_line_phys >= 0
   val genOk = st.committed_gen <= st.gen and st.gen <= MAX_GEN
   val sessionOk = st.ctx.session != "" and st.committed_ctx.session != ""
   val winnerOk = st.has_winner implies st.winner_nanos >= 0
@@ -362,6 +378,13 @@ module usage_sources {
       .then(doTurn("m", "high")).then(doFrame("a")).then(doRollback)
       .expect(st.gen == 1 and st.committed_gen == 1 and st.committed_complete == 2 and
         st.ctx.model == "" and st.complete == 2 and st.observed == 2)
+
+  run pending_rollback_run =
+    init.then(doFrame("a")).then(doPublish).then(doFrame("b")).then(doRollback)
+      .expect(st.gen == 1 and st.committed_gen == 1 and st.committed_complete == 0 and
+        st.committed_observed == 1 and st.committed_line_len == 1 and st.committed_line_phys == 1 and
+        st.complete == 0 and st.observed == 1 and st.line_len == 1 and st.line_phys == 1 and
+        not(st.discarding))
 
   run boundaries_run =
     init.then(doOverflow(9, 5))

@@ -222,8 +222,11 @@ init :: proc(s: ^Scanner, limits: Limits, allocator: mem.Allocator) -> Error {
 	if limits.chunk_bytes > u64(max(int)) || limits.max_line_bytes > u64(max(int)) / 2 {
 		return .Overflow
 	}
+	if limits.max_line_bytes > (max(u64) - limits.chunk_bytes) / 3 {
+		return .Overflow
+	}
 	scratch_total := limits.chunk_bytes + limits.max_line_bytes * 3
-	if scratch_total < limits.chunk_bytes || scratch_total > limits.max_total_bytes {
+	if scratch_total > limits.max_total_bytes {
 		return .LimitExceeded
 	}
 	chunk, err1 := make([]u8, int(limits.chunk_bytes), a)
@@ -517,22 +520,6 @@ index_rehash :: proc(s: ^Scanner, f: ^file_state, new_cap: int) -> Error {
 }
 
 @(private)
-index_insert :: proc(s: ^Scanner, f: ^file_state, local_idx: int, hash: u64) -> Error {
-	if len(f.index) == 0 {
-		if ie := index_rehash(s, f, 16); ie != .None { return ie }
-	} else if (len(f.locals) + 1) * 10 > len(f.index) * 7 {
-		new_cap := len(f.index) * 2
-		if new_cap < 16 { new_cap = 16 }
-		if ie := index_rehash(s, f, new_cap); ie != .None { return ie }
-	}
-	mask := u64(len(f.index) - 1)
-	pos := hash & mask
-	for f.index[pos].occupied { pos = (pos + 1) & mask }
-	f.index[pos] = index_slot{occupied = true, hash = hash, local_idx = local_idx}
-	return .None
-}
-
-@(private)
 index_rebuild :: proc(s: ^Scanner, f: ^file_state) -> Error {
 	if f.index != nil { delete(f.index); f.index = nil }
 	if len(f.locals) == 0 { return .None }
@@ -781,6 +768,8 @@ read_exact_into :: proc(f: ^os.File, buf: []u8) -> (int, Error) {
 	got := 0
 	for got < len(buf) {
 		n, err := os.read(f, buf[got:])
+		// core:os reports end-of-file as err == .EOF with n == 0.
+		if err == .EOF { return got, .UnexpectedEOF }
 		if err != nil { return got, .IO }
 		if n == 0 { return got, .UnexpectedEOF }
 		got += n
@@ -791,10 +780,10 @@ read_exact_into :: proc(f: ^os.File, buf: []u8) -> (int, Error) {
 @(private)
 snapshot_of :: proc(info: os.File_Info) -> stat_snapshot {
 	// core:os creation_time is st_birthtimespec (btime), not the status
-	// change time. It is never trusted as ctime: fd_snapshot overlays the
-	// real (st_mtim, st_ctim) from the by-path POSIX adapter and marks the
-	// snapshot unreliable when that overlay is unavailable, which forces
-	// a rescan instead of a silent reuse.
+	// change time. It is never trusted as ctime: with_path_ctime overlays
+	// the real (st_mtim, st_ctim) from the by-path POSIX adapter and
+	// propagates allocation failure, which forces a rescan instead of a
+	// silent reuse.
 	return stat_snapshot{
 		device = info.device, size = u64(info.size), inode = info.inode,
 		mtime = info.modification_time, ctime = info.modification_time,
@@ -805,9 +794,11 @@ snapshot_of :: proc(info: os.File_Info) -> stat_snapshot {
 
 // fstat through the scanner allocator (never context.temp_allocator); the
 // cloned fullpath is released here. core:os reports btime as ctime, so the
-// real (st_mtim, st_ctim) stamp is overlaid from a by-path adapter stat of
-// the open name when it still resolves to the same (device, inode); the
-// caller's post-read by-path recheck detects replacement when it does not.
+// real (st_mtim, st_ctim) stamp is NOT taken from this snapshot: every
+// caller immediately overlays it via with_path_ctime, which propagates
+// .AllocationFailure instead of silently downgrading reliability. The
+// post-read caller compares only device/inode/size/mtime from this fd
+// snapshot, whose mtime comes from the same st_mtim source.
 @(private)
 fd_snapshot :: proc(s: ^Scanner, fh: ^os.File) -> (stat_snapshot, Error) {
 	info, ferr := os.fstat(fh, s.allocator)
@@ -817,18 +808,7 @@ fd_snapshot :: proc(s: ^Scanner, fh: ^os.File) -> (stat_snapshot, Error) {
 	}
 	defer if info.fullpath != "" { delete(info.fullpath, s.allocator) }
 	if info.size < 0 { return {}, .InvalidInput }
-	snap := snapshot_of(info)
-	overlaid := false
-	if info.fullpath != "" {
-		if ps, pe := path_snapshot(info.fullpath, s.allocator); pe == .None &&
-		   ps.device == snap.device && ps.inode == snap.inode {
-			snap.mtime = ps.mtime
-			snap.ctime = ps.ctime
-			overlaid = true
-		}
-	}
-	if !overlaid { snap.reliable = false }
-	return snap, .None
+	return snapshot_of(info), .None
 }
 
 // Overlay the by-path POSIX stamp (real ctime) onto an fd snapshot. The
@@ -844,6 +824,20 @@ with_path_ctime :: proc(s: ^Scanner, snap: stat_snapshot, path: string) -> (stat
 	out.mtime = ps.mtime
 	out.reliable = out.reliable && ps.reliable
 	return out, .None
+}
+
+// Seek to `offset` and read exactly len(expected) bytes (looping over
+// short positive reads via read_exact_into), reporting whether they equal
+// `expected`. Used for Verify_Growth boundary, pending and discard-sample
+// checks; bytes read are returned for FileReport accounting. A mismatch
+// is (false, n, .None); EOF before len(expected) is .UnexpectedEOF.
+@(private)
+verify_region :: proc(fh: ^os.File, buf: []u8, offset: u64, expected: []u8) -> (bool, int, Error) {
+	if len(expected) > len(buf) { return false, 0, .InvalidInput }
+	if se := seek_u64(fh, offset); se != .None { return false, 0, se }
+	n, re := read_exact_into(fh, buf[:len(expected)])
+	if re != .None { return false, n, re }
+	return bytes_equal(buf[:len(expected)], expected), n, .None
 }
 
 @(private)
@@ -913,31 +907,27 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 		// Verify saved boundary, then pending (or discard sample).
 		bn := prev.boundary_count
 		if bn > 0 {
-			if se := seek_u64(fh, prev.complete - u64(bn)); se != .None { return se }
 			tmp: [256]u8
-			n, re := read_exact_into(fh, tmp[:bn])
+			ok, n, re := verify_region(fh, tmp[:], prev.complete - u64(bn), prev.boundary[:bn])
 			boundary_read += u64(n)
 			if re != .None { return re }
-			if !bytes_equal(tmp[:bn], prev.boundary[:bn]) { decision = .Rescan }
+			if !ok { decision = .Rescan }
 		}
 		if decision == .Verify_Growth && !prev.discarding && len(prev.pending) > 0 {
 			// Reuse the single line buffer; no fresh heap allocation.
-			if se := seek_u64(fh, prev.complete); se != .None { return se }
-			buf := s.line[:len(prev.pending)]
-			n, re := read_exact_into(fh, buf)
+			ok, n, re := verify_region(fh, s.line, prev.complete, transmute([]u8)prev.pending)
 			boundary_read += u64(n)
 			if re != .None { return re }
-			if !bytes_equal(buf, transmute([]u8)prev.pending) { decision = .Rescan }
+			if !ok { decision = .Rescan }
 		}
 		if decision == .Verify_Growth && prev.discarding {
 			sn := prev.sample_count
 			if sn > 0 {
-				if se := seek_u64(fh, prev.observed - u64(sn)); se != .None { return se }
 				tmp2: [256]u8
-				n, re := read_exact_into(fh, tmp2[:sn])
+				ok, n, re := verify_region(fh, tmp2[:], prev.observed - u64(sn), prev.sample[:sn])
 				boundary_read += u64(n)
 				if re != .None { return re }
-				if !bytes_equal(tmp2[:sn], prev.sample[:sn]) { decision = .Rescan }
+				if !ok { decision = .Rescan }
 			}
 		}
 		if decision == .Verify_Growth { resume = true }
@@ -989,6 +979,7 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 			if stop_requested(s, stop) { free_file_state(&new_state, a); return .Cancelled }
 			want := int(min(u64(len(s.chunk)), end - pos))
 			n, rerr := os.read(fh, s.chunk[:want])
+			if rerr == .EOF { free_file_state(&new_state, a); return .UnexpectedEOF }
 			if rerr != nil { free_file_state(&new_state, a); return .IO }
 			if n == 0 { free_file_state(&new_state, a); return .UnexpectedEOF }
 			payload_read += u64(n)

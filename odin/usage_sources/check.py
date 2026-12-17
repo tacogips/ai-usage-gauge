@@ -8,7 +8,8 @@ Run from the repository root. Foreground only; every stage logs to a fresh
 No stage is skipped: a missing quint/lean/odin/raven tool is an error.
 
 Stages: Lean proof audit -> Odin package tests (none, speed) -> Quint
-typecheck, directed `*_run` tests with ITF traces, and a seeded random run
+typecheck, directed `*_run` tests with ITF traces, and seeded random runs
+through `step` (audited independently of the directed traces)
 -> ITF trace replay through the production Odin decisions (with a tampered
 trace negative control) -> Lean/Odin differential decision table compared
 against an independent Python oracle -> external consumer (synthetic
@@ -252,8 +253,7 @@ def frameBytesPending (limit : Nat) (bytes : List UInt8) : UsageSources.TailStat
     return src + "\nend UsageSources\n" + helpers + "\ndef main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-def audit_traces(trace_files):
-    problems = []
+def res_tags(trace_files):
     seen = set()
     total_states = 0
     for tf in trace_files:
@@ -264,12 +264,24 @@ def audit_traces(trace_files):
             tag = (st.get("st") or {}).get("res", st.get("res"))
             if tag:
                 seen.add(tag)
+    return seen, total_states
+
+
+def audit_traces(trace_files):
+    problems = []
+    seen, total_states = res_tags(trace_files)
     missing = REQUIRED_RES - seen
     if missing:
         problems.append(f"traces never exercised res tags: {sorted(missing)}")
     if total_states == 0:
         problems.append("zero trace states")
     return problems
+
+
+# Tags that directed *_run witnesses may produce directly; they must also
+# be reachable through `step` alone (seeded random runs), never masked by
+# unioning directed traces with random ones.
+STEP_REQUIRED_RES = {"Rescan", "CandidateIgnored"}
 
 
 def check_bound(raven, quint):
@@ -338,17 +350,21 @@ def main():
     run("quint-test", [quint, "test", str(PKG / "model.qnt"), "--match", "_run$",
                        "--backend", "rust",
                        "--out-itf", str(traces_dir / "{test}_{seq}.itf.json")])
-    # Seeded random run for broader transition coverage.
-    run("quint-run", [quint, "run", str(PKG / "model.qnt"), "--backend", "rust", "--seed", "42",
-                      "--max-steps", "40", "--invariants", "safe",
-                      "--out-itf", str(SCRATCH / "random.itf.json")])
+    # Seeded random runs through `step` alone for broader transition
+    # coverage; audited separately below so directed witnesses cannot mask
+    # a dead step transition.
+    step_traces = []
+    for seed in (42, 7, 99, 12345, 2024, 555):
+        step_trace = SCRATCH / f"random-{seed}.itf.json"
+        if run(f"quint-run-{seed}", [quint, "run", str(PKG / "model.qnt"), "--backend", "rust",
+                                     "--seed", str(seed), "--max-steps", "60",
+                                     "--invariants", "safe", "--out-itf", str(step_trace)]):
+            step_traces.append(step_trace)
 
     check_bound(raven, quint)
 
     trace_files = sorted(traces_dir.glob("*.itf.json"))
-    random_trace = SCRATCH / "random.itf.json"
-    if random_trace.exists():
-        trace_files.append(random_trace)
+    trace_files.extend(step_traces)
     expected_runs = len(re.findall(r"^\s*run\s+(\w+_run)\b",
                                    (PKG / "model.qnt").read_text(), re.M))
     directed_ok = len([t for t in trace_files if t.parent == traces_dir]) == expected_runs
@@ -363,6 +379,11 @@ def main():
     for p in audit_traces(trace_files):
         print(f"check: {p}")
         FAILURES.append("trace-audit")
+    step_seen, _ = res_tags(step_traces) if step_traces else (set(), 0)
+    step_missing = STEP_REQUIRED_RES - step_seen
+    if step_missing:
+        print(f"check: step traces never exercised res tags: {sorted(step_missing)}")
+        FAILURES.append("trace-audit-step")
 
     # Replay: directed checks, then every multi-state trace through production.
     run("replay-build", ["odin", "build", str(PKG / "replay"), "-vet", "-o:none",
@@ -461,16 +482,30 @@ def main():
         FAILURES.append("mutant-setup")
     else:
         trans.write_text(body.replace(needle, "return input - cached + 1"))
-        run("mutant-tests", ["odin", "test", str(mutant_pkg), "-vet", "-o:none",
-                             "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-                             "-define:ODIN_TEST_THREADS=1",
-                             f"-out:{SCRATCH}/mutant-none"], expect="nonzero")
+        for mode in ("none", "speed"):
+            run(f"mutant-tests-{mode}", ["odin", "test", str(mutant_pkg), "-vet", f"-o:{mode}",
+                                        "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
+                                        "-define:ODIN_TEST_THREADS=1",
+                                        f"-out:{SCRATCH}/mutant-{mode}"], expect="nonzero")
         run("mutant-replay-build", ["odin", "build", str(mutant_pkg / "replay"), "-vet",
                                     "-o:none", f"-out:{SCRATCH}/mutant-replay"])
-        run("mutant-replay", [str(SCRATCH / "mutant-replay")], expect="nonzero")
+        # Exercise trace replay (not only directed checks) on the mutant.
+        run("mutant-replay", [str(SCRATCH / "mutant-replay")] + [str(t) for t in multi],
+            expect="nonzero")
         run("mutant-consumer-build", ["odin", "build", str(mutant_pkg / "consumer"), "-vet",
                                       "-o:none", f"-out:{SCRATCH}/mutant-consumer"])
-        run("mutant-consumer", [str(SCRATCH / "mutant-consumer"), str(fixture)], expect=1)
+        # The pristine consumer above appends a correction row to `fixture`
+        # in place, so the mutant must run against a fresh pristine copy;
+        # reuse of the dirty fixture fails on identity for any binary.
+        mutant_fixture = SCRATCH / "mutant-fixture"
+        mutant_fixture.mkdir()
+        for src in sorted((PKG / "consumer" / "fixtures").glob("*.jsonl")):
+            shutil.copy(src, mutant_fixture / src.name)
+        run("mutant-consumer", [str(SCRATCH / "mutant-consumer"), str(mutant_fixture)], expect=1)
+        mclog = (SCRATCH / "mutant-consumer.log").read_text(errors="replace")
+        if "FAIL codex counters" not in mclog:
+            print("check: mutant-consumer did not fail on the mutated counter check")
+            FAILURES.append("mutant-consumer")
         mlog = SCRATCH / "mutant-table.log"
         mproc = subprocess.run([str(SCRATCH / "mutant-replay"), "--table"], cwd=ROOT,
                                stdout=mlog.open("w"), stderr=subprocess.STDOUT)

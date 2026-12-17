@@ -1,5 +1,39 @@
 # Verification status
 
+## Review-fix run (B1–B4, N1–N4)
+
+Fixes applied after the review in [review.md](review.md):
+
+- B1: `check.py` mutant-consumer now runs against a fresh pristine fixture
+  copy and must fail on `FAIL codex counters`; mutant tests run in both
+  `-o:none` and `-o:speed`; mutant replay receives the traces.
+- B2: `model.qnt` `step` enables `doRescan(observed - 1)` and an older
+  Claude candidate, so `Rescan`/`CandidateIgnored` are reachable through
+  `step`; publish/reuse now commit the framing tail and rollback restores
+  it (new `pending_rollback_run`); `check.py` audits the step-only traces
+  separately (seeds 42/7/99/12345/2024/555) so directed witnesses cannot
+  mask dead step transitions.
+- B3: `fd_snapshot` no longer performs a redundant swallowed by-path stat;
+  `with_path_ctime` propagates `.AllocationFailure`.
+- B4: tautological poisoning assertion replaced (canonical path equality,
+  retained `zone_id` reuse, Antigravity `conversation`/`workspace`
+  poisoning); `split_parity_loop` compares prefix events/tail/counts and
+  final counts against cold oracles; constant-memory test uses a 4 KiB
+  variable budget and one live key over ~4 MiB streamed; I/O fault
+  injection via the `Stop` seam (truncate → `.UnexpectedEOF`, rename →
+  `.Changed`, handle close by `(device, inode)` → `.IO`) plus direct
+  `verify_region`/`read_exact_into` mismatch and EOF units and
+  pending/discard-sample rewrite rescans. `read_exact_into` and the
+  payload loop now map core:os `.EOF` to `.UnexpectedEOF`.
+- N1–N4: stale TLC fallback prose replaced; `init` returns `.Overflow` on
+  scratch wrap; dead `index_insert` removed; POSIX `st_size < 0` checked.
+
+Package tests: 68 passing in `-o:none` and `-o:speed`. The full gate
+(`mise exec -- python3 -B odin/usage_sources/check.py`, complete log
+`.raven/gauge-usage_sources-check.log`) is the authoritative run for this
+fix; historical entries below describe earlier runs and their gaps are
+superseded by the items above.
+
 ## Scanner depth check on 2026-12-17
 
 The original TLC invocation passed a simulation depth flag and kept

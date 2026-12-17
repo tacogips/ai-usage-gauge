@@ -55,15 +55,20 @@ production-code pristine/mutant/restored control.
 - `model.qnt` — Quint model of checkpoint selection, LF framing, Codex
   transitions, winner choice, uncached conservation and publish/rollback.
   Staged state is separated from committed state (rollback restores staged
-  from committed; only publish/reuse commit), every action records its
-  inputs in `op_*` fields, framing advances `observed` per byte and
-  `complete` by physical row bytes so `0 <= complete <= observed` holds by
-  construction, and `step` includes `Reuse`/`Resume`/`Rescan`/framing/
-  session/turn/candidate (all three sources)/publish/rollback/overflow.
+  from committed, including the committed framing tail
+  `line_len`/`line_phys`/`discarding`; only publish/reuse commit it), every
+  action records its inputs in `op_*` fields, framing advances `observed`
+  per byte and `complete` by physical row bytes so
+  `0 <= complete <= observed` holds by construction, and `step` includes
+  `Reuse`/`Resume`/`Rescan` (via `doRescan(observed - 1)`, genuinely enabled
+  whenever `observed > 0`)/framing/session/turn/candidate (all three
+  sources plus an older Claude candidate so `CandidateIgnored` is reachable
+  through `step`)/publish/rollback/overflow.
   `safe` is non-tautological (`sessionOk` requires a nonempty session) and
-  masks nothing. Twelve directed `*_run` witnesses cover reuse, resume,
+  masks nothing. Thirteen directed `*_run` witnesses cover reuse, resume,
   rescan, framing, session reset, Codex correction, Claude-older-ignored,
-  Antigravity backdated, publish, rollback, overflow and u64-max boundaries
+  Antigravity backdated, publish, rollback, committed pending-tail rollback,
+  overflow and u64-max boundaries
   (`boundaries_run`, kept out of the TLC-checked `safe` invariant).
 - `replay/main.odin` — directed replay applying the same sequences to the
   production value-level procedures (`checkpoint_decision`, `frame_byte`,
@@ -77,22 +82,24 @@ production-code pristine/mutant/restored control.
   stages (missing quint/lean/odin/raven fails): Lean audit, Odin tests in
   `-o:none` and `-o:speed` with allocation tracking, Quint check, directed
   `*_run` tests with per-run ITF traces (count derived from `model.qnt`)
-  and a seeded random run (trace coverage audited: every `res` tag
-  exercised), a bounded TLC stage (`raven quint verify --backend tlc`,
-  `--max-steps 8`) that reports an explicit environment-blocked status and
-  falls back to bounded multi-seed simulator runs only when the sandbox
-  denies Apalache's mktemp directory, trace replay with a tampered-trace
-  negative control, Lean differential execution (`lean --run` over the
-  theorem functions in `proofs/Verified.lean`) and Odin `--table` both
-  compared against an independent Python oracle, consumer build/run with
-  a tampered-fixture negative control, a test-isolation audit (every
-  `*_test.odin` starts with `#+test`; no production file imports
-  `core:testing`), dependency closure, and the pristine/mutant/restored
-  control (mutant: `uncached_input` returns `input - cached + 1` in a
-  scratch copy; package tests, trace replay, the consumer and the
-  differential table must all fail, and the restored tree must pass in
-  both optimization modes). Logs land in a fresh
-  `.raven/usage_sources.<random>/` directory.
+  and seeded random runs through `step` (trace coverage audited: every
+  `res` tag exercised overall, and `Rescan`/`CandidateIgnored` required in
+  the step-only traces independently of the directed witnesses), a bounded
+  TLC stage (`raven quint verify --backend tlc` on `bounded.qnt`,
+  `--invariant boundedSafe`, exhaustive 8-step graph with empty queue plus
+  a `depth-control` counterexample at depth 8), trace replay with a
+  tampered-trace negative control, Lean differential execution
+  (`lean --run` over the theorem functions in `proofs/Verified.lean`) and
+  Odin `--table` both compared against an independent Python oracle,
+  consumer build/run with a tampered-fixture negative control, a
+  test-isolation audit (every `*_test.odin` starts with `#+test`; no
+  production file imports `core:testing`), dependency closure, and the
+  pristine/mutant/restored control (mutant: `uncached_input` returns
+  `input - cached + 1` in a scratch copy; package tests in both modes,
+  trace replay (with traces), the consumer against a fresh pristine
+  fixture copy (must fail on `FAIL codex counters`), and the differential
+  table must all fail, and the restored tree must pass in both modes).
+  Logs land in a fresh `.raven/usage_sources.<random>/` directory.
 
 ## Reconciliation with the reference tree
 
@@ -128,53 +135,50 @@ replaced by explicit-location checkpoints (no slot API, no skipping).
 
 ## Verification evidence (this run)
 
-- `mise exec -- python3 -B odin/usage_sources/check.py` — exit 0
-  (`check: ok`); complete log `.raven/gauge-usage_sources-check.log`,
-  scratch `.raven/usage_sources.a660948691b4/` (Lean audit ok; 62 tests
-  in `-o:none` and `-o:speed` with allocation tracking; Quint check ok;
-  12 directed `*_run` tests passing with ITF traces, including
-  `boundaries_run` for the u64-max conservation cases the Rust simulator
-  checks but TLC cannot represent; seeded random runs
-  with invariant `safe`, no violation; bounded TLC stage attempted —
-  space-free JVM tmpdir plus an `mktemp` PATH shim get Apalache compiling
-  in the sandbox, then its server socket bind is denied
-  (`Operation not permitted`, complete TLC log in the scratch directory),
-  so the stage reports environment-blocked and bounded multi-seed
-  simulator runs (seeds 7/99/12345) stand in; trace replay ok over
-  13 traces, 717 checks; tampered trace rejected; Lean and Odin
+- `mise exec -- python3 -B odin/usage_sources/check.py` — the stage gate;
+  complete log `.raven/gauge-usage_sources-check.log`, scratch under
+  `.raven/usage_sources.<random>/` printed by the final `check: ok` line
+  (Lean audit ok; 68 tests in `-o:none` and `-o:speed` with allocation
+  tracking; Quint check ok; 13 directed `*_run` tests passing with ITF
+  traces, including `boundaries_run` for the u64-max conservation cases
+  the Rust simulator checks but TLC cannot represent, and
+  `pending_rollback_run` for committed-tail restore; seeded random runs
+  through `step` only (seeds 42/7/99/12345/2024/555, 60 steps each) with
+  invariant `safe` and `Rescan`/`CandidateIgnored` audited in those
+  step-only traces; bounded TLC on `bounded.qnt` completes the exhaustive
+  8-step graph (0 states left on queue, graph depth 9) with a
+  `depth-control` counterexample at depth 8; trace replay ok over all
+  directed and step traces; tampered trace rejected; Lean and Odin
   differential tables both equal the Python oracle; consumer ok with
   `Rescan`/`Reuse`/`Resume` step assertions and no test symbols in the
   production binary; tampered fixture rejected; test-tag isolation audit
-  ok; deps ok; mutant package tests, replay, consumer and differential
-  table failed as required; restored tree passed in both modes).
-- Earlier independent failure `.raven/gauge-usage_sources-check.log`
-  (`quint test --match '_run$'` matched no runs) is resolved by the `*_run`
-  witness names; the same match now passes 12 runs in the gate above.
-  A later gate run in which TLC itself executed failed only on the
-  u64-max literal in `safe` ("TLC can't handle a number this big"); that
-  literal now lives in `boundaries_run`, and `safe` carries only
-  TLC-representable bounds, so an unsandboxed bounded TLC run of the
-  same `--max-steps 8` stage is expected to execute to completion.
+  ok; deps ok; mutant package tests (both modes), trace replay, consumer
+  (fresh fixture, `FAIL codex counters`) and differential table failed as
+  required; restored tree passed in both modes).
 
 ## Remaining gaps
 
 - Allocation-ordinal fault injection covers `init` with an always-failing
   allocator plus every allocation ordinal through cold scan, unchanged
   reuse, resume-with-append and multi-file merge refreshes (each failure
-  must leave the published snapshot intact and permit an immediate retry).
-- Short reads, premature EOF, concurrent-change and close-failure injection
-  have no fake-filesystem harness; the code paths exist (looped exact reads,
-  fd + by-path post-read rechecks, first-error preservation) but are only
-  exercised on real files.
+  must leave the published snapshot intact and permit an immediate retry);
+  `fd_snapshot` no longer swallows allocation failure (the by-path
+  `with_path_ctime` overlay propagates `.AllocationFailure`).
+- I/O fault injection runs on real files through the public `Stop` seam
+  plus direct units of the private exact-read/verify helpers: short
+  positive reads and premature EOF (`read_exact_into`/`verify_region`,
+  mapping core:os `.EOF` to `.UnexpectedEOF`), mid-scan truncation
+  (`.UnexpectedEOF` rollback + retry parity), mid-scan rename replacement
+  (`.Changed` rollback + rescan parity), closing the open handle by
+  `(device, inode)` after an earlier file succeeded (`.IO` rollback), and
+  pending/discard-sample rewrite rescans with cold parity. The scanner's
+  own final `os.close` error return is not directly injectable without a
+  filesystem seam; handle-close injection covers the rollback contract.
 - Quint evidence is typecheck + directed runs with ITF trace replay +
-  seeded random simulations trace-replayed the same way. The bounded TLC
-  stage in `check.py` runs when the environment permits it; in the current
-  sandbox a space-free JVM tmpdir and an `mktemp` PATH shim get Apalache
-  compiling, then its server socket bind is denied
-  (`Operation not permitted`, complete TLC log in the gate scratch
-  directory), so the gate reports TLC as environment-blocked and uses
-  bounded multi-seed simulator runs instead. No TLC pass is claimed for
-  sandbox runs; on an unsandboxed host the same stage executes TLC.
+  seeded random `step` simulations trace-replayed the same way + the
+  bounded TLC run above (`bounded.qnt` wrapper counts depth explicitly so
+  the bound is independent of CLI depth flags). The u64-max literal lives
+  in `boundaries_run`; `safe` carries only TLC-representable bounds.
 - Lean/Odin differential covers the value-level decisions (checkpoint,
   framing, uncached, winner, Codex transitions) at boundary cases; it does
   not cover JSON decoding, filesystem behavior or allocator ordinals, which

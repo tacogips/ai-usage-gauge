@@ -16,6 +16,7 @@ path_snapshot :: proc(path: string, allocator: mem.Allocator) -> (stat_snapshot,
 	defer delete(cpath, allocator)
 	st: posix.stat_t
 	if posix.stat(cpath, &st) != .OK { return {}, .IO }
+	if st.st_size < 0 { return {}, .IO }
 	ts :: proc(t: posix.timespec) -> time.Time {
 		return time.Time{_nsec = i64(t.tv_sec) * 1_000_000_000 + i64(t.tv_nsec)}
 	}
