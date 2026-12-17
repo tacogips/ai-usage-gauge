@@ -20,3 +20,13 @@ or a missing final event requires inspection of the existing session.
 Check the log and live process before any restart. There is no automatic
 commit, merge or deployment. The coordinator verifies each candidate
 against the current migration branch and integrates it separately.
+
+## Evidence for a run
+
+The queue checks both evidence tables against the Rust commit in
+`scripts/migration_inventory.py` after acquiring the lock. Fetch main if
+that commit is absent in a single-branch checkout. Each invocation exports
+a fresh reference tree under .raven/usage-migration and logs its commit and
+directory. Retries share that tree. Review the stage report against
+[the migration plan](../../docs/migration/README.md) and keep uncovered
+cases open even after the three ingestion stages pass.

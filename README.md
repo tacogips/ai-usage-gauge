@@ -1,5 +1,7 @@
 # ai-usage-gauge
 
+See the [migration plan and evidence index](docs/migration/README.md) for feature coverage and remaining acceptance tests.
+
 ## Odin migration
 
 The [design contract](odin/usage_windows/design.md) covers the first application
