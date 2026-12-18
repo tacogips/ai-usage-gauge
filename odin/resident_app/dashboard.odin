@@ -12,6 +12,7 @@ import ds "../dashboard_scene"
 import dst "../dashboard_scene/state"
 import dp "../dashboard_paint"
 import gp "gekko:scene_paint"
+import ui "gekko:ui"
 import win "gekko:window"
 
 when ODIN_TEST {
@@ -65,6 +66,9 @@ Attempt :: struct {
 	settings_painter:                        gp.Painter,
 	settings_ready:                          bool,
 	settings_gen:                            u64,
+	settings_win:                            ui.Window,
+	settings_win_ready:                      bool,
+	settings_committed_w, settings_committed_h: f64,
 	host:                                    gp.Host,
 	sc:                                      ds.Scene,
 	win:                                     ^win.Window,
@@ -184,16 +188,44 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 		gp.destroy(&a.settings_painter)
 		a.settings_ready = false
 	}
+	if a.settings_win_ready {
+		ui.window_close(&a.settings_win)
+		a.settings_win_ready = false
+	}
 	a.win = nil
+}
+
+// commit_settings_scene (re)commits the dedicated settings ui.Window
+// with a full-viewport dark background fill at the given logical size.
+// Near-white settings labels are painted over this dark scene only --
+// never over the light-themed dashboard scene (B4).
+@(private = "package")
+commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
+	if !a.settings_win_ready { return false }
+	vp := ui.Rect{left = 0, top = 0, width = f32(width), height = f32(height)}
+	if ui.begin_frame(&a.settings_win, vp) != .None { return false }
+	if ui.add_decoration(&a.settings_win, vp, .Ordinary, ui.Color{0.07, 0.08, 0.1, 1}) != .None {
+		ui.abort_frame(&a.settings_win)
+		return false
+	}
+	_, err := ui.commit_frame(&a.settings_win)
+	if err != .None { return false }
+	a.settings_committed_w, a.settings_committed_h = width, height
+	return true
 }
 
 @(private = "package")
 draw_settings_page :: proc(a: ^Attempt, frame: win.Frame) -> gp.Error {
 	if a.settings_gen == max(u64) { return .Capacity }
+	if !a.settings_win_ready { return .Bad_Input }
+	// Recommit when the viewport moved (resize while panel active).
+	if frame.metrics.width != a.settings_committed_w || frame.metrics.height != a.settings_committed_h {
+		if !commit_settings_scene(a, frame.metrics.width, frame.metrics.height) { return .Bad_Input }
+	}
 	labels, n := settings_labels(&a.panel, frame.metrics.width, frame.metrics.height, &a.panel_label_text)
 	a.settings_gen += 1
 	return gp.draw(&a.settings_painter, frame, gp.Scene{
-		scene = &a.sc.win,
+		scene = &a.settings_win,
 		generation = a.settings_gen,
 		width = frame.metrics.width,
 		height = frame.metrics.height,
@@ -391,6 +423,10 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 			gp.destroy(&a.settings_painter)
 			a.settings_ready = false
 		}
+		if a.settings_win_ready {
+			ui.window_close(&a.settings_win)
+			a.settings_win_ready = false
+		}
 		if a.painter_ready {
 			dp.destroy(&a.painter)
 		}
@@ -425,6 +461,14 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 		return
 	}
 	a.settings_ready = true
+	ui.window_init(&a.settings_win, sc.allocator)
+	a.settings_win_ready = true
+	a.settings_w, a.settings_h, a.settings_scale = WINDOW_WIDTH, WINDOW_HEIGHT, 1
+	if !commit_settings_scene(a, WINDOW_WIDTH, WINDOW_HEIGHT) {
+		r = Prepare_Result{code = .Paint, paint = .Bad_Input}
+		unwind(sc, a)
+		return
+	}
 	if sc.have_panel {
 		a.panel = sc.panel_cur
 		a.panel_present = true
@@ -463,6 +507,10 @@ release_attempt :: proc(sc: ^Scope) {
 	// unissued / init-rejected rollbacks where h_close never ran.
 	gp.destroy(&a.settings_painter)
 	a.settings_ready = false
+	if a.settings_win_ready {
+		ui.window_close(&a.settings_win)
+		a.settings_win_ready = false
+	}
 	if a.painter_ready {
 		dp.destroy(&a.painter)
 	}

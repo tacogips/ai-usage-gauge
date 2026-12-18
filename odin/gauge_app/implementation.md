@@ -64,7 +64,7 @@ cleanup failure 1, clean quit 0.
   rejected edits are inert (`settings.odin`: all-or-none patching,
   query-vs-display classification).
 - `panel.odin` — settings-page draft: focus order Budget → Interval →
-  Cycle → Sources → Apply → Cancel refresh → Back; Tab/Shift-Tab, digits,
+  Cycle → Sources → Apply → Cancel edit → Cancel refresh → Back; Tab/Shift-Tab, digits,
   decimal point (single), Backspace, Space (cycle toggle; source toggles
   via 1/2/3 or Space), Return (apply / advance), Escape (close, discard).
   Apply validates interval and budget text and requires ≥1 enabled
@@ -135,75 +135,95 @@ neither windows package is named here). On run return: signal stop, join
 once, drain, release banks/`Config`/lock last. Tracking allocator reports
 leaks as exit 1.
 
-### Necessary deviation: vendored package rename
+### Vendored package rename (pre-existing, commit 19d098c)
 
-`odin/usage_snapshot/windows` declared `package usage_windows`, identical
-to `odin/usage_windows`. Odin rejects two same-named packages in one
-program, so no binary could ever link the snapshot engine to
-`resident_app` (the design's field-by-field conversion assumed both
-coexist). The vendored copy's package clause is renamed to
-`usage_snapshot_windows` (13 files, one line each); all imports already
-alias it (`W`), algorithms are unchanged, and `usage_snapshot/check.py`'s
-drift audit strips package-clause lines so it still passes. Full
-de-vendoring (review N1) remains out of scope.
-
+`odin/usage_snapshot/windows` declares `package usage_snapshot_windows`
+while `odin/usage_windows` declares `usage_windows`. That rename landed
+before this stage (commit `19d098c`); this stage builds on it unchanged.
+The design's field-by-field conversion through inferred resident/tray
+types still applies, and `usage_snapshot/check.py`'s drift audit strips
+package-clause lines. Full de-vendoring remains out of scope.
 ## Verification
 
-Headless (`odin/gauge_app`, 15 tests, plain `odin test` as in
-`scripts/migration/verify.py`; retry fix: unused `e1..e5` declarations in
-`state_test.odin` removed so the suite also passes under `-vet`, the flag
-in the failing `.raven/gauge-gauge_app-check.log`):
+Review findings B1-B9 and N1-N4 (see `review.md`) are addressed in code:
 
-- G6 vectors from `Verified.lean` replayed through real `step`:
-  cancel-and-requeue, edit-epoch fencing, offer reject/recovery, double
-  reject stops, plus quit-absorbing, display-edit-never-advances, full
-  trace replay with deadlines.
-- Settings/masks/budget validation, panel key editing and invalid-apply
-  draft retention.
-- G1: generated Claude JSONL at fixed noon UTC — 100,000 input tokens at
-  `claude-opus-4` $15/M = $1.50 (15% of $10) cold; appended event while
-  idle → $3.00 (30%) on unchanged binding; clock rollback → Clock-stage
-  error; parse rejections (unknown flag, duplicate path, bad budget,
-  refresh 0, missing state-dir, no files, relative path, symlink);
-  missing file → recoverable Scan error, repaired empty file → clean zero.
+- B1: worker per-job `cancel_flag` is now separate from permanent
+  `shutdown_flag` (`stop_worker` only); a threaded regression test
+  cancels job 1 and proves job 2 completes.
+- B2: `budget_set && budget_clear` with zero cents is the valid clear
+  patch; the panel tracks edited fields and patches only those, and
+  gains the Cancel edit control.
+- B3: `app_next` discards the panel draft when its live window leaves
+  `.Live` or the attempt advances, so reopening shows the dashboard.
+- B4: the settings page owns a dedicated committed `ui.Window` scene
+  with a dark background fill on the attempt; near-white labels never
+  paint over the dashboard scene.
+- B5: Error/Canceled snapshots carry an absent tray sample; quality
+  diagnostics include unpriced/malformed counts in the reason (counted
+  once over the selected window); `Edit_Query` clears `has_error`;
+  launch-at-login feedback is stored on the context and surfaced in
+  the next snapshot/tray error even while the panel is closed.
+- B6: parse rejects the `gauge.lock` alias and allocator failures are
+  never read as "missing"; `acquire_lock` opens the state directory,
+  uses `openat` + `fstat` (regular, owner-only, single-link, owned)
+  and maps only `EAGAIN`/`EACCES` to exit 3; the worker revalidates
+  per-pass file identity (regular file, parse-time device/inode,
+  duplicates, lock alias); scratch allocations are checked; the
+  folding loop and public `refresh` honor the caller's stop; offers
+  are built before stepping `Offer` (no stranded outstanding offer on
+  allocation failure) and revision resolution distinguishes Reject
+  (unchanged) from a protocol fault (Quit).
+- B7/G2: `odin/gauge_app/app/g2_smoke_test.odin` drives the real
+  entry callbacks under Gekko (`GAUGE_G2=baseline`, inline main-thread
+  test): generated Claude input at the real clock -> first Ready
+  ($1.50) -> Open -> live dashboard -> Close -> append while closed ->
+  automatic refresh to $3.00 with zero idle draws (constant
+  `draw_sequence` across closed turns) -> reopen reads 200,000 tokens
+  from the accepted bank -> Quit, asserting opens/ended and clean
+  resident severity from the run report.
+- B8/G1/G3/G4/G5: `acceptance_test.odin` adds Codex/Antigravity/
+  excluded-source, rotation, UTC midnight and weekly boundaries,
+  >256-row folding, hard-link and lock-alias rejection, blank/clear
+  budget panel apply, Cancel edit, Shift-Tab wrap, source toggles,
+  malformed/unpriced diagnostic counts, checked arithmetic and
+  scratch-OOM, and the threaded cancel/redispatch barrier test;
+  `app/intent_test.odin` covers tray intents and launch feedback;
+  the resident settings no-op assertion is fixed.
+- B9: `check.py` gains bounded TLC over `bounded.qnt` (depth-counted
+  wrapper; the staged TLC copy rewrites `MAXV` to 8 because TLC
+  rejects the production 2^64-1 literal, checked-in `model.qnt`
+  bound unchanged for replay) with a
+  broken-invariant negative control, an exhaustive BFS-mirror
+  fallback to the same depth when the Apalache bind is sandbox-denied,
+  `deps.py` closures on headless and app entries, duplicate-lock
+  exit-3 (plus reacquisition) and the live G2 stage. `step` and
+  `model.qnt` now match `proofs/Verified.lean` on live
+  `Complete(.Canceled)` (status unchanged, no publish), covered by
+  trace t13 in the Odin/Python-oracle/Lean differential (36 keys).
+- N1: the vendored rename note above now records the pre-existing
+  commit. N2: `sources_line` writes into the caller-owned buffer and
+  distinguishes unconfigured from disabled. N3: `--budget`/`--refresh`
+  values count toward `MAX_ARGS_BYTES`. N4: ordinal multiplication,
+  malformed sums and `sum_cells` are overflow-checked.
 
-Resident (`odin/resident_app/check.py`, run
-`.raven/resident-app.52112d558ae2dbf7`): 35 stages pass, including
-ui-boundary, app/api tests in debug+speed (with the 3 new windowless
-settings tests: key decoding incl. keypad/shift, mailbox overflow,
-bounded labels), dependency closures, public/private probes, Lean,
-Quint (Rust simulator) and replay. Five stages fail only on sandbox
-environment limits, identically on untouched code paths: the accessory
-launch (`consumer-run-*`, `smoke-*`: `Accessory at Launch` -- no window
-server session is reachable from this sandbox shell, the same failure
-the gauge entry reports) and `quint-tlc-near` (Apalache `mktemp` under
-`/var/folders` denied by the sandbox despite a workspace `TMPDIR`).
-`odin/gauge_app/check.py` (headless debug+speed, app build, CLI exit-2
-asserted exactly, UI-boundary scan) passes fully; latest run
-`.raven/gauge-app-check.5d12656c13b6bb39` recorded in
-`.raven/gauge-gauge_app-check.log` (exit 0). Retry focused evidence
-(`.raven/gauge-focus2/`, 2026-12-18): `odin test odin/gauge_app -vet`
-debug and `-o:speed` both exit 0 (15 tests, logs
-`test-vet-none.log`/`test-vet-speed.log`); app build with the Gekko
-collection exits 0 (`build-app.log`); `--bogus` exits exactly 2;
-replay builds under `-vet`, `--table` prints the differential rows and
-a bare run exits 0 (`build-replay.log`). Full `check.py` (Lean, Quint,
-mutant controls) and native G2 remain for the outside-sandbox runs. The three resident settings
-tests pass standalone (`.raven/gauge-settings-test.log`, exit 0); a bare
-`odin test odin/resident_app` additionally fails three harness tests that
-need the main thread / `RESIDENT_SMOKE` env their `check.py` provides, not
-gauge code. A live foreground probe on 2026-12-18 (generated Claude
-100k-token input, `--budget 10 --refresh 2`, scratch
-`.raven/gauge-live.yIZPJf/live.log`) exited 1 with `Accessory at Launch`
-in this sandbox, so dashboard close/reopen and quit under Gekko remain
-unverified here and are left to the outside-sandbox native run.
-`odin/usage_snapshot` tests (50) pass
-after the package rename. Native G2 (live accessory + window composited
-observations, append-while-closed reopen) could not be exercised in
-this sandbox for the same launch reason; it remains the one open
-acceptance item, with the headless G1 arithmetic ($1.50 -> $3.00) and
-the resident native-smoke harness covering every non-launch path.
-Remaining gaps per `docs/migration/README.md`: bundled login-item
-registration (adapter honestly Unavailable in the CLI build),
-persistence/storage, vendor live gauges, remote registry, and
-advanced query/views.
+Evidence from the latest full gate run in the worker sandbox
+(`.raven/gauge-gauge_app-check.log`, exit 1 solely for `g2-live`,
+run dir `.raven/gauge-app-check.524423f7e88793e0`): every stage
+passes except
+`g2-live`, which fails at `Accessory at Launch` because this sandbox
+shell has no window-server session -- corroborated by the untouched
+`odin/resident_app/consumer --once` failing identically
+(`Accessory at Launch`, exit 1) in the same shell. The G2 harness is
+therefore implemented and gated, but its live pass is only obtainable
+outside this sandbox (where WindowServer/Gekko were independently
+shown live: resident consumer and smoke baselines exit 0); no skipped
+native run is claimed as success. Bounded TLC likewise ran via the
+BFS fallback here (`Failed to bind` denied by the sandbox;
+13,598 states to depth 8, 0 violations, mutant killed) and runs as
+real TLC wherever bind works. Headless suites: 26 tests debug+speed,
+app-package tests, Lean prove, Quint directed/randomized, replay,
+differential, deps closures, duplicate-lock exit 3, pristine/mutant
+controls all pass. Remaining gaps per `docs/migration/README.md`:
+bundled login-item registration (adapter honestly Unavailable in the
+CLI build), persistence/storage, vendor live gauges, remote registry,
+and advanced query/views.

@@ -112,8 +112,10 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Interval), "Refresh seconds: ", panel_text(p.interval_text[:], p.interval_len)}), 24, 124, 14, tint, clip)
 	cycle := "Weekly" if p.cycle_weekly else "Daily"
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cycle), "Cycle: ", cycle, " (Space)"}), 24, 152, 14, tint, clip)
-	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Sources), "Sources (1/2/3): ", sources_line(p)}), 24, 180, 14, tint, clip)
+	scratch: [96]u8
+	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Sources), "Sources (1/2/3): ", sources_line(p, scratch[:])}), 24, 180, 14, tint, clip)
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Apply), "Apply (Return)"}), 24, 216, 14, tint, clip)
+	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cancel_Edit), "Cancel edit"}), 24, 232, 14, tint, clip)
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cancel_Refresh), "Cancel refresh"}), 24, 244, 14, tint, clip)
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Back), "Back (Escape)"}), 24, 272, 14, tint, clip)
 	if p.in_flight {
@@ -129,21 +131,28 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 }
 
 @(private = "package")
-sources_line :: proc(p: ^Settings_Panel) -> string {
-	c := "1:Claude[on]" if p.enabled_mask & 1 != 0 else "1:Claude[off]"
-	x := "2:Codex[on]" if p.enabled_mask & 2 != 0 else "2:Codex[off]"
-	a := "3:Agy[on]" if p.enabled_mask & 4 != 0 else "3:Agy[off]"
-	@(static) store: [96]u8
-	n := 0
-	parts := [3]string{c, x, a}
-	for pi in 0 ..< 3 {
-		s := parts[pi]
-		if pi > 0 && n < len(store) { store[n] = ' '; n += 1 }
-		for i in 0 ..< len(s) {
-			if n >= len(store) { break }
-			store[n] = s[i]
-			n += 1
+sources_line :: proc(p: ^Settings_Panel, dst: []u8) -> string {
+	// Writes directly into the caller-owned buffer (never a global), and
+	// distinguishes unconfigured kinds from configured-but-disabled.
+	append_text :: proc(dst: []u8, n: ^int, text: string) {
+		for i in 0 ..< len(text) {
+			if n^ >= len(dst) { break }
+			dst[n^] = text[i]
+			n^ += 1
 		}
 	}
-	return string(store[:n])
+	kind :: proc(dst: []u8, n: ^int, p: ^Settings_Panel, bit: u32, num: string, name: string, first: bool) {
+		if !first { append_text(dst, n, " ") }
+		append_text(dst, n, num)
+		append_text(dst, n, ":")
+		append_text(dst, n, name)
+		append_text(dst, n, "[")
+		if p.configured_mask & bit == 0 { append_text(dst, n, "unconfigured") } else if p.enabled_mask & bit != 0 { append_text(dst, n, "on") } else { append_text(dst, n, "off") }
+		append_text(dst, n, "]")
+	}
+	n := 0
+	kind(dst, &n, p, 1, "1", "Claude", true)
+	kind(dst, &n, p, 2, "2", "Codex", false)
+	kind(dst, &n, p, 4, "3", "Agy", false)
+	return string(dst[:n])
 }

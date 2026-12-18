@@ -72,7 +72,7 @@ Failure :: struct {
 // Settings-page vocabulary. Zero-valued additions keep existing callers
 // working: no panel is presented and no keys are captured until supplied.
 
-Panel_Focus :: enum u8 {Budget, Interval, Cycle, Sources, Apply, Cancel_Refresh, Back}
+Panel_Focus :: enum u8 {Budget, Interval, Cycle, Sources, Apply, Cancel_Edit, Cancel_Refresh, Back}
 
 Panel_Key_Kind :: enum u8 {None, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape}
 
@@ -96,6 +96,7 @@ Settings_Panel :: struct {
 	interval_len:  u8,
 	cycle_weekly:  bool,
 	enabled_mask:  u32,
+	configured_mask: u32,
 	in_flight:     bool,
 	error:         [PANEL_MAX_TEXT]u8,
 	error_len:     u8,

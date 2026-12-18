@@ -31,11 +31,17 @@ clean_abs_path :: proc(p: string, allocator: mem.Allocator) -> (string, bool) {
 }
 
 @(private)
-path_identity :: proc(p: string, allocator: mem.Allocator) -> (dev: u64, ino: u64, typ: os.File_Type, exists: bool) {
+path_identity :: proc(p: string, allocator: mem.Allocator) -> (dev: u64, ino: u64, typ: os.File_Type, exists: bool, alloc_failed: bool) {
 	fi, err := os.lstat(p, allocator)
-	if err != nil { return 0, 0, .Undetermined, false }
+	if err != nil {
+		// An allocator failure must never masquerade as "missing file":
+		// that would admit symlinks/special files unchecked (B6).
+		if _, is_alloc := err.(mem.Allocator_Error); is_alloc { return 0, 0, .Undetermined, false, true }
+		if aerr, is_alloc := err.(mem.Allocator_Error); is_alloc && aerr != nil { return 0, 0, .Undetermined, false, true }
+		return 0, 0, .Undetermined, false, false
+	}
 	defer os.file_info_delete(fi, allocator)
-	return u64(fi.device), u64(fi.inode), fi.type, true
+	return u64(fi.device), u64(fi.inode), fi.type, true, false
 }
 
 @(private)
@@ -111,6 +117,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			seen_budget = true
 			i += 1
 			if i >= len(args) { err = .Budget; return {}, err }
+			if !add_bytes(&total, args[i]) { err = .Usage; return {}, err }
 			c, ok := parse_budget_cents(args[i])
 			if !ok { err = .Budget; return {}, err }
 			has_budget = true
@@ -120,6 +127,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			seen_refresh = true
 			i += 1
 			if i >= len(args) { err = .Refresh; return {}, err }
+			if !add_bytes(&total, args[i]) { err = .Usage; return {}, err }
 			v, ok := parse_u32(args[i])
 			if !ok || v < 1 || v > 3600 { err = .Refresh; return {}, err }
 			refresh_secs = v
@@ -151,20 +159,24 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 
 	idents: [MAX_FILES][2]u64
 	ident_count := 0
+	lock_alias := strings.concatenate({clean_state, "/gauge.lock"}, a)
+	defer delete(lock_alias, a)
 	for idx in 0 ..< len(specs) {
 		for j in idx + 1 ..< len(specs) {
 			if specs[idx].path == specs[j].path { err = .Path; return {}, err }
 		}
-		dev, ino, typ, exists := path_identity(specs[idx].path, a)
+		if specs[idx].path == lock_alias { err = .Path; return {}, err }
+		dev, ino, typ, exists, alloc_failed := path_identity(specs[idx].path, a)
+		if alloc_failed { err = .Allocation; return {}, err }
 		if exists {
 			if typ != .Regular { err = .Path; return {}, err }
+			idents[idx] = {dev, ino}
 			if dev != 0 || ino != 0 {
-				for k in 0 ..< ident_count {
-					if idents[k][0] == dev && idents[k][1] == ino { err = .Path; return {}, err }
+				for k in 0 ..< idx {
+					if idents[k][0] == dev && idents[k][1] == ino && dev != 0 { err = .Path; return {}, err }
 				}
-				idents[ident_count] = {dev, ino}
-				ident_count += 1
 			}
+			ident_count = idx + 1
 		}
 	}
 
