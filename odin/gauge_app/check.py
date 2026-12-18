@@ -24,10 +24,8 @@ manifest (run_dir) path. Gates:
      G2 close/reopen/quit scenario, and the UI-boundary scan
      (no AppKit/Metal/e.event in gauge integration).
   6b. Bounded TLC over bounded.qnt (depth-counted wrapper around
-     model.qnt) with a broken-invariant negative control; when the
-     sandbox denies the Apalache bind, an exhaustive BFS mirror of
-     the same transition relation to the same depth is the fallback
-     (the primary TLC stage remains mandatory wherever bind works).
+     model.qnt). Require a clean baseline and a counterexample at depth
+     zero for the exact accepted_data mutation.
   7. Pristine/mutant controls on a scratch copy of odin/: pristine
      copy passes its tests; an epoch-fencing mutant (stale completions
      go live) is killed by the tests and by the differential table;
@@ -48,7 +46,6 @@ import secrets
 import shutil
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 
@@ -365,191 +362,43 @@ def traceLine (id : String) (evs : List GaugeApp.Event) : String :=
     return src + "\nend GaugeApp\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-# --- Exhaustive BFS mirror of model.qnt (TLC bind-denied fallback) ----------
-# Used only when the Apalache server bind is denied by the sandbox; the
-# primary bounded-TLC stage above remains mandatory wherever bind works.
-# Mirrors model.qnt `trans`/`safe` exactly (production MAXV bound is
-# unreachable at depth <= 8, so counters stay small); enumerates every
-# reachable state to depth 8 and checks `safe`, plus a broken-invariant
-# mutant control.
+def verify_tlc(run_dir: Path, raven: str) -> bool:
+    # TLC cannot represent u64.max. Only the bounded run uses a reduced
+    # counter limit. Simulator and replay keep the production model.
+    original = (PKG / "model.qnt").read_text(encoding="utf-8")
+    wrapper = (PKG / "bounded.qnt").read_bytes()
+    bound = "pure val MAXV = 18446744073709551615"
+    needle = "st.accepted_data >= 0"
+    if original.count(bound) != 1 or original.count(needle) != 1:
+        FAILURES.append("quint-tlc-target")
+        return False
+    source = original.replace(bound, "pure val MAXV = 8", 1)
 
-BFS_FIELDS = ["stopping", "busy", "pending", "canceled", "epoch", "issued",
-              "running_epoch", "last_consumed", "accepted_data", "issued_rev",
-              "accepted_rev", "outstanding", "error_retry", "has_success",
-              "has_error", "started", "status", "eff_dispatch",
-              "eff_dispatch_id", "eff_publish"]
-BFS_MAXV = 2**64 - 1
+    def stage(name, text, code):
+        work = run_dir / name
+        work.mkdir()
+        (work / "model.qnt").write_text(text, encoding="utf-8")
+        (work / "bounded.qnt").write_bytes(wrapper)
+        return run_stage(run_dir / "logs", name,
+                         [raven, "quint", "verify", "bounded.qnt", "--backend", "tlc",
+                          "--init", "boundedInit", "--step", "boundedStep",
+                          "--invariant", "boundedSafe"],
+                         cwd=work, env=dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work)),
+                         expect_code=code)
 
-
-def _bfs_init():
-    return {"stopping": False, "busy": False, "pending": False, "canceled": False,
-            "epoch": 1, "issued": 0, "running_epoch": 0, "last_consumed": 0,
-            "accepted_data": 0, "issued_rev": 1, "accepted_rev": 1,
-            "outstanding": 0, "error_retry": False, "has_success": False,
-            "has_error": False, "started": False, "status": "Loading",
-            "eff_dispatch": False, "eff_dispatch_id": 0, "eff_publish": "None"}
-
-
-def _bfs_dispatch(s, base_pub):
-    s = dict(s)
-    if s["issued"] >= BFS_MAXV:
-        s.update(stopping=True, busy=False, pending=False, canceled=False,
-                 eff_dispatch=False, eff_dispatch_id=0, eff_publish=base_pub)
-        return s
-    s.update(busy=True, pending=False, canceled=False, issued=s["issued"] + 1,
-             running_epoch=s["epoch"], eff_dispatch=True,
-             eff_dispatch_id=s["issued"] + 1, eff_publish=base_pub)
-    return s
-
-
-def _bfs_trans(s0, op, oid=0, oepoch=0, orev=0, outcome=""):
-    s = dict(s0)
-    s.update(eff_dispatch=False, eff_dispatch_id=0, eff_publish="None")
-    if op == "Quit":
-        if not s["stopping"]:
-            s.update(stopping=True, pending=False)
-    elif op == "Start":
-        s["started"] = True
-        if not s["stopping"]:
-            if s["busy"]:
-                s["pending"] = True
-            else:
-                return _bfs_dispatch(s, "None")
-    elif op == "Due":
-        if not s["stopping"] and not s["busy"]:
-            return _bfs_dispatch(s, "None")
-    elif op == "Refresh":
-        if not s["stopping"]:
-            if s["busy"]:
-                s["pending"] = True
-            else:
-                return _bfs_dispatch(s, "None")
-    elif op == "EditQuery":
-        if not s["stopping"]:
-            if s["epoch"] >= BFS_MAXV:
-                s.update(stopping=True, pending=False)
-            else:
-                s.update(epoch=s["epoch"] + 1, has_success=False,
-                         has_error=False, status="Loading")
-                if s["busy"]:
-                    s.update(pending=True, eff_publish="Loading")
-                else:
-                    return _bfs_dispatch(s, "Loading")
-    elif op == "EditDisplay":
-        if not s["stopping"]:
-            s["eff_publish"] = s["status"]
-    elif op == "Cancel":
-        if not s["stopping"]:
-            if s["busy"]:
-                s.update(pending=False, canceled=True, status="Canceled",
-                         eff_publish="Canceled")
-            else:
-                s["pending"] = False
-    elif op == "Complete":
-        if s["busy"] and oid == s["issued"] and oepoch == s["running_epoch"] and s["last_consumed"] < oid:
-            was_canceled = s["canceled"]
-            sb = dict(s)
-            sb.update(busy=False, canceled=False, last_consumed=oid)
-            if not sb["stopping"]:
-                live = (not was_canceled) and oepoch == sb["epoch"]
-                sd = dict(sb)
-                pub = "None"
-                if live and outcome == "Ok" and sb["accepted_data"] < oid:
-                    sd.update(accepted_data=oid, has_success=True,
-                              has_error=False, status="Ready")
-                    pub = "Ready"
-                elif live and outcome == "Err":
-                    sd.update(status="Error", has_error=True)
-                    pub = "Error"
-                # Canceled outcome: status unchanged (Lean parity).
-                sd["eff_publish"] = pub
-                if sd["pending"]:
-                    sd["pending"] = False
-                    out = _bfs_dispatch(sd, pub)
-                    out["eff_publish"] = pub
-                    return out
-                return sd
-            return sb
-    elif op == "Offer":
-        if not s["stopping"] and s["outstanding"] == 0:
-            if s["issued_rev"] >= BFS_MAXV:
-                s.update(stopping=True, pending=False)
-            else:
-                s["issued_rev"] += 1
-                s["outstanding"] = s["issued_rev"]
-    elif op == "Ack":
-        if s["outstanding"] != 0:
-            if orev == s["outstanding"]:
-                s.update(accepted_rev=orev, outstanding=0, error_retry=False)
-            elif orev != s["accepted_rev"]:
-                s.update(stopping=True, pending=False)
-    elif op == "Reject":
-        if s["outstanding"] != 0 and orev == s["outstanding"]:
-            if s["stopping"]:
-                s["outstanding"] = 0
-            elif not s["error_retry"]:
-                s.update(outstanding=0, error_retry=True, status="Error",
-                         eff_publish="Error")
-            else:
-                s.update(outstanding=0, stopping=True, pending=False)
-    return s
-
-
-def _bfs_safe(s, mutant=False):
-    acc_ok = (s["accepted_data"] < 0) if mutant else (s["accepted_data"] >= 0)
-    return (
-        1 <= s["epoch"] <= BFS_MAXV
-        and 0 <= s["issued"] <= BFS_MAXV
-        and 0 <= s["running_epoch"] <= BFS_MAXV
-        and 0 <= s["last_consumed"] <= s["issued"]
-        and acc_ok and s["accepted_data"] <= s["last_consumed"]
-        and (not s["busy"] or (s["last_consumed"] < s["issued"]
-                               and 1 <= s["running_epoch"] <= s["epoch"]))
-        and (s["busy"] or (not s["canceled"] and s["last_consumed"] == s["issued"]))
-        and 1 <= s["accepted_rev"] <= s["issued_rev"]
-        and s["issued_rev"] <= BFS_MAXV
-        and (s["outstanding"] == 0 or (s["outstanding"] == s["issued_rev"]
-                                       and s["accepted_rev"] < s["outstanding"]))
-        and (not s["stopping"] or not s["pending"])
-        and s["status"] in ("Loading", "Ready", "Error", "Canceled")
-        and s["eff_publish"] in ("None", "Loading", "Ready", "Error", "Canceled")
-        and (not s["eff_dispatch"] or s["eff_dispatch_id"] == s["issued"])
-    )
-
-
-def bfs_mirror(depth_limit=8):
-    def key(s):
-        return tuple(s[f] for f in BFS_FIELDS)
-
-    init = _bfs_init()
-    seen = {key(init): init}
-    frontier = [init]
-    for _ in range(depth_limit):
-        nxt = []
-        for s in frontier:
-            succ = []
-            for op in ("Start", "Due", "Refresh", "EditQuery", "EditDisplay",
-                       "Cancel", "Quit", "Offer"):
-                succ.append(_bfs_trans(s, op))
-            for a in range(4):
-                for b in range(4):
-                    for oc in ("Ok", "Err", "Canceled"):
-                        succ.append(_bfs_trans(s, "Complete", a, b, 0, oc))
-            for c in range(4):
-                succ.append(_bfs_trans(s, "Ack", 0, 0, c))
-                succ.append(_bfs_trans(s, "Reject", 0, 0, c))
-            for ns in succ:
-                k = key(ns)
-                if k not in seen:
-                    seen[k] = ns
-                    nxt.append(ns)
-        frontier = nxt
-        if not frontier:
-            break
-    violations = sum(1 for s in seen.values() if not _bfs_safe(s))
-    mutant_violations = sum(1 for s in seen.values() if not _bfs_safe(s, mutant=True))
-    return len(seen), violations, mutant_violations
-
+    clean, baseline = stage("quint-tlc", source, 0)
+    if not clean or "[ok] No violation found" not in baseline or "[violation]" in baseline:
+        FAILURES.append("quint-tlc-baseline")
+        return False
+    mutant = source.replace(needle, "st.accepted_data < 0", 1)
+    failed, output = stage("quint-tlc-bad", mutant, 1)
+    if not (failed and "Error: Invariant q_inv is violated by the initial state:" in output
+            and "accepted_data |-> 0," in output and r"/\ depth = 0" in output.splitlines()
+            and "[violation]" in output and "error: found a counterexample" in output
+            and "[ok] No violation found" not in output):
+        FAILURES.append("quint-tlc-bad-witness")
+        return False
+    return True
 
 
 def raven_bin() -> str:
@@ -617,83 +466,8 @@ def main() -> int:
         FAILURES.append("quint-simulate-traces")
         ok = False
 
-    # 3b. Bounded TLC over bounded.qnt (+ broken-invariant negative
-    #     control). Apalache needs a bind + mktemp under a writable
-    #     TMPDIR; the PATH shim rewrites BSD mktemp -t templates there
-    #     (same pattern as odin/usage_snapshot/check.py). If the
-    #     sandbox denies the bind, fall back to the exhaustive BFS
-    #     mirror at the same depth (primary TLC stays mandatory
-    #     wherever bind works).
-    # Apalache/JVM mishandles spaces in the workspace path ("Samsung
-    # SSD"), so its workdir and model copy live under /tmp (same
-    # pattern as odin/usage_snapshot/check.py); logs stay in .raven.
-    # TLC rejects the production counter bound 2^64-1 ("TLC can't
-    # handle a number this big"), so the staged TLC copy uses MAXV=8.
-    # At depth <= 8 counters can reach at most 9, so the
-    # exhausted-counter branches are exercised even earlier and the
-    # reachable graph stays finite. Checked-in model.qnt keeps the
-    # production bound for simulator replay and differential tests.
-    def tlc_model_text(text: str) -> str:
-        needle = "pure val MAXV = 18446744073709551615"
-        assert text.count(needle) == 1
-        return text.replace(needle, "pure val MAXV = 8", 1)
-
-    tlc_work = Path(tempfile.mkdtemp(prefix="gauge-app-tlc-", dir="/tmp"))
-    (tlc_work / "model.qnt").write_text(
-        tlc_model_text((PKG / "model.qnt").read_text(encoding="utf-8")), encoding="utf-8")
-    shutil.copy(PKG / "bounded.qnt", tlc_work / "bounded.qnt")
-    shim_dir = run_dir / "tlc-bin"
-    shim_dir.mkdir()
-    shim = shim_dir / "mktemp"
-    shim.write_text(
-        "#!/bin/sh\n"
-        "for a in \"$@\"; do\n"
-        "  case \"$a\" in\n"
-        "    -t|--tmpdir) ;;\n"
-        "    -*) set -- \"$@\" \"$a\" ;;\n"
-        "    *) set -- \"$@\" \"${TMPDIR:-/tmp}/${a##*/}\" ;;\n"
-        "  esac\n"
-        "  shift\n"
-        "done\n"
-        "exec /usr/bin/mktemp \"$@\"\n", encoding="utf-8")
-    shim.chmod(0o755)
-    tlc_env = {"TMPDIR": str(tlc_work), "TMP": str(tlc_work), "TEMP": str(tlc_work),
-               "PATH": str(shim_dir) + ":" + os.environ.get("PATH", "")}
-    tlc_argv = [raven, "quint", "verify", str(tlc_work / "bounded.qnt"),
-                "--backend", "tlc", "--init", "boundedInit",
-                "--step", "boundedStep", "--invariant", "boundedSafe"]
-    t_ok, ttext = run_stage(logs, "quint-tlc", tlc_argv, cwd=tlc_work, env=tlc_env)
-    if t_ok and "[ok] No violation found" not in ttext:
-        print("FAIL quint-tlc: TLC did not report clean verification", flush=True)
-        FAILURES.append("quint-tlc-clean")
-        t_ok = False
-    tlc_real_ok = t_ok
-    if not t_ok and ("Failed to bind" in ttext or "Operation not permitted" in ttext):
-        FAILURES.remove("quint-tlc")
-        print("quint-tlc: Apalache bind denied in this sandbox; running exhaustive BFS mirror fallback", flush=True)
-        n_states, violations, mutant_violations = bfs_mirror()
-        print(f"bfs-fallback: states={n_states} depth=8 violations={violations} mutant_violations={mutant_violations}", flush=True)
-        if violations != 0:
-            FAILURES.append("quint-bfs-violations")
-            t_ok = False
-        if mutant_violations == 0:
-            FAILURES.append("quint-bfs-mutant-not-killed")
-            t_ok = False
-        if violations == 0 and mutant_violations > 0:
-            t_ok = True
-    ok &= t_ok
-    if tlc_real_ok:
-        bad_work = Path(tempfile.mkdtemp(prefix="gauge-app-tlc-bad-", dir="/tmp"))
-        bad_text = tlc_model_text((PKG / "model.qnt").read_text(encoding="utf-8"))
-        assert bad_text.count("st.accepted_data >= 0") == 1
-        (bad_work / "model.qnt").write_text(
-            bad_text.replace("st.accepted_data >= 0", "st.accepted_data < 0", 1), encoding="utf-8")
-        shutil.copy(PKG / "bounded.qnt", bad_work / "bounded.qnt")
-        ok &= run_stage(logs, "quint-tlc-bad",
-                        [raven, "quint", "verify", str(bad_work / "bounded.qnt"),
-                         "--backend", "tlc", "--init", "boundedInit",
-                         "--step", "boundedStep", "--invariant", "boundedSafe"],
-                        cwd=bad_work, env=tlc_env, expect_nonzero=True)[0]
+    # 3b. No simulator or Python fallback can discharge the TLC gate.
+    ok &= verify_tlc(run_dir, raven)
 
     # 4. Replay driver over production step.
     replay_bin = run_dir / "replay-bin"

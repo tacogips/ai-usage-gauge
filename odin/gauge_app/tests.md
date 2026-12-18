@@ -118,10 +118,11 @@ and log path recorded there, not hand-copied into this file).
   made for it here beyond the harness and gate.
 - **Bounded TLC** (`quint-tlc` over `bounded.qnt`, depth-counted
   wrapper) with a broken-invariant negative control
-  (`quint-tlc-bad`): primary gate wherever the Apalache bind works.
-  In this sandbox the bind is denied, so the stage falls back to
-  the exhaustive BFS mirror in `check.py` (13,598 states to depth
-  8, 0 violations, mutant killed). The staged TLC copy rewrites
+  (`quint-tlc-bad`). Require a clean bounded check before testing the
+  inverted lower bound on accepted data. Only a depth-zero invariant
+  violation with accepted data equal to zero counts. A tool failure
+  or bind denial fails the gate. Both runs use isolated directories
+  under Raven home. The staged TLC copy rewrites
   `MAXV` to 8 (TLC rejects the 2^64-1 literal; exhaustion branches
   trigger earlier at depth 8); production `model.qnt` bound
   (max u64) is unchanged for simulator replay.
