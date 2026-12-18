@@ -1,6 +1,17 @@
 # Riela migration queue
 
-Run provider ingestion, snapshots and resident application wiring in order.
+Run provider ingestion, snapshots, resident application wiring and dashboard
+composition in order. With an existing resident application and the Gekko
+appearance API pinned, run the surface stage separately in its own checkout
+with `sh scripts/migration/start.sh --surface-only`. This does not certify
+the upstream resident implementation. Merge only after both reviews.
+
+The composition gate runs the production resident window test under Metal
+validation in debug and optimized builds, checks the child status, and
+requires one explicit success line and the single-test summary. The package
+also supplies the pure Lean and Quint decisions and their Odin replay.
+Use `mise exec -- python -B scripts/migration/verify.py dashboard_surface --strict`
+to rerun the gate after building Raven.
 Start with a fresh checkout, pinned submodules and full history.
 
 Run from the repository root.

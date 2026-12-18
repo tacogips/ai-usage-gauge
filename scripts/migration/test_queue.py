@@ -66,7 +66,7 @@ def check():
                 mock.patch.object(queue.subprocess, "run", fake), mock.patch.object(queue.time, "sleep"):
             try:
                 queue.main()
-                assert entries == [None] * 4
+                assert entries == [None] * (1 + len(queue.JOBS))
                 attempts.clear()
                 entries.clear()
                 stage = root / "odin/usage_sources"
@@ -74,7 +74,7 @@ def check():
                 (stage / "proofs/Verified.lean").touch()
                 (stage / "design-review.md").write_text("APPROVED\n")
                 queue.main(recheck_sources=True)
-                assert entries == ["verify", None, None, None]
+                assert entries == ["verify"] + [None] * len(queue.JOBS)
             finally:
                 queue.os.chdir(Path(__file__).resolve().parents[2])
         order = ["gauge-" + pkg for pkg in queue.JOBS]

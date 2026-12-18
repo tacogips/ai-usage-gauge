@@ -8,7 +8,7 @@ import tempfile
 
 os.chdir(Path(__file__).resolve().parents[2])
 parser = argparse.ArgumentParser()
-parser.add_argument("package", choices=("usage_sources", "usage_snapshot", "gauge_app"))
+parser.add_argument("package", choices=("usage_sources", "usage_snapshot", "gauge_app", "dashboard_surface"))
 parser.add_argument("--strict", action="store_true", help="Fail the process when a check fails")
 args = parser.parse_args()
 pkg = args.package
@@ -30,6 +30,8 @@ commands.extend([
     ["python", "-B", "tests/ui_boundary.py"],
     audit,
 ])
+if pkg == "dashboard_surface":
+    commands.insert(-1, ["python", "-B", "scripts/migration/surface_live.py", str(evidence)])
 ok = False
 with log.open("w") as out:
     for command in commands:

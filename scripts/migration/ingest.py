@@ -46,6 +46,30 @@ JOBS = {
     with generated temporary inputs, dashboard close/reopen and quit under Gekko.
     Use no Metal or platform GPU internals. Only this stage may additionally edit
     odin/resident_app integration code. Keep all prior acceptance tests.""",
+    "dashboard_surface": """Integrate Gekko's public window appearance API in the actual
+    resident dashboard. Study crates/ai-usage-app/src/ui/mod.rs, window/backdrop/design.md
+    under vendor/gekko, dashboard_scene, dashboard_paint and the resident host. The
+    production dashboard requests behind-window blur and a transparent title bar.
+    Preserve controls, focus, hit testing, legibility and fully opaque text and chart
+    ink. Remove occluding full-viewport fills on the transmitting path. Use the live
+    effective appearance to select straight-alpha clears and handle reduced transparency,
+    fallback, sticky downgrade, a resize and close/reopen. Keep opaque clients compatible
+    with their existing explicit requests. No direct GPU, platform or AppKit calls.
+    Do not change vendor files. Keep pure policy and proof/replay under odin/dashboard_surface.
+    The package root must build without the gekko collection. You may additionally edit
+    odin/resident_app, odin/dashboard_scene, odin/dashboard_paint and their tests for
+    integration. Limit existing dependency-check edits to exact new package paths.
+    Preserve prior assertions, including G2. Do not change settings or refresh policy.
+    Include a real inline main-thread Odin test named dashboard_surface_live in
+    odin/resident_app. It must exercise actual production paths with a generated snapshot,
+    inspect effective appearance and real scene output, check text/chart contrast, usable
+    controls and settings, close/reopen, balanced GPU completion, and zero idle redraws.
+    Print GAUGE_SURFACE_OK on its own line only after all required checks succeed.
+    The independent verifier runs this test twice with memory tracking and Metal validation.
+    Exercise opaque fallback and preference changes deterministically via production
+    decisions without changing OS settings. Verify pixel composition over two backings
+    through public Gekko test infrastructure. Record exact observations and outstanding
+    limitations. Use the real UI, never a replacement demo.""",
 }
 COMMON = """Work from the ai-usage-gauge checkout. Read AGENTS.md and Odin and Raven
 skills. Read docs/migration/README.md and reconcile relevant sources.tsv and
@@ -152,7 +176,7 @@ def expired_entry(base, pkg):
     return restart("gauge-" + pkg, tail)
 
 
-def main(*, recheck_sources=False):
+def main(*, recheck_sources=False, surface_only=False):
     os.chdir(ROOT)
     base = ROOT / ".raven/usage-migration"
     base.mkdir(parents=True, exist_ok=True)
@@ -160,7 +184,7 @@ def main(*, recheck_sources=False):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     reference = prepare_reference(base)
     print("reference", BASE, reference, flush=True)
-    for pkg in JOBS:
+    for pkg in (("dashboard_surface",) if surface_only else JOBS):
         if pkg == "usage_sources" and recheck_sources:
             stage = ROOT / "odin" / pkg
             if ((stage / "design-review.md").read_text().splitlines()[0] != "APPROVED"
@@ -213,6 +237,8 @@ def main(*, recheck_sources=False):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
+    parser.add_argument("--surface-only", action="store_true",
+                        help="run dashboard composition in a separate checkout with resident code")
     parser.add_argument("--recheck-sources", action="store_true",
                         help="verify an existing approved scanner design after a workflow change")
     main(**vars(parser.parse_args()))
