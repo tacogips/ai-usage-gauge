@@ -61,7 +61,7 @@ VET = ["-vet", "-vet-packages:resident_app,policy,replay,api_test,main"]
 # line of every test stage must equal the discovered count.
 MIN_TESTS = {"policy": 21, "app": 34, "api": 3}
 # Native smoke scenarios are staged and run one per process, never in the inline suites.
-SMOKE_FILES = {"native_smoke_test.odin"}
+SMOKE_FILES = {"native_smoke_test.odin", "dashboard_surface_live_test.odin"}
 TEST_RE = re.compile(r"@\(test\)\s*\n\s*(\w+)\s*::\s*proc", re.M)
 
 

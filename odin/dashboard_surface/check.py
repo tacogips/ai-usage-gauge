@@ -362,9 +362,12 @@ def main() -> int:
 
             reopen = synth(False, 0, False)
             reopen["states"][-1]["st"].update(op="Reopen", prior="Invalid", accepted=True, alpha=82, open=True)
+            assert reopen["states"][-1]["st"]["op"] == "Reopen", "reopen variant lost its Reopen op"
             variants.append(("synthetic-reopen-good", dump_trace("reopen-good", reopen), 0))
             reopen["states"][-1]["st"]["prior"] = "Blur"
+            assert reopen["states"][-1]["st"]["op"] == "Reopen" and reopen["states"][-1]["st"]["prior"] == "Blur"
             variants.append(("tamper-stale-reopen-prior", dump_trace("stale-reopen-prior", reopen), 1))
+            assert ("tamper-stale-reopen-prior", variants[-1][1], 1) in variants
             reopen["states"].pop(2)
             reopen["states"][-1]["st"].update(prior="Invalid", wasOpen=True)
             variants.append(("tamper-live-reopen", dump_trace("live-reopen", reopen), 1))
