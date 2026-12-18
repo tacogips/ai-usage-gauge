@@ -7,7 +7,7 @@ package decode
 
 import "core:fmt"
 import dst "../../state"
-import qo "../../../../quint-odin"
+import qo "../../../../vendor/raven/quint-odin"
 
 Step :: struct {
 	op:        string,

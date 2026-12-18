@@ -35,5 +35,5 @@ if __name__ == "__main__":
         subprocess.run([
             sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py",
             example, "--attribute", "raven_checked", "--attribute", "raven_wrap",
-            "--forbid", "quint-odin", "--forbid", "odin/dashboard_scene/replay",
+            "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin", "--forbid", "odin/dashboard_scene/replay",
         ], cwd=ROOT, check=True)

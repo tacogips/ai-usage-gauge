@@ -547,7 +547,7 @@ def main() -> int:
                      "--collection", "gekko=vendor/gekko",
                      "--attribute", "raven_checked", "--attribute", "raven_wrap",
                      "--forbid", "odin/gauge_app/replay",
-                     "--forbid", "quint-odin"])[0]
+                     "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"])[0]
     if app_bin.exists():
         lock_dir = run_dir / "lock-state"
         lock_dir.mkdir()

@@ -74,7 +74,7 @@ def sha(path: Path) -> str:
 
 
 GUARDED = [PKG, SCENE, Path("odin/usage_windows"), Path("vendor/gekko/scene_paint"), Path("vendor/gekko/window"),
-           Path("vendor/gekko/text"), Path("vendor/gekko/ui"), Path("vendor/gekko/bridge"), Path("quint-odin"),
+           Path("vendor/gekko/text"), Path("vendor/gekko/ui"), Path("vendor/gekko/bridge"), Path("vendor/raven/quint-odin"),
            Path("mise.toml")]
 
 
@@ -286,7 +286,6 @@ def make_tree(run: Run, name: str) -> Path:
     shutil.copytree(SCENE, base / "odin" / "dashboard_scene", ignore=ign)
     (base / "odin" / "usage_windows").symlink_to(ROOT / "odin" / "usage_windows")
     (base / "vendor").symlink_to(ROOT / "vendor")
-    (base / "quint-odin").symlink_to(ROOT / "quint-odin")
     return base
 
 

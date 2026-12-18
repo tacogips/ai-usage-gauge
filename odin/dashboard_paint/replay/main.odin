@@ -17,7 +17,7 @@ import dp ".."
 import scene "../../dashboard_scene"
 import uw "../../usage_windows"
 import gp "../../../vendor/gekko/scene_paint"
-import qo "../../../quint-odin"
+import qo "../../../vendor/raven/quint-odin"
 
 fail :: proc(path: string, step: int, msg: string) -> ! {
 	fmt.eprintfln("replay-paint FAIL %s step %d: %s", path, step, msg)

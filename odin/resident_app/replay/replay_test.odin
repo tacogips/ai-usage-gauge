@@ -17,7 +17,7 @@ import "core:strconv"
 import "core:strings"
 import "core:testing"
 import pol "../policy"
-import qo "../../../quint-odin"
+import qo "../../../vendor/raven/quint-odin"
 
 NEAR_BASE :: pol.MAX - 2
 

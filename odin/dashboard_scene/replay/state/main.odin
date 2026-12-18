@@ -9,7 +9,7 @@ import "core:fmt"
 import "core:os"
 import dec "../decode"
 import dst "../../state"
-import qo "../../../../quint-odin"
+import qo "../../../../vendor/raven/quint-odin"
 
 fail :: proc(path: string, step: int, msg: string) -> ! {
 	fmt.eprintfln("replay-state FAIL %s step %d: %s", path, step, msg)

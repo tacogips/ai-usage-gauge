@@ -74,7 +74,7 @@ def discover_tests(directory: Path, package: str, skip_files: set[str] = frozens
     return names
 INDEP_SETS = {
     "policy": {"odin/resident_app/policy"},
-    "replay": {"odin/resident_app/replay", "odin/resident_app/policy", "quint-odin"},
+    "replay": {"odin/resident_app/replay", "odin/resident_app/policy", "vendor/raven/quint-odin"},
 }
 APP_DIRS = {
     "odin/resident_app", "odin/resident_app/policy", "odin/tray_host", "odin/tray_host/portable",
@@ -83,20 +83,21 @@ APP_DIRS = {
 }
 # Verified transitive dependency directories (design-review.md note 2).
 TRANSITIVE_DIRS = {
+    "vendor/gekko/window/backdrop", "vendor/gekko/window/retirement",
     "odin/dashboard_scene/state", "odin/usage_windows", "vendor/gekko/bridge", "vendor/gekko/gpu",
     "vendor/gekko/metal", "vendor/gekko/status_item/state", "vendor/gekko/text", "vendor/gekko/ui",
 }
 # Directories that enter a `-test` closure only through dependency packages' own `#+test` files
 # (observed in verify attempt 5 for api_test in both modes). They are never in the production
 # closures, which stay checked without this allowance (closure-resident_app, closure-consumer).
-DEP_TEST_ONLY_DIRS = {"odin/dashboard_scene/replay/decode", "quint-odin", "vendor/gekko/paths"}
+DEP_TEST_ONLY_DIRS = {"odin/dashboard_scene/replay/decode", "vendor/raven/quint-odin", "vendor/gekko/paths"}
 FORBIDDEN_IN_PRODUCTION = (
     "odin/resident_app/replay", "odin/resident_app/api_test", "quint-odin", "vendor/raven/quint-odin",
 )
 NEG_FORBID = {  # dir entries whose imports must never contain a subtree
-    "policy": ["vendor/gekko", "quint-odin"],
-    "resident_app": ["quint-odin"],
-    "consumer": ["quint-odin"],
+    "policy": ["vendor/gekko", "quint-odin", "vendor/raven/quint-odin"],
+    "resident_app": ["quint-odin", "vendor/raven/quint-odin"],
+    "consumer": ["quint-odin", "vendor/raven/quint-odin"],
 }
 
 
@@ -271,7 +272,7 @@ def mirror(run: Run, name: str) -> Path:
     dest = hashed_dir(run.R / name, ROOT / PKG) / "mirror"
     dest.mkdir(parents=True)
     skip = shutil.ignore_patterns(".git", ".raven", "__pycache__", "node_modules", ".builds", "_apalache-out")
-    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", ".agents", "lean-odin", "bin"):
+    for entry in ("odin", "vendor", "scripts", "cli", "tests", ".agents", "lean-odin", "bin"):
         src = ROOT / entry
         if src.is_dir():
             shutil.copytree(src, dest / entry, ignore=skip, symlinks=True, ignore_dangling_symlinks=True)
@@ -293,6 +294,7 @@ def mirror(run: Run, name: str) -> Path:
 
 def deps_set(report: Path) -> set[str]:
     sources = json.loads(report.read_text())["source_files"]
+    toolchain = Path(subprocess.check_output(["odin", "root"], text=True).strip()).resolve(strict=True)
     out = set()
     for f in sources:
         p = Path(f).resolve().parent
@@ -302,11 +304,7 @@ def deps_set(report: Path) -> set[str]:
             # The Odin toolchain's own base/core packages (runtime is implicit in every
             # build) are not repository dependencies; anything else outside the tree is kept
             # so that it still fails the closure comparison.
-            if p.name == "runtime" and p.parent.name == "base":
-                continue
-            if any(part == "installs" for part in p.parts) and "odin" in p.parts and (
-                    "core" in p.parts or "vendor" in p.parts or "base" in p.parts):
-                # Odin toolchain core:/vendor:/base: packages (e.g. .../installs/odin/<ver>/core/fmt).
+            if any(p.is_relative_to(toolchain / name) for name in ("core", "vendor", "base")):
                 continue
             out.add(str(p))
     return out
@@ -838,7 +836,7 @@ def make_ctl_tree(run: Run, name: str) -> Path:
     shutil.copytree(ROOT / PKG, base / "odin" / "resident_app", ignore=shutil.ignore_patterns("__pycache__"))
     for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "usage_windows"):
         (base / "odin" / sib).symlink_to(ROOT / "odin" / sib)
-    for top in ("vendor", "quint-odin", "scripts"):
+    for top in ("vendor", "scripts"):
         (base / top).symlink_to(ROOT / top)
     return base
 

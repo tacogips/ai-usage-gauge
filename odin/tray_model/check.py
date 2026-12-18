@@ -513,7 +513,7 @@ def main() -> int:
                                   "--attribute", "raven_checked", "--attribute", "raven_wrap",
                                   "--require", str(PKG), "--require", str(UW),
                                   "--forbid", "vendor/gekko", "--forbid", "vendor/raven", "--forbid", "cli",
-                                  "--forbid", "ir", "--forbid", "lean-odin", "--forbid", "quint-odin"],
+                                  "--forbid", "ir", "--forbid", "lean-odin", "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"],
                       must_match=r"odin/tray_model")
 
     # ---- Lean: run-local olean and output directories ----------------------

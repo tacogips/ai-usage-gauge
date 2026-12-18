@@ -14,7 +14,7 @@ import "core:strings"
 import "core:testing"
 import dec "replay/decode"
 import dst "state"
-import qo "../../quint-odin"
+import qo "../../vendor/raven/quint-odin"
 import ui "../../vendor/gekko/ui"
 
 TRACES :: #config(DASHBOARD_TRACES, "")
