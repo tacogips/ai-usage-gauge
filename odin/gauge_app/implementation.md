@@ -193,8 +193,7 @@ Review findings B1-B9 and N1-N4 (see `review.md`) are addressed in code:
   wrapper; the staged TLC copy rewrites `MAXV` to 8 because TLC
   rejects the production 2^64-1 literal, checked-in `model.qnt`
   bound unchanged for replay) with a
-  broken-invariant negative control, an exhaustive BFS-mirror
-  fallback to the same depth when the Apalache bind is sandbox-denied,
+  broken-invariant negative control requiring an initial-state witness,
   `deps.py` closures on headless and app entries, duplicate-lock
   exit-3 (plus reacquisition) and the live G2 stage. `step` and
   `model.qnt` now match `proofs/Verified.lean` on live
@@ -206,24 +205,13 @@ Review findings B1-B9 and N1-N4 (see `review.md`) are addressed in code:
   values count toward `MAX_ARGS_BYTES`. N4: ordinal multiplication,
   malformed sums and `sum_cells` are overflow-checked.
 
-Evidence from the latest full gate run in the worker sandbox
-(`.raven/gauge-gauge_app-check.log`, exit 1 solely for `g2-live`,
-run dir `.raven/gauge-app-check.524423f7e88793e0`): every stage
-passes except
-`g2-live`, which fails at `Accessory at Launch` because this sandbox
-shell has no window-server session -- corroborated by the untouched
-`odin/resident_app/consumer --once` failing identically
-(`Accessory at Launch`, exit 1) in the same shell. The G2 harness is
-therefore implemented and gated, but its live pass is only obtainable
-outside this sandbox (where WindowServer/Gekko were independently
-shown live: resident consumer and smoke baselines exit 0); no skipped
-native run is claimed as success. Bounded TLC likewise ran via the
-BFS fallback here (`Failed to bind` denied by the sandbox;
-13,598 states to depth 8, 0 violations, mutant killed) and runs as
-real TLC wherever bind works. Headless suites: 26 tests debug+speed,
-app-package tests, Lean prove, Quint directed/randomized, replay,
-differential, deps closures, duplicate-lock exit 3, pristine/mutant
-controls all pass. Remaining gaps per `docs/migration/README.md`:
+The worker sandbox failed G2 at AppKit launch. A separate native run
+observed two opens, two closes and no idle redraw. The earlier Python
+mirror did not verify the actual Quint model. The current gate requires
+a clean bounded TLC result and a counterexample for the inverted lower
+bound, both from the same wrapper. A bind failure cannot pass.
+Run `python -B odin/gauge_app/test_tlc.py` for gate regressions.
+Remaining gaps per `docs/migration/README.md`:
 bundled login-item registration (adapter honestly Unavailable in the
 CLI build), persistence/storage, vendor live gauges, remote registry,
 and advanced query/views.
