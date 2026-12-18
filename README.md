@@ -11,8 +11,13 @@ The application tests use the pinned Raven submodule.
 
 The [local scanner](odin/usage_sources/design.md) reads explicitly selected
 Claude Code, Codex and Antigravity records. Run `mise run verify:usage-sources`
-to check incremental reads, file replacement, cancellation and replay. The
-snapshot and pricing stages still need to connect these results to the UI.
+to check incremental reads, file replacement, cancellation and replay.
+
+The [snapshot package](odin/usage_snapshot/design.md) combines scanner
+results and rates into an immutable usage report. Run
+`mise run verify:usage-snapshot` to check publication, pricing and replay.
+The resident app still needs to refresh the tray and dashboard from this
+report.
 
 The native UI port uses [Gekko](https://github.com/tacogips/gekko).
 The [tray model](.riela/workflows/tray-model) owns usage text, icon pixels,

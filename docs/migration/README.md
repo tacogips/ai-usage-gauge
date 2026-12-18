@@ -41,7 +41,12 @@ No old database importer is required. Keep original user files untouched.
    duplicates, report malformed records, and replace contributions on truncate
    or rotation. Compare every incremental result against a cold scan including
    incomplete UTF-8 tails and cancelled reads.
-2. **Snapshot**. Feed usage_snapshot from immutable scanner results. Reconcile
+2. **Snapshot**. The [implementation](../../odin/usage_snapshot/build.odin)
+   and [review](../../odin/usage_snapshot/review.md) cover snapshot publication.
+   Run `mise run verify:usage-snapshot` for the standalone checks. The
+   [model gate](../../odin/usage_snapshot/check.py) requires a clean base
+   model and an initial-state counterexample after reversing the serial
+   bound. Scanner-to-UI acceptance remains a separate step. Reconcile
    by source, machine, session, model and effort before aggregation. Price
    input, output, cache read and creation separately with explicit decimal
    rounding, upper tiers, aliases, Antigravity and versioned offline rates.

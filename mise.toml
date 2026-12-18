@@ -64,8 +64,16 @@ run = [
   "python -B scripts/migration/verify.py usage_sources --strict",
 ]
 
+[tasks."verify:usage-snapshot"]
+description = "Verify usage snapshots, replay and pricing decisions, including the TLC baseline and counterexample"
+depends = ["build:port-raven"]
+run = [
+  "python -B odin/usage_snapshot/test_tlc_gate.py",
+  "python -B scripts/migration/verify.py usage_snapshot --strict",
+]
+
 [tasks.test]
-depends = ["verify:usage-sources", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
+depends = ["verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
