@@ -1,6 +1,7 @@
 package gauge_app
 
 import "core:mem"
+import "core:os"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -8,6 +9,16 @@ import "core:time"
 import snap "../usage_snapshot"
 import SW "../usage_snapshot/windows"
 import S "../usage_sources"
+import storage "../usage_storage"
+
+// Source stamp recorded at scan end for app-side install revalidation.
+File_Stamp :: struct {
+	path: string, // borrowed from cfg (stable for worker lifetime)
+	dev: u64,
+	ino: u64,
+	size: u64,
+	mtime_nano: i64,
+}
 
 // One worker thread, one request slot, one completion slot. The main thread
 // never waits for disk: it polls the atomic completion flag on ordinary
@@ -55,6 +66,20 @@ Worker :: struct {
 	test_deliver_gate: u32,
 	test_read_hits:    u32,
 	test_deliver_hits: u32,
+	// Storage wiring (paired slots outside the pure Result, N3):
+	// the stage travels worker -> comp slot -> owner exactly once;
+	// directory filters are owned clones set before dispatch.
+	store:          ^storage.Store,
+	req_dirs:       []string,
+	stage:          storage.Stage,
+	has_stage:      bool,
+	comp_stage:     storage.Stage,
+	has_comp_stage: bool,
+	comp_stamps:    [MAX_FILES]File_Stamp,
+	comp_stamp_n:   int,
+	stamps:         [MAX_FILES]File_Stamp,
+	stamp_n:        int,
+	last_index_stats: S.Index_Stats,
 }
 
 @(private)
@@ -102,11 +127,57 @@ init_worker :: proc(w: ^Worker, cfg: ^Config, allocator: mem.Allocator) -> bool 
 	return true
 }
 
+set_worker_store :: proc(w: ^Worker, store: ^storage.Store) {
+	if w == nil { return }
+	w.store = store
+}
+
+free_req_dirs :: proc(w: ^Worker) {
+	if w == nil { return }
+	for d in w.req_dirs { if d != "" { delete(d, w.allocator) } }
+	if w.req_dirs != nil { delete(w.req_dirs, w.allocator) }
+	w.req_dirs = nil
+}
+
+// set_request_dirs installs owned clones of the directory filter for
+// the next dispatched job. Called on the owner thread while the
+// worker is idle (coordinator fencing guarantees no in-flight job).
+set_request_dirs :: proc(w: ^Worker, dirs: []string) {
+	if w == nil { return }
+	sync.lock(&w.mutex)
+	defer sync.unlock(&w.mutex)
+	free_req_dirs_locked(w)
+	if len(dirs) == 0 { return }
+	owned, oerr := make([]string, len(dirs), w.allocator)
+	if oerr != nil || owned == nil { return }
+	n := 0
+	for d in dirs {
+		c, cok := clone_str_a(d, w.allocator)
+		if !cok { break }
+		owned[n] = c
+		n += 1
+	}
+	if n == 0 {
+		delete(owned, w.allocator)
+		return
+	}
+	w.req_dirs = owned[:n]
+}
+
+free_req_dirs_locked :: proc(w: ^Worker) {
+	for d in w.req_dirs { if d != "" { delete(d, w.allocator) } }
+	if w.req_dirs != nil { delete(w.req_dirs, w.allocator) }
+	w.req_dirs = nil
+}
+
 destroy_worker :: proc(w: ^Worker) {
 	if w == nil { return }
 	if w.started && !w.joined {
 		stop_worker(w)
 	}
+	if w.has_stage { storage.discard(&w.stage); w.has_stage = false }
+	if w.has_comp_stage { storage.discard(&w.comp_stage); w.has_comp_stage = false }
+	free_req_dirs(w)
 	if w.thread != nil {
 		thread.destroy(w.thread)
 		w.thread = nil
@@ -146,6 +217,14 @@ worker_loop :: proc(data: rawptr) {
 		sync.lock(&w.mutex)
 		w.comp = res
 		w.has_comp = true
+		if w.has_stage {
+			w.comp_stage = w.stage
+			w.stage = {}
+			w.has_comp_stage = true
+			w.has_stage = false
+		}
+		w.comp_stamps = w.stamps
+		w.comp_stamp_n = w.stamp_n
 		sync.atomic_store(&w.comp_ready, 1)
 		sync.unlock(&w.mutex)
 	}
@@ -208,20 +287,38 @@ completion_ready :: proc(w: ^Worker) -> bool {
 	return w != nil && sync.atomic_load(&w.comp_ready) != 0
 }
 
-// take_completion drains the completion slot exactly once.
+// take_completion drains the completion slot exactly once. A paired
+// stage is discarded (callers needing it use take_completion_stage).
 take_completion :: proc(w: ^Worker) -> (Result, bool) {
-	if w == nil || sync.atomic_load(&w.comp_ready) == 0 { return {}, false }
+	res, stage, has_stage, _, _, got := take_completion_stage(w)
+	if got && has_stage { storage.discard(&stage) }
+	return res, got
+}
+
+// take_completion_stage drains result + paired stage + source stamps
+// exactly once. The stage is caller-owned on return (install or
+// discard); it is the zero stage when the job staged nothing.
+take_completion_stage :: proc(w: ^Worker) -> (Result, storage.Stage, bool, [MAX_FILES]File_Stamp, int, bool) {
+	empty_stamps: [MAX_FILES]File_Stamp
+	if w == nil || sync.atomic_load(&w.comp_ready) == 0 { return {}, {}, false, empty_stamps, 0, false }
 	sync.lock(&w.mutex)
 	defer sync.unlock(&w.mutex)
 	if !w.has_comp {
 		sync.atomic_store(&w.comp_ready, 0)
-		return {}, false
+		return {}, {}, false, empty_stamps, 0, false
 	}
 	res := w.comp
 	w.comp = {}
 	w.has_comp = false
+	st := w.comp_stage
+	has_st := w.has_comp_stage
+	w.comp_stage = {}
+	w.has_comp_stage = false
+	stamps := w.comp_stamps
+	n := w.comp_stamp_n
+	w.comp_stamp_n = 0
 	sync.atomic_store(&w.comp_ready, 0)
-	return res, true
+	return res, st, has_st, stamps, n, true
 }
 
 @(private)
@@ -248,10 +345,134 @@ instant_lt_pair :: proc(a_secs: i64, a_nanos: u32, b_secs: i64, b_nanos: u32) ->
 	return a_nanos < b_nanos
 }
 
+Worker_Index_Ctx :: struct {
+	reader:     ^storage.Reader,
+	has_reader: bool,
+	stage:      ^storage.Stage,
+}
+
+worker_idx_read :: proc(ctx: rawptr, offset: u64, buf: []u8) -> (int, S.Error) {
+	c := cast(^Worker_Index_Ctx)ctx
+	if !c.has_reader || c.reader == nil { return 0, .IO }
+	n, e := storage.reader_read_at(c.reader, offset, buf)
+	if e != .None { return n, .IO }
+	return n, .None
+}
+
+worker_idx_write :: proc(ctx: rawptr, buf: []u8) -> S.Error {
+	c := cast(^Worker_Index_Ctx)ctx
+	e := storage.stage_write(c.stage, buf)
+	#partial switch e {
+	case .None: return .None
+	case .Limit: return .LimitExceeded
+	case .Allocation: return .AllocationFailure
+	case: return .IO
+	}
+}
+
+worker_idx_write_at :: proc(ctx: rawptr, offset: u64, buf: []u8) -> S.Error {
+	c := cast(^Worker_Index_Ctx)ctx
+	e := storage.stage_write_at(c.stage, offset, buf)
+	#partial switch e {
+	case .None: return .None
+	case .Limit: return .LimitExceeded
+	case .Allocation: return .AllocationFailure
+	case: return .IO
+	}
+}
+
+record_stamps :: proc(w: ^Worker) {
+	w.stamp_n = 0
+	cfg := w.cfg
+	for f in cfg.files {
+		if w.stamp_n >= MAX_FILES { break }
+		info, err := os.lstat(f.path, w.allocator)
+		if err != nil {
+			if _, is_alloc := err.(mem.Allocator_Error); is_alloc { continue }
+			continue
+		}
+		fullpath := info.fullpath
+		w.stamps[w.stamp_n] = File_Stamp{
+			path = f.path,
+			dev = u64(info.device),
+			ino = u64(info.inode),
+			size = u64(info.size),
+			mtime_nano = time.time_to_unix_nano(info.modification_time),
+		}
+		w.stamp_n += 1
+		if fullpath != "" { delete(fullpath, w.allocator) }
+	}
+}
+
+// worker_scan_indexed runs the indexed scan and stages the next
+// generation (finished, in w.stage) when one is due. The owner
+// thread installs or discards it after fencing (app_next).
+worker_scan_indexed :: proc(w: ^Worker, job: Job, locs: []S.Location, cov: S.Coverage, stop: S.Stop) -> (S.Error, bool) {
+	store := w.store
+	reader, rerr := storage.open_index(store)
+	has_reader := rerr == .None
+	defer if has_reader { storage.close_reader(&reader) }
+	base := storage.index_revision(store)
+	if has_reader {
+		base = storage.Revision{present = true, serial = reader.serial, digest = reader.digest}
+	}
+	stage, berr := storage.begin_index(store, storage.Index_Binding{
+		ticket = job.id, epoch = job.epoch,
+		base_present = base.present, base_serial = base.serial,
+	})
+	if berr != .None {
+		// Frozen/exhausted store: ordinary bounded scan, uncached.
+		return S.refresh(&w.scanner, locs, cov, stop), true
+	}
+	ctx := Worker_Index_Ctx{reader = &reader, has_reader = has_reader, stage = &stage}
+	io := S.Index_IO{
+		ctx = &ctx,
+		read_at = worker_idx_read,
+		write = worker_idx_write,
+		write_at = worker_idx_write_at,
+		has_index = has_reader,
+	}
+	fp := snap.rate_book_fingerprint(snap.RateBook{revision = RATE_REVISION})
+	stats: S.Index_Stats
+	e := S.refresh_indexed(&w.scanner, locs, cov, stop, io, S.Index_Key{
+		schema = S.INDEX_SCHEMA_V, parser = S.PARSER_GENERATION, rate_fingerprint = fp,
+	}, &stats)
+	w.last_index_stats = stats
+	record_stamps(w)
+	if e != .None {
+		storage.discard(&stage)
+		return e, true
+	}
+	if stats.index_unchanged {
+		storage.discard(&stage)
+		return .None, false // generation on disk already current
+	}
+	if stats.index_overflow || stats.write_failed {
+		storage.discard(&stage)
+		return .None, true
+	}
+	if fe := storage.finish_stage(&stage); fe != .None {
+		storage.discard(&stage)
+		return .None, true
+	}
+	w.stage = stage
+	w.has_stage = true
+	return .None, false
+}
+
 // refresh_worker runs one job synchronously on the worker (or, in tests,
 // on the calling thread before the worker starts). scratch is reset by
 // the caller after each job.
 refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> Result {
+	if w.has_stage {
+		storage.discard(&w.stage)
+		w.has_stage = false
+	}
+	w.stamp_n = 0
+	// Directory-filter clones are borrowed by the snapshot request
+	// until finish; freed on every return path.
+	defer free_req_dirs(w)
+	uncached := false
 	cfg := w.cfg
 	now_secs, now_nanos := now_utc(w)
 
@@ -376,7 +597,14 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 
 	cov := S.Coverage{since = S.Instant{secs = sel_start.secs, nanos = sel_start.nanos}, has_since = true, zone_id = ZONE_UTC}
 	test_gate_wait(w, true) // read barrier (tests only)
-	if e := S.refresh(&w.scanner, locs[:], cov, stop); e != .None {
+	scan_err := S.Error.None
+	if w.store != nil {
+		scan_err, uncached = worker_scan_indexed(w, job, locs[:], cov, stop)
+	} else {
+		scan_err = S.refresh(&w.scanner, locs[:], cov, stop)
+		record_stamps(w)
+	}
+	if e := scan_err; e != .None {
 		if e == .Cancelled || stop_requested(stop) {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 		}
@@ -409,6 +637,10 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	case .Daily: cycle = SW.Cycle{kind = .Daily}
 	case .Weekly: cycle = SW.Cycle{kind = .Weekly}
 	}
+	selectors := []SW.MachineSelector{}
+	if len(w.req_dirs) > 0 {
+		selectors = []SW.MachineSelector{{machine = MACHINE, directories = w.req_dirs}}
+	}
 	req := snap.Request{
 		now = SW.Instant{secs = now_secs, nanos = now_nanos},
 		cycle = cycle,
@@ -427,6 +659,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			sources_mask = sources_mask,
 			coverage = cov,
 		}},
+		selectors = selectors,
 	}
 	tk, berr := snap.begin(&w.owner, req)
 	if berr != .None {
@@ -561,7 +794,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		}
 	}
 
-	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok, projection = proj}
+	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok, projection = proj, uncached = uncached}
 	return res
 }
 

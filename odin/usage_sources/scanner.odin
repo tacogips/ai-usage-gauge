@@ -172,11 +172,15 @@ file_state :: struct {
 	sample_count:  int,
 	pending:       string,
 	discarding:    bool,
+	ctx_has_session_row: bool,
 	ctx:           owned_codex_context,
 	counts:        Counts,
 	locals:        [dynamic]local_entry,
 	index:         [dynamic]index_slot,
 	candidate_seq: u64,
+	// Pre-since, pre-winner candidates in file order (indexed runs
+	// only; owned clones, freed with the file state).
+	captured:      [dynamic]Event,
 }
 
 @(private)
@@ -203,6 +207,12 @@ Scanner :: struct {
 	zone_id:      string,
 	has_since:    bool,
 	since:        Instant,
+	// Indexed-refresh instrumentation (refresh_indexed only).
+	capture_enabled: bool,
+	capture_overflow: bool,
+	capture_bytes: u64,
+	capture_count: u64,
+	decode_calls: u64,
 }
 
 @(private)
@@ -294,6 +304,8 @@ free_file_state :: proc(f: ^file_state, a: mem.Allocator) {
 	for &e in f.locals { free_event_strings(&e.ev, a) }
 	if f.locals != nil { delete(f.locals) }
 	if f.index != nil { delete(f.index) }
+	for &ce in f.captured { free_event_strings(&ce, a) }
+	if f.captured != nil { delete(f.captured) }
 	f^ = {}
 }
 
@@ -412,6 +424,7 @@ copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state) -> (file_state,
 	dst.candidate_seq = src.candidate_seq
 	dst.locals.allocator = s.allocator
 	dst.index.allocator = s.allocator
+	dst.captured.allocator = s.allocator
 	e: Error
 	// Keep dst partially built in locals-free form; caller frees via
 	// free_file_state on error after we attach cloned strings.
@@ -426,6 +439,7 @@ copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state) -> (file_state,
 	if dst.ctx.effort, e = clone_str(s, b, src.ctx.effort); e != .None { free_file_state(&dst, s.allocator); return {}, e }
 	dst.ctx.has_directory = src.ctx.has_directory
 	dst.ctx.has_effort = src.ctx.has_effort
+	dst.ctx_has_session_row = src.ctx_has_session_row
 	for src_e in src.locals {
 		cv, ce := clone_event(s, b, src_e.ev)
 		if ce != .None { free_file_state(&dst, s.allocator); return {}, ce }
@@ -617,18 +631,68 @@ before_since_cov :: proc(cov: Coverage, ts: Instant) -> bool {
 	return cov.has_since && instant_lt(ts, cov.since)
 }
 
+// capture_candidate retains one pre-since candidate (file order) for
+// the indexed generation. Bounded by the index limits, never by the
+// scanner bank: over-limit capture stops and marks overflow so the
+// caller discards staging and continues with an ordinary result.
+@(private)
+capture_candidate :: proc(s: ^Scanner, b: ^bank, f: ^file_state, ev: Event) -> Error {
+	if !s.capture_enabled || s.capture_overflow { return .None }
+	text_bytes := u64(len(ev.session_id) + len(ev.request_id) + len(ev.message_id) + len(ev.model) + len(ev.directory) + len(ev.effort))
+	if s.capture_count >= 65536 || text_bytes > 64 * 1024 * 1024 || s.capture_bytes > 64 * 1024 * 1024 - min(text_bytes, 64 * 1024 * 1024) {
+		s.capture_overflow = true
+		return .None
+	}
+	// Clone with the scanner allocator (not bank-charged).
+	out: Event
+	out.source = ev.source
+	out.timestamp = ev.timestamp
+	out.has_directory = ev.has_directory
+	out.has_effort = ev.has_effort
+	out.input_tokens = ev.input_tokens
+	out.output_tokens = ev.output_tokens
+	out.cache_creation_tokens = ev.cache_creation_tokens
+	out.cache_read_tokens = ev.cache_read_tokens
+	out.cache_creation_5m_tokens = ev.cache_creation_5m_tokens
+	out.cache_creation_1h_tokens = ev.cache_creation_1h_tokens
+	cl :: proc(src: string, a: mem.Allocator) -> (string, bool) {
+		if src == "" { return "", true }
+		o, err := strings.clone(src, a)
+		return o, err == nil
+	}
+	ok := true
+	if out.session_id, ok = cl(ev.session_id, s.allocator); !ok { free_event_strings(&out, s.allocator); s.capture_overflow = true; return .None }
+	if out.request_id, ok = cl(ev.request_id, s.allocator); !ok { free_event_strings(&out, s.allocator); s.capture_overflow = true; return .None }
+	if out.message_id, ok = cl(ev.message_id, s.allocator); !ok { free_event_strings(&out, s.allocator); s.capture_overflow = true; return .None }
+	if out.model, ok = cl(ev.model, s.allocator); !ok { free_event_strings(&out, s.allocator); s.capture_overflow = true; return .None }
+	if ev.has_directory {
+		if out.directory, ok = cl(ev.directory, s.allocator); !ok { free_event_strings(&out, s.allocator); s.capture_overflow = true; return .None }
+	}
+	if ev.has_effort {
+		if out.effort, ok = cl(ev.effort, s.allocator); !ok { free_event_strings(&out, s.allocator); s.capture_overflow = true; return .None }
+	}
+	if f.captured == nil { f.captured.allocator = s.allocator }
+	if append(&f.captured, out) == 0 {
+		free_event_strings(&out, s.allocator)
+		s.capture_overflow = true
+		return .None
+	}
+	s.capture_count += 1
+	s.capture_bytes += text_bytes
+	return .None
+}
+
 @(private)
 process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Coverage) -> Error {
 	scratch := s.scratch
 	depth := s.limits.max_depth
 	if f.source == .Claude {
+		s.decode_calls += 1
 		row, disp := decode_claude(line, scratch, depth)
 		switch disp {
 		case .Unrelated: f.counts.unrelated += 1
 		case .Malformed: f.counts.malformed += 1
 		case .Candidate:
-			if before_since_cov(cov, row.timestamp) { f.counts.before_since += 1; return .None }
-			f.counts.candidate += 1
 			ev := Event{
 				source = .Claude, timestamp = row.timestamp,
 				session_id = row.session, request_id = row.request, message_id = row.message,
@@ -638,6 +702,9 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 				cache_creation_tokens = row.cache_creation, cache_read_tokens = row.cache_read,
 				cache_creation_5m_tokens = row.cache_5m, cache_creation_1h_tokens = row.cache_1h,
 			}
+			if ce := capture_candidate(s, b, f, ev); ce != .None { return ce }
+			if before_since_cov(cov, row.timestamp) { f.counts.before_since += 1; return .None }
+			f.counts.candidate += 1
 			e := admit_local(s, b, f, ev)
 			f.candidate_seq += 1
 			return e
@@ -645,13 +712,12 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 		return .None
 	}
 	if f.source == .Antigravity {
+		s.decode_calls += 1
 		row, disp := decode_antigravity(line, scratch, depth)
 		switch disp {
 		case .Unrelated: f.counts.unrelated += 1
 		case .Malformed: f.counts.malformed += 1
 		case .Candidate:
-			if before_since_cov(cov, row.timestamp) { f.counts.before_since += 1; return .None }
-			f.counts.candidate += 1
 			step_buf: [24]u8
 			step_str := format_i64(row.step, step_buf[:])
 			ev := Event{
@@ -662,6 +728,9 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 				input_tokens = row.input, output_tokens = row.output,
 				cache_creation_tokens = row.cache_creation, cache_read_tokens = row.cache_read,
 			}
+			if ce := capture_candidate(s, b, f, ev); ce != .None { return ce }
+			if before_since_cov(cov, row.timestamp) { f.counts.before_since += 1; return .None }
+			f.counts.candidate += 1
 			e := admit_local(s, b, f, ev)
 			f.candidate_seq += 1
 			return e
@@ -669,6 +738,7 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 		return .None
 	}
 	// Codex
+	s.decode_calls += 1
 	row := decode_codex(line, scratch, depth)
 	switch row.kind {
 	case .Unrelated:
@@ -677,6 +747,7 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 		f.counts.malformed += 1
 	case .Session:
 		f.counts.context_rows += 1
+		f.ctx_has_session_row = true
 		changed := len(row.session) > 0 && row.session != f.ctx.session
 		if changed {
 			if e := replace_owned(s, b, &f.ctx.session, row.session); e != .None { return e }
@@ -696,8 +767,6 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 			f.counts.missing_context += 1
 			return .None
 		}
-		if before_since_cov(cov, row.timestamp) { f.counts.before_since += 1; return .None }
-		f.counts.candidate += 1
 		id_buf: [104]u8
 		req, ok := codex_request_identity(row.total, id_buf[:])
 		if !ok { return .Overflow }
@@ -709,6 +778,9 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 			input_tokens = uncached_input(row.last[0], row.last[1]),
 			output_tokens = row.last[2], cache_read_tokens = row.last[1],
 		}
+		if ce := capture_candidate(s, b, f, ev); ce != .None { return ce }
+		if before_since_cov(cov, row.timestamp) { f.counts.before_since += 1; return .None }
+		f.counts.candidate += 1
 		e := admit_local(s, b, f, ev)
 		f.candidate_seq += 1
 		return e
@@ -940,6 +1012,7 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 	} else {
 		new_state.locals.allocator = a
 		new_state.index.allocator = a
+		new_state.captured.allocator = a
 		if new_state.canonical, e = clone_str(s, b, res.canonical); e != .None { return e }
 		if new_state.conversation, e = clone_str(s, b, res.loc.conversation); e != .None { free_file_state(&new_state, a); return e }
 		if res.loc.has_workspace {
@@ -1214,6 +1287,16 @@ refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) 
 		_ = i
 	}
 
+	return finalize_bank(s, b, coverage, stop)
+}
+
+// finalize_bank merges local winners across files, sorts the final
+// event view and commits the staging bank (freeing the old current).
+// Shared by refresh and refresh_indexed so both paths publish
+// identical views for identical inputs.
+@(private)
+finalize_bank :: proc(s: ^Scanner, b: ^bank, coverage: Coverage, stop: Stop) -> Error {
+	a := s.allocator
 	// Merge local winners. Temporary merge arrays are charged against
 	// max_total_bytes alongside both banks before they are allocated.
 	// refs (entries), winners (<= entries) and the final events slice
