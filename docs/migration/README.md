@@ -1,10 +1,10 @@
 # Gauge migration and acceptance plan
 
-The port is incomplete. At 2c424fd the tested packages include usage window
-arithmetic, tray projection and hosting, scene generation, painting and resident
-lifetime. Synthetic events can exercise these boundaries. A user still needs
-a distributable app that discovers and prices real records, refreshes on its
-own, and explains missing or stale values.
+The Odin app can ingest explicitly selected local records, price them and
+refresh the tray and dashboard. See the [resident review](../../odin/gauge_app/review.md)
+and [native window review](../../odin/dashboard_surface/review.md). These cover
+the application with generated inputs. Distribution, durable storage, provider
+limits, remote sources and the remaining device checks are still open.
 
 ## Evidence and decisions
 
@@ -53,7 +53,7 @@ No old database importer is required. Keep original user files untouched.
    Show unpriced counts. Compare full and incremental totals, cross-midnight
    blocks, local DST boundaries, rolling budgets, pinned history and reset
    cycles. Prove conservation and check overflow before publication.
-3. **Resident**. Wire gauge_app to the same snapshot for tray and dashboard.
+3. **Resident**. Keep the tray and dashboard on the same published snapshot.
    Run with a synthetic directory, append a record while closed, reopen and
    check labels, rings, ratio text and totals. Test launch at login, duplicate
    launch, settings edits, reopen during close, quit during refresh, idle

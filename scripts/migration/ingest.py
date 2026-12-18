@@ -70,6 +70,24 @@ JOBS = {
     decisions without changing OS settings. Verify pixel composition over two backings
     through public Gekko test infrastructure. Record exact observations and outstanding
     limitations. Use the real UI, never a replacement demo.""",
+    "usage_storage": """Deliver Storage from docs/migration/README.md. Integrate durable
+    preferences and separately disposable derived data into the real resident app.
+    Also allowed: odin/gauge_app including app, and necessary APIs and tests under
+    usage_sources and usage_snapshot. Preserve every existing check and verifier.
+    Use the exclusive state directory and explicit source selection. Bound parsing,
+    version the format and define startup precedence. Never persist credentials,
+    raw conversations or source lines. No GUI imports in the storage library.
+    Restore selected sources, names, dashboard preferences and reset policy after
+    restart and cache eviction. Preserve corrupt or newer settings without silently
+    replacing them. Publish complete generations via atomic replacement. Key by
+    source identity, schema, parser and pricing generation. Handle rotation,
+    truncation, partial records, stale results, corruption, short writes and OOM.
+    Measure cold and warm load, filtered query latency and memory on fixed corpora.
+    Require cold rebuild equivalence and no reparsing of unchanged session bodies.
+    check.py must exercise production persistence, scanner, snapshot and app startup
+    on isolated generated files, process death before and after commit, restart,
+    cache clear and precise mutation controls. No real data or OS preference edits.
+    Add integration tests in odin/gauge_app/app. Both app modes are required.""",
 }
 COMMON = """Work from the ai-usage-gauge checkout. Read AGENTS.md and Odin and Raven
 skills. Read docs/migration/README.md and reconcile relevant sources.tsv and
@@ -176,7 +194,7 @@ def expired_entry(base, pkg):
     return restart("gauge-" + pkg, tail)
 
 
-def main(*, recheck_sources=False, surface_only=False):
+def main(*, recheck_sources=False, surface_only=False, storage_only=False):
     os.chdir(ROOT)
     base = ROOT / ".raven/usage-migration"
     base.mkdir(parents=True, exist_ok=True)
@@ -184,7 +202,8 @@ def main(*, recheck_sources=False, surface_only=False):
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     reference = prepare_reference(base)
     print("reference", BASE, reference, flush=True)
-    for pkg in (("dashboard_surface",) if surface_only else JOBS):
+    selected = ("usage_storage",) if storage_only else ("dashboard_surface",) if surface_only else JOBS
+    for pkg in selected:
         if pkg == "usage_sources" and recheck_sources:
             stage = ROOT / "odin" / pkg
             if ((stage / "design-review.md").read_text().splitlines()[0] != "APPROVED"
@@ -237,8 +256,11 @@ def main(*, recheck_sources=False, surface_only=False):
 if __name__ == "__main__":
     import argparse
     parser = argparse.ArgumentParser()
-    parser.add_argument("--surface-only", action="store_true",
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--storage-only", action="store_true",
+                      help="run persistence against the reviewed resident application")
+    mode.add_argument("--surface-only", action="store_true",
                         help="run dashboard composition in a separate checkout with resident code")
-    parser.add_argument("--recheck-sources", action="store_true",
+    mode.add_argument("--recheck-sources", action="store_true",
                         help="verify an existing approved scanner design after a workflow change")
     main(**vars(parser.parse_args()))

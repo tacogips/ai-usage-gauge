@@ -75,10 +75,15 @@ def check():
                 (stage / "design-review.md").write_text("APPROVED\n")
                 queue.main(recheck_sources=True)
                 assert entries == ["verify"] + [None] * len(queue.JOBS)
+                order = ["gauge-" + pkg for pkg in queue.JOBS]
+                assert attempts == [order[0], *order]
+                attempts.clear()
+                entries.clear()
+                queue.main(storage_only=True)
+                assert attempts == ["gauge-usage_storage"] * 2
+                assert entries == [None, None]
             finally:
                 queue.os.chdir(Path(__file__).resolve().parents[2])
-        order = ["gauge-" + pkg for pkg in queue.JOBS]
-        assert attempts == [order[0], *order]
 
 
 if __name__ == "__main__":

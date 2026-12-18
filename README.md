@@ -16,15 +16,18 @@ to check incremental reads, file replacement, cancellation and replay.
 The [snapshot package](odin/usage_snapshot/design.md) combines scanner
 results and rates into an immutable usage report. Run
 `mise run verify:usage-snapshot` to check publication, pricing and replay.
-The resident app still needs to refresh the tray and dashboard from this
-report.
+The [resident coordinator](odin/gauge_app/app/main.odin) refreshes the tray
+and dashboard from the same report. Run `mise run verify:gauge-app` to test
+publication and recovery with generated records.
 
 The native UI port uses [Gekko](https://github.com/tacogips/gekko).
 The [tray model](.riela/workflows/tray-model) owns usage text, icon pixels,
 menu selections and app commands. Gekko owns the macOS status item and
 native menu lifecycle. The [dashboard](.riela/workflows/dashboard-scene)
-maps usage aggregates to interactive Gekko scenes. These UI workflows are
-in progress. The Rust application remains available on the main branch.
+maps usage aggregates to interactive Gekko scenes. The [surface review](odin/dashboard_surface/review.md)
+covers blur requests, opaque fallback, focus and resizing. Run
+`mise run verify:dashboard-surface` to check the live macOS window.
+Physical display changes and sleep/wake still need device testing. The Rust application remains available on the main branch.
 
 ```sh
 git submodule update --init --recursive

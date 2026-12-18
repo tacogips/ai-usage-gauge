@@ -9,7 +9,7 @@ import tempfile
 
 os.chdir(Path(__file__).resolve().parents[2])
 parser = argparse.ArgumentParser()
-parser.add_argument("package", choices=("usage_sources", "usage_snapshot", "gauge_app", "dashboard_surface"))
+parser.add_argument("package", choices=("usage_sources", "usage_snapshot", "gauge_app", "dashboard_surface", "usage_storage"))
 parser.add_argument("--strict", action="store_true", help="Fail the process when a check fails")
 args = parser.parse_args()
 pkg = args.package
@@ -34,6 +34,15 @@ commands.extend([
     ["python", "-B", "tests/ui_boundary.py"],
     audit,
 ])
+if pkg == "usage_storage":
+    for mode in ("none", "speed"):
+        for action in ("build", "test"):
+            command = ["odin", action, "odin/gauge_app/app", "-o:" + mode,
+                       "-collection:gekko=vendor/gekko", "-custom-attribute:raven_checked,raven_wrap",
+                       "-out:" + str(evidence / ("app-" + action + "-" + mode))]
+            if action == "test":
+                command.extend(["-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1"])
+            commands.insert(-1, command)
 if pkg == "dashboard_surface":
     commands.insert(-1, ["python", "-B", "odin/dashboard_surface/test_tlc.py"])
     commands.insert(-1, ["python", "-B", "scripts/migration/test_surface_live.py"])

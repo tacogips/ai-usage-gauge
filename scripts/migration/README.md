@@ -1,7 +1,7 @@
 # Riela migration queue
 
 Run provider ingestion, snapshots, resident application wiring and dashboard
-composition in order. With an existing resident application and the Gekko
+composition and storage in order. With an existing resident application and the Gekko
 appearance API pinned, run the surface stage separately in its own checkout
 with `sh scripts/migration/start.sh --surface-only`. This does not certify
 the upstream resident implementation. Merge only after both reviews.
@@ -50,3 +50,12 @@ and proof against their reviewed revision, then run
 The checkout lock still applies. The first source job starts with real
 verification. Failed checks go to Ember. Snapshot and application stages
 start with their own design reviews as usual.
+
+## Storage
+
+Run `sh scripts/migration/start.sh --storage-only` in a fresh checkout with
+the reviewed resident and dashboard code. This stage tests crash recovery,
+cache invalidation and preference retention against generated data. Recheck
+with `mise exec -- python -B scripts/migration/verify.py usage_storage --strict`
+after building the pinned Raven CLI. The verifier builds and tests the
+application entry point in debug and optimized modes.
