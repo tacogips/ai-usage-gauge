@@ -25,6 +25,27 @@ when ODIN_TEST {
 	@(private = "package")
 	test_scope: ^Scope
 
+	// Public-in-test read-only scene aggregate for integrators'
+	// live acceptance (gauge_app G2): same real query as below.
+	test_scene_tokens :: proc() -> (tokens: u64, present, ok: bool) {
+		return test_scene_total()
+	}
+
+	// Same live query plus the 30-day total cost as scalar decimal
+	// fields (Pass-3 B3: G2 must read $1.50/$3.00 from the scene,
+	// not only tokens).
+	test_scene_cost :: proc() -> (tokens: u64, cost_mag: u128, cost_scale: u8, cost_neg: bool, present, ok: bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
+			return
+		}
+		v, vok := ds.query_view(&sc.attempt.sc, .Days30, 0)
+		if !vok || v == nil {
+			return
+		}
+		return v.total.tokens, v.total.t.cost.mag, v.total.t.cost.scale, v.total.t.cost.neg, v.total.present, true
+	}
+
 	// Read-only aggregate of the live scene (30-day, all providers) from the real
 	// dashboard_scene query, used to prove which snapshot a live attempt rendered.
 	@(private = "package")

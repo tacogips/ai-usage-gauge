@@ -63,6 +63,7 @@ Ctx :: struct {
 	panel_attempt:   u64,
 	feedback:        [gauge.MAX_REASON_BYTES]u8,
 	feedback_len:    u8,
+	launch:          gauge.Launch_Adapter, // injected; zero = Unavailable
 }
 
 now_mono_secs :: proc() -> i64 {
@@ -84,6 +85,15 @@ set_ctx_feedback :: proc(c: ^Ctx, text: string) {
 }
 
 ctx_feedback :: proc(c: ^Ctx) -> string { return string(c.feedback[:c.feedback_len]) }
+
+// Transient launch feedback ends at the next lifecycle progress
+// (Refresh/Edit_Query/Cancel step, a publishing Complete, or panel
+// close) -- never inside build_snapshot, and never permanently in
+// the CLI build where the adapter cannot confirm a change (B2).
+clear_ctx_feedback :: proc(c: ^Ctx) {
+	c.feedback_len = 0
+	gauge.panel_set_feedback(&c.panel, "")
+}
 
 launch_get :: proc(ctx: rawptr) -> gauge.Launch_Login {
 	_ = ctx
@@ -122,9 +132,20 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	ev := ev_in
 	ev.binding_key = binding_key_now(c)
+	// Explicit user-driven lifecycle progress clears transient
+	// launch feedback before the transition (B2).
+	if ev.kind == .Refresh || ev.kind == .Edit_Query || ev.kind == .Cancel {
+		clear_ctx_feedback(c)
+	}
 	st, eff := gauge.step(c.state, ev)
 	c.state = st
 	execute_effects(c, eff)
+	// A completion that actually publishes (Ready/Error) is also
+	// lifecycle progress: the transient warning must not wedge the
+	// tray across later refreshes (B2).
+	if ev.kind == .Complete && eff.publish != gauge.Publish_Kind.None {
+		clear_ctx_feedback(c)
+	}
 	return eff
 }
 
@@ -157,22 +178,35 @@ build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	switch s.status {
 	case .Loading:
 		b.snap.content = .Loading
-		b.snap.reason = set_bank_reason(b, "Loading usage")
+		// Surface stored feedback (e.g. launch-at-login unavailable)
+		// via tray.error even while Loading (B2); sample stays absent.
+		reason_l := "Loading usage"
+		if c.feedback_len > 0 { reason_l = ctx_feedback(c) }
+		b.snap.reason = set_bank_reason(b, reason_l)
+		if c.feedback_len > 0 {
+			tray.error.present = true
+			tray.error.value = b.snap.reason
+		}
 		tray.now.secs = 0
 	case .Canceled:
 		// Absent tray sample on error/canceled: never leak stale spend
-		// from a prior success into tray.sample (B5).
+		// from a prior success into tray.sample (B5). Real canceled
+		// text outranks transient launch feedback (B2).
 		b.snap.content = .Error
-		reason := "Refresh canceled; choose Refresh to retry"
-		if c.feedback_len > 0 { reason = ctx_feedback(c) }
-		b.snap.reason = set_bank_reason(b, reason)
+		b.snap.reason = set_bank_reason(b, "Refresh canceled; choose Refresh to retry")
 		tray.error.present = true
 		tray.error.value = b.snap.reason
 	case .Error:
 		b.snap.content = .Error
+		// Real diagnostics (missing/malformed/unpriced/clock) outrank
+		// transient launch feedback; feedback is only the fallback
+		// when no real error is stored (B2).
 		reason := "Usage unavailable; retry shortly"
-		if s.has_error { reason = gauge.reason_string(&s.last_error) }
-		if c.feedback_len > 0 { reason = ctx_feedback(c) }
+		if s.has_error {
+			reason = gauge.reason_string(&s.last_error)
+		} else if c.feedback_len > 0 {
+			reason = ctx_feedback(c)
+		}
 		b.snap.reason = set_bank_reason(b, reason)
 		tray.error.present = true
 		tray.error.value = b.snap.reason
@@ -183,8 +217,15 @@ build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 			break
 		}
 		b.snap.content = .Ready
-		b.snap.reason = set_bank_reason(b, "")
-		c.feedback_len = 0
+		// Keep Ready spend (fill_ready below) AND surface stored
+		// feedback via tray.error (B2): never wipe feedback_len here,
+		// or an unavailable launch would vanish silently in Ready.
+		// Feedback clears only on a confirmed launch change.
+		b.snap.reason = set_bank_reason(b, ctx_feedback(c) if c.feedback_len > 0 else "")
+		if c.feedback_len > 0 {
+			tray.error.present = true
+			tray.error.value = b.snap.reason
+		}
 		if !fill_ready(c, b, &s.last_projection) { return false }
 	}
 	return true
@@ -309,26 +350,32 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 		if c.feedback_len > 0 { gauge.panel_set_feedback(&c.panel, ctx_feedback(c)) }
 		c.open_requested = true
 	case .SetLaunchAtLogin:
-		adapter := gauge.Launch_Adapter{get = launch_get, set = launch_set, ctx = nil}
-		got := adapter.set(adapter.ctx, intent.flag)
+		// Injected adapter (B2): production injects launch_get/set in
+		// run_app; tests inject a reversible fake. A zero adapter is
+		// honestly Unavailable, never a hardcoded dead path.
+		adapter := c.launch
+		got := gauge.Launch_Login.Unavailable
+		if adapter.set != nil { got = adapter.set(adapter.ctx, intent.flag) }
 		if got == .Unavailable {
 			gauge.panel_set_feedback(&c.panel, "Launch at login unavailable in this build; setting unchanged")
 			// Visible even while the dashboard/panel is closed: the
-			// next snapshot carries it as tray error + reason (B5).
+			// next snapshot carries it as tray error + reason in
+			// Loading, Ready, Error and Canceled alike (B2/B5).
 			// Prior checkbox kept: settings.login untouched.
 			set_ctx_feedback(c, "Launch at login unavailable in this build; setting unchanged")
 			c.publish_pending = true
+		} else if adapter.get != nil && adapter.get(adapter.ctx) == got {
+			// Read back before showing success; confirmed change
+			// clears any earlier feedback.
+			patch := gauge.Patch{login_set = true, login = got}
+			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
+			c.feedback_len = 0
+			gauge.panel_set_feedback(&c.panel, "")
+			c.publish_pending = true
 		} else {
-			// Read back before showing success.
-			back := adapter.get(adapter.ctx)
-			if back == got {
-				patch := gauge.Patch{login_set = true, login = back}
-				_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
-			} else {
-				gauge.panel_set_feedback(&c.panel, "Launch at login could not be confirmed")
-				set_ctx_feedback(c, "Launch at login could not be confirmed")
-				c.publish_pending = true
-			}
+			gauge.panel_set_feedback(&c.panel, "Launch at login could not be confirmed")
+			set_ctx_feedback(c, "Launch at login could not be confirmed")
+			c.publish_pending = true
 		}
 	case .SetShowCost:
 		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{show_cost_set = true, show_cost = intent.flag}, configured = c.configured_mask})
@@ -373,7 +420,9 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
 		}
 	case .Cancel_Refresh:
 		_ = do_step(c, gauge.Event{kind = .Cancel})
-	case .Close, .None:
+	case .Close:
+		clear_ctx_feedback(c) // panel close ends transient feedback (B2)
+	case .None:
 	}
 }
 
@@ -415,6 +464,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		if v.phase != .Live || (v.attempt != 0 && v.attempt != c.panel_attempt) {
 			c.panel = {}
 			c.panel_attempt = 0
+			c.feedback_len = 0 // window close is lifecycle progress (B2)
 		}
 	}
 
@@ -463,8 +513,13 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	// next revision: if allocation fails no offer is outstanding.
 	if c.publish_pending && c.state.outstanding_offer == 0 && !v.quitting {
 		c.publish_pending = false
-		peek_rev := c.state.issued_revision + 1
-		if peek_rev != 0 {
+		if c.state.issued_revision == max(u64) {
+			// Exhaustion stop (N5): still step Offer so the
+			// coordinator's checked_succ failure latches stopping
+			// (eff.stop -> want_quit) instead of silently skipping.
+			_ = do_step(c, gauge.Event{kind = .Offer})
+		} else {
+			peek_rev := c.state.issued_revision + 1
 			idx := 1 - c.accepted_idx
 			if build_snapshot(c, idx, peek_rev) {
 				eff := do_step(c, gauge.Event{kind = .Offer})
@@ -483,6 +538,14 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 	}
 
+	// Publication above may have latched want_quit (revision
+	// exhaustion / bank OOM / failed Offer); emit Quit this turn,
+	// not one turn late (N1).
+	if c.want_quit && !v.quitting {
+		out.command = .Quit
+		c.want_quit = false
+	}
+
 	if c.panel.active && v.phase == .Live && v.attempt != 0 {
 		c.panel_attempt = v.attempt
 	}
@@ -496,6 +559,10 @@ app_action :: proc(intent: tm.Intent, user: rawptr) {
 	c := (^Ctx)(user)
 	if c.pending_n >= len(c.pending) {
 		gauge.panel_set_feedback(&c.panel, "Another request is still being applied")
+		// Also surface via tray feedback so overflow is not silent
+		// while the settings panel is closed (N2).
+		set_ctx_feedback(c, "Another request is still being applied")
+		c.publish_pending = true
 		return
 	}
 	c.pending[c.pending_n] = intent
@@ -514,7 +581,7 @@ acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
 	existed := pre_err == nil
 	if err := os.make_directory_all(state_dir); err != nil && err != .Exist { return false, false }
 	dir_c := strings.clone_to_cstring(state_dir, context.temp_allocator)
-	dir_fd := posix.open(dir_c, {.DIRECTORY})
+	dir_fd := posix.open(dir_c, {.DIRECTORY, .NOFOLLOW})
 	if dir_fd < 0 { return false, false }
 	defer _ = posix.close(dir_fd)
 	// Directory must be private and writable: directory-owned, owner-only
@@ -566,6 +633,10 @@ acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
 	return false, true
 }
 
+free_banks :: proc(c: ^Ctx) {
+	for i in 0 ..< 2 { bank_free(&c.banks[i], c.allocator) }
+}
+
 release_lock :: proc(c: ^Ctx) {
 	if c.has_lock {
 		_ = posix.close(c.lock_fd)
@@ -580,7 +651,9 @@ main :: proc() {
 	mem.tracking_allocator_init(&track, context.allocator)
 	allocator := mem.tracking_allocator(&track)
 	code := run_app(allocator)
-	mem.tracking_allocator_destroy(&track)
+	// Check leaks/bad frees BEFORE destroying the tracker (B3):
+	// tracking_allocator_destroy clears allocation_map and
+	// bad_free_array, so checking after it is a literal no-op.
 	if len(track.allocation_map) > 0 || len(track.bad_free_array) > 0 {
 		for _, e in track.allocation_map {
 			fmt.eprintfln("gauge: leak of %d bytes at %v", e.size, e.location)
@@ -590,6 +663,7 @@ main :: proc() {
 		}
 		code = 1
 	}
+	mem.tracking_allocator_destroy(&track)
 	os.exit(code)
 }
 
@@ -601,7 +675,15 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	}
 	ctx := Ctx{allocator = allocator, offered_idx = -1}
 	ctx.cfg = cfg
+	ctx.launch = gauge.Launch_Adapter{get = launch_get, set = launch_set}
+	// Registered first so LIFO exit releases the lock LAST, after
+	// destroy_worker (joins the thread) and destroy_config (N3).
+	// release_lock is a no-op until has_lock is set.
+	defer release_lock(&ctx)
 	defer gauge.destroy_config(&ctx.cfg)
+	// Banks via defer (N3): every early return after the first
+	// build_snapshot frees them; bank_free is idempotent.
+	defer free_banks(&ctx)
 	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
 
 	settings := gauge.default_settings(ctx.configured_mask)
@@ -627,7 +709,6 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 		fmt.eprintfln("gauge: cannot lock the state directory")
 		return 1
 	}
-	defer release_lock(&ctx)
 
 	// Initial snapshot: revision 1 Loading in bank 0.
 	ctx.accepted_idx = 0
@@ -649,11 +730,11 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 		allocator = allocator,
 	})
 
-	// Signal, join once outside run, drain, then release banks and lock.
+	// Signal, join once outside run, drain; banks are released by
+	// the free_banks defer and the lock last (N3).
 	gauge.signal_stop(&ctx.worker)
 	gauge.stop_worker(&ctx.worker)
 	_, _ = gauge.take_completion(&ctx.worker)
-	for i in 0 ..< 2 { bank_free(&ctx.banks[i], allocator) }
 
 	clean := rep.severity == .Clean || rep.severity == .Recovered
 	if !clean {
