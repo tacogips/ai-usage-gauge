@@ -272,7 +272,9 @@ def mirror(run: Run, name: str) -> Path:
     dest = hashed_dir(run.R / name, ROOT / PKG) / "mirror"
     dest.mkdir(parents=True)
     skip = shutil.ignore_patterns(".git", ".raven", "__pycache__", "node_modules", ".builds", "_apalache-out")
-    for entry in ("odin", "vendor", "scripts", "cli", "tests", ".agents", "lean-odin", "bin"):
+    # deps.py resolves each --forbid directory before compiling. Keep the
+    # historical verification package visible as well as Raven's pinned one.
+    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", ".agents", "lean-odin", "bin"):
         src = ROOT / entry
         if src.is_dir():
             shutil.copytree(src, dest / entry, ignore=skip, symlinks=True, ignore_dangling_symlinks=True)
