@@ -350,6 +350,24 @@ exec_answer_dispositions :: proc(t: ^testing.T) {
 }
 
 @(test)
+exec_window_allocation_failure_retires_only_this_attempt :: proc(t: ^testing.T) {
+	log: X_Log
+	sc := x_scope(&log, context.allocator)
+	sc.s = pol.State{phase = .Live, serial = 1, outstanding = 1, initialized = true, attached = true}
+	handle_ended(&sc, win.Resident_Event{phase = .Ended, attempt = 1, result = win.Result{failure = .Allocation}})
+	testing.expect_value(t, sc.report.ended, u64(1))
+	testing.expect_value(t, sc.report.first_error.code, Error.Window)
+	testing.expect_value(t, sc.report.first_error.window.failure, win.Failure.Allocation)
+	testing.expect_value(t, sc.report.first_terminal.code, Error.None)
+	testing.expect_value(t, sc.s.phase, pol.Phase.Retired)
+	testing.expect_value(t, sc.s.terminal, pol.Fault.None)
+	begin_idle(&sc, 1)
+	testing.expect_value(t, sc.report.releases, u64(1))
+	testing.expect_value(t, sc.report.opens, u64(0))
+	testing.expect_value(t, sc.s.serial, u64(1))
+}
+
+@(test)
 exec_handle_ended_guards_stale_boundaries :: proc(t: ^testing.T) {
 	log: X_Log
 	sc := x_scope(&log, context.allocator)

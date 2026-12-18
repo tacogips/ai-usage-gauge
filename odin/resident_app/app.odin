@@ -467,7 +467,7 @@ classify :: proc(r: win.Result) -> pol.Fault {
 		return .None
 	case .Bad_Config, .Not_Main_Thread, .Nested_Run:
 		return .Terminal
-	case .Renderer, .Block, .Class, .Window, .View, .Delegate, .Tracking, .Timer, .Wake, .Init_Rejected, .Front, .Metrics, .Draw_Rejected, .Frame_Contract, .Command_Buffer, .Submission, .Gpu, .Drain_Timeout, .Loop_Exited:
+	case .Allocation, .Renderer, .Block, .Class, .Window, .View, .Delegate, .Tracking, .Timer, .Wake, .Init_Rejected, .Front, .Metrics, .Draw_Rejected, .Frame_Contract, .Command_Buffer, .Submission, .Gpu, .Drain_Timeout, .Loop_Exited:
 		return .Attempt
 	}
 	return .Attempt

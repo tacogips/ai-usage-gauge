@@ -90,7 +90,7 @@ TRANSITIVE_DIRS = {
 # Directories that enter a `-test` closure only through dependency packages' own `#+test` files
 # (observed in verify attempt 5 for api_test in both modes). They are never in the production
 # closures, which stay checked without this allowance (closure-resident_app, closure-consumer).
-DEP_TEST_ONLY_DIRS = {"odin/dashboard_scene/replay/decode", "vendor/raven/quint-odin", "vendor/gekko/paths"}
+DEP_TEST_ONLY_DIRS = {"odin/dashboard_scene/replay/decode", "vendor/raven/quint-odin", "vendor/gekko/paths", "vendor/gekko/ime"}
 FORBIDDEN_IN_PRODUCTION = (
     "odin/resident_app/replay", "odin/resident_app/api_test", "quint-odin", "vendor/raven/quint-odin",
 )
