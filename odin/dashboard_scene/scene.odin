@@ -30,6 +30,7 @@ Scene :: struct {
 	reason:      string, // owned; shown in Error mode
 	busy:        bool,
 	initialized: bool,
+	resident:    bool, // transmitting resident style: no root C_BG fill
 	last_reject: dst.Reject,
 }
 
@@ -135,12 +136,26 @@ stage_and_commit :: proc(s: ^Scene, cand: dst.State, src: ^Source_Data, reason: 
 
 // Initialize a Loading scene at valid metrics. `s` must be a zero record.
 init :: proc(s: ^Scene, w, h, scale: i64, allocator := context.allocator) -> Error {
+	return init_with_style(s, w, h, scale, allocator, false)
+}
+
+// Same parameters as init, for the resident dashboard: the root C_BG fill is
+// skipped on every mode so the straight-alpha clear alone supplies the field
+// (transmitting over the window backdrop, or solid on fallback). The style
+// flag is immutable for the scene's lifetime.
+init_resident :: proc(s: ^Scene, w, h, scale: i64, allocator := context.allocator) -> Error {
+	return init_with_style(s, w, h, scale, allocator, true)
+}
+
+@(private)
+init_with_style :: proc(s: ^Scene, w, h, scale: i64, allocator: mem.Allocator, resident: bool) -> Error {
 	s^ = {}
 	state, ok := dst.init(dst.Viewport{w, h, scale})
 	if !ok {
 		return .Metrics
 	}
 	s.allocator = allocator
+	s.resident = resident
 	s.st = state
 	s.next_id = 1
 	ui.window_init(&s.win, allocator)

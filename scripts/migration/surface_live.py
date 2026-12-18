@@ -7,13 +7,79 @@ import subprocess
 import sys
 
 
+# These observations can be skipped by a conditional in the native test.
+# Require them independently of its aggregate success marker.
+REQUIRED = set("""
+s1_downgrade_sticky s1_reopen_fresh s1_invalid_rejected
+s2_no_full_fill s2_capture_blur s2_gap_premul s2_gap_composite_black
+s2_gap_composite_white s2_blur_separates s2_opaque_invariant s2_text_contrast
+s2_data_contrast s2_swatch_contrast s2_capture_no_labels s2_labels_omitted_diff
+s2_capture_solid s2_solid_independent s2_capture_blur_2x s2_gap_premul_2x
+s2_teal_bars_2x s2_gap_composite_2x s2_capture_resized s2_gap_premul_resized
+s2_card_interior_resized s2_capture_settings s2_settings_gap_composite
+s2_settings_gap_separates s2_settings_contrast
+s3_live_blur s3_live_clear s3_scene_total s3_scene_output s3_pick_range
+s3_pick_day s3_pick_gap s3_mouse_range s3_gap_miss s3_tab_focus
+s3_resize_focus_kept s3_resize_range_kept s3_pick_day_resized s3_day_pin
+s3_settings_isolation s3_settings_focus_redraw s3_settings_return_pick_range
+s3_settings_return_pick_day s3_idle_submitted_frozen s3_closed_idle
+s3_reopen_blur s3_reopen_clear s3_reopen_total
+""".split())
+ENDED = re.compile(
+    r"SURFACE_EVIDENCE ended attempt=([12]) appearance_blur=true gpu_ok=true "
+    r"counts_ok=true close_match=true submitted=([1-9][0-9]{0,19}) "
+    r"finished=\2 completed=\2 failed=0"
+)
+RESULT = ("SURFACE_EVIDENCE result severity=Clean first=None/None terminal=None "
+          "opens=2 ended=2 releases=2 cleanup=true serial=2 released=2 bad=0 stage=8")
+
+
 def accepted(status, text):
-    return (status == 0 and text.splitlines().count("GAUGE_SURFACE_OK") == 1
-            and "Metal API Validation Enabled" in text
-            and re.search(r"^Finished 1 test in .*The test was successful\.$", text, re.M)
-            and not re.search(r"failed assertion|GPU[^\n]*(?:Fault|Hang|Timeout|Error)|"
-                              r"command buffer[^\n]*(?:aborted|failed|error)|bad free|"
-                              r"memory leak|validate[^\n]*error", text, re.I))
+    if status != 0 or re.search(
+            r"failed assertion|\[FATAL\]|bounds check failed|panic:|GPU[^\n]*(?:Fault|Hang|Timeout|Error)|"
+            r"command buffer[^\n]*(?:aborted|failed|error)|bad free|memory leak|validate[^\n]*error",
+            text, re.I):
+        return False
+    checks = set()
+    events = []
+    for line in text.splitlines():
+        if line.startswith("SURFACE_CHECK"):
+            match = re.fullmatch(r"SURFACE_CHECK (s[123]_\w+) ok=true", line)
+            if not match:
+                return False
+            if events and events[-1] in ("2", "result", "ok", "summary"):
+                return False
+            checks.add(match[1])
+        elif line.startswith("SURFACE_EVIDENCE s2 labels_diff"):
+            match = re.fullmatch(
+                r"SURFACE_EVIDENCE s2 labels_diff=([0-9]{1,7}) "
+                r"text_with=([0-9]{1,7}) text_without=([0-9]{1,7})", line)
+            if not match:
+                return False
+            diff, ink, control = map(int, match.groups())
+            if not (100 < diff <= 960 * 720 and control < ink <= 960 * 720
+                    and ink - control <= diff):
+                return False
+            events.append("labels")
+        elif line.startswith("SURFACE_EVIDENCE ended"):
+            match = ENDED.fullmatch(line)
+            if not match:
+                return False
+            events.append(match[1])
+        elif line.startswith("SURFACE_EVIDENCE result"):
+            if line != RESULT:
+                return False
+            events.append("result")
+        elif line.startswith("GAUGE_SURFACE_OK"):
+            if line != "GAUGE_SURFACE_OK":
+                return False
+            events.append("ok")
+        elif line.startswith("Finished "):
+            if not re.fullmatch(r"Finished 1 test in .+\. The test was successful\.", line):
+                return False
+            events.append("summary")
+    return ("Metal API Validation Enabled" in text and REQUIRED <= checks
+            and events == ["labels", "1", "2", "result", "ok", "summary"])
 
 
 def main(directory):

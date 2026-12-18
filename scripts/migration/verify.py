@@ -31,6 +31,8 @@ commands.extend([
     audit,
 ])
 if pkg == "dashboard_surface":
+    commands.insert(-1, ["python", "-B", "odin/dashboard_surface/test_tlc.py"])
+    commands.insert(-1, ["python", "-B", "scripts/migration/test_surface_live.py"])
     commands.insert(-1, ["python", "-B", "scripts/migration/surface_live.py", str(evidence)])
 ok = False
 with log.open("w") as out:

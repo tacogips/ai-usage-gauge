@@ -11,6 +11,7 @@ import "core:mem"
 import ds "../dashboard_scene"
 import dst "../dashboard_scene/state"
 import dp "../dashboard_paint"
+import dsurf "../dashboard_surface"
 import gp "gekko:scene_paint"
 import ui "gekko:ui"
 import win "gekko:window"
@@ -60,6 +61,117 @@ when ODIN_TEST {
 		}
 		return v.total.tokens, v.total.present, true
 	}
+
+	// Test-only scalar copies at the submit boundary: the actual clear and
+	// frame sequence submitted for the live attempt, recorded by the
+	// production draw path itself. Never reconstructed from an oracle.
+	@(private = "package")
+	test_last_clear :: proc() -> (clear: [4]f32, sequence: u64, count: u64, ok: bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil {
+			return
+		}
+		return sc.attempt.test_last_clear, sc.attempt.test_last_sequence, sc.attempt.test_clears, true
+	}
+
+	@(private = "package")
+	test_live_appearance :: proc() -> (win.Appearance, bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
+			return {}, false
+		}
+		return win.current_appearance(sc.attempt.win), true
+	}
+
+	@(private = "package")
+	test_live_window :: proc() -> ^win.Window {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil {
+			return nil
+		}
+		return sc.attempt.win
+	}
+
+	@(private = "package")
+	test_scene_stats :: proc() -> (labels, commands: int, ok: bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
+			return
+		}
+		v := ds.view(&sc.attempt.sc)
+		return len(v.labels), len(v.commands), true
+	}
+
+	@(private = "package")
+	test_scene_target_point :: proc(t: dst.Target) -> (x, y: f64, ok: bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
+			return
+		}
+		return ds.find_target_point(&sc.attempt.sc, t)
+	}
+
+	@(private = "package")
+	test_scene_observe :: proc() -> (ds.Observation, bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
+			return {}, false
+		}
+		return ds.observe(&sc.attempt.sc), true
+	}
+
+	@(private = "package")
+	test_settings_clears :: proc() -> (count: u64, last: [4]f32, ok: bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil {
+			return
+		}
+		return sc.attempt.test_settings_clears, sc.attempt.test_last_settings_clear, true
+	}
+
+	// Resolve one logical point through the production dashboard_scene
+	// pick path on the live attempt scene.
+	@(private = "package")
+	test_scene_pick :: proc(x, y: f64) -> (ds.Pick_Result, ds.Error, bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
+			return {}, .Closed, false
+		}
+		r, e := ds.pick(&sc.attempt.sc, x, y)
+		return r, e, true
+	}
+
+	// The final appearance h_close copied before unbinding, readable
+	// during the matching Ended callback while the attempt still exists.
+	@(private = "package")
+	test_close_appearance :: proc() -> (win.Appearance, bool) {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || sc.attempt.mb.close_calls == 0 {
+			return {}, false
+		}
+		return sc.attempt.mb.close_appearance, true
+	}
+
+	// Delivers one key event through the installed attempt key hook (the
+	// same proc pointer Gekko calls for real key events). Gekko publishes
+	// no synthetic-key sender and AppKit event construction is outside the
+	// package boundary, so this is the typed-event path available here.
+	@(private = "package")
+	test_send_key :: proc(key_code: u16, shift: bool) -> bool {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
+			return false
+		}
+		mods: win.Modifiers
+		if shift {
+			mods += {.Shift}
+		}
+		hooks := attempt_hooks()
+		if hooks.key == nil {
+			return false
+		}
+		return hooks.key(sc.attempt.win, &sc.attempt.host, win.Key{kind = .Down, key_code = key_code, modifiers = mods})
+	}
 }
 
 @(private = "package")
@@ -74,6 +186,7 @@ Mailbox :: struct {
 	fault_paint:                                                    gp.Error,
 	quit, changed, closed, fault_reported, quit_reported:           bool,
 	close_reason:                                                   win.Reason,
+	close_appearance:                                               win.Appearance,
 	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
 	panel_key_count:  u8,
 	panel_overflow:   bool,
@@ -99,6 +212,63 @@ Attempt :: struct {
 	panel_present:                           bool,
 	settings_w, settings_h, settings_scale:  f64,
 	panel_label_text:                        [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8,
+	surface_state:                           dsurf.State,
+	// Written only under ODIN_TEST at the submit boundary (see h_draw);
+	// zero-cost scalars on the package-private Attempt record.
+	test_last_clear:                         [4]f32,
+	test_last_sequence:                      u64,
+	test_clears:                             u64,
+	test_settings_clears:                    u64,
+	test_last_settings_clear:                [4]f32,
+}
+
+// The resident dashboard's one backdrop request: behind-window blur with a
+// transparent title bar, installed and verified by Gekko's public window API.
+@(private = "package")
+dashboard_request :: proc() -> win.Backdrop_Request {
+	return win.Backdrop_Request{surface = .Blurred, transparent_titlebar = true}
+}
+
+// Whitelist decoder specific to dashboard_request: named fields only, exactly
+// the three verified rows Gekko can publish for this request. Every other
+// tuple (unverified zero, Transparent, wrong titlebar, fallback mismatch)
+// decodes to Invalid and is rejected by dashboard_surface.decide.
+@(private = "package")
+decode_surface :: proc(a: win.Appearance) -> dsurf.Sample {
+	if !a.valid {
+		return .Invalid
+	}
+	if a.surface == .Blurred && a.transparent_titlebar && a.fallback == .None {
+		return .Blur
+	}
+	if a.surface == .Opaque && !a.transparent_titlebar && a.fallback == .Reduced_Transparency {
+		return .Reduced
+	}
+	if a.surface == .Opaque && !a.transparent_titlebar && a.fallback == .Unsupported_Material {
+		return .Unsupported
+	}
+	return .Invalid
+}
+
+// Seed an attempt's surface state from its first verified sample (the
+// production h_init decision, with the sampled appearance supplied by the
+// caller). An invalid sample rejects the seed and leaves the state zero.
+@(private = "package")
+seed_surface :: proc(a: ^Attempt, app: win.Appearance) -> bool {
+	plan := dsurf.decide(dsurf.State{}, decode_surface(app), .Dashboard)
+	if !plan.ok {
+		return false
+	}
+	a.surface_state = plan.next
+	return true
+}
+
+// The production h_draw decision for one sampled appearance: decide from
+// the attempt's live surface state without mutating it. h_draw fails
+// rejected plans as .Paint/.Draw/.Bad_Input before any submission.
+@(private = "package")
+draw_plan :: proc(a: ^Attempt, app: win.Appearance, page: dsurf.Page) -> dsurf.Plan {
+	return dsurf.decide(a.surface_state, decode_surface(app), page)
 }
 
 // ---- hooks -----------------------------------------------------------------------
@@ -186,6 +356,11 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 			return false
 		}
 	}
+	// Seed the surface state from this attempt's first verified sample.
+	// An invalid sample rejects the init before it is accepted.
+	if !seed_surface(a, win.current_appearance(w)) {
+		return false
+	}
 	a.win = w
 	a.mb.init_accepted += 1
 	return true
@@ -200,6 +375,8 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 	a.mb.close_calls += 1
 	a.mb.closed = true
 	a.mb.close_reason = reason
+	// Final live snapshot, copied before unbinding; never dereferenced after.
+	a.mb.close_appearance = win.current_appearance(w)
 	// Finding 1: destroy the separate attempt-owned settings painter here,
 	// after GPU drain and while the window renderer is still alive (gp.Host
 	// host_close runs this before releasing its metal.Renderer, then destroys
@@ -216,19 +393,16 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 	a.win = nil
 }
 
-// commit_settings_scene (re)commits the dedicated settings ui.Window
-// with a full-viewport dark background fill at the given logical size.
-// Near-white settings labels are painted over this dark scene only --
-// never over the light-themed dashboard scene (B4).
+// commit_settings_scene (re)commits the dedicated settings ui.Window as an
+// empty committed frame at the given logical size: no full-viewport
+// decoration, so the straight-alpha settings clear alone supplies the dark
+// translucent field over the backdrop. Near-white settings labels are
+// painted over this scene only -- never over the dashboard scene (B4).
 @(private = "package")
 commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
 	if !a.settings_win_ready { return false }
 	vp := ui.Rect{left = 0, top = 0, width = f32(width), height = f32(height)}
 	if ui.begin_frame(&a.settings_win, vp) != .None { return false }
-	if ui.add_decoration(&a.settings_win, vp, .Ordinary, ui.Color{0.07, 0.08, 0.1, 1}) != .None {
-		ui.abort_frame(&a.settings_win)
-		return false
-	}
 	_, err := ui.commit_frame(&a.settings_win)
 	if err != .None { return false }
 	a.settings_committed_w, a.settings_committed_h = width, height
@@ -236,7 +410,7 @@ commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
 }
 
 @(private = "package")
-draw_settings_page :: proc(a: ^Attempt, frame: win.Frame) -> gp.Error {
+draw_settings_page :: proc(a: ^Attempt, frame: win.Frame, clear: [4]f32) -> gp.Error {
 	if a.settings_gen == max(u64) { return .Capacity }
 	if !a.settings_win_ready { return .Bad_Input }
 	// Recommit when the viewport moved (resize while panel active).
@@ -251,7 +425,7 @@ draw_settings_page :: proc(a: ^Attempt, frame: win.Frame) -> gp.Error {
 		width = frame.metrics.width,
 		height = frame.metrics.height,
 		scale = frame.metrics.scale,
-		clear = {0.07, 0.08, 0.1, 1},
+		clear = clear,
 		labels = labels[:n],
 	})
 }
@@ -262,7 +436,20 @@ h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 	if a == nil || a.mb.fault || a.win != w {
 		return false
 	}
-	if panel_active_now(a) {
+	// One verified sample governs one draw: resample and decide afresh for
+	// the page being painted. An invalid decision fails the draw before
+	// any submission and never resets the live state.
+	page := dsurf.Page.Settings if panel_active_now(a) else dsurf.Page.Dashboard
+	plan := draw_plan(a, win.current_appearance(w), page)
+	if !plan.ok {
+		a.mb.fault_paint = .Bad_Input
+		a.mb.fault = true
+		a.mb.fault_code = .Paint
+		a.mb.fault_stage = .Draw
+		return false
+	}
+	clear := dsurf.straight(plan)
+	if page == .Settings {
 		if !a.settings_ready {
 			a.mb.fault_paint = .Bad_Input
 			a.mb.fault = true
@@ -270,26 +457,34 @@ h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 			a.mb.fault_stage = .Draw
 			return false
 		}
-		if e := draw_settings_page(a, frame); e != .None {
+		if e := draw_settings_page(a, frame, clear); e != .None {
 			a.mb.fault_paint = e
 			a.mb.fault = true
 			a.mb.fault_code = .Paint
 			a.mb.fault_stage = .Draw
 			return false
 		}
-		a.mb.draws += 1
-		a.mb.last_draw = u64(frame.sequence)
-		return true
-	}
-	if e := dp.draw(&a.painter, &a.sc, frame); e != .None {
+	} else if e := dp.draw_with_clear(&a.painter, &a.sc, frame, clear); e != .None {
 		a.mb.fault_paint = e
 		a.mb.fault = true
 		a.mb.fault_code = .Paint
 		a.mb.fault_stage = .Draw
 		return false
 	}
+	// Publish the next surface state, draw count and last draw only after
+	// the submission succeeded.
+	a.surface_state = plan.next
 	a.mb.draws += 1
 	a.mb.last_draw = u64(frame.sequence)
+	when ODIN_TEST {
+		a.test_last_clear = clear
+		a.test_last_sequence = u64(frame.sequence)
+		a.test_clears += 1
+		if page == .Settings {
+			a.test_settings_clears += 1
+			a.test_last_settings_clear = clear
+		}
+	}
 	return true
 }
 
@@ -456,7 +651,7 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 		}
 		free(a, sc.allocator)
 	}
-	if e := ds.init(&a.sc, WINDOW_WIDTH, WINDOW_HEIGHT, 1, sc.allocator); e != .None {
+	if e := ds.init_resident(&a.sc, WINDOW_WIDTH, WINDOW_HEIGHT, 1, sc.allocator); e != .None {
 		r = Prepare_Result{code = .Scene, scene = e}
 		unwind(sc, a)
 		return

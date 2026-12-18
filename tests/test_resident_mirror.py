@@ -9,30 +9,33 @@ from unittest.mock import Mock
 
 
 class ResidentMirror(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        subprocess.run([sys.executable, "-B", "cli/build_paths.py"], check=True)
+
     def test_mirror_rejects_both_replay_libraries(self):
         gate = runpy.run_path("odin/resident_app/check.py")
         with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as tmp:
             run = Mock(R=Path(tmp))
             root = gate["mirror"](run, "closure")
             run.problem.assert_not_called()
+            self.assertTrue((root / "odin/dashboard_scene/example/main.odin").is_file())
             subprocess.run([sys.executable, "-B", "tests/ui_boundary.py"], cwd=root, check=True)
-            probe = root / "probe"
-            probe.mkdir()
-            source = probe / "probe.odin"
-            args = [sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py", "probe"]
-            for path in gate["NEG_FORBID"]["resident_app"]:
-                args.extend(["--forbid", path])
-            clean = "package probe\nValue :: int\n"
-            source.write_text(clean)
+            pkg = gate["PKG"]
+            args = gate["dependency_command"](pkg, gate["NEG_FORBID"]["resident_app"])
+            source = root / pkg / "forbidden_replay_probe.odin"
+            self.assertFalse(source.exists())
             subprocess.run(args, cwd=root, check=True)
             for path in ("quint-odin", "vendor/raven/quint-odin"):
                 with self.subTest(path=path):
-                    source.write_text(f'package probe\nimport q "../{path}"\nValue :: q.Trace\n')
-                    result = subprocess.run(args, cwd=root, text=True, capture_output=True)
-                    self.assertEqual(result.returncode, 1, result.stderr)
-                    self.assertIn("forbidden " + path, result.stdout.splitlines(), result.stderr)
-            source.write_text(clean)
-            subprocess.run(args, cwd=root, check=True)
+                    source.write_text(f'package resident_app\nimport q "../../{path}"\nReplay_Probe :: q.Trace\n')
+                    try:
+                        result = subprocess.run(args, cwd=root, text=True, capture_output=True)
+                        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                        self.assertIn("forbidden " + path, result.stdout.splitlines(), result.stdout + result.stderr)
+                    finally:
+                        source.unlink()
+                    subprocess.run(args, cwd=root, check=True)
 
     def test_relocated_output_and_escaping_link(self):
         mirror = runpy.run_path("odin/resident_app/check.py")["mirror"]

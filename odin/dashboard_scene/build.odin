@@ -48,6 +48,23 @@ SWATCHES := [6]Color {
 	{0.25, 0.45, 0.75, 1},
 }
 
+// Resident palette: checked at >=4.5:1 (text) / >=3:1 (data) against the
+// immediate fields on both backing extremes (WCAG 2.1, exponent 2.4).
+// Muted text and teal are darkened so they pass over the transmitting
+// dashboard clear composited on black; the olive swatch is darkened from
+// 2.77:1 on white; the plot hover ring is darkened to pass on C_PLOT.
+RESIDENT_MUTED :: Color{0.23, 0.27, 0.32, 1}
+RESIDENT_TEAL :: Color{0.03, 0.43, 0.42, 1}
+RESIDENT_HOVER :: Color{0.74, 0.40, 0.00, 1}
+RESIDENT_SWATCHES := [6]Color {
+	{0.03, 0.43, 0.42, 1},
+	{0.31, 0.27, 0.90, 1},
+	{0.85, 0.35, 0.20, 1},
+	{0.38, 0.47, 0.06, 1},
+	{0.70, 0.20, 0.55, 1},
+	{0.25, 0.45, 0.75, 1},
+}
+
 Align :: enum u8 {
 	Left,
 	Center,
@@ -206,18 +223,42 @@ Op :: struct {
 }
 
 Builder :: struct {
-	s:      ^Scene,
-	a:      mem.Allocator,
-	st:     dst.State,
-	src:    ^Source_Data,
-	mode:   dst.Mode,
-	l:      dst.Layout,
-	sy:     i64,
-	vp:     dst.Rect_I,
-	ops:    [dynamic]Op,
-	labels: [dynamic]Label,
-	temps:  [dynamic]string,
-	err:    Error,
+	s:        ^Scene,
+	a:        mem.Allocator,
+	st:       dst.State,
+	src:      ^Source_Data,
+	mode:     dst.Mode,
+	l:        dst.Layout,
+	sy:       i64,
+	vp:       dst.Rect_I,
+	ops:      [dynamic]Op,
+	labels:   [dynamic]Label,
+	temps:    [dynamic]string,
+	err:      Error,
+	resident: bool,
+}
+
+@(private)
+b_muted :: proc(b: ^Builder) -> Color {
+	return RESIDENT_MUTED if b.resident else C_MUTED
+}
+
+@(private)
+b_teal :: proc(b: ^Builder) -> Color {
+	return RESIDENT_TEAL if b.resident else C_TEAL
+}
+
+@(private)
+b_hover :: proc(b: ^Builder) -> Color {
+	return RESIDENT_HOVER if b.resident else C_HOVER
+}
+
+@(private)
+b_swatch :: proc(b: ^Builder, j: int) -> Color {
+	if b.resident {
+		return RESIDENT_SWATCHES[j % len(RESIDENT_SWATCHES)]
+	}
+	return SWATCHES[j % len(SWATCHES)]
 }
 
 @(private)
@@ -422,11 +463,12 @@ frame_destroy :: proc(f: ^Frame, a: mem.Allocator) {
 build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string) -> (f: Frame, err: Error) {
 	a := s.allocator
 	b := Builder {
-		s      = s,
-		a      = a,
-		st     = st,
-		src    = src,
-		vp     = dst.Rect_I{0, 0, st.vp.w, st.vp.h},
+		s        = s,
+		a        = a,
+		st       = st,
+		src      = src,
+		vp       = dst.Rect_I{0, 0, st.vp.w, st.vp.h},
+		resident = s.resident,
 	}
 	alloc_err: mem.Allocator_Error
 	b.ops, alloc_err = make([dynamic]Op, 0, 64, a)
@@ -451,13 +493,15 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		}
 		delete(b.temps)
 	}
-	b_fill(&b, b.vp, C_BG)
+	if !b.resident {
+		b_fill(&b, b.vp, C_BG)
+	}
 	switch b.mode {
 	case .Undersized:
 		compose_undersized(&b)
 	case .Loading:
 		compose_header(&b, false)
-		compose_message(&b, "Loading usage…", C_MUTED)
+		compose_message(&b, "Loading usage…", b_muted(&b))
 	case .Error:
 		compose_header(&b, false)
 		compose_message(&b, reason, C_TEXT)
@@ -515,7 +559,7 @@ compose_header :: proc(b: ^Builder, with_span: bool) {
 			last.day,
 		)
 		cell := dst.Rect_I{dst.MARGIN, dst.MARGIN + dst.TITLE_H, cw, dst.SPAN_H}
-		b_label(b, span, abs_to_screen(b, cell), b.vp, SIZE_BODY, C_MUTED, .Left)
+		b_label(b, span, abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
 	}
 }
 
@@ -529,7 +573,7 @@ compose_message :: proc(b: ^Builder, msg: string, c: Color) {
 @(private)
 compose_empty :: proc(b: ^Builder) {
 	cell := dst.Rect_I{dst.MARGIN, b.l.cards_top, b.l.cw, 24}
-	b_label(b, "No usage for these filters", abs_to_screen(b, cell), b.vp, SIZE_BODY, C_MUTED, .Left)
+	b_label(b, "No usage for these filters", abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
 }
 
 @(private)
@@ -546,6 +590,11 @@ control :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, selected: bool, focuse
 	}
 	if focused {
 		b_ring(b, r, 2, C_FOCUS)
+		if b.resident && selected {
+			// C_FOCUS on the dark selected fill is only 1.88:1; add a light
+			// inner stroke (C_WHITE on C_BTN_ON is 9.66:1) inside the ring.
+			b_ring(b, dst.Rect_I{r.x + 2, r.y + 2, r.w - 4, r.h - 4}, 2, C_WHITE)
+		}
 	}
 }
 
@@ -591,7 +640,7 @@ compose_cards :: proc(b: ^Builder) {
 		case:
 			value = fmts(b, "%d / %d", v.total.t.read, v.total.t.creation)
 		}
-		b_label(b, titles[i], dst.Rect_I{r.x + 10, r.y + 8, r.w - 20, 16}, r, SIZE_SMALL, C_MUTED, .Left)
+		b_label(b, titles[i], dst.Rect_I{r.x + 10, r.y + 8, r.w - 20, 16}, r, SIZE_SMALL, b_muted(b), .Left)
 		b_label(b, value, dst.Rect_I{r.x + 10, r.y + 28, r.w - 20, 28}, r, SIZE_VALUE, C_TEXT, .Left)
 	}
 }
@@ -600,7 +649,7 @@ compose_cards :: proc(b: ^Builder) {
 compose_chart :: proc(b: ^Builder, ci: int) {
 	v := current_view(b)
 	metric := dst.Metric.Cost if ci == 0 else dst.Metric.Tokens
-	color := C_TEAL if ci == 0 else C_INDIGO
+	color := b_teal(b) if ci == 0 else C_INDIGO
 	n := dst.days_in_range(b.st.range)
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
@@ -620,9 +669,9 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	}
 	gutter := dst.Rect_I{dst.MARGIN, plot.y, dst.GUTTER - 6, 16}
 	peak_label := usd(b, peak_cost) if ci == 0 else fmts(b, "%d", peak_tok)
-	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, C_MUTED, .Right)
+	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
 	zero := dst.Rect_I{dst.MARGIN, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
-	b_label(b, "0", zero, zero, SIZE_SMALL, C_MUTED, .Right)
+	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
 
 	hw := dst.history_width(plot_doc.w, n)
 	step := max(i64(1), (56 + (hw / n) - 1) / (hw / n))
@@ -656,7 +705,7 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 			b_ring(b, col, 2, C_PIN)
 		}
 		if b.st.hover.kind == .Day && b.st.hover.index == i {
-			b_ring(b, dst.Rect_I{col.x + 1, col.y + 1, col.w - 2, col.h - 2}, 2, C_HOVER)
+			b_ring(b, dst.Rect_I{col.x + 1, col.y + 1, col.w - 2, col.h - 2}, 2, b_hover(b))
 		}
 		if b.st.focus.kind == .Day && b.st.cursor == i {
 			b_ring(b, dst.Rect_I{col.x + 2, col.y + 2, col.w - 4, col.h - 4}, 2, C_FOCUS)
@@ -672,7 +721,7 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		date := b.src.dates[DAYS - int(n) + int(i)]
 		tick := fmts(b, "%02d-%02d", date.month, date.day)
 		cell := dst.Rect_I{plot.x - b.st.sx + a, plot.y + plot.h + 2, c - a, 18}
-		b_label(b, tick, cell, tick_clip, SIZE_SMALL, C_MUTED, .Center)
+		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), .Center)
 	}
 }
 
@@ -702,7 +751,7 @@ compose_detail :: proc(b: ^Builder) {
 		d.t.creation,
 		d.t.read,
 	)
-	b_label(b, line3, dst.Rect_I{r.x + 12, r.y + 52, r.w - 24, 20}, r, SIZE_SMALL, C_MUTED, .Left)
+	b_label(b, line3, dst.Rect_I{r.x + 12, r.y + 52, r.w - 24, 20}, r, SIZE_SMALL, b_muted(b), .Left)
 }
 
 @(private)
@@ -726,11 +775,11 @@ compose_breakdown :: proc(b: ^Builder) {
 		rr := abs_to_screen(b, dst.break_row(b.l, k))
 		k += 1
 		b_fill(b, rr, C_CARD)
-		b_fill(b, dst.Rect_I{rr.x + 4, rr.y + 8, 12, 12}, SWATCHES[j % len(SWATCHES)])
+		b_fill(b, dst.Rect_I{rr.x + 4, rr.y + 8, 12, 12}, b_swatch(b, j))
 		badge := fmts(b, "[%d]", j + 1)
 		bx := rr.x + 20
 		name_w := rr.w / 3 if wide else rr.w - 20 - BADGE_W - BADGE_GAP
-		b_label(b, badge, dst.Rect_I{bx, rr.y + 4, BADGE_W, 20}, rr, SIZE_BODY, C_MUTED, .Left)
+		b_label(b, badge, dst.Rect_I{bx, rr.y + 4, BADGE_W, 20}, rr, SIZE_BODY, b_muted(b), .Left)
 		b_label(b, b.src.catalog[j], dst.Rect_I{bx + BADGE_W + BADGE_GAP, rr.y + 4, name_w - BADGE_W - BADGE_GAP if wide else name_w, 20}, rr, SIZE_BODY, C_TEXT, .Left)
 		cost := usd(b, row.t.cost)
 		toks := fmts(b, "%d tokens", row.tokens)
@@ -744,7 +793,7 @@ compose_breakdown :: proc(b: ^Builder) {
 			vy = rr.y + 24
 		}
 		b_label(b, cost, dst.Rect_I{vx, vy, 110, 20}, rr, SIZE_BODY, C_TEXT, .Left)
-		b_label(b, toks, dst.Rect_I{vx + 118, vy, 130, 20}, rr, SIZE_BODY, C_MUTED, .Left)
+		b_label(b, toks, dst.Rect_I{vx + 118, vy, 130, 20}, rr, SIZE_BODY, b_muted(b), .Left)
 		bar_x := vx + 252 if wide else bx
 		bar_w := rr.x + rr.w - 8 - bar_x
 		bar_y := rr.y + 12 if wide else rr.y + 46
@@ -754,7 +803,7 @@ compose_breakdown :: proc(b: ^Builder) {
 				b_fail(b, .Inconsistent)
 				return
 			}
-			b_fill(b, dst.Rect_I{bar_x, bar_y, blen, 8}, SWATCHES[j % len(SWATCHES)])
+			b_fill(b, dst.Rect_I{bar_x, bar_y, blen, 8}, b_swatch(b, j))
 		}
 	}
 }

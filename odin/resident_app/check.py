@@ -78,7 +78,7 @@ INDEP_SETS = {
 }
 APP_DIRS = {
     "odin/resident_app", "odin/resident_app/policy", "odin/tray_host", "odin/tray_host/portable",
-    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_paint", "vendor/gekko/status_item",
+    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_paint", "odin/dashboard_surface", "vendor/gekko/status_item",
     "vendor/gekko/scene_paint", "vendor/gekko/window",
 }
 # Verified transitive dependency directories (design-review.md note 2).
@@ -86,6 +86,7 @@ TRANSITIVE_DIRS = {
     "vendor/gekko/window/backdrop", "vendor/gekko/window/retirement",
     "odin/dashboard_scene/state", "odin/usage_windows", "vendor/gekko/bridge", "vendor/gekko/gpu",
     "vendor/gekko/metal", "vendor/gekko/status_item/state", "vendor/gekko/text", "vendor/gekko/ui",
+    "vendor/gekko/window/backdrop",
 }
 # Directories that enter a `-test` closure only through dependency packages' own `#+test` files
 # (observed in verify attempt 5 for api_test in both modes). They are never in the production
@@ -274,7 +275,7 @@ def mirror(run: Run, name: str) -> Path:
     skip = shutil.ignore_patterns(".git", ".raven", "__pycache__", "node_modules", ".builds", "_apalache-out")
     # deps.py resolves each --forbid directory before compiling. Keep the
     # historical verification package visible as well as Raven's pinned one.
-    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", ".agents", "lean-odin", "bin"):
+    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", "bench", "examples", ".agents", "lean-odin", "bin"):
         src = ROOT / entry
         if src.is_dir():
             shutil.copytree(src, dest / entry, ignore=skip, symlinks=True, ignore_dangling_symlinks=True)
@@ -292,6 +293,14 @@ def mirror(run: Run, name: str) -> Path:
         if sha256_file(ROOT / rel) != sha256_file(dest / rel):
             run.problem(f"mirror input hash differs: {rel}")
     return dest
+
+
+def dependency_command(pkg: Path, forbid: list[str]) -> list[str]:
+    argv = [sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py", str(pkg),
+            "--collection", "gekko=vendor/gekko", "--attribute", "raven_checked", "--attribute", "raven_wrap"]
+    for path in forbid:
+        argv += ["--forbid", path]
+    return argv
 
 
 def deps_set(report: Path) -> set[str]:
@@ -779,11 +788,7 @@ def main() -> int:
         for label, entry, forbid in (("policy", "policy", NEG_FORBID["policy"]), ("resident_app", "", NEG_FORBID["resident_app"]),
                                      ("consumer", "consumer", NEG_FORBID["consumer"])):
             pkg = (PKG / entry) if entry else PKG
-            argv = [sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py", str(pkg),
-                    "--collection", "gekko=vendor/gekko", "--attribute", "raven_checked", "--attribute", "raven_wrap"]
-            for f in forbid:
-                argv += ["--forbid", f]
-            run.stage(f"deps-{label}", argv, cwd=mir)
+            run.stage(f"deps-{label}", dependency_command(pkg, forbid), cwd=mir)
             jf = run.R / f"deps-{label}.json"
             obj = hashed_dir(run.R / f"deps-{label}-json", ROOT / pkg) / "entry.o"
             obj.parent.mkdir(parents=True, exist_ok=True)
@@ -836,7 +841,7 @@ def make_ctl_tree(run: Run, name: str) -> Path:
     base = run.R / "ctl" / name
     (base / "odin").mkdir(parents=True)
     shutil.copytree(ROOT / PKG, base / "odin" / "resident_app", ignore=shutil.ignore_patterns("__pycache__"))
-    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "usage_windows"):
+    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "dashboard_surface", "usage_windows"):
         (base / "odin" / sib).symlink_to(ROOT / "odin" / sib)
     for top in ("vendor", "scripts"):
         (base / top).symlink_to(ROOT / top)

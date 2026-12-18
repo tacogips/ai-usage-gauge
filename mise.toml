@@ -80,9 +80,15 @@ run = [
   "python -B scripts/migration/verify.py gauge_app --strict",
 ]
 
+[tasks."verify:dashboard-surface"]
+description = "Verify dashboard composition, scale changes and native window cleanup"
+depends = ["build:port-raven"]
+run = "python -B scripts/migration/verify.py dashboard_surface --strict"
+
 [tasks.test]
 depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
+  "mise run verify:dashboard-surface",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
   ".raven/raven verify",
