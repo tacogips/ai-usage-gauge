@@ -274,7 +274,7 @@ def mirror(run: Run, name: str) -> Path:
     skip = shutil.ignore_patterns(".git", ".raven", "__pycache__", "node_modules", ".builds", "_apalache-out")
     # deps.py resolves each --forbid directory before compiling. Keep the
     # historical verification package visible as well as Raven's pinned one.
-    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", ".agents", "lean-odin", "bin"):
+    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", "bench", "examples", ".agents", "lean-odin", "bin"):
         src = ROOT / entry
         if src.is_dir():
             shutil.copytree(src, dest / entry, ignore=skip, symlinks=True, ignore_dangling_symlinks=True)
@@ -292,6 +292,14 @@ def mirror(run: Run, name: str) -> Path:
         if sha256_file(ROOT / rel) != sha256_file(dest / rel):
             run.problem(f"mirror input hash differs: {rel}")
     return dest
+
+
+def dependency_command(pkg: Path, forbid: list[str]) -> list[str]:
+    argv = [sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py", str(pkg),
+            "--collection", "gekko=vendor/gekko", "--attribute", "raven_checked", "--attribute", "raven_wrap"]
+    for path in forbid:
+        argv += ["--forbid", path]
+    return argv
 
 
 def deps_set(report: Path) -> set[str]:
@@ -779,11 +787,7 @@ def main() -> int:
         for label, entry, forbid in (("policy", "policy", NEG_FORBID["policy"]), ("resident_app", "", NEG_FORBID["resident_app"]),
                                      ("consumer", "consumer", NEG_FORBID["consumer"])):
             pkg = (PKG / entry) if entry else PKG
-            argv = [sys.executable, "-B", ".agents/skills/odin-package-design/scripts/deps.py", str(pkg),
-                    "--collection", "gekko=vendor/gekko", "--attribute", "raven_checked", "--attribute", "raven_wrap"]
-            for f in forbid:
-                argv += ["--forbid", f]
-            run.stage(f"deps-{label}", argv, cwd=mir)
+            run.stage(f"deps-{label}", dependency_command(pkg, forbid), cwd=mir)
             jf = run.R / f"deps-{label}.json"
             obj = hashed_dir(run.R / f"deps-{label}-json", ROOT / pkg) / "entry.o"
             obj.parent.mkdir(parents=True, exist_ok=True)
