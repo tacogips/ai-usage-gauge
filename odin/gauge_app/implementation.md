@@ -167,20 +167,29 @@ Review findings B1-B9 and N1-N4 (see `review.md`) are addressed in code:
   never read as "missing"; `acquire_lock` opens the state directory,
   uses `openat` + `fstat` (regular, owner-only, single-link, owned)
   and maps only `EAGAIN`/`EACCES` to exit 3; the worker revalidates
-  per-pass file identity (regular file, parse-time device/inode,
-  duplicates, lock alias); scratch allocations are checked; the
-  folding loop and public `refresh` honor the caller's stop; offers
-  are built before stepping `Offer` (no stranded outstanding offer on
-  allocation failure) and revision resolution distinguishes Reject
-  (unchanged) from a protocol fault (Quit).
+  per-pass file identity (regular file, duplicates, lock alias) --
+  deliberately without a parse-time inode pin, so rename-replace log
+  rotation reads the new file (second-cycle B1); scratch allocations
+  are checked; the folding loop and public `refresh` honor the
+  caller's stop; offers are built before stepping `Offer` (no
+  stranded outstanding offer on allocation failure) and revision
+  resolution distinguishes Reject (unchanged) from a protocol fault
+  (Quit).
 - B7/G2: `odin/gauge_app/app/g2_smoke_test.odin` drives the real
   entry callbacks under Gekko (`GAUGE_G2=baseline`, inline main-thread
-  test): generated Claude input at the real clock -> first Ready
-  ($1.50) -> Open -> live dashboard -> Close -> append while closed ->
-  automatic refresh to $3.00 with zero idle draws (constant
-  `draw_sequence` across closed turns) -> reopen reads 200,000 tokens
-  from the accepted bank -> Quit, asserting opens/ended and clean
-  resident severity from the run report.
+  test) at a fixed noon UTC (worker clock seam): generated Claude
+  opus-4 input (100k tokens, $1.50) -> Open -> live dashboard asserted
+  through read-only observations only -- real `dashboard_scene`
+  totals via `ra.test_scene_tokens`, live tray-host title/summary/
+  tooltip and strip-ring pixel checksum via `ra.test_tray_view`
+  (test-only seams in `resident_app`/`tray_host`, absent from
+  production builds), `draw_sequence > 0` and applied == accepted
+  barriers, `rep.draws >= 2` -- -> Close through Ended/Idle release
+  -> append a distinct 100k event while closed -> automatic refresh
+  to $3.00/30% observed on the live tray with measured zero idle
+  draws -> reopen reads applied 200,000 tokens from the live scene
+  with a changed ring checksum -> Quit, asserting opens/ended and
+  clean resident severity from the run report.
 - B8/G1/G3/G4/G5: `acceptance_test.odin` adds Codex/Antigravity/
   excluded-source, rotation, UTC midnight and weekly boundaries,
   >256-row folding, hard-link and lock-alias rejection, blank/clear
@@ -205,13 +214,111 @@ Review findings B1-B9 and N1-N4 (see `review.md`) are addressed in code:
   values count toward `MAX_ARGS_BYTES`. N4: ordinal multiplication,
   malformed sums and `sum_cells` are overflow-checked.
 
-The worker sandbox failed G2 at AppKit launch. A separate native run
-observed two opens, two closes and no idle redraw. The earlier Python
-mirror did not verify the actual Quint model. The current gate requires
-a clean bounded TLC result and a counterexample for the inverted lower
-bound, both from the same wrapper. A bind failure cannot pass.
-Run `python -B odin/gauge_app/test_tlc.py` for gate regressions.
-Remaining gaps per `docs/migration/README.md`:
-bundled login-item registration (adapter honestly Unavailable in the
-CLI build), persistence/storage, vendor live gauges, remote registry,
+Second review cycle (B1-B5, N1-N5) is also addressed:
+
+- B1: the parse-time inode pin is removed from the worker per-pass
+  identity check (regular/non-symlink, lock-alias and duplicate
+  `(dev,ino)` checks kept); `path_identity` now uses `w.allocator`.
+  A true rename-replace rotation test proves new contributions.
+- B2: launch-at-login feedback is surfaced via `tray.error` in
+  Loading and Ready (spend kept, feedback never wiped by a Ready
+  build; it clears only on a confirmed change), and `Launch_Adapter`
+  is injected on `Ctx` (production: the honest Unavailable CLI
+  adapter; tests: a reversible fake over On/Off/Requires_Approval/
+  mismatch).
+- B3: `main` checks tracking-allocator leaks/bad frees BEFORE
+  `tracking_allocator_destroy` (which clears both), and `check.py`
+  passes `ODIN_TEST_FAIL_ON_BAD_MEMORY=true` on test-app and g2-live.
+- B4: G2 rewritten as above (live scene/tray/ring observations,
+  Ended/Idle and draw/applied barriers, measured idle draws,
+  fixed noon UTC).
+- B5: per-mask binding keys with reinit round-trip and exact
+  Antigravity/combined spend; `SetRatioMask`, atomic
+  `SetBudgetDisplay`, `ClearRefreshOverride`, fake launch adapter,
+  Ready/Loading feedback, OOM admission rejection and Behind/
+  resync intent tests; barrier tests at read and before delivery;
+  worker/snapshot and bank allocation sweeps; quit-during-work.
+- N1: `model.qnt` nondet choices are scoped per `step` branch (no
+  1,536x-hoisted cross product; identical transitions); `check.py`
+  stages both TLC checks under Raven home.
+- N2: the stale sandbox-failure evidence below is replaced with the
+  fresh passing gate log.
+- N3: `config.parse` checks the `strings.concatenate` allocator
+  error and the root `/` alias edge; `acquire_lock` opens the state
+  directory with `.NOFOLLOW`; the lock-release defer is registered
+  first so it runs last, after worker/config destruction.
+- N4: settings rows are spaced 28pt at 14pt font (Cancel edit/
+  refresh no longer 12pt apart); `VK_*` constants are
+  `@(private = "package")`.
+- N5: at `issued_revision == max(u64)`, `app_next` still steps
+  `Offer` into the exhaustion stop instead of skipping.
+
+Third review cycle (Pass-3 B1-B4, N1-N4) is also addressed:
+
+- B1: `odin/tray_host/host.odin` is pristine again (the Pass-2
+  test seam there is removed). `resident_app/tray.odin`'s
+  `when ODIN_TEST` seam now reads the live portable core directly
+  (`#assert(size_of(th.Host) >= size_of(thp.Core))`, marker +
+  attached guard, then `tm.view(&core.model)`) -- zero edits under
+  `odin/tray_host`. The seam also copies the `open_dashboard`
+  menu label.
+- B2: real diagnostics outrank launch feedback: `.Error` shows
+  `s.last_error` (including `[unpriced=.. malformed=..]`) and
+  `.Canceled` shows the canceled text whenever they exist;
+  feedback remains only for `.Loading`/`.Ready` and as the
+  no-error fallback. Feedback is transient: `do_step` clears it
+  on Refresh/Edit_Query/Cancel and on a publishing Complete, and
+  panel/window close clears it -- never inside `build_snapshot`.
+  Regression test `intent_launch_feedback_never_masks_real_error_and_clears`.
+- B3: G2 passes `action = g2_action` (wrapping `app_action` with
+  the embedded `^Ctx`) instead of the type-confused direct cast.
+  Live assertions added: scene cost $1.50/$3.00 via the new
+  `ra.test_scene_cost` (scale-12 normalized literals), empty
+  tooltip text, `open_dashboard` label per phase ("Open dashboard
+  window" while idle / "Close dashboard" while live), settled
+  GPU frame (`gpu_valid && settled && completed>0 == submitted ==
+  finished, failed==0`), and strict `v.phase == .Idle` on every
+  closed turn. Steps 1/4 are wait-style barriers (3000-turn cap
+  fails a genuine never-match). Percent is evidenced by the live
+  $ amounts plus the changed strip ring: the tray summary carries
+  no percent text (verified in `tray_model/project.odin`).
+- B4: Antigravity spend asserted against independent literals
+  ($0.02 alone, $1.62 combined; no captured-value circularity).
+  The delivery-barrier test now steps the coordinator through a
+  refresh burst, a query edit and a cancel while the worker is
+  held, then proves the held success publishes nothing, a
+  duplicate delivery is inert, and a later burst coalesces to
+  exactly one follow-up dispatch; both barrier tests defer gate
+  resets and `test_gate_wait` exits on `shutdown_flag`.
+  Reopen-during-close (`intent_reopen_during_close_shows_fresh_panel`),
+  synchronous `app_next` Reject -> bounded retry -> stop/Quit
+  (`intent_app_next_reject_bounded_retry_then_quit`), a real
+  Behind/resync offer (rev 6 replacement, no fault), and the
+  bank-OOM sweep over budgets 0..8 (days/offsets/sessions unwind,
+  success from budget 3) are covered in `app/intent_test.odin`.
+- N1: a `want_quit` latched during publication (Offer exhaustion /
+  bank OOM) emits `.Quit` the same turn. N2: `app_action` overflow
+  also sets tray-visible `c.feedback` + `publish_pending`. N3:
+  banks are freed by a `free_banks` defer registered with the
+  other run_app defers (lock still released last). N4: the
+  Python oracle's `EditQuery` resets `has_error`, matching
+  `state.odin` and `model.qnt`.
+
+Focused re-runs in this worker sandbox after Pass-3 fixes
+(`.raven/focused-pass3/`): headless `odin/gauge_app` 30/30
+(debug, bad-memory fail on), `odin/gauge_app/app` 15/15,
+production app build OK, CLI `--bogus` exit 2,
+`odin check odin/resident_app` OK. The live G2 stage was
+attempted here and failed at launch (`Accessory/Launch`, 0 turns,
+no window-server session in this sandbox) -- the strengthened
+live assertions are therefore verified only by the outside-sandbox
+full gate, which must be re-run on this tree; the previously
+recorded full-gate log below predates the Pass-3 fixes.
+
+The reviewed worker run covered native G2 and bounded TLC. Integration
+requires an independent clean TLC result before accepting an initial-state
+counterexample with the inverted bound. A failed tool or bind cannot pass.
+Run `python -B odin/gauge_app/test_tlc.py` to check the verdict parser.
+Remaining gaps include bundled login registration, persistence, live
+provider gauges, remote registry,
 and advanced query/views.

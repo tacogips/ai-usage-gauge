@@ -9,8 +9,9 @@ directory. Exit 1 unless every gate passes; the last line is the
 manifest (run_dir) path. Gates:
   1. Lean proofs (proofs/Verified.lean via raven-lean).
   2. Odin tests in debug and -o:speed with bad-memory failure on,
-     minimum suite floor (15 tests: G6 vectors, G1 worker arithmetic,
-     allocation-failure sweep, checked-counter exhaustion).
+     minimum suite floor (MIN_TESTS: G6 vectors, G1 worker arithmetic,
+     allocation-failure sweep, checked-counter exhaustion, G1/G3/G4/G5
+     acceptance, worker barriers, intent tests).
   3. Quint: check, directed *_run tests (rust backend, ITF traces),
      randomized `safe` simulation traces.
   4. Replay driver (production step) over directed + randomized ITF
@@ -31,8 +32,9 @@ manifest (run_dir) path. Gates:
      go live) is killed by the tests and by the differential table;
      the real tree is never mutated (hash checked before/after).
 
-Live accessory/dashboard behaviour under Gekko needs a window-server
-session and is NOT covered here; see tests.md.
+Live accessory/dashboard behaviour under Gekko (g2-live gate above)
+needs a window-server session; where none exists it fails at launch
+(Accessory/Launch, 0 turns), never passes vacuously. See tests.md.
 """
 
 from __future__ import annotations
@@ -54,7 +56,7 @@ PKG = Path("odin/gauge_app")
 COLLECTION = "-collection:gekko=vendor/gekko"
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 STRICT = ["-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1"]
-MIN_TESTS = 26
+MIN_TESTS = 30
 FAILURES: list[str] = []
 
 
@@ -153,6 +155,7 @@ class Oracle:
             if not self.stopping:
                 self.epoch += 1
                 self.has_success = False
+                self.has_error = False # N4: match state.odin / model.qnt
                 self.status = "Loading"
                 if self.busy:
                     self.pending = True
@@ -575,10 +578,12 @@ def main() -> int:
             os.close(lock_fd2)
     ok &= run_stage(logs, "test-app",
                     [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+                     "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
                      "-define:ODIN_TEST_THREADS=1"])[0]
     g2_ok, g2_text = run_stage(
         logs, "g2-live",
         [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+         "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
          "-define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit",
          "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1"],
         env={"GAUGE_G2": "baseline"})

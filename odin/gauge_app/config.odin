@@ -159,7 +159,9 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 
 	idents: [MAX_FILES][2]u64
 	ident_count := 0
-	lock_alias := strings.concatenate({clean_state, "/gauge.lock"}, a)
+	// Root "/" edge case (N3): alias is "/gauge.lock", not "//gauge.lock".
+	lock_alias, alias_err := strings.concatenate({clean_state, "gauge.lock" if clean_state == "/" else "/gauge.lock"}, a)
+	if alias_err != nil { err = .Allocation; return {}, err }
 	defer delete(lock_alias, a)
 	for idx in 0 ..< len(specs) {
 		for j in idx + 1 ..< len(specs) {

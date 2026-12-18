@@ -181,14 +181,14 @@ module gauge_app {
   action doReject(rev: int): bool = all {
     rev >= 0 and rev <= MAXV, st' = trans(st, "Reject", 0, 0, rev, "") }
 
-  action step = {
-    nondet o = Set("Start", "Due", "Refresh", "EditQuery", "EditDisplay",
-                   "Cancel", "Quit", "Offer").oneOf()
-    nondet a = Set(0, 1, 2, 3).oneOf()
-    nondet b = Set(0, 1, 2, 3).oneOf()
-    nondet oc = Set("Ok", "Err", "Canceled").oneOf()
-    nondet c = Set(0, 1, 2, 3).oneOf()
-    any {
+  // Nondet choices are scoped per branch (N1): hoisting all five
+  // outside `any` made TLC enumerate the full 8*4*4*3*4 cross product
+  // for every simple op. Each branch now declares only the choices
+  // it consumes, with identical reachable transitions.
+  action step = any {
+    {
+      nondet o = Set("Start", "Due", "Refresh", "EditQuery", "EditDisplay",
+                     "Cancel", "Quit", "Offer").oneOf()
       if (o == "Start") doStart
       else if (o == "Due") doDue
       else if (o == "Refresh") doRefresh
@@ -196,11 +196,22 @@ module gauge_app {
       else if (o == "EditDisplay") doEditDisplay
       else if (o == "Cancel") doCancel
       else if (o == "Quit") doQuit
-      else doOffer,
-      doComplete(a, b, oc),
-      doAck(c),
-      doReject(c),
-    }
+      else doOffer
+    },
+    {
+      nondet a = Set(0, 1, 2, 3).oneOf()
+      nondet b = Set(0, 1, 2, 3).oneOf()
+      nondet oc = Set("Ok", "Err", "Canceled").oneOf()
+      doComplete(a, b, oc)
+    },
+    {
+      nondet c = Set(0, 1, 2, 3).oneOf()
+      doAck(c)
+    },
+    {
+      nondet c = Set(0, 1, 2, 3).oneOf()
+      doReject(c)
+    },
   }
 
   val safe =

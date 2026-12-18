@@ -4,6 +4,7 @@ package gauge_app
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:sync"
 import "core:testing"
 import "core:time"
 import SW "../usage_snapshot/windows"
@@ -77,22 +78,63 @@ g1_codex_antigravity_and_excluded_source :: proc(t: ^testing.T) {
 	testing.expect(t, init_worker(&w, &cfg, context.allocator))
 	defer destroy_worker(&w)
 	all := SRC_CLAUDE_BIT | SRC_CODEX_BIT | SRC_AGY_BIT
+	// Per-mask binding keys (B5): each mask change reinitializes the
+	// worker scanner/owner; reusing one key would never exercise it.
+	key_codex := binding_key_for(&cfg, SRC_CODEX_BIT)
+	key_agy := binding_key_for(&cfg, SRC_AGY_BIT)
 	key_all := binding_key_for(&cfg, all)
+	testing.expect(t, key_codex != key_agy && key_agy != key_all && key_codex != key_all)
 
 	// Codex only: 80000 tokens at gpt-5 $1.25/M input = $0.10.
-	res := run_job(t, &w, 1, SRC_CODEX_BIT, .Daily, key_all, G1_NOON + 3600)
+	res := run_job(t, &w, 1, SRC_CODEX_BIT, .Daily, key_codex, G1_NOON + 3600)
 	testing.expect_value(t, res.outcome, Outcome.Ok)
+	codex_spend: SW.Decimal
 	if res.outcome == .Ok {
 		d, _ := SW.decimal_make(100_000_000_000, 12, false)
 		testing.expect_value(t, SW.decimal_cmp(res.projection.spend, d), 0)
+		codex_spend = res.projection.spend
+		testing.expect_value(t, res.projection.cells[0].input, u64(80_000))
 	}
-	// Antigravity only must price cleanly (no unpriced records).
-	res2 := run_job(t, &w, 2, SRC_AGY_BIT, .Daily, key_all, G1_NOON + 3600)
+	// Antigravity only must price cleanly (no unpriced records) and
+	// contribute exactly its 10000 input tokens at $2.00/M input =
+	// $0.02 = 20_000_000_000 picodollars (scale 12), asserted
+	// against the independent literal -- never captured and fed
+	// back into the combined expectation (Pass-3 B4 circularity).
+	res2 := run_job(t, &w, 2, SRC_AGY_BIT, .Daily, key_agy, G1_NOON + 3600)
 	testing.expect_value(t, res2.outcome, Outcome.Ok)
-	// Claude excluded when mask is codex-only already proven above;
-	// all enabled: spend exceeds codex-only spend.
+	if res2.outcome == .Ok {
+		agy_d, _ := SW.decimal_make(20_000_000_000, 12, false)
+		testing.expect_value(t, SW.decimal_cmp(res2.projection.spend, agy_d), 0)
+		testing.expect(t, res2.projection.has_spend)
+		testing.expect_value(t, res2.projection.cells[0].input, u64(10_000))
+		testing.expect_value(t, res2.projection.cells[0].output, u64(0))
+	}
+	// All enabled: spend is Claude $1.50 + Codex $0.10 + Antigravity
+	// $0.02 = $1.62 exactly, again from independent literals.
 	res3 := run_job(t, &w, 3, all, .Daily, key_all, G1_NOON + 3600)
 	testing.expect_value(t, res3.outcome, Outcome.Ok)
+	if res3.outcome == .Ok {
+		claude_d, _ := SW.decimal_make(150 * 10_000_000_000, 12, false)
+		codex_d, _ := SW.decimal_make(10 * 10_000_000_000, 12, false)
+		agy_d, _ := SW.decimal_make(20_000_000_000, 12, false)
+		part, perr1 := SW.decimal_add(claude_d, codex_d)
+		want, werr := SW.decimal_add(part, agy_d)
+		testing.expect_value(t, perr1, SW.Error.None)
+		testing.expect_value(t, werr, SW.Error.None)
+		testing.expect_value(t, SW.decimal_cmp(res3.projection.spend, want), 0)
+		want162, _ := SW.decimal_make(1_620_000_000_000, 12, false)
+		testing.expect_value(t, SW.decimal_cmp(res3.projection.spend, want162), 0)
+		total_input: u64
+		for ci in 0 ..< res3.projection.cell_count { total_input += res3.projection.cells[ci].input }
+		testing.expect_value(t, total_input, u64(190_000))
+	}
+	// Back to Codex-only through a fresh binding key: reinit again,
+	// same $0.10 spend (no stale Claude/Antigravity leak).
+	res4 := run_job(t, &w, 4, SRC_CODEX_BIT, .Daily, key_codex, G1_NOON + 3600)
+	testing.expect_value(t, res4.outcome, Outcome.Ok)
+	if res4.outcome == .Ok {
+		testing.expect_value(t, SW.decimal_cmp(res4.projection.spend, codex_spend), 0)
+	}
 }
 
 @(test)
@@ -421,6 +463,181 @@ g4_threaded_worker_survives_cancel_and_redispatches :: proc(t: ^testing.T) {
 	// Duplicate drain is inert.
 	_, got3 := take_completion(&w)
 	testing.expect(t, !got3)
+	stop_worker(&w)
+}
+
+// B1: true Unix rotation (write fresh file, rename over the path,
+// replacing the inode) must replace contributions on the next pass,
+// not fail with a parse-time identity pin.
+@(test)
+g1_rename_replace_rotation_reads_new_inode :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "rename-rotate")
+	defer os.remove_all(dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	cp := fmt.tprintf("%s/a.jsonl", dir)
+	g1_write(t, cp, claude_line("r1", 100_000))
+	cfg, cerr := parse([]string{"--state-dir", state_dir, "--claude", cp, "--budget", "10"}, context.allocator)
+	testing.expect_value(t, cerr, Config_Error.None)
+	defer destroy_config(&cfg)
+	_, ino_before, _, before_ok, _ := path_identity(cp, context.allocator)
+	testing.expect(t, before_ok)
+	w: Worker
+	testing.expect(t, init_worker(&w, &cfg, context.allocator))
+	defer destroy_worker(&w)
+	key := binding_key_for(&cfg, SRC_CLAUDE_BIT)
+	res := run_job(t, &w, 1, SRC_CLAUDE_BIT, .Daily, key, G1_NOON + 3600)
+	testing.expect_value(t, res.outcome, Outcome.Ok)
+	// Rotate the log-rotation way: fresh file beside, rename over.
+	fresh := fmt.tprintf("%s/a.jsonl.new", dir)
+	g1_write(t, fresh, claude_line("r9", 50_000))
+	_, ino_fresh, _, fresh_ok, _ := path_identity(fresh, context.allocator)
+	testing.expect(t, fresh_ok && ino_fresh != ino_before)
+	testing.expect(t, os.rename(fresh, cp) == nil)
+	_, ino_after, _, after_ok, _ := path_identity(cp, context.allocator)
+	testing.expect(t, after_ok && ino_after == ino_fresh)
+	res2 := run_job(t, &w, 2, SRC_CLAUDE_BIT, .Daily, key, G1_NOON + 3600)
+	testing.expect_value(t, res2.outcome, Outcome.Ok)
+	if res2.outcome == .Ok {
+		testing.expect_value(t, res2.projection.cells[0].input, u64(50_000))
+		d, _ := SW.decimal_make(75 * 10_000_000_000, 12, false)
+		testing.expect_value(t, SW.decimal_cmp(res2.projection.spend, d), 0)
+	}
+}
+
+// B5/G4 barrier at the read: hold the pass before scan, cancel while
+// held, release; the completion is Canceled and job 2 still runs.
+@(test)
+g4_barrier_at_read_cancel_then_redispatch :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "barrier-read")
+	defer os.remove_all(dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	cp := fmt.tprintf("%s/a.jsonl", dir)
+	g1_write(t, cp, claude_line("r1", 100_000))
+	cfg, cerr := parse([]string{"--state-dir", state_dir, "--claude", cp, "--budget", "10"}, context.allocator)
+	testing.expect_value(t, cerr, Config_Error.None)
+	defer destroy_config(&cfg)
+	w: Worker
+	testing.expect(t, init_worker(&w, &cfg, context.allocator))
+	defer destroy_worker(&w)
+	defer sync.atomic_store(&w.test_read_gate, 0) // deadlock-safe on early failure (B4)
+	w.fixed_now = true
+	w.fixed_secs = G1_NOON + 3600
+	testing.expect(t, start_worker(&w))
+	key := binding_key_for(&cfg, SRC_CLAUDE_BIT)
+	job1 := Job{id = 1, epoch = 1, enabled_mask = SRC_CLAUDE_BIT, cycle = .Daily, has_budget = true, budget_cents = 1000, binding_key = key}
+	sync.atomic_store(&w.test_read_gate, 1)
+	testing.expect(t, dispatch(&w, job1))
+	for _ in 0 ..< 10000 {
+		if sync.atomic_load(&w.test_read_hits) >= 1 { break }
+		time.sleep(1 * time.Millisecond)
+	}
+	testing.expect(t, sync.atomic_load(&w.test_read_hits) >= 1)
+	testing.expect(t, !completion_ready(&w))
+	signal_stop(&w)
+	sync.atomic_store(&w.test_read_gate, 0)
+	res1, got1 := wait_completion(t, &w, 10)
+	testing.expect(t, got1 && res1.id == 1)
+	testing.expect_value(t, res1.outcome, Outcome.Canceled)
+	clear_stop(&w)
+	job2 := job1
+	job2.id = 2
+	testing.expect(t, dispatch(&w, job2))
+	res2, got2 := wait_completion(t, &w, 10)
+	testing.expect(t, got2 && res2.id == 2)
+	testing.expect_value(t, res2.outcome, Outcome.Ok)
+	stop_worker(&w)
+}
+
+// B5/G4 barrier before delivery (Pass-3 B4): hold the finished
+// result; WHILE HELD step the real coordinator through a refresh
+// burst, a query edit and a cancel; release; the held success is
+// stale/canceled so it publishes nothing and dispatches no
+// follow-up, a duplicate delivery is inert, and a later refresh
+// burst coalesces to exactly one follow-up dispatch.
+@(test)
+g4_barrier_before_delivery_holds_completion :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "barrier-deliver")
+	defer os.remove_all(dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	cp := fmt.tprintf("%s/a.jsonl", dir)
+	g1_write(t, cp, claude_line("r1", 100_000))
+	cfg, cerr := parse([]string{"--state-dir", state_dir, "--claude", cp, "--budget", "10"}, context.allocator)
+	testing.expect_value(t, cerr, Config_Error.None)
+	defer destroy_config(&cfg)
+	w: Worker
+	testing.expect(t, init_worker(&w, &cfg, context.allocator))
+	defer destroy_worker(&w)
+	defer sync.atomic_store(&w.test_deliver_gate, 0) // deadlock-safe on early failure (B4)
+	w.fixed_now = true
+	w.fixed_secs = G1_NOON + 3600
+	testing.expect(t, start_worker(&w))
+	key := binding_key_for(&cfg, SRC_CLAUDE_BIT)
+	job1 := Job{id = 1, epoch = 1, enabled_mask = SRC_CLAUDE_BIT, cycle = .Daily, has_budget = true, budget_cents = 1000, binding_key = key}
+	sync.atomic_store(&w.test_deliver_gate, 1)
+	testing.expect(t, dispatch(&w, job1))
+	for _ in 0 ..< 10000 {
+		if sync.atomic_load(&w.test_deliver_hits) >= 1 { break }
+		time.sleep(1 * time.Millisecond)
+	}
+	testing.expect(t, sync.atomic_load(&w.test_deliver_hits) >= 1)
+	testing.expect(t, !completion_ready(&w)) // held before delivery
+
+	// Coordinator activity while the worker is held at the gate.
+	settings := default_settings(SRC_CLAUDE_BIT)
+	settings.has_budget = true
+	settings.budget_cents = 1000
+	coord := init_state(settings)
+	eff: Effects
+	coord, eff = step(coord, Event{kind = .Start, binding_key = key})
+	testing.expect(t, eff.dispatch && coord.busy && coord.issued_job == 1)
+	coord, eff = step(coord, Event{kind = .Refresh, binding_key = key})
+	testing.expect(t, coord.pending && !eff.dispatch)
+	coord, _ = step(coord, Event{kind = .Refresh, binding_key = key})
+	testing.expect(t, coord.pending && coord.issued_job == 1) // burst coalesces
+	coord, eff = step(coord, Event{kind = .Edit_Query, patch = Patch{cycle_set = true, cycle = .Weekly}, configured = SRC_CLAUDE_BIT, binding_key = key})
+	testing.expect(t, coord.settings_epoch == 2 && coord.pending && eff.signal_stop && eff.publish == .Loading)
+	testing.expect(t, !coord.has_projection && coord.status == .Loading)
+	coord, eff = step(coord, Event{kind = .Cancel, binding_key = key})
+	testing.expect(t, !coord.pending && coord.canceled && coord.status == .Canceled && eff.publish == .Canceled)
+
+	// Release: the held Ok completion arrives, but it is canceled
+	// and epoch-stale, so zero stale display and no follow-up.
+	sync.atomic_store(&w.test_deliver_gate, 0)
+	res1, got1 := wait_completion(t, &w, 10)
+	testing.expect(t, got1 && res1.id == 1)
+	testing.expect_value(t, res1.outcome, Outcome.Ok)
+	_, got2 := take_completion(&w)
+	testing.expect(t, !got2) // delivered exactly once by the worker
+	coord, eff = step(coord, Event{kind = .Complete, result = res1, now_mono = 100, binding_key = key})
+	testing.expect(t, !eff.dispatch && eff.publish == Publish_Kind.None)
+	testing.expect(t, !coord.busy && !coord.has_projection && coord.status == .Canceled)
+	// Duplicate late delivery of the same result is inert.
+	coord, eff = step(coord, Event{kind = .Complete, result = res1, now_mono = 100, binding_key = key})
+	testing.expect(t, !eff.dispatch && eff.publish == Publish_Kind.None && coord.status == .Canceled)
+
+	// A fresh refresh after cancel requeues; a burst while busy
+	// coalesces to exactly one follow-up dispatch on completion.
+	coord, eff = step(coord, Event{kind = .Refresh, binding_key = key})
+	testing.expect(t, eff.dispatch && coord.issued_job == 2 && coord.running_epoch == 2)
+	coord, _ = step(coord, Event{kind = .Refresh, binding_key = key})
+	testing.expect(t, coord.pending && coord.issued_job == 2)
+	res2: Result
+	res2.id = 2
+	res2.epoch = 2
+	res2.outcome = .Ok
+	res2.projection.has_spend = true
+	coord, eff = step(coord, Event{kind = .Complete, result = res2, now_mono = 200, binding_key = key})
+	testing.expect(t, eff.publish == .Ready && coord.status == .Ready && coord.has_projection)
+	testing.expect(t, eff.dispatch && eff.dispatch_job.id == 3) // one follow-up
+	res3 := res2
+	res3.id = 3
+	coord, eff = step(coord, Event{kind = .Complete, result = res3, now_mono = 300, binding_key = key})
+	testing.expect(t, eff.publish == .Ready && !eff.dispatch && coord.accepted_data_job == 3)
+	coord, eff = step(coord, Event{kind = .Complete, result = res3, now_mono = 300, binding_key = key})
+	testing.expect(t, !eff.dispatch && eff.publish == Publish_Kind.None && coord.accepted_data_job == 3)
 	stop_worker(&w)
 }
 

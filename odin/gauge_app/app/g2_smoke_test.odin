@@ -2,16 +2,22 @@
 #+build darwin
 package main
 
-// G2 live Darwin/Gekko acceptance: drives the REAL entry callbacks
-// (app_next/app_action/app_observe via resident_app.run) with generated
-// temporary Claude input at the real clock. Script (one command per
-// turn, injected and labelled): wait for $1.50 ready -> Open -> observe
-// live dashboard -> Close -> append a distinct 100k event while closed
-// -> wait for automatic refresh to $3.00 with zero idle draws -> Open
-// -> read applied 200,000 tokens / $3.00 from the accepted bank ->
-// Quit. Host/scene observations come from resident View (phase, attempt,
-// draw_sequence), the run Report (opens/ended), and the accepted
-// snapshot bank storage -- never inferred from offers alone.
+// G2 live Darwin/Gekko acceptance (design.md G2): drives the REAL
+// entry callbacks (app_next/app_action/app_observe via
+// resident_app.run) with generated temporary Claude opus-4 input at
+// a FIXED noon UTC (worker fixed-clock seam; events at 11:00/11:30
+// UTC that day). Every amount is read from live observations only:
+//   - dashboard_scene totals via ra.test_scene_tokens (the real
+//     scene query over the live attempt), never the offered bank;
+//   - live tray host title / budget_summary menu label / tooltip
+//     and strip (budget ring) pixel checksum via ra.test_tray_view;
+//   - resident View barriers (draw_sequence > 0, applied ==
+//     accepted revision) and Ended/Idle release before appending;
+//   - zero idle draws measured (draw_sequence constant while
+//     closed), rep.draws >= 2 in the final Report.
+// Script: $1.50 ready -> Open -> live scene/tray -> Close -> Ended +
+// Idle -> append 100k while closed -> automatic refresh to $3.00 ->
+// Open -> applied 200,000 tokens / $3.00, changed ring -> Quit.
 //
 //   GAUGE_G2=stage     print the staging marker and return (no native work)
 //   GAUGE_G2=baseline  run the live scenario (needs a window-server session)
@@ -19,10 +25,12 @@ package main
 
 import "core:fmt"
 import "core:os"
+import "core:strings"
 import "core:testing"
 import "core:time"
 import gauge ".."
 import ra "../../resident_app"
+import tm "../../tray_model"
 
 G2_Ctx :: struct {
 	c:                 ^Ctx,
@@ -31,15 +39,30 @@ G2_Ctx :: struct {
 	step:              int,
 	started_at:        time.Time,
 	turns:             int,
+	fixed_noon:        i64,
 	draws_at_close:    u64,
+	draws_closed_final: u64,
+	draws_idle_delta:  u64,
 	saw_first_ready:   bool,
 	saw_live_first:    bool,
-	tokens_first:      u64,
-	tokens_reopened:   u64,
-	draws_idle_delta:  u64,
+	saw_live_reopen:   bool,
+	ended_seen:        int,
 	events:            int,
 	failed_checks:     int,
 	appended:          bool,
+	ring_first:        u64,
+	ring_second:       u64,
+	scene_first:       u64,
+	scene_reopened:    u64,
+	scene_cost_first:  u128, // normalized to scale 12 ($1.50)
+	scene_cost_second: u128, // normalized to scale 12 ($3.00)
+}
+
+// app_action casts user to ^Ctx; G2_Ctx embeds the real Ctx, so
+// wrap instead of passing &G2_Ctx straight through (Pass-3 B3
+// type-confusion UB).
+g2_action :: proc(intent: tm.Intent, user: rawptr) {
+	app_action(intent, (^G2_Ctx)(user).c)
 }
 
 g2_now_secs :: proc() -> i64 {
@@ -72,19 +95,77 @@ g2_append :: proc(g: ^G2_Ctx, id: string, secs: i64, input: u64) {
 	_ = os.close(f)
 }
 
-// Total input tokens in the accepted bank's session rows.
-bank_tokens :: proc(c: ^Ctx) -> u64 {
-	total: u64
-	b := &c.banks[c.accepted_idx]
-	if b.sessions == nil { return 0 }
-	for r in b.sessions { total += r.input_tokens }
-	return total
+// Live tray summary text (copied out of the host model by the seam).
+tray_summary :: proc(obs: ^ra.Tray_Test_View) -> string {
+	return string(obs.summary[:obs.summary_copied])
+}
+
+tray_title :: proc(obs: ^ra.Tray_Test_View) -> string {
+	return string(obs.title[:obs.title_copied])
+}
+
+tray_tooltip :: proc(obs: ^ra.Tray_Test_View) -> string {
+	return string(obs.tooltip[:obs.tooltip_copied])
+}
+
+tray_dashboard :: proc(obs: ^ra.Tray_Test_View) -> string {
+	return string(obs.dashboard[:obs.dashboard_copied])
+}
+
+// Settled GPU frame on a Live attempt (Pass-3 B3): valid snapshot,
+// settled, at least one completed frame, none in flight or failed.
+g2_gpu_settled :: proc(v: ra.View) -> bool {
+	return v.gpu_valid && v.gpu.settled && v.gpu.completed > 0 &&
+		v.gpu.completed == v.gpu.submitted && v.gpu.submitted == v.gpu.finished &&
+		v.gpu.failed == 0
+}
+
+// Normalize a decimal magnitude to scale 12 (picodollars) for exact
+// comparison against $1.50 / $3.00 literals; false if neg or the
+// scale is finer than 12 (never expected from scene totals).
+scene_cost_scale12 :: proc(mag: u128, scale: u8, neg: bool) -> (u128, bool) {
+	if neg { return 0, false }
+	out := mag
+	if scale < 12 {
+		for _ in 0 ..< (12 - scale) { out *= 10 }
+	} else if scale > 12 {
+		for _ in 0 ..< (scale - 12) {
+			if out % 10 != 0 { return 0, false }
+			out /= 10
+		}
+	}
+	return out, true
+}
+
+// The $1.50 / 15% state from the LIVE tray host: summary label
+// "Daily spent $1.50 / $10.00", title "$2" (round-half-even whole
+// dollars), EMPTY tooltip (clean), dashboard menu label matching
+// the expected phase, ring pixels present (Pass-3 B3).
+tray_is_1_50 :: proc(obs: ^ra.Tray_Test_View, dashboard_label: string) -> bool {
+	return obs.ok && obs.summary_found && obs.dashboard_found &&
+		obs.title_len == obs.title_copied &&
+		obs.summary_len == obs.summary_copied && obs.tooltip_len == 0 && obs.tooltip_copied == 0 &&
+		obs.dashboard_len == obs.dashboard_copied && tray_dashboard(obs) == dashboard_label &&
+		tray_title(obs) == "$2" && strings.contains(tray_summary(obs), "$1.50") &&
+		strings.contains(tray_summary(obs), "$10.00") &&
+		obs.strip_bytes > 0
+}
+
+// The $3.00 / 30% state from the LIVE tray host.
+tray_is_3_00 :: proc(obs: ^ra.Tray_Test_View, dashboard_label: string) -> bool {
+	return obs.ok && obs.summary_found && obs.dashboard_found &&
+		obs.title_len == obs.title_copied &&
+		obs.summary_len == obs.summary_copied && obs.tooltip_len == 0 && obs.tooltip_copied == 0 &&
+		obs.dashboard_len == obs.dashboard_copied && tray_dashboard(obs) == dashboard_label &&
+		tray_title(obs) == "$3" && strings.contains(tray_summary(obs), "$3.00") &&
+		strings.contains(tray_summary(obs), "$10.00") &&
+		obs.strip_bytes > 0
 }
 
 g2_observe :: proc(ev: ra.Event, user: rawptr) {
 	g := (^G2_Ctx)(user)
-	_ = ev
 	g.events += 1
+	if ev.stage == .Ended { g.ended_seen += 1 }
 }
 
 g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
@@ -93,7 +174,6 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out := app_next(v, c)
 
 	g.turns += 1
-	// Deadline (~3000 pump turns): fail the script closed, never hang.
 	if g.turns > 3000 && g.step < 99 {
 		g.failed_checks += 1
 		g.step = 99
@@ -101,49 +181,78 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		return out
 	}
 
+	applied := v.applied_revision == v.accepted_revision && v.accepted_revision != 0
 	switch g.step {
-	case 0: // wait for first Ready at $1.50 (100k tokens)
-		if c.state.status == .Ready && c.state.has_projection {
-			g.tokens_first = bank_tokens(c)
-			if g.tokens_first == 100_000 {
-				g.saw_first_ready = true
-				g.step = 1
-				out.command = .Open
+	case 0: // first $1.50 ready + accepted, confirmed on the live tray
+		// (applied_revision only advances for a Live attempt, so it
+		// is barriered at steps 1/4, not while Idle here.)
+		obs0 := ra.test_tray_view()
+		if c.state.status == .Ready && c.state.has_projection &&
+		   v.accepted_revision == c.state.accepted_revision &&
+		   tray_is_1_50(&obs0, "Open dashboard window") {
+			g.saw_first_ready = true
+			g.step = 1
+			out.command = .Open
+			out.attempt = v.attempt
+		}
+	case 1: // live dashboard drawn; read REAL scene + tray, then close
+		if v.phase == .Live && v.draw_sequence > 0 && applied && g2_gpu_settled(v) {
+			tokens, mag, scale, neg, present, ok := ra.test_scene_cost()
+			cost12, cok := scene_cost_scale12(mag, scale, neg)
+			obs := ra.test_tray_view()
+			// Wait-style barrier: a lagging tray/scene republication
+			// simply retries next turn; the 3000-turn cap fails a
+			// genuine never-match (Pass-3 B3 additions).
+			if ok && present && tokens == 100_000 && cok && cost12 == 1_500_000_000_000 &&
+			   tray_tooltip(&obs) == "" && tray_is_1_50(&obs, "Close dashboard") {
+				g.scene_first = tokens
+				g.scene_cost_first = cost12
+				g.ring_first = obs.strip_checksum
+				g.saw_live_first = true
+				g.step = 2
+				out.command = .Close
 				out.attempt = v.attempt
 			}
 		}
-	case 1: // dashboard live: observe, then close through Ended
-		if v.phase == .Live {
-			g.saw_live_first = true
-			g.step = 2
-			out.command = .Close
-			out.attempt = v.attempt
-		}
-	case 2: // closed: append while idle, record draw baseline
-		if v.phase != .Live && v.phase != .Closing {
+	case 2: // only after Ended + Idle release: append while closed
+		if g.ended_seen >= 1 && v.phase == .Idle {
 			if !g.appended {
-				g2_append(g, "g2-second", g2_now_secs() - 30, 100_000)
+				g2_append(g, "g2-second", g.fixed_noon - 1800, 100_000)
 				g.appended = true
 			}
 			g.draws_at_close = v.draw_sequence
 			g.step = 3
 		}
-	case 3: // automatic refresh lands while closed; zero idle draws
-		// draw_sequence must stay constant across every closed turn
-		// (robust to per-attempt numbering): any advance is a draw.
+	case 3: // automatic refresh to $3.00 while closed; zero idle draws
+		// Strict Idle on EVERY closed turn (B3), not merely "not Live".
+		if v.phase != .Idle { g.failed_checks += 1 }
 		if v.draw_sequence != g.draws_at_close { g.failed_checks += 1 }
-		if c.state.status == .Ready && c.state.has_projection && bank_tokens(c) == 200_000 {
-			g.draws_idle_delta = 0
+		g.draws_closed_final = v.draw_sequence
+		obs := ra.test_tray_view()
+		if c.state.status == .Ready && c.state.has_projection &&
+		   v.accepted_revision == c.state.accepted_revision &&
+		   tray_is_3_00(&obs, "Open dashboard window") {
+			g.ring_second = obs.strip_checksum
+			g.draws_idle_delta = g.draws_closed_final - g.draws_at_close
 			g.step = 4
 			out.command = .Open
 			out.attempt = v.attempt
 		}
-	case 4: // reopened: read applied 200k tokens, then quit
-		if v.phase == .Live {
-			g.tokens_reopened = bank_tokens(c)
-			if g.tokens_reopened != 200_000 { g.failed_checks += 1 }
-			g.step = 99
-			out.command = .Quit
+	case 4: // reopened: applied scene reads 200k/$3.00, ring changed, quit
+		if v.phase == .Live && v.draw_sequence > 0 && applied && g2_gpu_settled(v) {
+			tokens, mag, scale, neg, present, ok := ra.test_scene_cost()
+			cost12, cok := scene_cost_scale12(mag, scale, neg)
+			obs := ra.test_tray_view()
+			if ok && present && tokens == 200_000 && cok && cost12 == 3_000_000_000_000 &&
+			   tray_tooltip(&obs) == "" && tray_is_3_00(&obs, "Close dashboard") &&
+			   g.ring_second != 0 && obs.strip_checksum == g.ring_second &&
+			   g.ring_first != 0 && obs.strip_checksum != g.ring_first {
+				g.scene_reopened = tokens
+				g.scene_cost_second = cost12
+				g.saw_live_reopen = true
+				g.step = 99
+				out.command = .Quit
+			}
 		}
 	}
 	return out
@@ -166,11 +275,13 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	defer os.remove_all(dir)
 	state_dir := fmt.tprintf("%s/state", dir)
 	testing.expect(t, os.make_directory_all(state_dir) == nil)
-	// Explicit private state directory (0700), per the lock contract.
 	testing.expect(t, os.chmod(state_dir, {.Read_User, .Write_User, .Execute_User}) == nil)
 	claude_path := fmt.tprintf("%s/a.jsonl", dir)
 	g := G2_Ctx{dir = dir, claude_path = claude_path, started_at = time.now()}
-	g2_append(&g, "g2-first", g2_now_secs() - 120, 100_000)
+	// Fixed noon UTC today (design G2), via the worker clock seam.
+	now_s := g2_now_secs()
+	g.fixed_noon = gauge.floor_div(now_s, 86400) * 86400 + 43200
+	g2_append(&g, "g2-first", g.fixed_noon - 3600, 100_000)
 	testing.expect(t, g.failed_checks == 0)
 
 	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--budget", "10", "--refresh", "1"}, context.allocator)
@@ -191,6 +302,8 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	c.state = gauge.init_state(settings)
 	testing.expect(t, gauge.init_worker(&c.worker, &c.cfg, context.allocator))
 	defer gauge.destroy_worker(&c.worker)
+	c.worker.fixed_now = true
+	c.worker.fixed_secs = g.fixed_noon
 	g.c = c
 
 	busy, locked := acquire_lock(cfg.state_dir, c)
@@ -210,7 +323,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		instance = 1,
 		initial = &c.banks[0].snap,
 		next = g2_next,
-		action = app_action,
+		action = g2_action,
 		observe = g2_observe,
 		user = &g,
 		allocator = context.allocator,
@@ -218,12 +331,17 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 
 	testing.expect(t, g.saw_first_ready)
 	testing.expect(t, g.saw_live_first)
-	testing.expect_value(t, g.tokens_first, u64(100_000))
-	testing.expect_value(t, g.tokens_reopened, u64(200_000))
+	testing.expect(t, g.saw_live_reopen)
+	testing.expect_value(t, g.scene_first, u64(100_000))
+	testing.expect_value(t, g.scene_reopened, u64(200_000))
+	testing.expect_value(t, g.scene_cost_first, u128(1_500_000_000_000))
+	testing.expect_value(t, g.scene_cost_second, u128(3_000_000_000_000))
 	testing.expect_value(t, g.draws_idle_delta, u64(0))
+	testing.expect(t, g.ring_first != 0 && g.ring_second != 0 && g.ring_first != g.ring_second)
 	testing.expect(t, g.failed_checks == 0)
 	testing.expect(t, rep.severity == .Clean || rep.severity == .Recovered)
 	testing.expect(t, rep.opens >= 2 && rep.ended >= 2)
+	testing.expect(t, rep.draws >= 2)
 	testing.expect(t, rep.cleanup_complete)
-	fmt.eprintfln("GAUGE_G2_OK opens=%d ended=%d events=%d draws_idle_delta=%d tokens=%d severity=%v first=%v/%v turns=%d", rep.opens, rep.ended, g.events, g.draws_idle_delta, g.tokens_reopened, rep.severity, rep.first_error.code, rep.first_error.stage, g.turns)
+	fmt.eprintfln("GAUGE_G2_OK opens=%d ended=%d events=%d draws=%d draws_idle_delta=%d scene=%d/%d ring=%x/%x severity=%v first=%v/%v turns=%d", rep.opens, rep.ended, g.events, rep.draws, g.draws_idle_delta, g.scene_first, g.scene_reopened, g.ring_first, g.ring_second, rep.severity, rep.first_error.code, rep.first_error.stage, g.turns)
 }

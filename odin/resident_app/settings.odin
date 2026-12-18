@@ -11,13 +11,21 @@ import win "gekko:window"
 import ui "gekko:ui"
 
 // Standard macOS virtual key codes.
+@(private = "package")
 VK_TAB :: u16(48)
+@(private = "package")
 VK_RETURN :: u16(36)
+@(private = "package")
 VK_KEYPAD_ENTER :: u16(76)
+@(private = "package")
 VK_ESCAPE :: u16(53)
+@(private = "package")
 VK_SPACE :: u16(49)
+@(private = "package")
 VK_BACKSPACE :: u16(51)
+@(private = "package")
 VK_PERIOD :: u16(47)
+@(private = "package")
 VK_KEYPAD_DECIMAL :: u16(65)
 
 @(private = "package")
@@ -115,17 +123,18 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	scratch: [96]u8
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Sources), "Sources (1/2/3): ", sources_line(p, scratch[:])}), 24, 180, 14, tint, clip)
 	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Apply), "Apply (Return)"}), 24, 216, 14, tint, clip)
-	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cancel_Edit), "Cancel edit"}), 24, 232, 14, tint, clip)
-	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cancel_Refresh), "Cancel refresh"}), 24, 244, 14, tint, clip)
-	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Back), "Back (Escape)"}), 24, 272, 14, tint, clip)
+	// 28pt row pitch at 14pt font (N4): rows never overlap/touch.
+	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cancel_Edit), "Cancel edit"}), 24, 244, 14, tint, clip)
+	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Cancel_Refresh), "Cancel refresh"}), 24, 272, 14, tint, clip)
+	push(&labels, &n, copy_label_text(&buf[n], {focus_marker(p.focus == .Back), "Back (Escape)"}), 24, 300, 14, tint, clip)
 	if p.in_flight {
-		push(&labels, &n, copy_label_text(&buf[n], {"Refreshing..."}), 24, 312, 12, tint, clip)
+		push(&labels, &n, copy_label_text(&buf[n], {"Refreshing..."}), 24, 328, 12, tint, clip)
 	}
 	if p.error_len > 0 {
-		push(&labels, &n, copy_label_text(&buf[n], {panel_text(p.error[:], p.error_len)}), 24, 340, 12, tint, clip)
+		push(&labels, &n, copy_label_text(&buf[n], {panel_text(p.error[:], p.error_len)}), 24, 356, 12, tint, clip)
 	}
 	if p.feedback_len > 0 {
-		push(&labels, &n, copy_label_text(&buf[n], {panel_text(p.feedback[:], p.feedback_len)}), 24, 364, 12, tint, clip)
+		push(&labels, &n, copy_label_text(&buf[n], {panel_text(p.feedback[:], p.feedback_len)}), 24, 380, 12, tint, clip)
 	}
 	return labels, n
 }
