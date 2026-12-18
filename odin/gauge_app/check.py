@@ -59,8 +59,7 @@ FAILURES: list[str] = []
 
 
 def run_stage(logs: Path, name: str, argv: list[str], cwd: Path | None = None,
-              env: dict | None = None, expect_code: int | None = None,
-              expect_nonzero: bool = False) -> tuple[bool, str]:
+              env: dict | None = None, expect_code: int = 0) -> tuple[bool, str]:
     log = logs / f"{name}.log"
     start = time.time()
     e = dict(os.environ)
@@ -71,12 +70,7 @@ def run_stage(logs: Path, name: str, argv: list[str], cwd: Path | None = None,
                                 stderr=subprocess.STDOUT, env=e)
         rc = proc.wait()
     elapsed = round(time.time() - start, 1)
-    if expect_code is not None:
-        ok = rc == expect_code
-    elif expect_nonzero:
-        ok = rc != 0
-    else:
-        ok = rc == 0
+    ok = rc == expect_code
     print(f"{'PASS' if ok else 'FAIL'} {name} exit={rc} ({elapsed}s) log={log}", flush=True)
     text = log.read_text(encoding="utf-8", errors="replace")
     if not ok:
@@ -475,23 +469,23 @@ def main() -> int:
     if replay_bin.exists():
         ok &= run_stage(logs, "replay-directed", [str(replay_bin)])[0]
         if trace_files:
-            ok &= run_stage(logs, "replay-traces", [str(replay_bin), *[str(f) for f in trace_files]])[0]
-            # Tampered-trace negative control: corrupt one integer field.
-            doc = json.loads(trace_files[0].read_text(encoding="utf-8"))
-            tampered = run_dir / "tampered.itf.json"
-            if len(doc.get("states", [])) > 1:
-                st = doc["states"][1].setdefault("st", {})
-                for key in ("epoch", "issued_job", "accepted_data"):
-                    if key in st:
-                        v = st[key]
-                        if isinstance(v, dict) and "#bigint" in v:
-                            st[key] = {"#bigint": str(int(v["#bigint"]) + 7)}
-                        elif isinstance(v, int):
-                            st[key] = v + 7
-                        break
+            clean, _ = run_stage(logs, "replay-traces", [str(replay_bin), *[str(f) for f in trace_files]])
+            ok &= clean
+            if clean:
+                doc = json.loads(trace_files[0].read_text(encoding="utf-8"))
+                tampered = run_dir / "tampered.itf.json"
+                state = doc["states"][1]["st"]
+                v = state["epoch"]
+                state["epoch"] = {"#bigint": str(int(v["#bigint"]) + 7)} if isinstance(v, dict) else v + 7
                 tampered.write_text(json.dumps(doc), encoding="utf-8")
-                ok &= run_stage(logs, "replay-tampered", [str(replay_bin), str(tampered)],
-                                expect_nonzero=True)[0]
+                rejected, reason = run_stage(logs, "replay-tampered", [str(replay_bin), str(tampered)],
+                                             expect_code=1)
+                if not rejected or f"replay-trace: FAIL {tampered} state 1: epoch" not in reason.splitlines():
+                    FAILURES.append("replay-tampered-witness")
+                    ok = False
+        else:
+            FAILURES.append("replay-missing-traces")
+            ok = False
 
     # 5. Differential table: production Odin vs Python oracle (all keys),
     #    Lean Verified.lean step/masks vs the same oracle (trace/pie/ratio).
@@ -621,27 +615,36 @@ def main() -> int:
     before_hash = hashlib.sha256(state_path.read_bytes()).hexdigest()
     mut_root = run_dir / "mutroot"
     shutil.copytree(ROOT / "odin", mut_root / "odin")
-    ok &= run_stage(logs, "ctl-pristine",
-                    [odin, "test", "odin/gauge_app", *STRICT], cwd=mut_root)[0]
+    pristine, pristine_log = run_stage(logs, "ctl-pristine",
+                                       [odin, "test", "odin/gauge_app", *STRICT], cwd=mut_root)
     anchor = "is_current_live := !was_canceled && r.epoch == s.settings_epoch"
     mut_path = mut_root / PKG / "state.odin"
     mut_text = mut_path.read_text(encoding="utf-8")
-    if mut_text.count(anchor) != 1:
+    if not pristine or "All tests were successful." not in pristine_log:
+        FAILURES.append("ctl-pristine-witness")
+        ok = False
+    elif mut_text.count(anchor) != 1:
         print("FAIL ctl-mutant: anchor not unique in state.odin", flush=True)
         FAILURES.append("ctl-mutant-anchor")
         ok = False
     else:
         mut_path.write_text(mut_text.replace(anchor, "is_current_live := !was_canceled"), encoding="utf-8")
-        ok &= run_stage(logs, "ctl-mutant-killed",
-                        [odin, "test", "odin/gauge_app", *STRICT], cwd=mut_root,
-                        expect_nonzero=True)[0]
+        killed, reason = run_stage(logs, "ctl-mutant-killed",
+                                   [odin, "test", "odin/gauge_app", *STRICT], cwd=mut_root,
+                                   expect_code=1)
+        if not killed or not re.search(r"g6_vector_edit_epoch_fencing\(\)\] expected e.publish to be None, got Ready", reason):
+            FAILURES.append("ctl-mutant-witness")
+            ok = False
         mut_replay = run_dir / "mutant-replay-bin"
         build_ok, _ = run_stage(logs, "ctl-mutant-build-replay",
                                 [odin, "build", "odin/gauge_app/replay", f"-out:{mut_replay}"],
                                 cwd=mut_root)
+        ok &= build_ok
         if build_ok:
-            _, mtext = run_stage(logs, "ctl-mutant-table", [str(mut_replay), "--table"])
-            if parse_table(mtext) == want:
+            ran, mtext = run_stage(logs, "ctl-mutant-table", [str(mut_replay), "--table"])
+            expected_mutant = dict(want)
+            expected_mutant["trace.t12"] = "1/false/true/false/Ready/2/2/1/0/false/true/Ready"
+            if not ran or expected_mutant == want or parse_table(mtext) != expected_mutant:
                 print("FAIL ctl-mutant: differential table did not detect the mutant", flush=True)
                 FAILURES.append("ctl-mutant-table")
                 ok = False

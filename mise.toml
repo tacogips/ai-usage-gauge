@@ -72,8 +72,16 @@ run = [
   "python -B scripts/migration/verify.py usage_snapshot --strict",
 ]
 
+[tasks."verify:gauge-app"]
+description = "Verify the resident coordinator, dashboard lifecycle and stale refresh rejection"
+depends = ["build:port-raven"]
+run = [
+  "python -B odin/gauge_app/test_tlc.py",
+  "python -B scripts/migration/verify.py gauge_app --strict",
+]
+
 [tasks.test]
-depends = ["verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
+depends = ["verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
