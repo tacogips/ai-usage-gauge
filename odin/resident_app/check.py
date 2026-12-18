@@ -78,13 +78,14 @@ INDEP_SETS = {
 }
 APP_DIRS = {
     "odin/resident_app", "odin/resident_app/policy", "odin/tray_host", "odin/tray_host/portable",
-    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_paint", "vendor/gekko/status_item",
+    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_paint", "odin/dashboard_surface", "vendor/gekko/status_item",
     "vendor/gekko/scene_paint", "vendor/gekko/window",
 }
 # Verified transitive dependency directories (design-review.md note 2).
 TRANSITIVE_DIRS = {
     "odin/dashboard_scene/state", "odin/usage_windows", "vendor/gekko/bridge", "vendor/gekko/gpu",
     "vendor/gekko/metal", "vendor/gekko/status_item/state", "vendor/gekko/text", "vendor/gekko/ui",
+    "vendor/gekko/window/backdrop",
 }
 # Directories that enter a `-test` closure only through dependency packages' own `#+test` files
 # (observed in verify attempt 5 for api_test in both modes). They are never in the production
@@ -836,7 +837,7 @@ def make_ctl_tree(run: Run, name: str) -> Path:
     base = run.R / "ctl" / name
     (base / "odin").mkdir(parents=True)
     shutil.copytree(ROOT / PKG, base / "odin" / "resident_app", ignore=shutil.ignore_patterns("__pycache__"))
-    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "usage_windows"):
+    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "dashboard_surface", "usage_windows"):
         (base / "odin" / sib).symlink_to(ROOT / "odin" / sib)
     for top in ("vendor", "quint-odin", "scripts"):
         (base / top).symlink_to(ROOT / top)

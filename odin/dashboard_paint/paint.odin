@@ -162,17 +162,36 @@ attach :: proc(p: ^Painter, h: ^gp.Host) -> gp.Error {
 
 // Paints into the borrowed frame, from inside the attached Host's draw callback.
 draw :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame) -> gp.Error {
-	_, e := submit(p, s, f, true, .Window)
+	_, e := submit(p, s, f, true, .Window, CLEAR, false)
+	return e
+}
+
+// Paints into the borrowed frame with an explicit straight-alpha clear,
+// threaded through the same private submit into gp.Scene.clear.
+draw_with_clear :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, clear: [4]f32) -> gp.Error {
+	_, e := submit(p, s, f, true, .Window, clear, false)
 	return e
 }
 
 // Renders into owned BGRA pixels. Release with gp.release. Failure returns zero.
 capture :: proc(p: ^Painter, s: ^scene.Scene) -> (gp.Pixels, gp.Error) {
-	return submit(p, s, {}, false, .Capture)
+	return submit(p, s, {}, false, .Capture, CLEAR, false)
+}
+
+// Renders into owned BGRA pixels with an explicit straight-alpha clear.
+capture_with_clear :: proc(p: ^Painter, s: ^scene.Scene, clear: [4]f32) -> (gp.Pixels, gp.Error) {
+	return submit(p, s, {}, false, .Capture, clear, false)
+}
+
+// Renders into owned BGRA pixels with an explicit straight-alpha clear
+// and no labels: the labels-omitted comparison capture used to locate
+// real glyph coverage within clips (same scene, same clear).
+capture_with_clear_no_labels :: proc(p: ^Painter, s: ^scene.Scene, clear: [4]f32) -> (gp.Pixels, gp.Error) {
+	return submit(p, s, {}, false, .Capture, clear, true)
 }
 
 @(private)
-submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want: Mode) -> (px: gp.Pixels, err: gp.Error) {
+submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want: Mode, clear: [4]f32, omit_labels: bool) -> (px: gp.Pixels, err: gp.Error) {
 	facts: Submit_Facts
 	facts.p_nil = p == nil
 	if g, e := submit_decide(facts); g != 0 {
@@ -208,7 +227,7 @@ submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want
 		return {}, e
 	}
 	v := scene.view(s)
-	n := len(v.labels)
+	n := 0 if omit_labels else len(v.labels)
 	facts.labels_over = !list_fits(n, st.max_labels)
 	if g, e := submit_decide(facts); g != 0 {
 		return {}, e
@@ -218,7 +237,8 @@ submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want
 	defer for i in 0 ..< n {
 		used[i] = {}
 	}
-	for l, i in v.labels {
+	for i in 0 ..< n {
+		l := v.labels[i]
 		used[i] = gp.Label {
 			text     = l.text,
 			family   = scene.FONT_FAMILY,
@@ -234,7 +254,7 @@ submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want
 		width      = f64(vp.w),
 		height     = f64(vp.h),
 		scale      = f64(vp.scale),
-		clear      = CLEAR,
+		clear      = clear,
 		labels     = used,
 	}
 	e: gp.Error
