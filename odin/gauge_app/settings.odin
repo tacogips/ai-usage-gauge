@@ -30,10 +30,15 @@ Patch :: struct {
 Patch_Error :: enum u8 { None, Budget, Interval, Sources, Login }
 
 validate_patch :: proc(p: Patch, configured: u32) -> Patch_Error {
+	// budget_set && budget_clear is the legitimate "clear the budget"
+	// patch (blank panel field); it is valid only with zero cents.
+	if p.budget_clear && !p.budget_set { return .Budget }
+	if p.budget_set && p.budget_clear {
+		if p.budget_cents != 0 { return .Budget }
+	}
 	if p.budget_set && !p.budget_clear {
 		if p.budget_cents < 1 || p.budget_cents > 99_999_999 { return .Budget }
 	}
-	if p.budget_set && p.budget_clear { return .Budget }
 	if p.refresh_set && (p.refresh_secs < 1 || p.refresh_secs > 3600) { return .Interval }
 	if p.enabled_set {
 		enabled := p.enabled_mask & configured

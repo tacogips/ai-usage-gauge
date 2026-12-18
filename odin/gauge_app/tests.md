@@ -23,7 +23,7 @@ and log path recorded there, not hand-copied into this file).
   checked by the pinned Raven Lean toolchain.
 - **Odin unit tests, debug and `-o:speed`** (`test-debug`,
   `test-speed`), with `ODIN_TEST_FAIL_ON_BAD_MEMORY=true` and a
-  15-test floor so accidental removal fails the gate:
+  26-test floor so accidental removal fails the gate:
   - G6 coordinator vectors through real `step`: cancel-and-requeue,
     edit-epoch fencing, offer reject/recovery, double-reject stop,
     quit-absorbing, display-edit-never-advances, full trace replay
@@ -39,7 +39,20 @@ and log path recorded there, not hand-copied into this file).
     while idle = $3.00 on the same binding, clock rollback fails at
     the Clock stage (`g1_cold_incremental_and_rollback`); parse
     rejections; missing file is a recoverable Scan error that
-    repairs cleanly (`worker_test.odin`).
+    repairs cleanly (`worker_test.odin`); Codex/Antigravity kinds,
+    excluded source, rotation, UTC midnight/weekly boundaries,
+    >256-row folding, hard-link/lock-alias rejection (`g1_*`);
+    malformed/unpriced counts, checked arithmetic, scratch-OOM
+    (`g5_*`); threaded cancel/redispatch (`g4_*`); blank/clear
+    budget, Cancel edit, Shift-Tab, source toggles (`g3_*`).
+    App-package tests (`app/intent_test.odin`) cover tray intents,
+    launch-feedback visibility, panel-draft discard on window close
+    and attempt advance (B3, through production `app_next`), and
+    absent tray sample on Error/Canceled snapshots with a Ready
+    control (B5, through production `build_snapshot`); both new
+    tests were mutant-killed in a scratch copy during the test
+    stage (close-discard removed; `fill_ready` re-added to the
+    Error case).
   - **Allocation-failure sweep** (`alloc_test.odin`): `parse` is run
     under a counting allocator that fails after 0..63 successful
     allocations. Every budget must end in a clean success (with
@@ -66,18 +79,18 @@ and log path recorded there, not hand-copied into this file).
   directed and randomized traces. A tampered trace (one integer
   field corrupted) must be rejected.
 - **Lean/Odin differential** (`replay-table`, `lean-differential`):
-  thirteen fixed event traces (including a stale-epoch completion
-  whose id still matches the running job) plus pie/ratio mask cases
+  fourteen fixed event traces (including a stale-epoch completion
+  whose id still matches the running job and a live
+  `Complete(.Canceled)` trace t13) plus pie/ratio mask cases
   are evaluated by three implementations — production Odin `step`,
   Lean `Verified.lean` `step`/`normalizePieMask`/`normalizeRatioMask`
   (via a generated `lean --run` program), and an independent Python
-  oracle in `check.py` — and must agree key-for-key (35 keys; budget
+  oracle in `check.py` — and must agree key-for-key (36 keys; budget
   text cases, 12 keys, are Odin-vs-oracle only because Lean models
-  budget validity over cents, not text parsing). Known intentional
-  divergence excluded from the traces: a live `Complete(.canceled)`
-  sets status `Canceled` in Odin but leaves status unchanged in
-  Lean; accepted-data behaviour agrees, and the Quint model follows
-  Odin.
+  budget validity over cents, not text parsing). Production `step`
+  and `model.qnt` now match Lean on live `Complete(.Canceled)`
+  (trace t13, status unchanged, no publish): the Cancel event owns
+  the Canceled display.
 - **App build and CLI** (`build-app`, `cli-syntax-exit2`): the
   Darwin entry builds with `-collection:gekko=vendor/gekko` and the
   Raven attributes; `--bogus` exits with exactly code 2.
@@ -95,17 +108,23 @@ and log path recorded there, not hand-copied into this file).
 
 ## Not covered here (explicit gaps)
 
-- **Live Gekko run (G2)**: dashboard close/reopen, quit during
-  refresh, and any composited-window observation need a window
-  server. In this sandbox the built app exits 1 with
-  `Accessory at Launch` (see `implementation.md`); that is an
-  environment limit, not a pass, and is left to the
-  outside-sandbox native run. No claim is made for it here.
-- **TLC exhaustive verification** of `model.qnt`: the Rust-backend
-  directed + randomized runs and ITF replay above are the Quint
-  evidence for this pass; TLC/Apalache bind and temp-path limits in
-  this sandbox are documented by sibling packages (`usage_snapshot`
-  check.py carries a BFS-mirror fallback for the same reason).
+- **Live Gekko run (G2)** (`g2-live` stage): implemented in
+  `app/g2_smoke_test.odin` (real entry callbacks, generated input,
+  close/append/reopen/quit with host-observed assertions) and gated
+  in `check.py` as a hard gate, not a skip. In this sandbox it
+  fails at `Accessory at Launch` (identical failure for the
+  untouched resident consumer, confirming the environment limit);
+  it passes only where a window-server session exists. No claim is
+  made for it here beyond the harness and gate.
+- **Bounded TLC** (`quint-tlc` over `bounded.qnt`, depth-counted
+  wrapper) with a broken-invariant negative control
+  (`quint-tlc-bad`): primary gate wherever the Apalache bind works.
+  In this sandbox the bind is denied, so the stage falls back to
+  the exhaustive BFS mirror in `check.py` (13,598 states to depth
+  8, 0 violations, mutant killed). The staged TLC copy rewrites
+  `MAXV` to 8 (TLC rejects the 2^64-1 literal; exhaustion branches
+  trigger earlier at depth 8); production `model.qnt` bound
+  (max u64) is unchanged for simulator replay.
 - Launch-at-login registration (adapter honestly `Unavailable` in
   the CLI build), persistence/storage, vendor live gauges, remote
   registry and advanced query/views per

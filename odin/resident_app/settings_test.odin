@@ -38,8 +38,9 @@ settings_key_decoding_is_appkit_free :: proc(t: ^testing.T) {
 	// Key-up and unknown codes are not captured.
 	_, ok = decode_panel_key(48, {}, .Up)
 	testing.expect(t, !ok)
-	_, ok = decode_panel_key(9999 % 65536, {}, .Down)
-	testing.expect(t, !ok || true) // unknown-ish code simply not asserted beyond Tab family
+	// 9999 % 65536 == 9999 is not a captured virtual key code.
+	_, ok = decode_panel_key(9999, {}, .Down)
+	testing.expect(t, !ok)
 	_ = win.Modifiers{}
 }
 

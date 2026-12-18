@@ -19,7 +19,15 @@ manifest (run_dir) path. Gates:
      and a Lean program built from Verified.lean's executable step /
      mask functions must both match an independent Python oracle.
   6. App build with the Gekko collection, CLI syntax exit exactly 2,
-     UI-boundary scan (no AppKit/Metal/e.event in gauge integration).
+     duplicate-lock exit exactly 3, dependency closures (deps.py) on
+     the headless and app entries, app-package tests, the live Gekko
+     G2 close/reopen/quit scenario, and the UI-boundary scan
+     (no AppKit/Metal/e.event in gauge integration).
+  6b. Bounded TLC over bounded.qnt (depth-counted wrapper around
+     model.qnt) with a broken-invariant negative control; when the
+     sandbox denies the Apalache bind, an exhaustive BFS mirror of
+     the same transition relation to the same depth is the fallback
+     (the primary TLC stage remains mandatory wherever bind works).
   7. Pristine/mutant controls on a scratch copy of odin/: pristine
      copy passes its tests; an epoch-fencing mutant (stale completions
      go live) is killed by the tests and by the differential table;
@@ -31,6 +39,7 @@ session and is NOT covered here; see tests.md.
 
 from __future__ import annotations
 
+import fcntl
 import hashlib
 import json
 import os
@@ -39,6 +48,7 @@ import secrets
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -47,7 +57,7 @@ PKG = Path("odin/gauge_app")
 COLLECTION = "-collection:gekko=vendor/gekko"
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 STRICT = ["-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1"]
-MIN_TESTS = 15
+MIN_TESTS = 26
 FAILURES: list[str] = []
 
 
@@ -110,8 +120,10 @@ class Oracle:
         self.outstanding = 0
         self.error_retry = False
         self.has_success = False
+        self.has_error = False
         self.status = "Loading"
         self.started = False
+        self.has_error = False
         self.pub = "None"
 
     def _dispatch(self, base_pub):
@@ -180,13 +192,16 @@ class Oracle:
                     if live and outcome == "Ok" and self.accepted_data < oid:
                         self.accepted_data = oid
                         self.has_success = True
+                        self.has_error = False
                         self.status = "Ready"
                         self.pub = "Ready"
                     elif live and outcome == "Err":
                         self.status = "Error"
+                        self.has_error = True
                         self.pub = "Error"
                     elif live and outcome == "Canceled":
-                        self.status = "Canceled"
+                        # Verified.lean parity: status unchanged, no publish.
+                        pass
                     if self.pending:
                         self.pending = False
                         self._dispatch(self.pub)
@@ -242,6 +257,9 @@ TRACES = {
     # Stale-epoch completion whose id still matches the running job:
     # must stay fenced (this is what the ctl-mutant removes).
     "t12": [("Start",), ("EditQuery",), ("Complete", 1, 1, "Ok")],
+    # Live worker Canceled outcome: status stays Loading (Lean parity);
+    # the second completion is duplicate-consumed and inert.
+    "t13": [("Start",), ("Complete", 1, 1, "Canceled"), ("Complete", 1, 1, "Canceled")],
 }
 
 PIE_CASES = {"p0": 0, "p1": 1, "p2": (1 << 3) | (1 << 6) | 1, "p3": 2, "p4": (1 << 3) | 2, "p5": 4}
@@ -347,6 +365,193 @@ def traceLine (id : String) (evs : List GaugeApp.Event) : String :=
     return src + "\nend GaugeApp\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
+# --- Exhaustive BFS mirror of model.qnt (TLC bind-denied fallback) ----------
+# Used only when the Apalache server bind is denied by the sandbox; the
+# primary bounded-TLC stage above remains mandatory wherever bind works.
+# Mirrors model.qnt `trans`/`safe` exactly (production MAXV bound is
+# unreachable at depth <= 8, so counters stay small); enumerates every
+# reachable state to depth 8 and checks `safe`, plus a broken-invariant
+# mutant control.
+
+BFS_FIELDS = ["stopping", "busy", "pending", "canceled", "epoch", "issued",
+              "running_epoch", "last_consumed", "accepted_data", "issued_rev",
+              "accepted_rev", "outstanding", "error_retry", "has_success",
+              "has_error", "started", "status", "eff_dispatch",
+              "eff_dispatch_id", "eff_publish"]
+BFS_MAXV = 2**64 - 1
+
+
+def _bfs_init():
+    return {"stopping": False, "busy": False, "pending": False, "canceled": False,
+            "epoch": 1, "issued": 0, "running_epoch": 0, "last_consumed": 0,
+            "accepted_data": 0, "issued_rev": 1, "accepted_rev": 1,
+            "outstanding": 0, "error_retry": False, "has_success": False,
+            "has_error": False, "started": False, "status": "Loading",
+            "eff_dispatch": False, "eff_dispatch_id": 0, "eff_publish": "None"}
+
+
+def _bfs_dispatch(s, base_pub):
+    s = dict(s)
+    if s["issued"] >= BFS_MAXV:
+        s.update(stopping=True, busy=False, pending=False, canceled=False,
+                 eff_dispatch=False, eff_dispatch_id=0, eff_publish=base_pub)
+        return s
+    s.update(busy=True, pending=False, canceled=False, issued=s["issued"] + 1,
+             running_epoch=s["epoch"], eff_dispatch=True,
+             eff_dispatch_id=s["issued"] + 1, eff_publish=base_pub)
+    return s
+
+
+def _bfs_trans(s0, op, oid=0, oepoch=0, orev=0, outcome=""):
+    s = dict(s0)
+    s.update(eff_dispatch=False, eff_dispatch_id=0, eff_publish="None")
+    if op == "Quit":
+        if not s["stopping"]:
+            s.update(stopping=True, pending=False)
+    elif op == "Start":
+        s["started"] = True
+        if not s["stopping"]:
+            if s["busy"]:
+                s["pending"] = True
+            else:
+                return _bfs_dispatch(s, "None")
+    elif op == "Due":
+        if not s["stopping"] and not s["busy"]:
+            return _bfs_dispatch(s, "None")
+    elif op == "Refresh":
+        if not s["stopping"]:
+            if s["busy"]:
+                s["pending"] = True
+            else:
+                return _bfs_dispatch(s, "None")
+    elif op == "EditQuery":
+        if not s["stopping"]:
+            if s["epoch"] >= BFS_MAXV:
+                s.update(stopping=True, pending=False)
+            else:
+                s.update(epoch=s["epoch"] + 1, has_success=False,
+                         has_error=False, status="Loading")
+                if s["busy"]:
+                    s.update(pending=True, eff_publish="Loading")
+                else:
+                    return _bfs_dispatch(s, "Loading")
+    elif op == "EditDisplay":
+        if not s["stopping"]:
+            s["eff_publish"] = s["status"]
+    elif op == "Cancel":
+        if not s["stopping"]:
+            if s["busy"]:
+                s.update(pending=False, canceled=True, status="Canceled",
+                         eff_publish="Canceled")
+            else:
+                s["pending"] = False
+    elif op == "Complete":
+        if s["busy"] and oid == s["issued"] and oepoch == s["running_epoch"] and s["last_consumed"] < oid:
+            was_canceled = s["canceled"]
+            sb = dict(s)
+            sb.update(busy=False, canceled=False, last_consumed=oid)
+            if not sb["stopping"]:
+                live = (not was_canceled) and oepoch == sb["epoch"]
+                sd = dict(sb)
+                pub = "None"
+                if live and outcome == "Ok" and sb["accepted_data"] < oid:
+                    sd.update(accepted_data=oid, has_success=True,
+                              has_error=False, status="Ready")
+                    pub = "Ready"
+                elif live and outcome == "Err":
+                    sd.update(status="Error", has_error=True)
+                    pub = "Error"
+                # Canceled outcome: status unchanged (Lean parity).
+                sd["eff_publish"] = pub
+                if sd["pending"]:
+                    sd["pending"] = False
+                    out = _bfs_dispatch(sd, pub)
+                    out["eff_publish"] = pub
+                    return out
+                return sd
+            return sb
+    elif op == "Offer":
+        if not s["stopping"] and s["outstanding"] == 0:
+            if s["issued_rev"] >= BFS_MAXV:
+                s.update(stopping=True, pending=False)
+            else:
+                s["issued_rev"] += 1
+                s["outstanding"] = s["issued_rev"]
+    elif op == "Ack":
+        if s["outstanding"] != 0:
+            if orev == s["outstanding"]:
+                s.update(accepted_rev=orev, outstanding=0, error_retry=False)
+            elif orev != s["accepted_rev"]:
+                s.update(stopping=True, pending=False)
+    elif op == "Reject":
+        if s["outstanding"] != 0 and orev == s["outstanding"]:
+            if s["stopping"]:
+                s["outstanding"] = 0
+            elif not s["error_retry"]:
+                s.update(outstanding=0, error_retry=True, status="Error",
+                         eff_publish="Error")
+            else:
+                s.update(outstanding=0, stopping=True, pending=False)
+    return s
+
+
+def _bfs_safe(s, mutant=False):
+    acc_ok = (s["accepted_data"] < 0) if mutant else (s["accepted_data"] >= 0)
+    return (
+        1 <= s["epoch"] <= BFS_MAXV
+        and 0 <= s["issued"] <= BFS_MAXV
+        and 0 <= s["running_epoch"] <= BFS_MAXV
+        and 0 <= s["last_consumed"] <= s["issued"]
+        and acc_ok and s["accepted_data"] <= s["last_consumed"]
+        and (not s["busy"] or (s["last_consumed"] < s["issued"]
+                               and 1 <= s["running_epoch"] <= s["epoch"]))
+        and (s["busy"] or (not s["canceled"] and s["last_consumed"] == s["issued"]))
+        and 1 <= s["accepted_rev"] <= s["issued_rev"]
+        and s["issued_rev"] <= BFS_MAXV
+        and (s["outstanding"] == 0 or (s["outstanding"] == s["issued_rev"]
+                                       and s["accepted_rev"] < s["outstanding"]))
+        and (not s["stopping"] or not s["pending"])
+        and s["status"] in ("Loading", "Ready", "Error", "Canceled")
+        and s["eff_publish"] in ("None", "Loading", "Ready", "Error", "Canceled")
+        and (not s["eff_dispatch"] or s["eff_dispatch_id"] == s["issued"])
+    )
+
+
+def bfs_mirror(depth_limit=8):
+    def key(s):
+        return tuple(s[f] for f in BFS_FIELDS)
+
+    init = _bfs_init()
+    seen = {key(init): init}
+    frontier = [init]
+    for _ in range(depth_limit):
+        nxt = []
+        for s in frontier:
+            succ = []
+            for op in ("Start", "Due", "Refresh", "EditQuery", "EditDisplay",
+                       "Cancel", "Quit", "Offer"):
+                succ.append(_bfs_trans(s, op))
+            for a in range(4):
+                for b in range(4):
+                    for oc in ("Ok", "Err", "Canceled"):
+                        succ.append(_bfs_trans(s, "Complete", a, b, 0, oc))
+            for c in range(4):
+                succ.append(_bfs_trans(s, "Ack", 0, 0, c))
+                succ.append(_bfs_trans(s, "Reject", 0, 0, c))
+            for ns in succ:
+                k = key(ns)
+                if k not in seen:
+                    seen[k] = ns
+                    nxt.append(ns)
+        frontier = nxt
+        if not frontier:
+            break
+    violations = sum(1 for s in seen.values() if not _bfs_safe(s))
+    mutant_violations = sum(1 for s in seen.values() if not _bfs_safe(s, mutant=True))
+    return len(seen), violations, mutant_violations
+
+
+
 def raven_bin() -> str:
     for cand in (ROOT / ".raven" / "raven", ROOT / "bin" / "raven"):
         if cand.exists():
@@ -380,7 +585,7 @@ def main() -> int:
             print(f"FAIL {name}: only {n} tests (floor {MIN_TESTS})", flush=True)
             FAILURES.append(f"{name}-floor")
             stage_ok = False
-        print(f"  {name}: {n} tests (floor {MIN_TESTS}; includes allocation_failure_sweep_parse)", flush=True)
+        print(f"  {name}: {n} tests (floor {MIN_TESTS}; G1/G3/G4/G5 acceptance + allocation sweep)", flush=True)
         ok &= stage_ok
 
     # 3. Quint check + directed runs with ITF + randomized safe traces.
@@ -411,6 +616,84 @@ def main() -> int:
         print("FAIL quint-simulate: no ITF directory in log", flush=True)
         FAILURES.append("quint-simulate-traces")
         ok = False
+
+    # 3b. Bounded TLC over bounded.qnt (+ broken-invariant negative
+    #     control). Apalache needs a bind + mktemp under a writable
+    #     TMPDIR; the PATH shim rewrites BSD mktemp -t templates there
+    #     (same pattern as odin/usage_snapshot/check.py). If the
+    #     sandbox denies the bind, fall back to the exhaustive BFS
+    #     mirror at the same depth (primary TLC stays mandatory
+    #     wherever bind works).
+    # Apalache/JVM mishandles spaces in the workspace path ("Samsung
+    # SSD"), so its workdir and model copy live under /tmp (same
+    # pattern as odin/usage_snapshot/check.py); logs stay in .raven.
+    # TLC rejects the production counter bound 2^64-1 ("TLC can't
+    # handle a number this big"), so the staged TLC copy uses MAXV=8.
+    # At depth <= 8 counters can reach at most 9, so the
+    # exhausted-counter branches are exercised even earlier and the
+    # reachable graph stays finite. Checked-in model.qnt keeps the
+    # production bound for simulator replay and differential tests.
+    def tlc_model_text(text: str) -> str:
+        needle = "pure val MAXV = 18446744073709551615"
+        assert text.count(needle) == 1
+        return text.replace(needle, "pure val MAXV = 8", 1)
+
+    tlc_work = Path(tempfile.mkdtemp(prefix="gauge-app-tlc-", dir="/tmp"))
+    (tlc_work / "model.qnt").write_text(
+        tlc_model_text((PKG / "model.qnt").read_text(encoding="utf-8")), encoding="utf-8")
+    shutil.copy(PKG / "bounded.qnt", tlc_work / "bounded.qnt")
+    shim_dir = run_dir / "tlc-bin"
+    shim_dir.mkdir()
+    shim = shim_dir / "mktemp"
+    shim.write_text(
+        "#!/bin/sh\n"
+        "for a in \"$@\"; do\n"
+        "  case \"$a\" in\n"
+        "    -t|--tmpdir) ;;\n"
+        "    -*) set -- \"$@\" \"$a\" ;;\n"
+        "    *) set -- \"$@\" \"${TMPDIR:-/tmp}/${a##*/}\" ;;\n"
+        "  esac\n"
+        "  shift\n"
+        "done\n"
+        "exec /usr/bin/mktemp \"$@\"\n", encoding="utf-8")
+    shim.chmod(0o755)
+    tlc_env = {"TMPDIR": str(tlc_work), "TMP": str(tlc_work), "TEMP": str(tlc_work),
+               "PATH": str(shim_dir) + ":" + os.environ.get("PATH", "")}
+    tlc_argv = [raven, "quint", "verify", str(tlc_work / "bounded.qnt"),
+                "--backend", "tlc", "--init", "boundedInit",
+                "--step", "boundedStep", "--invariant", "boundedSafe"]
+    t_ok, ttext = run_stage(logs, "quint-tlc", tlc_argv, cwd=tlc_work, env=tlc_env)
+    if t_ok and "[ok] No violation found" not in ttext:
+        print("FAIL quint-tlc: TLC did not report clean verification", flush=True)
+        FAILURES.append("quint-tlc-clean")
+        t_ok = False
+    tlc_real_ok = t_ok
+    if not t_ok and ("Failed to bind" in ttext or "Operation not permitted" in ttext):
+        FAILURES.remove("quint-tlc")
+        print("quint-tlc: Apalache bind denied in this sandbox; running exhaustive BFS mirror fallback", flush=True)
+        n_states, violations, mutant_violations = bfs_mirror()
+        print(f"bfs-fallback: states={n_states} depth=8 violations={violations} mutant_violations={mutant_violations}", flush=True)
+        if violations != 0:
+            FAILURES.append("quint-bfs-violations")
+            t_ok = False
+        if mutant_violations == 0:
+            FAILURES.append("quint-bfs-mutant-not-killed")
+            t_ok = False
+        if violations == 0 and mutant_violations > 0:
+            t_ok = True
+    ok &= t_ok
+    if tlc_real_ok:
+        bad_work = Path(tempfile.mkdtemp(prefix="gauge-app-tlc-bad-", dir="/tmp"))
+        bad_text = tlc_model_text((PKG / "model.qnt").read_text(encoding="utf-8"))
+        assert bad_text.count("st.accepted_data >= 0") == 1
+        (bad_work / "model.qnt").write_text(
+            bad_text.replace("st.accepted_data >= 0", "st.accepted_data < 0", 1), encoding="utf-8")
+        shutil.copy(PKG / "bounded.qnt", bad_work / "bounded.qnt")
+        ok &= run_stage(logs, "quint-tlc-bad",
+                        [raven, "quint", "verify", str(bad_work / "bounded.qnt"),
+                         "--backend", "tlc", "--init", "boundedInit",
+                         "--step", "boundedStep", "--invariant", "boundedSafe"],
+                        cwd=bad_work, env=tlc_env, expect_nonzero=True)[0]
 
     # 4. Replay driver over production step.
     replay_bin = run_dir / "replay-bin"
@@ -480,6 +763,63 @@ def main() -> int:
                     [odin, "build", str(PKG / "app"), COLLECTION, ATTRS, f"-out:{app_bin}"])[0]
     if app_bin.exists():
         ok &= run_stage(logs, "cli-syntax-exit2", [str(app_bin), "--bogus"], expect_code=2)[0]
+    # 6b. Dependency closures, duplicate-lock exit 3, app tests, live G2.
+    deps_py = ROOT / ".agents/skills/odin-package-design/scripts/deps.py"
+    ok &= run_stage(logs, "deps-headless",
+                    [sys.executable, "-B", str(deps_py), str(PKG),
+                     "--forbid", "odin/resident_app",
+                     "--forbid", "odin/dashboard_scene",
+                     "--forbid", "odin/dashboard_paint",
+                     "--forbid", "odin/tray_model",
+                     "--forbid", "vendor/gekko",
+                     "--forbid", "odin/gauge_app/replay",
+                     "--forbid", "odin/gauge_app/app"])[0]
+    ok &= run_stage(logs, "deps-app",
+                    [sys.executable, "-B", str(deps_py), str(PKG / "app"),
+                     "--collection", "gekko=vendor/gekko",
+                     "--attribute", "raven_checked", "--attribute", "raven_wrap",
+                     "--forbid", "odin/gauge_app/replay",
+                     "--forbid", "quint-odin"])[0]
+    if app_bin.exists():
+        lock_dir = run_dir / "lock-state"
+        lock_dir.mkdir()
+        os.chmod(lock_dir, 0o700)
+        lock_path = lock_dir / "gauge.lock"
+        lock_path.touch()
+        (lock_dir / "a.jsonl").touch()
+        lock_fd = os.open(lock_path, os.O_RDWR)
+        fcntl.flock(lock_fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        try:
+            ok &= run_stage(logs, "duplicate-lock-exit3",
+                            [str(app_bin), "--state-dir", str(lock_dir),
+                             "--claude", str(lock_dir / "a.jsonl")],
+                            expect_code=3)[0]
+        finally:
+            os.close(lock_fd)
+        # Reacquisition after release: the advisory lock is free again
+        # (the app itself is not relaunched here; it would block in the
+        # resident loop outside the G2 scenario).
+        lock_fd2 = os.open(lock_path, os.O_RDWR)
+        try:
+            fcntl.flock(lock_fd2, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            print("PASS duplicate-lock-reacquire lock free after exit", flush=True)
+        finally:
+            os.close(lock_fd2)
+    ok &= run_stage(logs, "test-app",
+                    [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+                     "-define:ODIN_TEST_THREADS=1"])[0]
+    g2_ok, g2_text = run_stage(
+        logs, "g2-live",
+        [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+         "-define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit",
+         "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1"],
+        env={"GAUGE_G2": "baseline"})
+    if g2_ok and "GAUGE_G2_OK" not in g2_text:
+        print("FAIL g2-live: no GAUGE_G2_OK observation in log", flush=True)
+        FAILURES.append("g2-live-observation")
+        g2_ok = False
+    ok &= g2_ok
+
     bad: list[str] = []
     scan_files = list((PKG / "app").glob("*.odin")) + [
         ROOT / "odin/resident_app/settings.odin",

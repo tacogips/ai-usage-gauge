@@ -14,13 +14,13 @@
 //   checked_succ failure there stops admission. Nondet choices stay
 //   small (0..3) so traces are short, but counters may grow past 3
 //   through repeated dispatch/edit/offer steps, exactly as in
-//   production; exhaustion is covered by a fabricated-state Odin
-//   unit test, not by a Quint run.
-// - Complete outcome "Canceled" sets status Canceled with no
-//   publish, as in production (Worker errors are Ok/Err; a canceled
-//   outcome is displayed via Cancel). The Lean differential in
-//   check.py excludes this outcome because Verified.lean leaves
-//   status unchanged there; accepted-data behaviour agrees.
+//   production; exhaustion at the production bound is covered by a
+//   fabricated-state Odin unit test. TLC uses bounded.qnt, which
+//   bounds transition depth; check.py stages that copy with MAXV=8
+//   (TLC rejects the 2^64-1 literal), exercising exhaustion earlier.
+// - Complete outcome "Canceled" leaves status unchanged with no
+//   publish, matching proofs/Verified.lean and production step
+//   (a worker-reported Canceled is displayed via the Cancel event).
 // - Settings/projection payloads, deadlines and the binding key are
 //   not modelled: they do not influence coordinator decisions.
 //   now_mono is fixed nonzero in replay traces only for deadline
@@ -94,10 +94,10 @@ module gauge_app {
       else if (s.epoch >= MAXV)
         { ...s, stopping: true, pending: false, eff_signal_stop: s.busy, eff_stop: true }
       else {
-        // Production Edit_Query clears has_success (and projection,
-        // unmodelled) but leaves has_error untouched.
+        // Production Edit_Query clears has_success/has_error (and
+        // projection, unmodelled) so no stale error survives the epoch.
         val s1 = { ...s, epoch: s.epoch + 1, has_success: false,
-                   status: "Loading" }
+                   has_error: false, status: "Loading" }
         if (s1.busy)
           { ...s1, pending: true, eff_signal_stop: true, eff_publish: "Loading" }
         else try_dispatch(s1, "Loading", false)
@@ -127,7 +127,7 @@ module gauge_app {
                    else if (live and outcome == "Err")
                      { ...sb, status: "Error", has_error: true }
                    else if (live and outcome == "Canceled")
-                     { ...sb, status: "Canceled" }
+                     sb
                    else sb
           val pub = if (live and outcome == "Ok" and s.accepted_data < oid) "Ready"
                     else if (live and outcome == "Err") "Error" else "None"

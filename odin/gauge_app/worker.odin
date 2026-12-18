@@ -1,6 +1,7 @@
 package gauge_app
 
 import "core:mem"
+import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -24,7 +25,8 @@ Worker :: struct {
 	comp:           Result,
 	has_comp:       bool,
 	comp_ready:     u32, // atomic: 1 while a completion awaits pickup
-	stop_flag:      u32, // atomic
+	cancel_flag:    u32, // atomic: per-job cooperative cancellation
+	shutdown_flag:  u32, // atomic: permanent thread shutdown (stop_worker only)
 	started:        bool,
 	joined:         bool,
 	// Worker-owned scan/snapshot state (worker thread only, except tests
@@ -49,7 +51,12 @@ Worker :: struct {
 
 worker_stop_cb :: proc(ctx: rawptr) -> bool {
 	w := (^Worker)(ctx)
-	return sync.atomic_load(&w.stop_flag) != 0
+	return sync.atomic_load(&w.cancel_flag) != 0 || sync.atomic_load(&w.shutdown_flag) != 0
+}
+
+@(private)
+stop_requested :: proc(stop: S.Stop) -> bool {
+	return stop.should_stop != nil && stop.should_stop(stop.ctx)
 }
 
 worker_stop :: proc(w: ^Worker) -> S.Stop {
@@ -95,10 +102,10 @@ worker_loop :: proc(data: rawptr) {
 	w := (^Worker)(data)
 	for {
 		sync.lock(&w.mutex)
-		for !w.has_req && sync.atomic_load(&w.stop_flag) == 0 {
+		for !w.has_req && sync.atomic_load(&w.shutdown_flag) == 0 {
 			sync.cond_wait(&w.cond, &w.mutex)
 		}
-		if !w.has_req && sync.atomic_load(&w.stop_flag) != 0 {
+		if !w.has_req && sync.atomic_load(&w.shutdown_flag) != 0 {
 			sync.unlock(&w.mutex)
 			break
 		}
@@ -107,7 +114,7 @@ worker_loop :: proc(data: rawptr) {
 		sync.unlock(&w.mutex)
 
 		scratch := mem.arena_allocator(&w.arena)
-		res := refresh_worker(w, job, scratch)
+		res := refresh_worker(w, job, worker_stop(w), scratch)
 		mem.arena_free_all(&w.arena)
 
 		sync.lock(&w.mutex)
@@ -128,7 +135,8 @@ start_worker :: proc(w: ^Worker) -> bool {
 
 stop_worker :: proc(w: ^Worker) {
 	if w == nil { return }
-	sync.atomic_store(&w.stop_flag, 1)
+	sync.atomic_store(&w.cancel_flag, 1)
+	sync.atomic_store(&w.shutdown_flag, 1)
 	sync.lock(&w.mutex)
 	sync.cond_broadcast(&w.cond)
 	sync.unlock(&w.mutex)
@@ -141,7 +149,8 @@ stop_worker :: proc(w: ^Worker) {
 // signal_stop cooperatively cancels in-flight scan/fold work without joining.
 signal_stop :: proc(w: ^Worker) {
 	if w == nil { return }
-	sync.atomic_store(&w.stop_flag, 1)
+	// Per-job cancellation only: never misread as thread shutdown (B1).
+	sync.atomic_store(&w.cancel_flag, 1)
 	sync.lock(&w.mutex)
 	sync.cond_broadcast(&w.cond)
 	sync.unlock(&w.mutex)
@@ -151,8 +160,8 @@ signal_stop :: proc(w: ^Worker) {
 // (the flag is never reused before that point, per design invariant 1).
 clear_stop :: proc(w: ^Worker) {
 	if w == nil { return }
-	if sync.atomic_load(&w.comp_ready) == 0 {
-		sync.atomic_store(&w.stop_flag, 0)
+	if sync.atomic_load(&w.comp_ready) == 0 && sync.atomic_load(&w.shutdown_flag) == 0 {
+		sync.atomic_store(&w.cancel_flag, 0)
 	}
 }
 
@@ -216,7 +225,7 @@ instant_lt_pair :: proc(a_secs: i64, a_nanos: u32, b_secs: i64, b_nanos: u32) ->
 // refresh_worker runs one job synchronously on the worker (or, in tests,
 // on the calling thread before the worker starts). scratch is reset by
 // the caller after each job.
-refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
+refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> Result {
 	cfg := w.cfg
 	now_secs, now_nanos := now_utc(w)
 
@@ -251,17 +260,24 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 		return fail_result(job, .Clock, 1, "System clock moved backwards; retry after it passes the last reading")
 	}
 
-	stop := worker_stop(w)
-	if sync.atomic_load(&w.stop_flag) != 0 {
+	if stop_requested(stop) {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
 
 	// 37-day UTC calendar: [today-29, today+8) covers the 30-day selected
 	// window, daily active, and every UTC weekly active interval.
 	today_ord := SW.floor_div_i64(now_secs, SW.SECONDS_PER_DAY)
+	// Checked ordinal*SECONDS_PER_DAY (N4): reject dates whose day-start
+	// seconds would overflow i64 before any multiplication.
+	if today_ord > max(i64) / SW.SECONDS_PER_DAY - 400 || today_ord < min(i64) / SW.SECONDS_PER_DAY + 400 {
+		return fail_result(job, .Clock, 2, "Date out of range; retry")
+	}
 	first_ord := today_ord - 29
 	if first_ord < i64(min(i32)) * 366 - 100000 { return fail_result(job, .Clock, 2, "Date out of range; retry") }
-	days37 := make([]SW.DayBoundary, 37, scratch)
+	days37, d37_err := make([]SW.DayBoundary, 37, scratch)
+	if d37_err != nil || days37 == nil {
+		return fail_result(job, .Allocation, 5, "Out of memory; retry")
+	}
 	for i in 0 ..< 37 {
 		ord := first_ord + i64(i)
 		days37[i] = SW.DayBoundary{
@@ -279,8 +295,46 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 	sel_start := SW.Instant{secs = first_ord * SW.SECONDS_PER_DAY}
 	sel_end := SW.Instant{secs = (today_ord + 1) * SW.SECONDS_PER_DAY}
 
+	// Per-pass file identity (B6): the scanner follows symlinks
+	// (posix.stat), so re-validate every enabled input each pass:
+	// existing inputs must be regular files matching the parse-time
+	// (device,inode) when known; duplicates and lock aliases reject.
+	{
+		seen_dev: [MAX_FILES]u64
+		seen_ino: [MAX_FILES]u64
+		seen_n := 0
+		for fi in 0 ..< len(cfg.files) {
+			f := cfg.files[fi]
+			if !source_enabled(job.enabled_mask, f.source) { continue }
+			if lock_alias_matches(f.path, cfg.state_dir) {
+				return fail_result(job, .Scan, 7, "A selected file is the state lock; remove it and retry")
+			}
+			dev, ino, typ, exists, alloc_failed := path_identity(f.path, context.allocator)
+			if alloc_failed { return fail_result(job, .Allocation, 8, "Out of memory checking sources; retry") }
+			if !exists {
+				// Missing at parse time or deleted since: the scan
+				// reports it recoverably below.
+				continue
+			}
+			if typ != .Regular {
+				return fail_result(job, .Scan, 10, "A selected source is not a regular file; repair it and retry")
+			}
+			want_dev, want_ino := cfg.device_inodes[fi][0], cfg.device_inodes[fi][1]
+			if (want_dev != 0 || want_ino != 0) && (want_dev != dev || want_ino != ino) {
+				return fail_result(job, .Scan, 11, "A selected source changed identity; restart the app")
+			}
+			for k in 0 ..< seen_n {
+				if seen_dev[k] == dev && seen_ino[k] == ino {
+					return fail_result(job, .Scan, 12, "Duplicate source file identity; remove the duplicate and retry")
+				}
+			}
+			seen_dev[seen_n] = dev; seen_ino[seen_n] = ino; seen_n += 1
+		}
+	}
+
 	// Locations filtered to enabled kinds, in configured order.
-	locs := make([dynamic]S.Location, 0, len(cfg.files), scratch)
+	locs, loc_err := make([dynamic]S.Location, 0, len(cfg.files), scratch)
+	if loc_err != nil { return fail_result(job, .Allocation, 6, "Out of memory; retry") }
 	defer delete(locs)
 	for f in cfg.files {
 		if !source_enabled(job.enabled_mask, f.source) { continue }
@@ -296,7 +350,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 
 	cov := S.Coverage{since = S.Instant{secs = sel_start.secs, nanos = sel_start.nanos}, has_since = true, zone_id = ZONE_UTC}
 	if e := S.refresh(&w.scanner, locs[:], cov, stop); e != .None {
-		if e == .Cancelled || sync.atomic_load(&w.stop_flag) != 0 {
+		if e == .Cancelled || stop_requested(stop) {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 		}
 		stage := Stage.Scan
@@ -306,7 +360,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 		if e == .AllocationFailure { stage = .Allocation; reason = "Out of memory during scan; retry" }
 		return fail_result(job, stage, code, reason)
 	}
-	if sync.atomic_load(&w.stop_flag) != 0 {
+	if stop_requested(stop) {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
 	sv, serr := S.view(&w.scanner)
@@ -314,7 +368,11 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 		return fail_result(job, .Scan, 9, "No scan data; retry")
 	}
 	malformed: u64
-	for rep in sv.reports { malformed += rep.counts.malformed }
+	for rep in sv.reports {
+		next_m, mok := add_u64(malformed, rep.counts.malformed)
+		if !mok { return fail_result(job, .Projection, 13, "Usage counts overflow; retry") }
+		malformed = next_m
+	}
 
 	sources_mask: u32
 	for l in locs[:] { sources_mask |= snap.source_bit(l.source) }
@@ -349,7 +407,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 		if berr == .AllocationFailure { stage = .Allocation }
 		return fail_result(job, stage, u32(rune(berr)), "Snapshot begin failed; retry")
 	}
-	if sync.atomic_load(&w.stop_flag) != 0 {
+	if stop_requested(stop) {
 		_ = snap.cancel(&w.owner, tk)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
@@ -363,7 +421,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 	}}
 	ferr := snap.finish(&w.owner, tk, inp, stop, scratch)
 	if ferr != .None {
-		if ferr == .Cancelled || sync.atomic_load(&w.stop_flag) != 0 {
+		if ferr == .Cancelled || stop_requested(stop) {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 		}
 		stage := Stage.Snapshot
@@ -381,26 +439,29 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 	}
 
 	// Quality gates: never draw partial/unpriced spend as exact.
+	// Unpriced counted once over the selected window: the active cycle
+	// (today, or the current UTC week starting <=6 days ago) is always
+	// inside the 30-day selected window, so adding both double-counts.
+	unpriced := view.selected.totals.unpriced
 	if !view.selected.has_totals || !view.active.has_totals {
-		d := Diagnostic{stage = .Quality, code = 1, unpriced = view.selected.totals.unpriced, malformed = malformed}
-		set_reason(&d, "Usage totals unavailable; retry")
+		d := Diagnostic{stage = .Quality, code = 1, unpriced = unpriced, malformed = malformed}
+		set_reason_counts(&d, "Usage totals unavailable; retry", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
 	if view.selected.token_quality != .Exact || view.selected.cost_quality != .Exact ||
 	   view.active.token_quality != .Exact || view.active.cost_quality != .Exact {
-		d := Diagnostic{stage = .Quality, code = 2, unpriced = view.selected.totals.unpriced, malformed = malformed}
-		set_reason(&d, "Partial usage data; showing no totals until a complete scan succeeds")
+		d := Diagnostic{stage = .Quality, code = 2, unpriced = unpriced, malformed = malformed}
+		set_reason_counts(&d, "Partial usage data; showing no totals until a complete scan succeeds", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
-	unpriced := view.selected.totals.unpriced + view.active.totals.unpriced
 	if unpriced > 0 {
 		d := Diagnostic{stage = .Quality, code = 3, unpriced = unpriced, malformed = malformed}
-		set_reason(&d, "Some usage has no price; totals withheld until pricing covers every record")
+		set_reason_counts(&d, "Some usage has no price; totals withheld until pricing covers every record", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
 	if !view.active.totals.has_cost && view.active.totals.events > 0 {
 		d := Diagnostic{stage = .Quality, code = 4, unpriced = unpriced, malformed = malformed}
-		set_reason(&d, "Spend unavailable for the active cycle; retry")
+		set_reason_counts(&d, "Spend unavailable for the active cycle; retry", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
 
@@ -415,6 +476,9 @@ refresh_worker :: proc(w: ^Worker, job: Job, scratch: mem.Allocator) -> Result {
 	proj.spend = view.active.totals.cost
 
 	for row in view.daily {
+		if stop_requested(stop) {
+			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
+		}
 		ord := SW.date_ordinal(row.date)
 		if ord < first_ord || ord >= today_ord + 1 { continue } // future guard days excluded
 		if len(row.agent) > len(proj.cells[0].agent) {
@@ -480,17 +544,21 @@ add_u64 :: proc(a, b: u64) -> (u64, bool) {
 }
 
 @(private)
-sum_cells :: proc(proj: Projection, today_only: bool, today_ord: i64) -> (inp, outp, cre, rd, tot: u64, cost: SW.Decimal) {
+sum_cells :: proc(proj: Projection, today_only: bool, today_ord: i64) -> (inp, outp, cre, rd, tot: u64, cost: SW.Decimal, ok: bool) {
+	ok = true
 	for ci in 0 ..< proj.cell_count {
 		c := proj.cells[ci]
 		if today_only && c.date_ordinal != today_ord { continue }
-		inp += c.input
-		outp += c.output
-		cre += c.creation
-		rd += c.read
-		tot += c.total_tokens
+		v, ok1 := add_u64(inp, c.input)
+		v2, ok2 := add_u64(outp, c.output)
+		v3, ok3 := add_u64(cre, c.creation)
+		v4, ok4 := add_u64(rd, c.read)
+		v5, ok5 := add_u64(tot, c.total_tokens)
+		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 { return inp, outp, cre, rd, tot, cost, false }
+		inp, outp, cre, rd, tot = v, v2, v3, v4, v5
 		added, aerr := SW.decimal_add(cost, c.cost)
-		if aerr == .None { cost = added }
+		if aerr != .None { return inp, outp, cre, rd, tot, cost, false }
+		cost = added
 	}
 	return
 }
@@ -510,8 +578,8 @@ check_today_active :: proc(proj: Projection, totals: snap.Totals, today_ord: i64
 @(private)
 conservation_diag :: proc(proj: Projection, totals: snap.Totals, today_only: bool, today_ord: i64) -> Diagnostic {
 	d: Diagnostic
-	inp, outp, cre, rd, tot, cost := sum_cells(proj, today_only, today_ord)
-	bad := inp != totals.input || outp != totals.output || cre != totals.creation ||
+	inp, outp, cre, rd, tot, cost, sums_ok := sum_cells(proj, today_only, today_ord)
+	bad := !sums_ok || inp != totals.input || outp != totals.output || cre != totals.creation ||
 		rd != totals.read || tot != totals.total_tokens
 	if totals.has_cost {
 		if SW.decimal_cmp(cost, totals.cost) != 0 { bad = true }
@@ -524,11 +592,53 @@ conservation_diag :: proc(proj: Projection, totals: snap.Totals, today_only: boo
 	return d
 }
 
+@(private)
+lock_alias_matches :: proc(path: string, state_dir: string) -> bool {
+	suffix := "/gauge.lock"
+	if len(path) != len(state_dir) + len(suffix) { return false }
+	return strings.has_prefix(path, state_dir) && strings.has_suffix(path, suffix)
+}
+
+@(private)
+append_u64_reason :: proc(d: ^Diagnostic, v: u64) {
+	if int(d.reason_len) >= MAX_REASON_BYTES { return }
+	tmp: [20]u8
+	tn := 0
+	x := v
+	if x == 0 { tmp[tn] = '0'; tn += 1 }
+	for x > 0 { tmp[tn] = u8('0' + x % 10); tn += 1; x /= 10 }
+	for i := tn - 1; i >= 0; i -= 1 {
+		if int(d.reason_len) >= MAX_REASON_BYTES { return }
+		d.reason[d.reason_len] = tmp[i]
+		d.reason_len += 1
+	}
+}
+
+@(private)
+append_reason_text :: proc(d: ^Diagnostic, text: string) {
+	for i in 0 ..< len(text) {
+		if int(d.reason_len) >= MAX_REASON_BYTES { return }
+		d.reason[d.reason_len] = text[i]
+		d.reason_len += 1
+	}
+}
+
+// set_reason_counts writes the base reason plus unpriced/malformed counts
+// so UI diagnostics never hide why totals were withheld (B5).
+@(private)
+set_reason_counts :: proc(d: ^Diagnostic, base: string, unpriced: u64, malformed: u64) {
+	set_reason(d, base)
+	append_reason_text(d, " [unpriced=")
+	append_u64_reason(d, unpriced)
+	append_reason_text(d, " malformed=")
+	append_u64_reason(d, malformed)
+	append_reason_text(d, "]")
+}
+
 // refresh is the public synchronous entry (design API): run one job on the
 // calling thread using a worker whose scan/snapshot state is initialized.
 // The thread loop uses the same core via refresh_worker.
 refresh :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> Result {
-	_ = stop // cooperative stop reads the worker atomic flag; stop mirrors it
-	return refresh_worker(w, job, scratch)
+	return refresh_worker(w, job, stop, scratch)
 }
 

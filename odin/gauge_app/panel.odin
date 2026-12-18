@@ -5,9 +5,9 @@ package gauge_app
 // all-or-none Apply. Close/Cancel discards the draft; Back restores the
 // latest applied content by simply deactivating the panel.
 
-Panel_Focus :: enum u8 { Budget, Interval, Cycle, Sources, Apply, Cancel_Refresh, Back }
+Panel_Focus :: enum u8 { Budget, Interval, Cycle, Sources, Apply, Cancel_Edit, Cancel_Refresh, Back }
 
-panel_focus_order := [7]Panel_Focus{.Budget, .Interval, .Cycle, .Sources, .Apply, .Cancel_Refresh, .Back}
+panel_focus_order := [8]Panel_Focus{.Budget, .Interval, .Cycle, .Sources, .Apply, .Cancel_Edit, .Cancel_Refresh, .Back}
 
 Panel_Key_Kind :: enum u8 { None, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape }
 
@@ -32,6 +32,11 @@ Panel_State :: struct {
 	feedback:      [MAX_REASON_BYTES]u8,
 	feedback_len:  u8,
 	in_flight:     bool,
+	// Edited-field tracking: Apply patches only what the user touched.
+	budget_edited:   bool,
+	interval_edited: bool,
+	cycle_edited:    bool,
+	sources_edited:  bool,
 }
 
 Panel_Effect :: enum u8 { None, Apply, Cancel_Refresh, Close }
@@ -130,9 +135,9 @@ panel_key :: proc(p: ^Panel_State, key: Panel_Key, configured: u32) -> (Patch, P
 	case .Digit:
 		#partial switch p.focus {
 		case .Budget:
-			if append_text_byte(p.budget_text[:], &p.budget_len, key.digit) { p.budget_blank = false }
+			if append_text_byte(p.budget_text[:], &p.budget_len, key.digit) { p.budget_blank = false; p.budget_edited = true }
 		case .Interval:
-			append_text_byte(p.interval_text[:], &p.interval_len, key.digit)
+			if append_text_byte(p.interval_text[:], &p.interval_len, key.digit) { p.interval_edited = true }
 		case .Sources:
 			// Digits 1/2/3 toggle Claude/Codex/Agy groups.
 			bit := u32(0)
@@ -143,6 +148,7 @@ panel_key :: proc(p: ^Panel_State, key: Panel_Key, configured: u32) -> (Patch, P
 			}
 			if bit != 0 && configured & bit != 0 {
 				p.enabled_mask = (p.enabled_mask ~ (bit & configured)) & configured
+				p.sources_edited = true
 			}
 		case:
 		}
@@ -153,28 +159,34 @@ panel_key :: proc(p: ^Panel_State, key: Panel_Key, configured: u32) -> (Patch, P
 			for i in 0 ..< int(p.budget_len) { if p.budget_text[i] == '.' { has_dot = true } }
 			if !has_dot && append_text_byte(p.budget_text[:], &p.budget_len, '.') {
 				p.budget_blank = false
+				p.budget_edited = true
 			}
 		}
 	case .Backspace:
 		#partial switch p.focus {
 		case .Budget:
-			if p.budget_len > 0 { p.budget_len -= 1 }
+			if p.budget_len > 0 { p.budget_len -= 1; p.budget_edited = true }
 			if p.budget_len == 0 { p.budget_blank = true }
 		case .Interval:
-			if p.interval_len > 0 { p.interval_len -= 1 }
+			if p.interval_len > 0 { p.interval_len -= 1; p.interval_edited = true }
 		case:
 		}
 	case .Space:
 		#partial switch p.focus {
 		case .Cycle:
 			p.cycle_weekly = !p.cycle_weekly
+			p.cycle_edited = true
 		case .Sources:
 			// Space cycles the first configured group toggle off/on parity:
 			// toggle Claude when configured, else Codex, else Agy.
 			bit := SRC_CLAUDE_BIT if configured & SRC_CLAUDE_BIT != 0 else (SRC_CODEX_BIT if configured & SRC_CODEX_BIT != 0 else SRC_AGY_BIT)
 			p.enabled_mask = (p.enabled_mask ~ bit) & configured
+			p.sources_edited = true
 		case .Apply:
 			return panel_apply(p, configured)
+		case .Cancel_Edit:
+			p.active = false
+			return empty, .Close
 		case .Cancel_Refresh:
 			return empty, .Cancel_Refresh
 		case .Back:
@@ -186,6 +198,9 @@ panel_key :: proc(p: ^Panel_State, key: Panel_Key, configured: u32) -> (Patch, P
 		#partial switch p.focus {
 		case .Apply:
 			return panel_apply(p, configured)
+		case .Cancel_Edit:
+			p.active = false
+			return empty, .Close
 		case .Cancel_Refresh:
 			return empty, .Cancel_Refresh
 		case .Back:
@@ -202,32 +217,40 @@ panel_key :: proc(p: ^Panel_State, key: Panel_Key, configured: u32) -> (Patch, P
 @(private)
 panel_apply :: proc(p: ^Panel_State, configured: u32) -> (Patch, Panel_Effect) {
 	patch: Patch
-	patch.cycle_set = true
-	patch.cycle = .Weekly if p.cycle_weekly else .Daily
-	patch.enabled_set = true
-	patch.enabled_mask = p.enabled_mask & configured
-	// Interval (required, 1..3600).
-	iv, iok := parse_u32(panel_interval_text(p))
-	if !iok || iv < 1 || iv > 3600 {
-		panel_set_error(p, "Refresh interval must be 1-3600 seconds")
-		return patch, .None
+	// Patch only edited fields (design.md:79); unedited fields keep the
+	// latest applied settings by simply not being in the patch.
+	if p.cycle_edited {
+		patch.cycle_set = true
+		patch.cycle = .Weekly if p.cycle_weekly else .Daily
 	}
-	patch.refresh_set = true
-	patch.refresh_secs = iv
-	// Budget: blank clears, else checked cents.
-	if p.budget_blank || p.budget_len == 0 {
-		patch.budget_set = true
-		patch.budget_clear = true
-	} else {
-		cents, ok := parse_budget_cents(panel_budget_text(p))
-		if !ok {
-			panel_set_error(p, "Budget must be 0.01-999999.99 USD")
+	if p.sources_edited {
+		patch.enabled_set = true
+		patch.enabled_mask = p.enabled_mask & configured
+	}
+	if p.interval_edited {
+		iv, iok := parse_u32(panel_interval_text(p))
+		if !iok || iv < 1 || iv > 3600 {
+			panel_set_error(p, "Refresh interval must be 1-3600 seconds")
 			return patch, .None
 		}
-		patch.budget_set = true
-		patch.budget_cents = cents
+		patch.refresh_set = true
+		patch.refresh_secs = iv
 	}
-	if patch.enabled_mask & configured == 0 {
+	if p.budget_edited {
+		if p.budget_blank || p.budget_len == 0 {
+			patch.budget_set = true
+			patch.budget_clear = true
+		} else {
+			cents, ok := parse_budget_cents(panel_budget_text(p))
+			if !ok {
+				panel_set_error(p, "Budget must be 0.01-999999.99 USD")
+				return patch, .None
+			}
+			patch.budget_set = true
+			patch.budget_cents = cents
+		}
+	}
+	if p.sources_edited && patch.enabled_mask & configured == 0 {
 		panel_set_error(p, "Enable at least one source")
 		return patch, .None
 	}

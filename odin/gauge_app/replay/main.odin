@@ -209,6 +209,8 @@ print_table :: proc() {
 	run_trace("t11", []Ev{{"EditQuery", 0, 0, 0, ""}, {"Complete", 1, 2, 0, "Ok"}})
 	run_trace("t12", []Ev{{"Start", 0, 0, 0, ""}, {"EditQuery", 0, 0, 0, ""},
 		{"Complete", 1, 1, 0, "Ok"}})
+	run_trace("t13", []Ev{{"Start", 0, 0, 0, ""}, {"Complete", 1, 1, 0, "Canceled"},
+		{"Complete", 1, 1, 0, "Canceled"}})
 
 	pie :: proc(id: string, m: u32) { fmt.printfln("pie.%s=%d", id, G.normalize_pie_mask(m)) }
 	pie("p0", 0)

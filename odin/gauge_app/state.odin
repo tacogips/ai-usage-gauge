@@ -167,6 +167,7 @@ step :: proc(s_in: State, ev: Event) -> (State, Effects) {
 		s.settings_epoch = next_epoch
 		s.has_success = false
 		s.has_projection = false
+		s.has_error = false
 		s.status = .Loading
 		if s.busy {
 			s.pending = true
@@ -235,7 +236,9 @@ step :: proc(s_in: State, ev: Event) -> (State, Effects) {
 			s.has_error = true
 			pub = .Error
 		} else if is_current_live && r.outcome == .Canceled {
-			s.status = .Canceled
+			// Matches proofs/Verified.lean: a worker-reported Canceled
+			// outcome does not change status (the Cancel event owns the
+			// Canceled display); no publish.
 			pub = Publish_Kind.None
 		}
 		eff.publish = pub
