@@ -172,6 +172,23 @@ when ODIN_TEST {
 		}
 		return hooks.key(sc.attempt.win, &sc.attempt.host, win.Key{kind = .Down, key_code = key_code, modifiers = mods})
 	}
+
+	// Delivers one activation change through the installed attempt focus
+	// hook (the same proc pointer Gekko calls for real focus events), so
+	// the live test can exercise production h_focus -> ds.on_active.
+	@(private = "package")
+	test_send_focus :: proc(active: bool) -> bool {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
+			return false
+		}
+		hooks := attempt_hooks()
+		if hooks.focus == nil {
+			return false
+		}
+		hooks.focus(sc.attempt.win, &sc.attempt.host, active)
+		return !sc.attempt.mb.fault
+	}
 }
 
 @(private = "package")
@@ -366,10 +383,10 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 	return true
 }
 
-@(private = "file")
+@(private = "package")
 h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 	a := attempt_of(host, w)
-	if a == nil || a.win != w {
+	if a == nil || w == nil || a.win != w {
 		return
 	}
 	a.mb.close_calls += 1
@@ -430,10 +447,10 @@ draw_settings_page :: proc(a: ^Attempt, frame: win.Frame, clear: [4]f32) -> gp.E
 	})
 }
 
-@(private = "file")
+@(private = "package")
 h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 	a := attempt_of(host, w)
-	if a == nil || a.mb.fault || a.win != w {
+	if a == nil || w == nil || a.mb.fault || a.win != w {
 		return false
 	}
 	// One verified sample governs one draw: resample and decide afresh for

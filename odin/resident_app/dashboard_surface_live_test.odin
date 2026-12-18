@@ -142,6 +142,30 @@ surface_s1 :: proc(c: ^Surface_Ctx) {
 	// Reopen: a fresh state accepts Blur again (no OS preference writes).
 	reopen := dsurf.decide(dsurf.State{}, decode_surface(bd.resolve(req, false, true)), .Dashboard)
 	surface_check(c, reopen.ok && reopen.alpha_pct == 82, "s1_reopen_fresh")
+	// Unsupported latch: preference changes never upgrade or change cause,
+	// on either page, and refresh leaves the unsupported result unchanged.
+	unsup := bd.resolve(req, false, false)
+	ust := dsurf.decide(dsurf.State{}, decode_surface(unsup), .Dashboard)
+	surface_check(c, ust.ok && ust.next.last == .Unsupported && ust.alpha_pct == 100, "s1_unsupported_first")
+	for page in ([2]dsurf.Page{.Dashboard, .Settings}) {
+		for reduced in ([2]bool{false, true}) {
+			up := dsurf.decide(ust.next, decode_surface(bd.refresh(unsup, reduced)), page)
+			surface_check(c, up.ok && up.next.last == .Unsupported && up.alpha_pct == 100, "s1_unsupported_sticky")
+		}
+	}
+	// Page switches while latched in Reduced keep the solid row.
+	for page in ([2]dsurf.Page{.Dashboard, .Settings}) {
+		rp := dsurf.decide(plan.next, decode_surface(bd.refresh(down, false)), page)
+		surface_check(c, rp.ok && rp.next.last == .Reduced && rp.alpha_pct == 100, "s1_reduced_page_sticky")
+	}
+	// Impossible upgrade from a solid latch is rejected, state unchanged.
+	bad_up := dsurf.decide(ust.next, decode_surface(bd.resolve(req, false, true)), .Dashboard)
+	surface_check(c, !bad_up.ok && bad_up.alpha_pct == 0 && bad_up.next.last == .Unsupported, "s1_unsupported_upgrade_rejected")
+	// Resize and page switches while latched in Blur keep the blur row.
+	for page in ([2]dsurf.Page{.Dashboard, .Settings}) {
+		bp := dsurf.decide(st, decode_surface(bd.refresh(blur, false)), page)
+		surface_check(c, bp.ok && bp.next.last == .Blur && bp.alpha_pct == (82 if page == .Dashboard else 88), "s1_blur_page_sticky")
+	}
 	// Invalid tuples never decode to a submittable sample.
 	surface_check(c, decode_surface(win.Appearance{}) == .Invalid, "s1_zero_invalid")
 	surface_check(c, decode_surface(win.Appearance{valid = true, surface = .Transparent, transparent_titlebar = true, fallback = .None}) == .Invalid, "s1_transparent_invalid")
@@ -280,6 +304,26 @@ surface_count_color :: proc(px: gp.Pixels, rgb: [3]f32) -> int {
 	return n
 }
 
+// Count an exact opaque ink color at or below pixel row y0 only (the
+// breakdown region), so chart bars above the region cannot satisfy it.
+surface_count_color_region :: proc(px: gp.Pixels, rgb: [3]f32, y0: int) -> int {
+	n := 0
+	for y in max(y0, 0) ..< px.height {
+		for x in 0 ..< px.width {
+			b, g, r, a := surface_pixel(px, x, y)
+			if a == 255 && surface_close_byte(r, rgb[0]) && surface_close_byte(g, rgb[1]) && surface_close_byte(b, rgb[2]) {
+				n += 1
+			}
+		}
+	}
+	return n
+}
+
+surface_alpha_ok :: proc(a: int, alpha: f32) -> bool {
+	want := int(math.round(255 * f64(alpha)))
+	return a >= want - 1 && a <= want + 1
+}
+
 surface_s2 :: proc(c: ^Surface_Ctx) {
 	blur_clear := dsurf.straight(dsurf.decide(dsurf.State{}, .Blur, .Dashboard))
 	solid_clear := dsurf.straight(dsurf.decide(dsurf.State{}, .Reduced, .Dashboard))
@@ -325,9 +369,10 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		surface_check(c, surface_count_color(px, {0.12, 0.14, 0.19}) > 50, "s2_text_ink")
 		surface_check(c, surface_count_color(px, {0.03, 0.43, 0.42}) > 50, "s2_teal_bars")
 		surface_check(c, surface_count_color(px, {0.31, 0.27, 0.90}) > 50, "s2_indigo_bars")
-		// Present-row swatch ink (catalog index 1 for this fixture's
-		// second provider, drawn on its breakdown row and bar).
-		surface_check(c, surface_count_color(px, {0.31, 0.27, 0.90}) > 20, "s2_swatch_ink")
+		// Breakdown swatches are checked below in a taller capture
+		// (s2_swatch_ink / s2_swatch_teal_region): at 720pt the second
+		// provider row falls under the fold, and a global indigo count
+		// would be satisfied by the token chart alone.
 		// Dual-backing composition of the ACTUAL captured gap bytes over
 		// owned black/white vs the straight reference composite.
 		gap_black := surface_composite(gb, gg, gr, ga, 0)
@@ -428,6 +473,32 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		surface_check(c, sob == sow && surface_close3(sob, surface_ref_composite(solid_clear, 0), 2) && surface_close3(sow, surface_ref_composite(solid_clear, 255), 2), "s2_solid_independent")
 		fmt.printfln("SURFACE_EVIDENCE s2 solid_gap_composites black=%v white=%v", sob, sow)
 	}
+	// Breakdown swatches: resize the same scene taller so every provider
+	// row is inside the viewport, then count each swatch color only at or
+	// below the breakdown heading row (layout-derived, scroll offset 0).
+	wout, werr := ds.on_resize(&sc, 960, 900, 1, 960, 900)
+	surface_check(c, werr == .None && wout.reject == .None, "s2_resize_tall")
+	// Both fixture providers must be present in the breakdown. At the
+	// default .Days7 range only the day-31 session falls inside the
+	// window, so only its (indigo) row renders and the teal row is
+	// absent. Select .Days30 through the production pointer dispatch
+	// on this same scene so every provider row is in the query.
+	_, swd_err := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Down, target = dst.Target{.Range, 2, .Cost}})
+	_, swu_err := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Up, target = dst.Target{.Range, 2, .Cost}})
+	obs_sw := ds.observe(&sc)
+	surface_check(c, swd_err == .None && swu_err == .None && obs_sw.state.range == .Days30 && obs_sw.providers >= 2, "s2_swatch_range30")
+	pxw, cew := dp.capture_with_clear(&p, &sc, blur_clear)
+	surface_check(c, cew == .None && surface_capture_ok(pxw, 960, 900), "s2_capture_swatch")
+	if cew == .None {
+		defer gp.release(&pxw)
+		obs_w := ds.observe(&sc)
+		lay_w, lay_ok := dst.layout_compute(960, 900, i64(obs_w.providers))
+		teal_region := surface_count_color_region(pxw, {0.03, 0.43, 0.42}, int(lay_w.break_top)) if lay_ok else 0
+		indigo_region := surface_count_color_region(pxw, {0.31, 0.27, 0.90}, int(lay_w.break_top)) if lay_ok else 0
+		fmt.printfln("SURFACE_EVIDENCE s2 swatch_region break_top=%d teal=%d indigo=%d providers=%d", lay_w.break_top, teal_region, indigo_region, obs_w.providers)
+		surface_check(c, lay_ok && obs_w.providers >= 2 && teal_region > 20, "s2_swatch_teal_region")
+		surface_check(c, lay_ok && indigo_region > 20, "s2_swatch_ink")
+	}
 	// A painter binds to one scene. Exercise a real scale transition while
 	// retaining that scene, its data and its renderer through both resizes.
 	scale_out, scale_err := ds.on_resize(&sc, 960, 720, 2, 1920, 1440)
@@ -439,7 +510,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		if ce2x == .None {
 			defer gp.release(&px2x)
 			gb2, gg2, gr2v, ga2 := surface_pixel(px2x, 2, 2)
-			ok2 := surface_close_byte(gr2v, blur_clear[0] * blur_clear[3]) && surface_close_byte(gg2, blur_clear[1] * blur_clear[3]) && surface_close_byte(gb2, blur_clear[2] * blur_clear[3])
+			ok2 := surface_close_byte(gr2v, blur_clear[0] * blur_clear[3]) && surface_close_byte(gg2, blur_clear[1] * blur_clear[3]) && surface_close_byte(gb2, blur_clear[2] * blur_clear[3]) && surface_alpha_ok(ga2, blur_clear[3])
 			surface_check(c, ok2, "s2_gap_premul_2x")
 			surface_check(c, surface_count_color(px2x, {0.03, 0.43, 0.42}) > 50, "s2_teal_bars_2x")
 			surface_check(c, surface_close3(surface_composite(gb2, gg2, gr2v, ga2, 255), surface_ref_composite(blur_clear, 255), 2), "s2_gap_composite_2x")
@@ -453,9 +524,101 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 	if cre == .None {
 		defer gp.release(&pxr)
 		rb, rg, rr, ra := surface_pixel(pxr, 2, 2)
-		okr := surface_close_byte(rr, blur_clear[0] * blur_clear[3]) && surface_close_byte(rg, blur_clear[1] * blur_clear[3]) && surface_close_byte(rb, blur_clear[2] * blur_clear[3])
-		surface_check(c, okr && surface_close3(surface_composite(rb, rg, rr, ra, 0), surface_ref_composite(blur_clear, 0), 2), "s2_gap_premul_resized")
+		okr := surface_close_byte(rr, blur_clear[0] * blur_clear[3]) && surface_close_byte(rg, blur_clear[1] * blur_clear[3]) && surface_close_byte(rb, blur_clear[2] * blur_clear[3]) && surface_alpha_ok(ra, blur_clear[3])
+		surface_check(c, okr && surface_close3(surface_composite(rb, rg, rr, ra, 0), surface_ref_composite(blur_clear, 0), 2) && surface_close3(surface_composite(rb, rg, rr, ra, 255), surface_ref_composite(blur_clear, 255), 2), "s2_gap_premul_resized")
 		surface_check(c, surface_count_color(pxr, {1, 1, 1}) > 500, "s2_card_interior_resized")
+	}
+	// State rings on the same bound scene (800x600 after the resized
+	// capture): focused+selected range button (outer C_FOCUS ring plus the
+	// resident light inner stroke), plot hover (RESIDENT_HOVER), and the
+	// pinned day column (C_PIN). Each is pixel-counted in its own capture
+	// and contrasted against its captured immediate field.
+	{
+		_, derr := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Down, target = dst.Target{.Range, 2, .Cost}})
+		_, uerr := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Up, target = dst.Target{.Range, 2, .Cost}})
+		obs_f := ds.observe(&sc)
+		surface_check(c, derr == .None && uerr == .None && obs_f.state.range == .Days30 && obs_f.state.focus == dst.Focus{.Range, 2}, "s2_ring_focus_state")
+		pxf, cef := dp.capture_with_clear(&p, &sc, blur_clear)
+		surface_check(c, cef == .None && surface_capture_ok(pxf, 800, 600), "s2_capture_focus")
+		if cef == .None {
+			defer gp.release(&pxf)
+			focus_n := surface_count_color(pxf, {0.15, 0.39, 0.92})
+			white_f := surface_count_color(pxf, {1, 1, 1})
+			// Deactivate through the production adapter: focus clears, so
+			// the unfocused capture must lose the focus ring and the
+			// selected button's light inner stroke.
+			_, aerr := ds.on_active(&sc, false)
+			obs_u := ds.observe(&sc)
+			surface_check(c, aerr == .None && obs_u.state.focus == dst.Focus{} && !obs_u.state.active, "s2_activate_clears_focus")
+			pxu, ceu := dp.capture_with_clear(&p, &sc, blur_clear)
+			surface_check(c, ceu == .None && surface_capture_ok(pxu, 800, 600), "s2_capture_unfocused")
+			if ceu == .None {
+				defer gp.release(&pxu)
+				focus_u := surface_count_color(pxu, {0.15, 0.39, 0.92})
+				white_u := surface_count_color(pxu, {1, 1, 1})
+				fmt.printfln("SURFACE_EVIDENCE s2 focus_ring focused=%d unfocused=%d white focused=%d unfocused=%d", focus_n, focus_u, white_f, white_u)
+				surface_check(c, focus_n > 10 && focus_u < focus_n, "s2_focus_ring")
+				surface_check(c, white_f > white_u, "s2_focus_inner_stroke")
+			}
+			// Inner-stroke contrast: captured white stroke vs captured
+			// selected-button field; outer ring vs unselected field.
+			_, act_err := ds.on_active(&sc, true)
+			_ = act_err
+			white_s2, white2_ok := surface_find_sample(pxf, {1, 1, 1})
+			btnon2_s, btnon2_ok := surface_find_sample(pxf, {0.11, 0.29, 0.35})
+			focus_s2, focus2_ok := surface_find_sample(pxf, {0.15, 0.39, 0.92})
+			btn2_s, btn2_ok := surface_find_sample(pxf, {0.88, 0.90, 0.94})
+			inner_c := surface_contrast_bytes({white_s2.r, white_s2.g, white_s2.b}, {btnon2_s.r, btnon2_s.g, btnon2_s.b})
+			outer_c := surface_contrast_bytes({focus_s2.r, focus_s2.g, focus_s2.b}, {btn2_s.r, btn2_s.g, btn2_s.b})
+			fmt.printfln("SURFACE_EVIDENCE s2 focus_contrast inner=%.2f outer=%.2f", inner_c, outer_c)
+			surface_check(c, white2_ok && btnon2_ok && inner_c >= 4.5, "s2_focus_inner_contrast")
+			surface_check(c, focus2_ok && btn2_ok && outer_c >= 3.0, "s2_focus_outer_contrast")
+		}
+		// Hover then pin on a nonzero day bar (30-day range after the
+		// focused range click above).
+		day_x, day_y: f64
+		day_idx: i64 = -1
+		for i in i64(0) ..< dst.days_in_range(.Days30) {
+			dx, dy, dok := ds.find_target_point(&sc, dst.Target{.Day, i, .Cost})
+			if dok {
+				day_idx, day_x, day_y = i, dx, dy
+				break
+			}
+		}
+		surface_check(c, day_idx >= 0, "s2_ring_day_point")
+		if day_idx >= 0 {
+			_, herr := ds.on_pointer(&sc, .Move, day_x, day_y)
+			obs_h := ds.observe(&sc)
+			surface_check(c, herr == .None && obs_h.state.hover.kind == .Day && obs_h.state.hover.index == day_idx, "s2_hover_state")
+			pxh, ceh := dp.capture_with_clear(&p, &sc, blur_clear)
+			surface_check(c, ceh == .None && surface_capture_ok(pxh, 800, 600), "s2_capture_hover")
+			if ceh == .None {
+				defer gp.release(&pxh)
+				hover_n := surface_count_color(pxh, {0.74, 0.40, 0.00})
+				hover_s, hover_ok := surface_find_sample(pxh, {0.74, 0.40, 0.00})
+				plot2_s, plot2_ok := surface_find_sample(pxh, {0.92, 0.94, 0.97})
+				hover_c := surface_contrast_bytes({hover_s.r, hover_s.g, hover_s.b}, {plot2_s.r, plot2_s.g, plot2_s.b})
+				fmt.printfln("SURFACE_EVIDENCE s2 hover_ring n=%d contrast=%.2f", hover_n, hover_c)
+				surface_check(c, hover_n > 5 && hover_ok, "s2_hover_ring")
+				surface_check(c, plot2_ok && hover_c >= 3.0, "s2_hover_contrast")
+			}
+			_, derr2 := ds.on_pointer(&sc, .Down, day_x, day_y)
+			_, uerr2 := ds.on_pointer(&sc, .Up, day_x, day_y)
+			obs_p := ds.observe(&sc)
+			surface_check(c, derr2 == .None && uerr2 == .None && obs_p.state.pin == day_idx, "s2_pin_state")
+			pxp, cep := dp.capture_with_clear(&p, &sc, blur_clear)
+			surface_check(c, cep == .None && surface_capture_ok(pxp, 800, 600), "s2_capture_pin")
+			if cep == .None {
+				defer gp.release(&pxp)
+				pin_n := surface_count_color(pxp, {0.07, 0.09, 0.15})
+				pin_s, pin_ok := surface_find_sample(pxp, {0.07, 0.09, 0.15})
+				plot3_s, plot3_ok := surface_find_sample(pxp, {0.92, 0.94, 0.97})
+				pin_c := surface_contrast_bytes({pin_s.r, pin_s.g, pin_s.b}, {plot3_s.r, plot3_s.g, plot3_s.b})
+				fmt.printfln("SURFACE_EVIDENCE s2 pin_ring n=%d contrast=%.2f", pin_n, pin_c)
+				surface_check(c, pin_n > 5 && pin_ok, "s2_pin_ring")
+				surface_check(c, plot3_ok && pin_c >= 3.0, "s2_pin_contrast")
+			}
+		}
 	}
 	// Settings scene: empty committed window + production labels over the
 	// transmitting settings clear, captured through public gp.capture.
@@ -498,6 +661,31 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			)
 			fmt.printfln("SURFACE_EVIDENCE s2 settings_contrast=%.2f", set_c)
 			surface_check(c, label_ok && set_c >= 4.5, "s2_settings_contrast")
+		}
+		// Solid-fallback settings capture: the Reduced latch submits the
+		// opaque settings clear, backing-independent at alpha 1.
+		solid_set := dsurf.straight(dsurf.decide(dsurf.State{}, .Reduced, .Settings))
+		spx2, sce2 := gp.capture(&sp, gp.Scene{scene = &swin, generation = 2, width = 960, height = 720, scale = 1, clear = solid_set, labels = labels[:n]})
+		surface_check(c, sce2 == .None && surface_capture_ok(spx2, 960, 720), "s2_capture_settings_solid")
+		if sce2 == .None {
+			defer gp.release(&spx2)
+			fb, fg, fr, fa := surface_pixel(spx2, 2, 2)
+			fob := surface_composite(fb, fg, fr, fa, 0)
+			fow := surface_composite(fb, fg, fr, fa, 255)
+			surface_check(c, fa == 255 && fob == fow && surface_close3(fob, surface_ref_composite(solid_set, 0), 2), "s2_settings_solid_fallback")
+			fmt.printfln("SURFACE_EVIDENCE s2 settings_solid_gap_rgba=%d,%d,%d,%d", fr, fg, fb, fa)
+		}
+		// 2x settings capture on the same painter/scene: pixel dimensions
+		// double, gap premultiply and alpha follow the straight clear.
+		spx3, sce3 := gp.capture(&sp, gp.Scene{scene = &swin, generation = 3, width = 960, height = 720, scale = 2, clear = set_clear, labels = labels[:n]})
+		surface_check(c, sce3 == .None && surface_capture_ok(spx3, 1920, 1440), "s2_capture_settings_2x")
+		if sce3 == .None {
+			defer gp.release(&spx3)
+			hb, hg, hr, ha := surface_pixel(spx3, 2, 2)
+			hok := surface_close_byte(hr, set_clear[0] * set_clear[3]) && surface_close_byte(hg, set_clear[1] * set_clear[3]) && surface_close_byte(hb, set_clear[2] * set_clear[3]) && surface_alpha_ok(ha, set_clear[3])
+			surface_check(c, hok, "s2_settings_gap_2x")
+			surface_check(c, surface_count_color(spx3, {0.92, 0.94, 0.97}) > 20, "s2_settings_ink_2x")
+			surface_check(c, surface_close3(surface_composite(hb, hg, hr, ha, 255), surface_ref_composite(set_clear, 255), 2), "s2_settings_gap_composite_2x")
 		}
 	}
 }
@@ -569,6 +757,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				surface_check(c, sok && labels > 0 && commands > 0, "s3_scene_output")
 				fmt.printfln("SURFACE_EVIDENCE s3 labels=%d commands=%d tokens=%d", labels, commands, tokens)
 				if obs, ook := test_scene_observe(); ook {
+					surface_check(c, obs.state.range == .Days7, "s3_range_default")
 					c.range_before = obs.state.range
 					c.focus_before = obs.state.focus
 					c.vp_w_before = obs.state.vp.w
@@ -580,7 +769,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				pr, pe, pk := test_scene_pick(rx, ry)
 				surface_check(c, rp_ok && pk && pe == .None && pr.kind == .Target && pr.target == dst.Target{.Range, 1, .Cost}, "s3_pick_range")
 				day_pick_ok := false
-				for i in i64(0) ..< 7 {
+				for i in i64(0) ..< dst.days_in_range(c.range_before) {
 					dx, dy, dok := test_scene_target_point(dst.Target{.Day, i, .Cost})
 					if !dok {
 						continue
@@ -595,10 +784,13 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				c.base_seq = v.draw_sequence
 				c.sub = 1
 			case 1:
-				// Synthetic mouse on another range button through the live view.
-				if surface_settled_newer(c, v) {
+				// Synthetic mouse on another range button (.Days30, index
+				// 2) through the live view: the selection must transition.
+				// The click is armed below on the first sub-1 turn, after
+				// this switch runs, so assert only once it was sent.
+				if c.range_clicked && surface_settled_newer(c, v) {
 					if obs, ook := test_scene_observe(); ook {
-						surface_check(c, obs.state.range == .Days7, "s3_mouse_range")
+						surface_check(c, obs.state.range == .Days30, "s3_mouse_range")
 						c.range_before = obs.state.range
 						c.focus_before = obs.state.focus
 					}
@@ -645,6 +837,42 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			case 5:
 				if surface_settled_newer(c, v) {
 					if obs, ook := test_scene_observe(); ook {
+						surface_check(c, obs.state.focus != c.focus_before, "s3_nav_focus")
+						c.focus_before = obs.state.focus
+					}
+					// Installed focus hook: deactivating the window
+					// clears keyboard focus through production h_focus.
+					surface_check(c, test_send_focus(false), "s3_focus_send")
+					c.base_seq = v.draw_sequence
+					c.sub = 9
+				}
+			case 9:
+				if surface_settled_newer(c, v) {
+					if obs, ook := test_scene_observe(); ook {
+						surface_check(c, !obs.state.active && obs.state.focus == dst.Focus{}, "s3_focus_inactive")
+						c.focus_before = obs.state.focus
+					}
+					surface_check(c, test_send_focus(true), "s3_focus_restore_send")
+					c.base_seq = v.draw_sequence
+					c.sub = 10
+				}
+			case 10:
+				if surface_settled_newer(c, v) {
+					if obs, ook := test_scene_observe(); ook {
+						surface_check(c, obs.state.active, "s3_focus_active")
+					}
+					// Reactivation alone leaves focus empty (ds.on_active
+					// does not restore it); re-establish a non-empty
+					// keyboard focus via Tab before resizing, otherwise
+					// s3_resize_focus_kept would compare empty == empty.
+					surface_check(c, test_send_key(48, false), "s3_resize_refocus_send")
+					c.base_seq = v.draw_sequence
+					c.sub = 11
+				}
+			case 11:
+				if surface_settled_newer(c, v) {
+					if obs, ook := test_scene_observe(); ook {
+						surface_check(c, obs.state.focus.kind != .None && obs.state.focus != dst.Focus{}, "s3_resize_focus_established")
 						c.focus_before = obs.state.focus
 					}
 					// Resize the live window by a known amount.
@@ -656,8 +884,8 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			case 6:
 				if obs, ook := test_scene_observe(); ook && obs.state.vp.w == c.vp_w_before + 80 {
 					if frame_done(v) && v.draw_sequence > c.base_seq {
-						surface_check(c, obs.state.focus == c.focus_before, "s3_resize_focus_kept")
-						surface_check(c, obs.state.range == .Days7, "s3_resize_range_kept")
+						surface_check(c, c.focus_before.kind != .None && obs.state.focus == c.focus_before, "s3_resize_focus_kept")
+						surface_check(c, obs.state.range == .Days30, "s3_resize_range_kept")
 						c.vp_w_before = obs.state.vp.w
 						c.pin_before = obs.state.pin
 						c.sub = 7
@@ -665,11 +893,17 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				}
 			case 7:
 				// Click a nonzero chart bar at the resized geometry and
-				// verify the pin updates on a settled redraw.
+				// verify the pin updates on a settled redraw. The bar
+				// scan spans the live selection (Days30 after the range
+				// click), not a hardcoded week.
 				if !c.day_clicked {
 					chosen: i64 = -1
 					cx, cy: f64
-					for i in i64(0) ..< 7 {
+					day_n: i64 = 7
+					if obs7, ook7 := test_scene_observe(); ook7 {
+						day_n = dst.days_in_range(obs7.state.range)
+					}
+					for i in i64(0) ..< day_n {
 						if i == c.pin_before {
 							continue
 						}
@@ -726,7 +960,8 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				if aok && decode_surface(app) == .Blur {
 					surface_check(c, last == want, "s3_settings_clear_blur")
 				} else {
-					surface_check(c, last[3] == 1, "s3_settings_clear_solid")
+					want_solid := dsurf.straight(dsurf.decide(dsurf.State{}, .Reduced, .Settings))
+					surface_check(c, last == want_solid, "s3_settings_clear_solid")
 				}
 				c.saw_settings = true
 				fmt.printfln("SURFACE_EVIDENCE s3 settings count=%d clear=%v", count, last)
@@ -746,17 +981,20 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			c.iso_turns += 1
 			if c.iso_turns >= 8 {
 				if obs, ook := test_scene_observe(); ook {
-					surface_check(c, obs.state.range == .Days7, "s3_settings_isolation")
+					surface_check(c, obs.state.range == .Days30, "s3_settings_isolation")
 				}
 				surface_check(c, test_send_key(48, false), "s3_settings_tab_send")
+				c.base_seq = v.draw_sequence
 				c.sub = 3
 			}
 		case 3:
-			if c.panel_tab {
+			if c.panel_tab && frame_done(v) && v.draw_sequence > c.base_seq {
 				surface_check(c, true, "s3_settings_tab_drained")
-				// Feed the resulting panel focus forward: the next turns
-				// submit Settings_Panel{focus = .Interval} through
-				// Input.panel; await its newer settings redraw.
+				// Snapshot the settings-clear count only after the Tab
+				// redraw settled, so an in-flight redraw cannot satisfy
+				// the focus-change wait below. Feed the resulting panel
+				// focus forward: the next turns submit
+				// Settings_Panel{focus = .Interval} through Input.panel.
 				if count, _, ok := test_settings_clears(); ok {
 					c.settings_base_clears = count
 				}
@@ -764,11 +1002,13 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				c.sub = 8
 			}
 		case 8:
-			if count, _, ok := test_settings_clears(); ok && count > c.settings_base_clears {
-				surface_check(c, true, "s3_settings_focus_redraw")
-				fmt.printfln("SURFACE_EVIDENCE s3 settings_focus=Interval clears=%d", count)
-				surface_check(c, test_send_key(53, false), "s3_settings_esc_send")
-				c.sub = 4
+			if frame_done(v) {
+				if count, _, ok := test_settings_clears(); ok && count > c.settings_base_clears {
+					surface_check(c, true, "s3_settings_focus_redraw")
+					fmt.printfln("SURFACE_EVIDENCE s3 settings_focus=Interval clears=%d", count)
+					surface_check(c, test_send_key(53, false), "s3_settings_esc_send")
+					c.sub = 4
+				}
 			}
 		case 4:
 			if c.panel_esc {
@@ -776,14 +1016,35 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				c.panel_focus = .Budget
 				c.stage = 4
 				c.sub = 0
+				// Fresh baselines at the moment the panel is dropped:
+				// stage 4 must observe a dashboard redraw newer than
+				// every settings draw, not the stale stage-3 sequence.
+				c.base_seq = v.draw_sequence
+				_, _, clears_base, _ := test_last_clear()
+				c.base_clears = clears_base
 				out.panel = surface_panel(false, c.panel_focus)
 			}
 		}
 	case 4:
 		// Panel inactive: dashboard redraws with the restored selection.
 		if frame_done(v) && v.draw_sequence > c.base_seq {
+			_, _, clears_now4, cok4 := test_last_clear()
+			surface_check(c, cok4 && clears_now4 > c.base_clears, "s3_settings_return_redraw")
 			if obs, ook := test_scene_observe(); ook {
-				surface_check(c, obs.state.range == .Days7, "s3_settings_return_range")
+				surface_check(c, obs.state.range == .Days30, "s3_settings_return_range")
+			}
+			// The restored dashboard submits the dashboard clear again
+			// (blur, or the solid latch if the live sample downgraded).
+			{
+				app4, aok4 := test_live_appearance()
+				clear4, _, _, cok4b := test_last_clear()
+				if aok4 && decode_surface(app4) == .Blur {
+					want4 := dsurf.straight(dsurf.decide(dsurf.State{}, .Blur, .Dashboard))
+					surface_check(c, cok4b && clear4 == want4, "s3_settings_return_clear")
+				} else {
+					want_solid4 := dsurf.straight(dsurf.decide(dsurf.State{}, .Reduced, .Dashboard))
+					surface_check(c, cok4b && clear4 == want_solid4, "s3_settings_return_clear")
+				}
 			}
 			// Restored dashboard hits after the settings return.
 			rx4, ry4, rp4 := test_scene_target_point(dst.Target{.Range, 1, .Cost})
@@ -850,9 +1111,10 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			return surface_quit(c)
 		}
 	}
-	// Arm the range click once on the first settled live frame.
+	// Arm the range click once on the first settled live frame. Index 2
+	// (.Days30) is another range: the default selection is .Days7.
 	if c.stage == 1 && c.sub == 1 && !c.range_clicked && v.phase == .Live && v.attempt == 1 {
-		x, y, pok := test_scene_target_point(dst.Target{.Range, 1, .Cost})
+		x, y, pok := test_scene_target_point(dst.Target{.Range, 2, .Cost})
 		if pok {
 			w := test_live_window()
 			if w != nil && win.send_synthetic_mouse(w, .Down, x, y) && win.send_synthetic_mouse(w, .Up, x, y) {
