@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import subprocess
+import sys
 import tempfile
 
 os.chdir(Path(__file__).resolve().parents[2])
@@ -15,7 +16,10 @@ pkg = args.package
 path = f"odin/{pkg}"
 model = path + "/model.qnt"
 evidence = Path(tempfile.mkdtemp(prefix=pkg + ".", dir=".raven"))
-log = Path(f".raven/gauge-{pkg}-check.log")
+# Riela retries read a stable path. Standalone checks must never replace it.
+log = evidence / "check.log" if args.strict else Path(f".raven/gauge-{pkg}-check.log")
+if args.strict:
+    print(f"Verification log {log}", file=sys.stderr, flush=True)
 audit = [".raven/raven", "lean", "prove", path + "/proofs/Verified.lean"]
 commands = [audit]
 for mode in ("none", "speed"):

@@ -11,7 +11,8 @@ validation in debug and optimized builds, checks the child status, and
 requires one explicit success line and the single-test summary. The package
 also supplies the pure Lean and Quint decisions and their Odin replay.
 Use `mise exec -- python -B scripts/migration/verify.py dashboard_surface --strict`
-to rerun the gate after building Raven.
+to rerun the gate after building Raven. Strict checks print a private log path
+on stderr and leave the workflow's last verification log intact.
 Start with a fresh checkout, pinned submodules and full history.
 
 Run from the repository root.
