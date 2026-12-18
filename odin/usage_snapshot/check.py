@@ -14,7 +14,6 @@ tampered-fixture negative control) -> dependency closure -> production
 ticket-guard mutant control (mutant must fail the package tests).
 """
 
-import atexit
 import json
 import os
 import re
@@ -26,7 +25,7 @@ from pathlib import Path
 
 ROOT = Path.cwd()
 PKG = Path("odin/usage_snapshot")
-SCRATCH = Path(tempfile.mkdtemp(prefix="usage_snapshot.", dir=".raven"))
+SCRATCH = Path(tempfile.mkdtemp(prefix="usage_snapshot.", dir=ROOT / ".raven"))
 FAILURES = []
 ATTR = "-custom-attribute:raven_checked,raven_wrap"
 STRICT = [
@@ -282,15 +281,14 @@ def finishResStr (r : UsageSnapshot.OpResult) : String :=
     return src + "\nend UsageSnapshot\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-# --- Exhaustive BFS mirror of model.qnt (TLC fallback) ---------------------
+# --- Exhaustive BFS mirror of model.qnt (TLC diagnostics) ---------------------
 # Quint's TLC backend compiles via the Apalache gRPC server, which must bind
 # a TCP port; sandboxes that deny all binds make that stage unrunnable even
 # though the model is finite. When (and only when) the TLC log shows the
 # bind denial, this mirror enumerates every reachable state of model.qnt to
 # fixpoint and checks `safe` on all of them. Fidelity is bound to the real
 # Quint semantics later in stage 4: every state in the directed + randomized
-# ITF traces must be BFS-reachable. TLC remains the primary stage wherever
-# binds are permitted.
+# ITF traces must be BFS-reachable. The mirror cannot substitute for a TLC result.
 
 BFS_FIELDS = ["next_serial", "pending", "published", "destroyed", "gen_a", "gen_b",
               "res", "op_serial", "op_machine", "op_gen", "status_a", "status_b",
@@ -486,6 +484,13 @@ def res_tags(trace_files):
     return seen, total
 
 
+def initial_counterexample(output):
+    return ("Error: Invariant q_inv is violated by the initial state:" in output
+            and "next_serial |-> 0," in output
+            and "[violation]" in output
+            and "[ok] No violation found" not in output)
+
+
 def main():
     odin = shutil.which("odin")
     if odin is None:
@@ -524,46 +529,31 @@ def main():
         print(f"CHECK FAILED: {len(directed_files)} directed traces (want {expected_runs})", file=sys.stderr)
         FAILURES.append("quint-directed-traces")
 
-    # 3b. TLC exhaustive verification (design RF2) in a .raven workdir with
-    # TMPDIR redirected there, plus a broken-invariant negative witness.
-    # TLC/Apalache breaks on spaces in the checkout path (Java classpath /
-    # SANY main-class splitting), so its workdir and model copy live under
-    # /tmp; stage logs still land in .raven scratch.
-    tlc_work = Path(tempfile.mkdtemp(prefix="usage-snapshot-tlc-", dir="/tmp"))
-    atexit.register(shutil.rmtree, tlc_work, ignore_errors=True)
-    (tlc_work / "model.qnt").write_text((PKG / "model.qnt").read_text(encoding="utf-8"), encoding="utf-8")
-    # macOS BSD mktemp with -t joins the confstr temp dir (ignoring TMPDIR),
-    # which sandboxed runs cannot write; a PATH shim rewrites -t templates
-    # under TMPDIR (the .raven workdir) and drops -t for the real mktemp.
-    shim_dir = (ROOT / SCRATCH / "tlc-bin").resolve()
-    shim_dir.mkdir(parents=True, exist_ok=True)
-    shim = shim_dir / "mktemp"
-    shim.write_text(
-        "#!/bin/sh\n"
-        "for a in \"$@\"; do\n"
-        "  case \"$a\" in\n"
-        "    -t|--tmpdir) ;;\n"
-        "    -*) set -- \"$@\" \"$a\" ;;\n"
-        "    *) set -- \"$@\" \"${TMPDIR:-/tmp}/${a##*/}\" ;;\n"
-        "  esac\n"
-        "  shift\n"
-        "done\n"
-        "exec /usr/bin/mktemp \"$@\"\n", encoding="utf-8")
-    shim.chmod(0o755)
-    tlc_env = {"TMPDIR": str(tlc_work), "TMP": str(tlc_work), "TEMP": str(tlc_work),
-               "PATH": str(shim_dir) + ":" + os.environ.get("PATH", "")}
-    model_abs = str(tlc_work / "model.qnt")
-    ok_tlc, ttext = run("quint-tlc", [raven, "quint", "verify", model_abs, "--backend", "tlc",
-                                     "--invariant", "safe"], env=tlc_env, cwd=tlc_work)
-    if ok_tlc and "[ok] No violation found" not in ttext:
-        print("CHECK FAILED: TLC did not report clean verification", file=sys.stderr)
-        FAILURES.append("quint-tlc-clean")
-    elif not ok_tlc and "Failed to bind" in ttext:
-        # Sandbox denies the Apalache server bind: fall back to the exhaustive
-        # BFS mirror (stage 4 cross-checks it against real Quint traces).
-        if "quint-tlc" in FAILURES:
-            FAILURES.remove("quint-tlc")
-        print("quint-tlc: Apalache bind denied in this sandbox; running exhaustive BFS mirror fallback", flush=True)
+    # Keep the model filename and JVM arguments identical for both runs.
+    # Only the working directory and the target predicate change.
+    def verify_tlc(stage, source, expected):
+        work = SCRATCH / stage
+        work.mkdir()
+        (work / "model.qnt").write_text(source, encoding="utf-8")
+        env = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work))
+        return run(stage, [raven, "quint", "verify", "model.qnt", "--backend", "tlc",
+                           "--invariant", "safe"], expect=expected, env=env, cwd=work)
+
+    source = Path(model).read_text(encoding="utf-8")
+    ok_tlc, ttext = verify_tlc("quint-tlc", source, 0)
+    if ok_tlc:
+        needle = "st.next_serial >= 0"
+        if "[ok] No violation found" not in ttext:
+            FAILURES.append("quint-tlc-clean")
+        elif source.count(needle) != 1:
+            FAILURES.append("quint-tlc-mutation-target")
+        else:
+            mutant = source.replace(needle, "st.next_serial < 0", 1)
+            failed, output = verify_tlc("quint-tlc-bad", mutant, "nonzero")
+            if failed and not initial_counterexample(output):
+                FAILURES.append("quint-tlc-bad-witness")
+    elif "Failed to bind" in ttext:
+        # Preserve the TLC failure. BFS gives additional diagnostic evidence.
         seen, violations, mutant_violations, tags, max_depth = bfs_mirror()
         globals()["BFS_REACHABLE"] = set(seen.keys())
         print(f"bfs-fallback: states={len(seen)} depth={max_depth} violations={violations} mutant_violations={mutant_violations} tags={sorted(tags)}", flush=True)
@@ -575,13 +565,6 @@ def main():
                      "Cancelled", "CancelStale", "NoData", "SetDisp", "Destroy", "AfterDestroy"):
             if need not in tags:
                 FAILURES.append(f"bfs-witness-{need}")
-    bad_model = tlc_work / "bad-model.qnt"
-    bad_text = (PKG / "model.qnt").read_text()
-    assert "st.next_serial >= 0" in bad_text
-    bad_model.write_text(bad_text.replace("st.next_serial >= 0", "st.next_serial < 0", 1), encoding="utf-8")
-    run("quint-tlc-bad", [raven, "quint", "verify", str(bad_model), "--backend", "tlc",
-                         "--invariant", "safe"], expect="nonzero", env=tlc_env, cwd=tlc_work)
-    shutil.rmtree(tlc_work, ignore_errors=True)
 
     # 4. Replay driver build + randomized safe traces replayed through it.
     replay_bin = SCRATCH / "replay-bin"
