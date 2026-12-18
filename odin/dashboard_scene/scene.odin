@@ -1,0 +1,513 @@
+package dashboard_scene
+
+// Interactive usage overview scene on the public Gekko ui, text and bridge
+// APIs. One caller-owned Scene owns one stable double-buffered ui.Window,
+// the reducer state, the admitted source, shaped labels and the semantic ID
+// registry. Every changing operation is one atomic transaction: validate,
+// reduce into a private candidate, stage everything fallible, publish, and
+// only then perform infallible swaps. A failure leaves the previous view,
+// bindings and state untouched.
+
+import "core:math"
+import "core:mem"
+import dst "state"
+import uw "../usage_windows"
+import bridge "../../vendor/gekko/bridge"
+import gpu "../../vendor/gekko/gpu"
+import ui "../../vendor/gekko/ui"
+
+DEFAULT_REASON :: "Usage unavailable"
+MAX_REASON_BYTES :: 160
+
+Scene :: struct {
+	allocator:   mem.Allocator,
+	win:         ui.Window,
+	st:          dst.State,
+	src:         Source_Data,
+	labels:      [dynamic]Label,
+	reg:         [dynamic]Reg_Entry,
+	next_id:     u64,
+	reason:      string, // owned; shown in Error mode
+	busy:        bool,
+	initialized: bool,
+	last_reject: dst.Reject,
+}
+
+// What one input transaction did.
+Outcome :: struct {
+	changed: bool,
+	quit:    bool,
+	reject:  dst.Reject, // reducer refusal (nothing changed)
+}
+
+// Read-only borrowed view of the committed frame. Valid until the next
+// successful publication or destroy.
+View :: struct {
+	commands: []ui.Command,
+	labels:   []Label,
+}
+
+Observation :: struct {
+	state:      dst.State,
+	mode:       dst.Mode,
+	detail_day: i64,
+	max_sx:     i64,
+	max_sy:     i64,
+	providers:  int,
+}
+
+Pick_Result :: struct {
+	kind:   ui.Pick_Kind,
+	id:     ui.ID,
+	target: dst.Target,
+}
+
+@(private)
+source_info :: proc(src: ^Source_Data) -> dst.Source {
+	if src == nil || src.empty == nil {
+		return dst.Source{}
+	}
+	return dst.Source{providers = i64(len(src.catalog)), empty = src.empty}
+}
+
+@(private)
+reg_rollback :: proc(s: ^Scene, mark: int, id_mark: u64) {
+	for i in mark ..< len(s.reg) {
+		uw.delete_string(s.reg[i].name, s.allocator)
+	}
+	resize(&s.reg, mark)
+	s.next_id = id_mark
+}
+
+// Publish a staged frame. On success the labels move into the scene and the
+// frame is emptied; on failure the frame still belongs to the caller.
+@(private)
+publish :: proc(s: ^Scene, vp: dst.Viewport, f: ^Frame) -> Error {
+	bounds := ui.Rect{0, 0, f32(vp.w), f32(vp.h)}
+	if ui.begin_frame(&s.win, bounds) != .None {
+		return .Frame
+	}
+	for o in f.ops {
+		e: ui.Frame_Error
+		switch o.kind {
+		case .Fill:
+			e = ui.add_decoration(&s.win, o.rect, .Ordinary, o.color)
+		case .Target:
+			e = ui.add_target(&s.win, o.id, o.rect, .Ordinary, true, o.color)
+		case .Push:
+			e = ui.push_clip(&s.win, o.rect)
+		case .Pop:
+			e = ui.pop_clip(&s.win)
+		}
+		if e != .None {
+			ui.abort_frame(&s.win)
+			return .Frame
+		}
+	}
+	if _, e := ui.commit_frame(&s.win); e != .None {
+		ui.abort_frame(&s.win)
+		return .Frame
+	}
+	labels_destroy(&s.labels, s.allocator)
+	s.labels = f.labels
+	f.labels = nil
+	delete(f.ops)
+	f.ops = nil
+	return .None
+}
+
+@(private)
+stage_and_commit :: proc(s: ^Scene, cand: dst.State, src: ^Source_Data, reason: string) -> Error {
+	mark := len(s.reg)
+	id_mark := s.next_id
+	f, e := build_frame(s, cand, src, reason)
+	if e == .None {
+		e = publish(s, cand.vp, &f)
+		if e != .None {
+			frame_destroy(&f, s.allocator)
+		}
+	}
+	if e != .None {
+		reg_rollback(s, mark, id_mark)
+	}
+	return e
+}
+
+// Initialize a Loading scene at valid metrics. `s` must be a zero record.
+init :: proc(s: ^Scene, w, h, scale: i64, allocator := context.allocator) -> Error {
+	s^ = {}
+	state, ok := dst.init(dst.Viewport{w, h, scale})
+	if !ok {
+		return .Metrics
+	}
+	s.allocator = allocator
+	s.st = state
+	s.next_id = 1
+	ui.window_init(&s.win, allocator)
+	s.reg = make([dynamic]Reg_Entry, 0, 0, allocator)
+	s.labels = make([dynamic]Label, 0, 0, allocator)
+	s.initialized = true
+	s.busy = true
+	e := stage_and_commit(s, s.st, nil, "")
+	s.busy = false
+	if e != .None {
+		destroy(s)
+		return e
+	}
+	return .None
+}
+
+// Terminal and repeatable.
+destroy :: proc(s: ^Scene) {
+	if s == nil || !s.initialized {
+		return
+	}
+	a := s.allocator
+	ui.window_close(&s.win)
+	labels_destroy(&s.labels, a)
+	for e in s.reg {
+		uw.delete_string(e.name, a)
+	}
+	delete(s.reg)
+	source_destroy(&s.src)
+	uw.delete_string(s.reason, a)
+	s^ = {}
+}
+
+// Replace the usage source. The whole replacement is admitted, precomputed and
+// published atomically; defaults are restored.
+replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_allocator) -> Error {
+	if s == nil || !s.initialized {
+		return .Closed
+	}
+	if s.busy {
+		return .Busy
+	}
+	s.busy = true
+	defer s.busy = false
+	fresh, e := source_build(in_, s.allocator, scratch)
+	if e != .None {
+		return e
+	}
+	cand := s.st
+	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})
+	if res.reject != .None {
+		s.last_reject = res.reject
+		source_destroy(&fresh)
+		return .Rejected
+	}
+	if e = stage_and_commit(s, cand, &fresh, s.reason); e != .None {
+		source_destroy(&fresh)
+		return e
+	}
+	source_destroy(&s.src)
+	s.src = fresh
+	s.st = cand
+	return .None
+}
+
+// Show Loading or Error. Any previous source and its values are removed. A
+// reason must be 1-160 bytes of valid single-line UTF-8, otherwise a fixed
+// message is shown.
+set_status :: proc(s: ^Scene, status: dst.Status, reason := "") -> Error {
+	if s == nil || !s.initialized {
+		return .Closed
+	}
+	if s.busy {
+		return .Busy
+	}
+	if status == .Ready {
+		s.last_reject = .Invalid
+		return .Rejected
+	}
+	s.busy = true
+	defer s.busy = false
+	shown := reason if (len(reason) <= MAX_REASON_BYTES && single_line_ok(reason)) else DEFAULT_REASON
+	owned, ok := uw.clone_string(shown, s.allocator)
+	if !ok {
+		return .Alloc
+	}
+	cand := s.st
+	res := dst.dispatch(&cand, dst.Source{}, dst.Event{kind = .Status, status = status})
+	if res.reject != .None {
+		uw.delete_string(owned, s.allocator)
+		s.last_reject = res.reject
+		return .Rejected
+	}
+	if e := stage_and_commit(s, cand, nil, owned); e != .None {
+		uw.delete_string(owned, s.allocator)
+		return e
+	}
+	source_destroy(&s.src)
+	uw.delete_string(s.reason, s.allocator)
+	s.reason = owned
+	s.st = cand
+	return .None
+}
+
+// Reduce one event and republish when anything observable changed.
+dispatch :: proc(s: ^Scene, ev: dst.Event) -> (out: Outcome, err: Error) {
+	if s == nil || !s.initialized {
+		return {}, .Closed
+	}
+	if s.busy {
+		return {}, .Busy
+	}
+	s.busy = true
+	defer s.busy = false
+	cand := s.st
+	res := dst.dispatch(&cand, source_info(&s.src), ev)
+	if res.reject != .None {
+		s.last_reject = res.reject
+		return Outcome{reject = res.reject}, .None
+	}
+	out.quit = res.quit
+	if cand == s.st {
+		return out, .None
+	}
+	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		return Outcome{}, e
+	}
+	s.st = cand
+	out.changed = true
+	return out, .None
+}
+
+// ---------------------------------------------------------- host adapters
+
+// Closed and Busy checks shared by every adapter, before any state is read.
+@(private)
+guard :: proc(s: ^Scene) -> Error {
+	if s == nil || !s.initialized {
+		return .Closed
+	}
+	if s.busy {
+		return .Busy
+	}
+	return .None
+}
+
+@(private)
+finite :: proc(x: f64) -> bool {
+	return x - x == 0
+}
+
+@(private)
+inside :: proc(s: ^Scene, x, y: f64) -> bool {
+	return dst.viewport_contains(s.st.vp.w, s.st.vp.h, x, y)
+}
+
+@(private)
+target_of_id :: proc(s: ^Scene, id: ui.ID) -> dst.Target {
+	for e in s.reg {
+		if e.id != id {
+			continue
+		}
+		switch e.kind {
+		case .Range:
+			return dst.Target{.Range, e.ord, .Cost}
+		case .Provider:
+			if e.ord < 0 {
+				return dst.Target{.Provider, 0, .Cost}
+			}
+			if k, found := catalog_index(s.src.catalog, e.name); found {
+				return dst.Target{.Provider, i64(k) + 1, .Cost}
+			}
+			return {}
+		case .Day:
+			n := dst.days_in_range(s.st.range)
+			idx := e.ord - (s.src.first_ordinal + DAYS - n)
+			if idx < 0 || idx >= n {
+				return {}
+			}
+			return dst.Target{.Day, idx, e.metric}
+		}
+	}
+	return {}
+}
+
+// Resolve a logical point. The half-open viewport guard runs first and all
+// in-bounds coordinates are floored (target and clip edges are integral).
+pick :: proc(s: ^Scene, x, y: f64) -> (Pick_Result, Error) {
+	if e := guard(s); e != .None {
+		return {}, e
+	}
+	if !inside(s, x, y) {
+		return Pick_Result{kind = .Miss}, .None
+	}
+	p := ui.window_pick(&s.win, ui.Point{f32(math.floor(x)), f32(math.floor(y))})
+	r := Pick_Result {
+		kind = p.kind,
+		id   = p.id,
+	}
+	if p.kind == .Target {
+		r.target = target_of_id(s, p.id)
+	}
+	return r, .None
+}
+
+on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Error) {
+	if e := guard(s); e != .None {
+		return {}, e
+	}
+	t: dst.Target
+	if kind != .Leave {
+		if !finite(x) || !finite(y) {
+			return Outcome{reject = .Invalid}, .None
+		}
+		r, e := pick(s, x, y)
+		if e != .None {
+			return {}, e
+		}
+		t = r.target
+	}
+	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t})
+}
+
+on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error) {
+	if e := guard(s); e != .None {
+		return {}, e
+	}
+	if !finite(x) || !finite(y) {
+		return Outcome{reject = .Invalid}, .None
+	}
+	qx, qy, ok := dst.quantize_wheel(dx, dy, precise)
+	if !ok {
+		return Outcome{reject = .Invalid}, .None
+	}
+	ev := dst.Event {
+		kind     = .Wheel,
+		qx       = qx,
+		qy       = qy,
+		over_doc = inside(s, x, y),
+	}
+	if ev.over_doc && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
+		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)))
+		if lok {
+			for p in l.plot {
+				px := f64(p.x)
+				py := f64(p.y - s.st.sy)
+				if x >= px && x < px + f64(p.w) && y >= py && y < py + f64(p.h) {
+					ev.over_plot = true
+				}
+			}
+		}
+	}
+	return dispatch(s, ev)
+}
+
+on_key :: proc(s: ^Scene, code: u16, mods: dst.Mods, repeat: bool) -> (Outcome, Error) {
+	return dispatch(s, dst.Event{kind = .Key, key = dst.key_action(code, mods, repeat)})
+}
+
+// Logical size, scale and the actual drawable pixel extent must agree
+// exactly: integral points, scale 1 or 2, pixels = points * scale.
+on_resize :: proc(s: ^Scene, w, h, scale: f64, pixel_w, pixel_h: int) -> (Outcome, Error) {
+	if e := guard(s); e != .None {
+		return {}, e
+	}
+	bad := Outcome {
+		reject = .Invalid,
+	}
+	if !finite(w) || !finite(h) || !finite(scale) {
+		return bad, .None
+	}
+	if w != math.floor(w) || h != math.floor(h) || w < 1 || h < 1 || w > dst.MAX_EXTENT || h > dst.MAX_EXTENT {
+		return bad, .None
+	}
+	if scale != 1 && scale != 2 {
+		return bad, .None
+	}
+	if f64(pixel_w) != w * scale || f64(pixel_h) != h * scale {
+		return bad, .None
+	}
+	return dispatch(s, dst.Event{kind = .Resize, w = i64(w), h = i64(h), scale = i64(scale)})
+}
+
+on_active :: proc(s: ^Scene, active: bool) -> (Outcome, Error) {
+	return dispatch(s, dst.Event{kind = .Activate, flag = active})
+}
+
+// ------------------------------------------------------------- observation
+
+view :: proc(s: ^Scene) -> View {
+	if guard(s) != .None {
+		return {}
+	}
+	return View{commands = ui.window_commands(&s.win), labels = s.labels[:]}
+}
+
+observe :: proc(s: ^Scene) -> Observation {
+	if guard(s) != .None {
+		return {}
+	}
+	info := source_info(&s.src)
+	mx, my := dst.max_offsets(s.st, info)
+	return Observation {
+		state = s.st,
+		mode = dst.mode_of(s.st, info),
+		detail_day = dst.detail_day(s.st),
+		max_sx = mx,
+		max_sy = my,
+		providers = len(s.src.catalog),
+	}
+}
+
+catalog :: proc(s: ^Scene) -> []string {
+	if guard(s) != .None {
+		return nil
+	}
+	return s.src.catalog
+}
+
+// Read-only aggregate of one (range, provider) view; provider 0 is All.
+query_view :: proc(s: ^Scene, r: dst.Range, p: i64) -> (^View_Data, bool) {
+	if guard(s) != .None {
+		return nil, false
+	}
+	P := len(s.src.catalog)
+	if s.src.views == nil || p < 0 || p > i64(P) {
+		return nil, false
+	}
+	return &s.src.views[view_index(P, r, p)], true
+}
+
+// Lend the committed window to bridge.project with caller-provided storage.
+project :: proc(s: ^Scene, quads: []gpu.Quad) -> (int, bridge.Project_Error) {
+	if s == nil || !s.initialized || s.busy {
+		return 0, .Closed
+	}
+	return bridge.project(&s.win, quads)
+}
+
+// A visible interior point for a semantic target in the committed frame, such
+// that picking there returns the target. Used by the replay consumer.
+@(private)
+find_target_point :: proc(s: ^Scene, t: dst.Target) -> (x, y: f64, ok: bool) {
+	if t.kind == .None {
+		return -1, -1, true
+	}
+	for c in ui.window_commands(&s.win) {
+		if c.kind != .Target || target_of_id(s, c.id) != t || c.clip.empty {
+			continue
+		}
+		rb, rok := ui.rect_bounds(c.rect)
+		if !rok {
+			continue
+		}
+		x0 := max(rb.x0, c.clip.b.x0, 0)
+		y0 := max(rb.y0, c.clip.b.y0, 0)
+		x1 := min(rb.x1, c.clip.b.x1, f32(s.st.vp.w))
+		y1 := min(rb.y1, c.clip.b.y1, f32(s.st.vp.h))
+		if !(x1 > x0 && y1 > y0) {
+			continue
+		}
+		px := f64(math.floor(f64(x0 + x1) / 2))
+		py := f64(math.floor(f64(y0 + y1) / 2))
+		r, e := pick(s, px, py)
+		if e == .None && r.kind == .Target && r.id == c.id {
+			return px, py, true
+		}
+	}
+	return 0, 0, false
+}
