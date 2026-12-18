@@ -44,8 +44,8 @@ depends = ["build:cli"]
 run = "bin/raven-lean run"
 
 [tasks.verify]
-depends = ["build:cli"]
-run = "bin/raven verify"
+depends = ["build:port-raven"]
+run = ".raven/raven verify"
 
 [tasks."verify:ui-boundary"]
 depends = ["builds:prepare"]
@@ -81,11 +81,11 @@ run = [
 ]
 
 [tasks.test]
-depends = ["verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
+depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
-  "bin/raven verify",
+  ".raven/raven verify",
   "python tests/build_paths.py",
   "python tests/negative.py",
   "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
