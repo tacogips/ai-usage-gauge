@@ -167,6 +167,86 @@ MUTANT_TESTS = {
 }
 
 
+MUTANT_FAILURE = {
+    "latch": "prev=Reduced s=Blur p=Dashboard ok=true want=false",
+    "alpha": "expected plan.alpha_pct to be 82, got 83",
+    "occluding-fill": "resident scene must not occlude the backdrop gap",
+    "ignored-clear": "expected px.data[idx + 2] to be 255, got 18",
+}
+
+
+def targeted_result(name, text, killed):
+    if re.search(r"\[FATAL\]|panic:|bad free|memory leak|bounds check failed", text, re.I):
+        return False
+    summaries = [line for line in text.splitlines() if line.startswith("Finished ")]
+    outcome = "The test failed." if killed else "The test was successful."
+    if len(summaries) != 1 or not re.fullmatch(
+            r"Finished 1 test in .+?\. " + re.escape(outcome), summaries[0]):
+        return False
+    if not killed:
+        return "[ERROR]" not in text
+    test = MUTANT_TESTS[name][2]
+    message = MUTANT_FAILURE[name]
+    return (re.search(r"^ - " + re.escape(test) + r"[ \t]+" + re.escape(message) + "$",
+                      text, re.M) is not None and
+            any("[ERROR]" in line and line.endswith(message) for line in text.splitlines()))
+
+
+def tlc_summary(text):
+    states = re.findall(r"^(\d+) states generated, (\d+) distinct states found, "
+                        r"(\d+) states left on queue\.$", text, re.M)
+    depth = re.findall(r"^The depth of the complete state graph search is (\d+)\.$", text, re.M)
+    if (len(states) != 1 or len(depth) != 1
+            or text.count("Model checking completed. No error has been found.") != 1
+            or text.count("[ok] No violation found") != 1
+            or re.search(r"^(?:Error:|error:|\[violation\])", text, re.M)):
+        return None
+    generated, distinct, pending = map(int, states[0])
+    height = int(depth[0])
+    if pending or not 1 < height <= distinct <= generated:
+        return None
+    return generated, distinct, height
+
+
+def initial_violation(text):
+    witness = ("Error: Invariant q_inv is violated by the initial state:"
+               ' st = [ last |-> "Invalid", prior |-> "Invalid", op |-> "Init",'
+               ' sample |-> "Invalid", page |-> "Dashboard", accepted |-> FALSE,'
+               ' alpha |-> 0, fault |-> FALSE, open |-> TRUE ]')
+    return (" ".join(text.split()).count(witness) == 1
+            and text.count("[violation] Found an issue") == 1
+            and re.findall(r"^(?:Error|error):.*$", text, re.M) == [
+                "Error: Invariant q_inv is violated by the initial state:",
+                "error: found a counterexample"]
+            and "[ok]" not in text and "Model checking completed" not in text)
+
+
+def verify_tlc(run_dir, logs):
+    original = (PKG / "model.qnt").read_text()
+    needle = "val safe = inSamples"
+    if original.count(needle) != 1:
+        FAILURES.append("quint-tlc-target")
+        return
+    altered = original.replace(needle, "val safe = st.alpha != 0 and inSamples", 1)
+    for label, source, code in (("clean", original, 0), ("initial", altered, 1)):
+        work = run_dir / label
+        work.mkdir()
+        (work / "model.qnt").write_text(source)
+        ok, text = stage(logs, "quint-tlc-" + label,
+                         [str(ROOT / ".raven/raven"), "quint", "verify", "model.qnt",
+                          "--backend", "tlc", "--invariant", "safe"], expect=code, cwd=work)
+        if not ok:
+            return  # stage records failed exits
+        if label == "clean":
+            counts = tlc_summary(text)
+            if not counts:
+                FAILURES.append("quint-tlc-incomplete")
+                return
+            print("PASS quint-tlc-report generated=%d distinct=%d depth=%d" % counts, flush=True)
+        elif not initial_violation(text):
+            FAILURES.append("quint-tlc-wrong-counterexample")
+
+
 def main() -> int:
     run_dir = Path(tempfile.mkdtemp(prefix="dashboard-surface-check.", dir=".raven"))
     logs = run_dir / "logs"
@@ -184,15 +264,7 @@ def main() -> int:
     # 3. Quint check + directed runs + bounded TLC.
     stage(logs, "quint-check", [".raven/raven", "quint", "check", str(PKG / "model.qnt")])
     stage(logs, "quint-run-tests", ["quint", "test", str(PKG / "model.qnt"), "--backend", "rust", "--match", "_run$"])
-    tlc_ok, tlc_text = stage(logs, "quint-tlc",
-                             [".raven/raven", "quint", "verify", str(PKG / "model.qnt"),
-                              "--backend", "tlc", "--invariant", "safe"])
-    if tlc_ok:
-        m_gen = re.search(r"(\d+)\s+states generated", tlc_text)
-        m_dist = re.search(r"(\d+)\s+distinct states", tlc_text)
-        m_depth = re.search(r"depth\s+(?:of\s+)?(\d+)", tlc_text)
-        print(f"PASS quint-tlc-report generated={m_gen.group(1) if m_gen else '?'} "
-              f"distinct={m_dist.group(1) if m_dist else '?'} depth={m_depth.group(1) if m_depth else '?'}", flush=True)
+    verify_tlc(run_dir, logs)
     # 4. Replay: directed + simulated traces + differential table.
     replay_bin = run_dir / "replay"
     ok, _ = stage(logs, "replay-build", ["odin", "build", str(PKG / "replay"), "-o:none", f"-out:{replay_bin}"])
@@ -302,7 +374,7 @@ def main() -> int:
     (tree / ".raven").mkdir()
     shutil.copy(ROOT / ".raven" / "raven", tree / ".raven" / "raven")
 
-    def targeted(name: str, suffix: str, expect: int) -> None:
+    def targeted(name: str, suffix: str, expect: int) -> bool:
         pkg_dir, extra, test_name, vet_pkgs = MUTANT_TESTS[name]
         argv = ["odin", "test", pkg_dir, "-vet", f"-vet-packages:{vet_pkgs}", ATTRS, "-o:none",
                 "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1",
@@ -310,11 +382,19 @@ def main() -> int:
                 f"-define:ODIN_TEST_NAMES={test_name}", f"-out:{ROOT / run_dir / ('mut-' + name)}"]
         if extra:
             argv.insert(3, extra)
-        stage(logs, f"mutant-{name}-{suffix}", argv, expect=expect, cwd=tree)
+        label = f"mutant-{name}-{suffix}"
+        ok, text = stage(logs, label, argv, expect=expect, cwd=tree)
+        if ok and not targeted_result(name, text, suffix == "killed"):
+            FAILURES.append(label + "-evidence")
+            return False
+        return ok
 
-    for name in MUTANT_TESTS:
-        targeted(name, "pristine", 0)
-    for name, rel, old, new in mutations(tree):
+    cases = list(mutations(tree))
+    if sorted(case[0] for case in cases) != sorted(MUTANT_TESTS):
+        raise ValueError("missing or duplicate mutation")
+    for name, rel, old, new in cases:
+        if not targeted(name, "pristine", 0):
+            continue
         target = tree / rel
         text = target.read_text()
         if old not in text:
@@ -322,8 +402,10 @@ def main() -> int:
             print(f"FAIL mutant-{name}-apply: pattern not found in {rel}", flush=True)
             continue
         target.write_text(text.replace(old, new, 1))
-        targeted(name, "killed", 1)
-        target.write_text(text)
+        try:
+            targeted(name, "killed", 1)
+        finally:
+            target.write_text(text)
         # Every restored copy passes its targeted test again.
         targeted(name, "restored", 0)
     after = {str(p): sha(p) for p in guarded}

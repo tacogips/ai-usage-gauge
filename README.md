@@ -34,6 +34,13 @@ mise run port:reference
 riela workflow validate usage-windows --workflow-definition-dir .riela/workflows
 ```
 
+The dashboard composition check runs in the default suite after the resident
+tests. Use `mise run verify:dashboard-surface` to run it alone in a macOS
+desktop session. It compares offscreen pixels at 1× and 2×, then checks live
+interaction, close and reopen under Metal validation. External desktop
+composition, physical display changes and sleep/wake still need separate
+acceptance checks.
+
 ## Verification examples
 
 
