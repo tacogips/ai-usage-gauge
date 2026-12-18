@@ -72,4 +72,20 @@ settings_labels_are_bounded :: proc(t: ^testing.T) {
 	for i in 0 ..< n {
 		testing.expect(t, len(labels[i].text) <= PANEL_MAX_TEXT)
 	}
+	// N4 regression: with every optional row present, no two label
+	// baselines may be closer than 20pt (rows must not touch).
+	p.in_flight = true
+	copy(p.error[:], "err")
+	p.error_len = 3
+	copy(p.feedback[:], "fb")
+	p.feedback_len = 2
+	labels2, n2 := settings_labels(&p, 960, 720, &buf)
+	prev := -1.0
+	for i in 0 ..< n2 {
+		y := labels2[i].baseline[1]
+		if prev >= 0 {
+			testing.expect(t, y - prev >= 20)
+		}
+		prev = y
+	}
 }

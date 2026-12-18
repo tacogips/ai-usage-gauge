@@ -3,6 +3,7 @@
 package main
 
 import "core:mem"
+import "core:strings"
 import "core:testing"
 import gauge ".."
 import ra "../../resident_app"
@@ -27,6 +28,34 @@ make_ctx :: proc(t: ^testing.T) -> ^Ctx {
 free_ctx :: proc(c: ^Ctx) {
 	gauge.destroy_worker(&c.worker)
 	free(c, context.allocator)
+}
+
+// Reversible fake launch-at-login adapter (B2/B5): `set` returns
+// set_value and (when apply_on_set) makes get_value follow, so a
+// mismatch fake can return one value while readback shows another.
+Fake_Launch :: struct {
+	get_value:    gauge.Launch_Login,
+	set_value:    gauge.Launch_Login,
+	apply_on_set: bool,
+	set_calls:    int,
+}
+
+fake_launch_get :: proc(ctx: rawptr) -> gauge.Launch_Login {
+	return (^Fake_Launch)(ctx).get_value
+}
+
+fake_launch_set :: proc(ctx: rawptr, on: bool) -> gauge.Launch_Login {
+	f := (^Fake_Launch)(ctx)
+	f.set_calls += 1
+	_ = on
+	if f.apply_on_set { f.get_value = f.set_value }
+	return f.set_value
+}
+
+make_fake_launch_ctx :: proc(t: ^testing.T, fake: ^Fake_Launch) -> ^Ctx {
+	c := make_ctx(t)
+	c.launch = gauge.Launch_Adapter{get = fake_launch_get, set = fake_launch_set, ctx = fake}
+	return c
 }
 
 @(test)
@@ -90,6 +119,308 @@ intent_panel_draft_discarded_on_close_and_attempt_advance :: proc(t: ^testing.T)
 	testing.expect(t, !c.panel.active)
 }
 
+// B5: SetRatioMask and the coupled SetBudgetDisplay are atomic
+// display edits (epoch stable, never dispatch); ClearRefreshOverride
+// rearms the deadline and refreshes.
+@(test)
+intent_ratio_budget_display_and_clear_override :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer free_ctx(c)
+	epoch0 := c.state.settings_epoch
+	apply_intent(c, tm.Intent{kind = .SetRatioMask, mask = (1 << 0) | (1 << 3) | (1 << 6)})
+	// Legacy bits 3|6 stripped by normalization; bit 0 kept.
+	testing.expect_value(t, c.state.settings.ratio_mask, u32(1))
+	testing.expect_value(t, c.state.settings_epoch, epoch0)
+	testing.expect(t, !c.state.busy)
+	ratio0 := c.state.settings.ratio_mask
+	apply_intent(c, tm.Intent{kind = .SetBudgetDisplay, mask = (1 << 1), flag = true})
+	testing.expect_value(t, c.state.settings.ratio_mask, u32(1 << 1))
+	testing.expect(t, c.state.settings.ratio_mask != ratio0)
+	testing.expect(t, c.state.settings.cost_only)
+	testing.expect_value(t, c.state.settings_epoch, epoch0)
+	c.state.deadline_secs = 1
+	apply_intent(c, tm.Intent{kind = .ClearRefreshOverride})
+	testing.expect(t, c.state.deadline_secs > 1) // rearmed from monotonic now
+	testing.expect(t, c.state.busy) // and a refresh was dispatched
+}
+
+// B2: the injected fake adapter drives On -> Off -> Requires_Approval
+// reversibly through readback; a set/readback mismatch keeps the old
+// setting and shows feedback.
+@(test)
+intent_fake_launch_adapter_reversible_and_mismatch :: proc(t: ^testing.T) {
+	fake := Fake_Launch{get_value = .Off, set_value = .On, apply_on_set = true}
+	c := make_fake_launch_ctx(t, &fake)
+	defer free_ctx(c)
+	apply_intent(c, tm.Intent{kind = .SetLaunchAtLogin, flag = true})
+	testing.expect_value(t, c.state.settings.login, gauge.Launch_Login.On)
+	testing.expect_value(t, c.feedback_len, u8(0))
+	fake.set_value = .Off
+	apply_intent(c, tm.Intent{kind = .SetLaunchAtLogin, flag = false})
+	testing.expect_value(t, c.state.settings.login, gauge.Launch_Login.Off)
+	fake.set_value = .Requires_Approval
+	apply_intent(c, tm.Intent{kind = .SetLaunchAtLogin, flag = true})
+	testing.expect_value(t, c.state.settings.login, gauge.Launch_Login.Requires_Approval)
+	// Mismatch: set claims On, readback still Off -> unchanged + feedback.
+	fake.apply_on_set = false
+	fake.get_value = .Off
+	fake.set_value = .On
+	apply_intent(c, tm.Intent{kind = .SetLaunchAtLogin, flag = true})
+	testing.expect_value(t, c.state.settings.login, gauge.Launch_Login.Requires_Approval)
+	testing.expect(t, c.feedback_len > 0)
+	testing.expect(t, strings.contains(ctx_feedback(c), "could not be confirmed"))
+}
+
+// B2: unavailable-launch feedback survives into Ready (with spend
+// kept) and Loading snapshots via tray.error, and is not wiped.
+@(test)
+intent_ready_and_loading_keep_feedback_with_spend :: proc(t: ^testing.T) {
+	c := make_ctx(t) // zero adapter => Unavailable
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	proj: gauge.Projection
+	proj.has_spend = true
+	proj.spend.mag = 150
+	proj.spend.scale = 2
+	c.state.last_projection = proj
+	c.state.has_projection = true
+	apply_intent(c, tm.Intent{kind = .SetLaunchAtLogin, flag = true})
+	testing.expect(t, c.feedback_len > 0)
+	// Ready: sample present AND tray.error carries the feedback.
+	c.state.status = .Ready
+	testing.expect(t, build_snapshot(c, 0, 2))
+	testing.expect(t, c.banks[0].snap.tray.sample.present)
+	testing.expect(t, c.banks[0].snap.tray.error.present)
+	testing.expect(t, strings.contains(c.banks[0].snap.tray.error.value, "unavailable"))
+	testing.expect(t, c.feedback_len > 0) // not wiped by the Ready build
+	bank_free(&c.banks[0], c.allocator)
+	// Loading: tray.error carries it, sample absent.
+	c.state.status = .Loading
+	testing.expect(t, build_snapshot(c, 0, 3))
+	testing.expect(t, !c.banks[0].snap.tray.sample.present)
+	testing.expect(t, c.banks[0].snap.tray.error.present)
+	testing.expect(t, strings.contains(c.banks[0].snap.reason, "unavailable"))
+}
+
+// B2: launch feedback never masks a real Error (with unpriced/
+// malformed counts) or the Canceled text, and lifecycle progress
+// (Refresh, then a publishing Complete) clears the transient warning.
+@(test)
+intent_launch_feedback_never_masks_real_error_and_clears :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	apply_intent(c, tm.Intent{kind = .SetLaunchAtLogin, flag = true})
+	testing.expect(t, c.feedback_len > 0)
+	// Real Error diagnostic outranks feedback.
+	c.state.status = .Error
+	c.state.has_error = true
+	c.state.last_error = gauge.Diagnostic{stage = .Quality, code = 3, unpriced = 7, malformed = 2}
+	{
+		text := "Some usage has no price; totals withheld [unpriced=7 malformed=2]"
+		copy(c.state.last_error.reason[:], text)
+		c.state.last_error.reason_len = u8(len(text))
+	}
+	testing.expect(t, build_snapshot(c, 0, 2))
+	testing.expect(t, strings.contains(c.banks[0].snap.reason, "[unpriced=7 malformed=2]"))
+	testing.expect(t, !strings.contains(c.banks[0].snap.reason, "unavailable"))
+	testing.expect(t, c.banks[0].snap.tray.error.present)
+	bank_free(&c.banks[0], c.allocator)
+	// Canceled text outranks feedback.
+	c.state.status = .Canceled
+	testing.expect(t, build_snapshot(c, 0, 3))
+	testing.expect_value(t, c.banks[0].snap.reason, "Refresh canceled; choose Refresh to retry")
+	bank_free(&c.banks[0], c.allocator)
+	// Refresh is lifecycle progress: feedback cleared immediately.
+	apply_intent(c, tm.Intent{kind = .Refresh})
+	testing.expect_value(t, c.feedback_len, u8(0))
+	testing.expect(t, c.state.busy)
+	// A publishing Complete also clears feedback set after dispatch.
+	set_ctx_feedback(c, "Launch at login unavailable in this build; setting unchanged")
+	res: gauge.Result
+	res.id = c.state.issued_job
+	res.epoch = c.state.running_epoch
+	res.outcome = .Ok
+	res.projection.has_spend = true
+	res.projection.spend.mag = 150
+	res.projection.spend.scale = 2
+	_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = 100})
+	testing.expect_value(t, c.feedback_len, u8(0))
+	testing.expect_value(t, c.state.status, gauge.Display_Status.Ready)
+	// Ready snapshot after clearing carries no tray warning.
+	testing.expect(t, build_snapshot(c, 0, 4))
+	testing.expect(t, c.banks[0].snap.tray.sample.present)
+	testing.expect(t, !c.banks[0].snap.tray.error.present)
+}
+
+// B4: reopen during close shows a FRESH settings panel, never the
+// discarded draft.
+@(test)
+intent_reopen_during_close_shows_fresh_panel :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	apply_intent(c, tm.Intent{kind = .OpenSettings})
+	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
+	testing.expect(t, c.panel.active)
+	gauge.panel_set_feedback(&c.panel, "draft-marker")
+	_ = app_next(ra.View{phase = .Closing, attempt = 7}, c)
+	testing.expect(t, !c.panel.active) // close discarded the draft
+	// Reopen requested while still Closing.
+	apply_intent(c, tm.Intent{kind = .OpenSettings})
+	testing.expect(t, c.panel.active && c.open_requested)
+	out := app_next(ra.View{phase = .Closing, attempt = 7}, c)
+	testing.expect_value(t, out.command, ra.Command.Open)
+	// The reopened Live attempt keeps the fresh panel, not the draft.
+	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
+	testing.expect(t, c.panel.active)
+	testing.expect(t, !strings.contains(string(c.panel.feedback[:c.panel.feedback_len]), "draft-marker"))
+}
+
+// N5: at issued_revision == max(u64), app_next still steps Offer into
+// the exhaustion stop instead of silently skipping publication.
+@(test)
+intent_offer_at_revision_max_steps_into_stop :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer free_ctx(c)
+	c.state.issued_revision = max(u64)
+	c.publish_pending = true
+	_ = app_next(ra.View{}, c)
+	testing.expect(t, c.state.stopping)
+	testing.expect_value(t, c.state.outstanding_offer, u64(0))
+}
+
+// B5: native quit during work latches stopping through app_next; a
+// Behind (stale accepted_revision) ordinary view resyncs without a
+// protocol fault, while a foreign accepted revision faults to Quit.
+@(test)
+intent_quit_during_work_and_behind_resync :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	apply_intent(c, tm.Intent{kind = .Refresh})
+	testing.expect(t, c.state.busy)
+	_ = app_next(ra.View{quitting = true}, c)
+	testing.expect(t, c.state.stopping && c.quit_sent)
+
+	c2 := make_ctx(t)
+	defer {
+		bank_free(&c2.banks[0], c2.allocator)
+		bank_free(&c2.banks[1], c2.allocator)
+		free_ctx(c2)
+	}
+	// Behind/resync (Pass-3 B4): resident accepted (3) lags the
+	// coordinator's accepted (5) with NO offer outstanding. This is
+	// not a fault: app_next must publish a fresh higher-revision
+	// offer (rev 6) that resyncs the resident, emitting a
+	// replacement snapshot this same turn.
+	c2.state.accepted_revision = 5
+	c2.state.issued_revision = 5
+	c2.publish_pending = true
+	out_behind := app_next(ra.View{accepted_revision = 3}, c2)
+	testing.expect(t, !c2.state.stopping)
+	testing.expect_value(t, c2.offered_rev, u64(6))
+	testing.expect_value(t, c2.state.outstanding_offer, u64(6))
+	testing.expect(t, out_behind.replacement != nil)
+	testing.expect_value(t, out_behind.replacement.revision, u64(6))
+	// Foreign accepted revision with an offer outstanding IS a fault.
+	c2.offered_rev = 9
+	c2.offered_idx = 1
+	_ = app_next(ra.View{accepted_revision = 7}, c2)
+	testing.expect(t, c2.state.stopping)
+}
+
+// B4/G5: synchronous admission rejection through app_next. Offer
+// rev 2 is not accepted (resident still at rev 1) -> Reject gives
+// one bounded error replacement rev 3; rev 3 is also not accepted
+// -> second Reject stops and emits Quit the same turn (N1).
+@(test)
+intent_app_next_reject_bounded_retry_then_quit :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	c.publish_pending = true
+	out1 := app_next(ra.View{accepted_revision = 1}, c)
+	testing.expect_value(t, c.offered_rev, u64(2))
+	testing.expect(t, out1.replacement != nil && out1.replacement.revision == 2)
+	testing.expect(t, !c.state.stopping && !c.state.error_retry_used)
+	// Resident never accepted rev 2: Reject -> bounded retry rev 3.
+	out2 := app_next(ra.View{accepted_revision = 1}, c)
+	testing.expect(t, c.state.error_retry_used)
+	testing.expect_value(t, c.offered_rev, u64(3))
+	testing.expect(t, out2.replacement != nil && out2.replacement.revision == 3)
+	testing.expect(t, !c.state.stopping)
+	// Still not accepted: second Reject stops fail-closed with Quit.
+	out3 := app_next(ra.View{accepted_revision = 1}, c)
+	testing.expect(t, c.state.stopping)
+	testing.expect_value(t, out3.command, ra.Command.Quit)
+	testing.expect_value(t, c.state.outstanding_offer, u64(0))
+}
+
+// B4/G5: bank allocation failure during publication is an
+// admission rejection (want_quit), never a stranded offer or a
+// crash. Swept over budgets 0..8 so every fill_ready unwind path
+// (days / offsets / sessions) fails cleanly and budgets >= the
+// three allocations succeed; a later build succeeds too.
+@(test)
+intent_bank_allocation_failure_rejects_admission :: proc(t: ^testing.T) {
+	for budget in 0 ..< 8 {
+		c := make_ctx(t)
+		proj: gauge.Projection
+		proj.has_spend = true
+		proj.spend.mag = 150
+		proj.spend.scale = 2
+		proj.cell_count = 2
+		proj.cells[0].agent_len = 2
+		proj.cells[0].agent[0] = 'C'
+		proj.cells[0].agent[1] = 'l'
+		proj.cells[1].agent_len = 2
+		proj.cells[1].agent[0] = 'C'
+		proj.cells[1].agent[1] = 'o'
+		c.state.last_projection = proj
+		c.state.has_projection = true
+		c.state.status = .Ready
+		fa := Bank_Fail_State{budget = budget, backing = context.allocator}
+		bad := mem.Allocator{procedure = bank_fail_alloc, data = &fa}
+		good := c.allocator
+		c.allocator = bad
+		c.publish_pending = true
+		out := app_next(ra.View{}, c)
+		if budget < 3 {
+			// days / offsets / sessions allocation point: fail closed.
+			testing.expect(t, c.want_quit || out.command == .Quit)
+			testing.expect_value(t, c.state.outstanding_offer, u64(0))
+			testing.expect_value(t, c.offered_rev, u64(0))
+			c.allocator = good
+			c.want_quit = false
+			testing.expect(t, build_snapshot(c, 1, 7))
+		} else {
+			testing.expect(t, !c.want_quit)
+			testing.expect_value(t, c.state.outstanding_offer, u64(2))
+			testing.expect(t, out.replacement != nil)
+		}
+		c.allocator = good
+		bank_free(&c.banks[0], good)
+		bank_free(&c.banks[1], good)
+		free_ctx(c)
+	}
+}
+
 // B5: Error/Canceled snapshots must carry an absent tray sample (no stale
 // spend leak from a prior success); the Ready control keeps it present.
 @(test)
@@ -125,4 +456,23 @@ intent_error_and_canceled_snapshots_have_absent_tray_sample :: proc(t: ^testing.
 	testing.expect_value(t, c.banks[0].snap.content, ra.Content.Error)
 	testing.expect(t, !c.banks[0].snap.tray.sample.present)
 	testing.expect(t, c.banks[0].snap.tray.error.present)
+}
+
+// Counting allocator that fails allocations after `budget` successes
+// (bank-allocation sweep, B5); frees delegate to the backing allocator.
+Bank_Fail_State :: struct {
+	budget:  int,
+	backing: mem.Allocator,
+}
+
+bank_fail_alloc :: proc(
+	data: rawptr, mode: mem.Allocator_Mode, size, alignment: int,
+	old_ptr: rawptr, old_size: int, loc := #caller_location,
+) -> ([]byte, mem.Allocator_Error) {
+	st := cast(^Bank_Fail_State)data
+	if mode == .Alloc || mode == .Alloc_Non_Zeroed {
+		if st.budget <= 0 { return nil, .Out_Of_Memory }
+		st.budget -= 1
+	}
+	return st.backing.procedure(st.backing.data, mode, size, alignment, old_ptr, old_size, loc)
 }

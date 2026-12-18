@@ -109,22 +109,47 @@ and log path recorded there, not hand-copied into this file).
 ## Not covered here (explicit gaps)
 
 - **Live Gekko run (G2)** (`g2-live` stage): implemented in
-  `app/g2_smoke_test.odin` (real entry callbacks, generated input,
-  close/append/reopen/quit with host-observed assertions) and gated
-  in `check.py` as a hard gate, not a skip. In this sandbox it
-  fails at `Accessory at Launch` (identical failure for the
-  untouched resident consumer, confirming the environment limit);
-  it passes only where a window-server session exists. No claim is
-  made for it here beyond the harness and gate.
+  `app/g2_smoke_test.odin` (real entry callbacks, generated input
+  at fixed noon UTC, close/append/reopen/quit) asserting only live
+  observations: `dashboard_scene` totals via the resident test
+  seam, live tray title/summary/tooltip and strip-ring checksum
+  via `test_tray_view`, draw/applied barriers and Ended/Idle
+  release. It is a hard gate in `check.py`, not a skip, and the
+  latest full gate run (`.raven/gauge-gauge_app-check.log`, run
+  dir `gauge-app-check.cac94673f8a9f205`) passes it. This worker
+  sandbox shell has no window-server session (the untouched
+  resident consumer fails identically with `Accessory at Launch`
+  here), so the live pass is only obtainable outside the sandbox;
+  no skipped native run is claimed as success.
 - **Bounded TLC** (`quint-tlc` over `bounded.qnt`, depth-counted
   wrapper) with a broken-invariant negative control
-  (`quint-tlc-bad`): primary gate wherever the Apalache bind works.
-  In this sandbox the bind is denied, so the stage falls back to
-  the exhaustive BFS mirror in `check.py` (13,598 states to depth
-  8, 0 violations, mutant killed). The staged TLC copy rewrites
+  (`quint-tlc-bad`): primary gate wherever the Apalache bind works,
+  and it passed in the latest full gate run above. In this sandbox
+  the bind/mktemp is denied, so the stage falls back to the
+  exhaustive BFS mirror in `check.py` (13,598 states to depth 8,
+  0 violations, mutant killed). The staged TLC copy rewrites
   `MAXV` to 8 (TLC rejects the 2^64-1 literal; exhaustion branches
   trigger earlier at depth 8); production `model.qnt` bound
-  (max u64) is unchanged for simulator replay.
+  (max u64) is unchanged for simulator replay. TLC staging dirs
+  under `/tmp` are removed after each run.
+- Pass-3 test-stage run on the current tree (`.raven/gauge-test-pass3/full-check.log`,
+  run dir `gauge-app-check.b8b2205067d0903f`, exit 1): every stage passes
+  except `g2-live`, which fails at `Accessory/Launch` (turns=0) in this
+  sandbox shell exactly as before; `quint-tlc` used the BFS mirror
+  fallback (bind denied; 13,598 states, depth 8, 0 violations, mutant
+  killed). Resident settings tests pass scoped inline (3/3,
+  `.raven/gauge-test-pass3/resident-settings-scoped.log`). The
+  strengthened live G2 assertions and real TLC still require the
+  outside-sandbox full gate on this tree; the earlier full-gate passes
+  cited above predate the Pass-3 edits.
+- Test-stage fix (N4 follow-up): the 28pt row respace left the
+  `Refreshing...` row 12pt below `Back`. It now sits at 328pt
+  (error/feedback shifted to 356/380pt), and
+  `settings_labels_are_bounded` asserts >=20pt between every pair
+  of baselines with all optional rows present. Independent test
+  run `.raven/gauge-test-stage/full-check.log` (run dir
+  `gauge-app-check.186dab8e0b6ae72a`): exit 1 solely for `g2-live`
+  (`Accessory/Launch`, 0 turns, this shell); all other gates pass.
 - Launch-at-login registration (adapter honestly `Unavailable` in
   the CLI build), persistence/storage, vendor live gauges, remote
   registry and advanced query/views per

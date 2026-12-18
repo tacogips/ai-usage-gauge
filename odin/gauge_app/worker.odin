@@ -47,6 +47,31 @@ Worker :: struct {
 	fixed_now:      bool,
 	fixed_secs:     i64,
 	fixed_nanos:    u32,
+	// Test barriers (B5/G4): while test_read_gate / test_deliver_gate
+	// is nonzero, a pass pauses before scan / before posting its
+	// completion, counting arrivals in test_read_hits /
+	// test_deliver_hits. Zero in production: one atomic load per job.
+	test_read_gate:    u32,
+	test_deliver_gate: u32,
+	test_read_hits:    u32,
+	test_deliver_hits: u32,
+}
+
+@(private)
+test_gate_wait :: proc(w: ^Worker, read_gate: bool) {
+	gate := &w.test_read_gate if read_gate else &w.test_deliver_gate
+	if sync.atomic_load(gate) == 0 { return }
+	if read_gate {
+		sync.atomic_add(&w.test_read_hits, 1)
+	} else {
+		sync.atomic_add(&w.test_deliver_hits, 1)
+	}
+	// Shutdown always releases a held gate: destroy_worker ->
+	// stop_worker sets shutdown_flag before joining, so an early
+	// test assertion failure can never deadlock cleanup (B4).
+	for sync.atomic_load(gate) != 0 && sync.atomic_load(&w.shutdown_flag) == 0 {
+		time.sleep(1 * time.Millisecond)
+	}
 }
 
 worker_stop_cb :: proc(ctx: rawptr) -> bool {
@@ -116,6 +141,7 @@ worker_loop :: proc(data: rawptr) {
 		scratch := mem.arena_allocator(&w.arena)
 		res := refresh_worker(w, job, worker_stop(w), scratch)
 		mem.arena_free_all(&w.arena)
+		test_gate_wait(w, false) // delivery barrier (tests only)
 
 		sync.lock(&w.mutex)
 		w.comp = res
@@ -297,8 +323,12 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 
 	// Per-pass file identity (B6): the scanner follows symlinks
 	// (posix.stat), so re-validate every enabled input each pass:
-	// existing inputs must be regular files matching the parse-time
-	// (device,inode) when known; duplicates and lock aliases reject.
+	// existing inputs must be regular files; duplicates and lock
+	// aliases reject. Parse-time inode pinning is deliberately NOT
+	// kept (B1): standard Unix log rotation (rename the file aside,
+	// recreate a fresh regular file at the same path) replaces the
+	// inode and must read the new file's contributions, matching
+	// usage_sources scanner rotation support.
 	{
 		seen_dev: [MAX_FILES]u64
 		seen_ino: [MAX_FILES]u64
@@ -309,7 +339,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			if lock_alias_matches(f.path, cfg.state_dir) {
 				return fail_result(job, .Scan, 7, "A selected file is the state lock; remove it and retry")
 			}
-			dev, ino, typ, exists, alloc_failed := path_identity(f.path, context.allocator)
+			dev, ino, typ, exists, alloc_failed := path_identity(f.path, w.allocator)
 			if alloc_failed { return fail_result(job, .Allocation, 8, "Out of memory checking sources; retry") }
 			if !exists {
 				// Missing at parse time or deleted since: the scan
@@ -318,10 +348,6 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			}
 			if typ != .Regular {
 				return fail_result(job, .Scan, 10, "A selected source is not a regular file; repair it and retry")
-			}
-			want_dev, want_ino := cfg.device_inodes[fi][0], cfg.device_inodes[fi][1]
-			if (want_dev != 0 || want_ino != 0) && (want_dev != dev || want_ino != ino) {
-				return fail_result(job, .Scan, 11, "A selected source changed identity; restart the app")
 			}
 			for k in 0 ..< seen_n {
 				if seen_dev[k] == dev && seen_ino[k] == ino {
@@ -349,6 +375,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	}
 
 	cov := S.Coverage{since = S.Instant{secs = sel_start.secs, nanos = sel_start.nanos}, has_since = true, zone_id = ZONE_UTC}
+	test_gate_wait(w, true) // read barrier (tests only)
 	if e := S.refresh(&w.scanner, locs[:], cov, stop); e != .None {
 		if e == .Cancelled || stop_requested(stop) {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
@@ -594,7 +621,8 @@ conservation_diag :: proc(proj: Projection, totals: snap.Totals, today_only: boo
 
 @(private)
 lock_alias_matches :: proc(path: string, state_dir: string) -> bool {
-	suffix := "/gauge.lock"
+	// Root state dir "/" yields "/gauge.lock", not "//gauge.lock" (N3).
+	suffix := "gauge.lock" if state_dir == "/" else "/gauge.lock"
 	if len(path) != len(state_dir) + len(suffix) { return false }
 	return strings.has_prefix(path, state_dir) && strings.has_suffix(path, suffix)
 }
