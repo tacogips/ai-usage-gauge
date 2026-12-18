@@ -14,7 +14,7 @@
 module dashboard_surface {
   type St = {
     last: str, prior: str, op: str, sample: str, page: str,
-    accepted: bool, alpha: int, fault: bool, open: bool,
+    accepted: bool, alpha: int, fault: bool, open: bool, wasOpen: bool,
   }
 
   var st: St
@@ -26,7 +26,7 @@ module dashboard_surface {
   pure val initSt = {
     last: "Invalid", prior: "Invalid", op: "Init",
     sample: "Invalid", page: "Dashboard",
-    accepted: false, alpha: 0, fault: false, open: true,
+    accepted: false, alpha: 0, fault: false, open: true, wasOpen: true,
   }
 
   pure def allowed(prev: str, s: str): bool =
@@ -45,22 +45,22 @@ module dashboard_surface {
   pure def decide(prev: str, s: str, p: str): St =
     if (allowed(prev, s))
       { last: s, prior: prev, op: "", sample: s, page: p,
-        accepted: true, alpha: alphaOf(s, p), fault: false, open: true }
+        accepted: true, alpha: alphaOf(s, p), fault: false, open: true, wasOpen: true }
     else
       { last: prev, prior: prev, op: "", sample: s, page: p,
-        accepted: false, alpha: 0, fault: true, open: true }
+        accepted: false, alpha: 0, fault: true, open: true, wasOpen: true }
 
   pure def stepOf(s0: St, op: str, sample: str, page: str): St =
     if (op == "Close")
       { last: s0.last, prior: s0.last, op: op, sample: "Invalid", page: "Dashboard",
-        accepted: false, alpha: 0, fault: false, open: false }
+        accepted: false, alpha: 0, fault: false, open: false, wasOpen: s0.open }
     else if (not(s0.open) and op != "Reopen")
       // Idle exclusion: no draw can be emitted while closed.
       { last: s0.last, prior: s0.last, op: op, sample: sample,
         page: if (op == "Panel") "Settings" else page,
-        accepted: false, alpha: 0, fault: false, open: false }
+        accepted: false, alpha: 0, fault: false, open: false, wasOpen: s0.open }
     else if (op == "Reopen")
-      { ...decide("Invalid", sample, page), op: op, open: decide("Invalid", sample, page).accepted }
+      { ...decide("Invalid", sample, page), op: op, wasOpen: false, open: decide("Invalid", sample, page).accepted }
     else if (op == "Panel")
       { ...decide(s0.last, sample, "Settings"), op: op }
     else
@@ -69,7 +69,7 @@ module dashboard_surface {
   action init = { st' = initSt }
 
   action step = {
-    nondet op: str = OPS.oneOf()
+    nondet op: str = (if (st.open) OPS.exclude(Set("Reopen")) else OPS).oneOf()
     nondet sample: str = SAMPLES.oneOf()
     nondet page: str = PAGES.oneOf()
     st' = stepOf(st, op, sample, page)
@@ -80,7 +80,7 @@ module dashboard_surface {
   action doResize(sample: str, page: str): bool = all { st' = stepOf(st, "Resize", sample, page) }
   action doPanel(sample: str): bool = all { st' = stepOf(st, "Panel", sample, "Settings") }
   action doClose: bool = all { st' = stepOf(st, "Close", "Invalid", "Dashboard") }
-  action doReopen(sample: str, page: str): bool = all { st' = stepOf(st, "Reopen", sample, page) }
+  action doReopen(sample: str, page: str): bool = all { not(st.open), st' = stepOf(st, "Reopen", sample, page) }
 
   pure def inSamples(s: str): bool =
     s == "Invalid" or s == "Blur" or s == "Reduced" or s == "Unsupported"
@@ -88,7 +88,24 @@ module dashboard_surface {
   pure def inOps(o: str): bool =
     o == "Init" or o == "Step" or o == "Resize" or o == "Panel" or o == "Close" or o == "Reopen"
 
-  val safe = inSamples(st.last) and inSamples(st.sample) and inPages(st.page) and inOps(st.op) and (st.alpha == 0 or st.alpha == 82 or st.alpha == 88 or st.alpha == 100) and (st.accepted implies st.open and st.alpha == alphaOf(st.sample, st.page) and st.fault == false and (st.op == "Reopen" implies st.prior == "Invalid" and st.last == st.sample) and (st.op != "Reopen" and st.op != "Init" and st.op != "Close" implies st.last == st.sample)) and ((not(st.accepted) and st.op != "Init" and st.op != "Close" and (st.open or st.op == "Reopen")) implies st.alpha == 0 and st.last == st.prior and st.fault) and (st.op == "Close" implies not(st.accepted) and st.alpha == 0 and not(st.fault) and st.last == st.prior and not(st.open)) and (st.op == "Init" implies st.last == "Invalid" and st.alpha == 0 and st.open) and ((st.prior == "Reduced" or st.prior == "Unsupported") and st.op != "Reopen" implies st.last == st.prior) and ((st.accepted and (st.prior == "Reduced" or st.prior == "Unsupported")) implies st.alpha == 100) and ((not(st.open) and st.op != "Reopen") implies not(st.accepted) and st.alpha == 0 and not(st.fault) and st.last == st.prior)
+  // Independent table over recorded inputs, not the transition helpers.
+  val drawing = st.op == "Reopen" or
+    (st.wasOpen and (st.op == "Panel" or st.op == "Step" or st.op == "Resize"))
+  val permit = drawing and (
+    (st.sample == "Blur" and (st.prior == "Invalid" or st.prior == "Blur")) or
+    (st.sample == "Reduced" and st.prior != "Unsupported") or
+    (st.sample == "Unsupported" and (st.prior == "Invalid" or st.prior == "Unsupported")))
+  val safe = inSamples(st.last) and inSamples(st.prior) and inSamples(st.sample)
+    and inPages(st.page) and inOps(st.op)
+    and (st.op != "Init" or st == initSt)
+    and (st.op != "Panel" or st.page == "Settings")
+    and (st.op != "Close" or (st.sample == "Invalid" and st.page == "Dashboard"))
+    and (st.op != "Reopen" or (not(st.wasOpen) and st.prior == "Invalid"))
+    and st.open == (if (st.op == "Reopen") permit else st.wasOpen and st.op != "Close")
+    and st.accepted == permit and st.fault == (drawing and not(permit))
+    and st.last == (if (permit) st.sample else st.prior)
+    and st.alpha == (if (not(permit)) 0 else if (st.sample != "Blur") 100
+                     else if (st.page == "Dashboard") 82 else 88)
 
   run blur_run =
     init.then(doStep("Blur", "Dashboard"))
@@ -123,7 +140,7 @@ module dashboard_surface {
       .expect(st.accepted and st.alpha == 88 and st.page == "Settings" and st.op == "Panel")
 
   run close_reopen_run =
-    init.then(doStep("Blur", "Dashboard")).then(doClose).then(doReopen("Blur", "Dashboard"))
+    init.then(doStep("Reduced", "Dashboard")).then(doClose).then(doReopen("Blur", "Dashboard"))
       .expect(st.accepted and st.alpha == 82 and st.last == "Blur" and st.op == "Reopen" and st.open)
 
   run closed_idle_run =

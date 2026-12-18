@@ -13,7 +13,7 @@ The depth of the complete state graph search is 5.
 BAD = """Error: Invariant q_inv is violated by the initial state:
 st = [ last |-> "Invalid", prior |-> "Invalid", op |-> "Init",
  sample |-> "Invalid", page |-> "Dashboard", accepted |-> FALSE,
- alpha |-> 0, fault |-> FALSE, open |-> TRUE ]
+ alpha |-> 0, fault |-> FALSE, open |-> TRUE, wasOpen |-> TRUE ]
 [violation] Found an issue (4817ms).
 error: found a counterexample
 """

@@ -58,7 +58,12 @@ def stage(logs: Path, name: str, argv: list[str], expect: int = 0, cwd=None, env
     if env:
         e.update(env)
     with log.open("wb") as fh:
-        rc = subprocess.run(argv, cwd=cwd or ROOT, stdout=fh, stderr=subprocess.STDOUT, env=e).returncode
+        try:
+            rc = subprocess.run(argv, cwd=cwd or ROOT, stdout=fh, stderr=subprocess.STDOUT,
+                                env=e, timeout=1800).returncode
+        except subprocess.TimeoutExpired:
+            fh.write(b"\nverification timed out\n")
+            rc = None
     ok = rc == expect
     print(f"{'PASS' if ok else 'FAIL'} {name} exit={rc} log={log}", flush=True)
     text = log.read_text(encoding="utf-8", errors="replace")
@@ -212,7 +217,7 @@ def initial_violation(text):
     witness = ("Error: Invariant q_inv is violated by the initial state:"
                ' st = [ last |-> "Invalid", prior |-> "Invalid", op |-> "Init",'
                ' sample |-> "Invalid", page |-> "Dashboard", accepted |-> FALSE,'
-               ' alpha |-> 0, fault |-> FALSE, open |-> TRUE ]')
+               ' alpha |-> 0, fault |-> FALSE, open |-> TRUE, wasOpen |-> TRUE ]')
     return (" ".join(text.split()).count(witness) == 1
             and text.count("[violation] Found an issue") == 1
             and re.findall(r"^(?:Error|error):.*$", text, re.M) == [
@@ -340,29 +345,44 @@ def main() -> int:
             variants.append(("tamper-missing-fault", dump_trace("missing-fault", d), 1))
             d = load_trace(); alpha_set(d["states"][1], 999)
             variants.append(("tamper-wrong-alpha", dump_trace("wrong-alpha", d), 1))
-            d = load_trace()
-            for row in d["states"][1:]:
-                if row["st"].get("op") == "Reopen":
-                    row["st"]["prior"] = "Blur"
-                    variants.append(("tamper-stale-reopen-prior", dump_trace("stale-reopen-prior", d), 1))
-                    break
-
             def synth(last_step_accepted: bool, last_step_alpha: int, last_step_open: bool):
                 def row(last, prior, op, sample, page, accepted, alpha, fault, open_):
                     return {"st": {"last": last, "prior": prior, "op": op, "sample": sample,
                                    "page": page, "accepted": accepted, "alpha": alpha,
-                                   "fault": fault, "open": open_}}
-                return {"states": [
+                                   "fault": fault, "open": open_, "wasOpen": True}}
+                data = {"states": [
                     row("Invalid", "Invalid", "Init", "Invalid", "Dashboard", False, 0, False, True),
                     row("Blur", "Invalid", "Step", "Blur", "Dashboard", True, 82, False, True),
                     row("Blur", "Blur", "Close", "Invalid", "Dashboard", False, 0, False, False),
                     row("Blur", "Blur", "Step", "Blur", "Dashboard", last_step_accepted, last_step_alpha, False, last_step_open),
                 ]}
 
+                data["states"][-1]["st"]["wasOpen"] = False
+                return data
+
+            reopen = synth(False, 0, False)
+            reopen["states"][-1]["st"].update(op="Reopen", prior="Invalid", accepted=True, alpha=82, open=True)
+            variants.append(("synthetic-reopen-good", dump_trace("reopen-good", reopen), 0))
+            reopen["states"][-1]["st"]["prior"] = "Blur"
+            variants.append(("tamper-stale-reopen-prior", dump_trace("stale-reopen-prior", reopen), 1))
+            reopen["states"].pop(2)
+            reopen["states"][-1]["st"].update(prior="Invalid", wasOpen=True)
+            variants.append(("tamper-live-reopen", dump_trace("live-reopen", reopen), 1))
             variants.append(("tamper-step-after-close", dump_trace("step-after-close", synth(True, 82, True)), 1))
             variants.append(("synthetic-idle-good", dump_trace("idle-good", synth(False, 0, False)), 0))
+            variants.append(("tamper-short", dump_trace("short", synth(False, 0, False)), 1))
+            reasons = {
+                "tamper-bogus-op": "known op", "tamper-missing-fault": "st has exactly 10 fields",
+                "tamper-wrong-alpha": "alpha", "tamper-stale-reopen-prior": "prior",
+                "tamper-live-reopen": "reopen requires close", "tamper-step-after-close": "accepted",
+                "tamper-short": "expected 60 transitions",
+            }
             for vname, vpath, vexpect in variants:
-                stage(logs, vname, [str(replay_bin), vpath], expect=vexpect)
+                args = [] if vname == "tamper-short" else ["--fixture"]
+                ok, report = stage(logs, vname, [str(replay_bin), *args, vpath], expect=vexpect)
+                failures = [line for line in report.splitlines() if line.startswith("replay-trace: FAIL")]
+                if ok and vexpect and (len(failures) != 1 or not failures[0].endswith(": " + reasons[vname])):
+                    FAILURES.append(vname + "-witness")
     # 5. Mutation controls on an isolated copy of odin/ (+ vendor symlink).
     tree = run_dir / "tree"
     tree.mkdir()

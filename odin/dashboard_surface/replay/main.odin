@@ -112,7 +112,7 @@ print_table :: proc() {
 
 TState :: struct {
 	last, prior, op, sample, page: string,
-	accepted, fault, open:        bool,
+	accepted, fault, open, was_open: bool,
 	alpha:                        i64,
 }
 
@@ -135,9 +135,9 @@ tint :: proc(v: json.Value) -> (i64, bool) {
 decode_state :: proc(row: json.Object, path: string, idx: int) -> TState {
 	stobj, is_st := row["st"].(json.Object)
 	texpect(is_st, path, "state has st record", idx)
-	// Strict decoding: exactly the nine model fields, each present with
+	// Strict decoding: exactly the ten model fields, each present with
 	// its exact type. A missing or wrong-typed field rejects the trace.
-	texpect(len(stobj) == 9, path, "st has exactly 9 fields", idx)
+	texpect(len(stobj) == 10, path, "st has exactly 10 fields", idx)
 	st: TState
 	gs :: proc(obj: json.Object, key, path: string, idx: int) -> string {
 		v, present := obj[key]
@@ -158,6 +158,7 @@ decode_state :: proc(row: json.Object, path: string, idx: int) -> TState {
 	st.page = gs(stobj, "page", path, idx)
 	st.accepted = gb(stobj, "accepted", path, idx)
 	st.fault = gb(stobj, "fault", path, idx)
+	st.was_open = gb(stobj, "wasOpen", path, idx)
 	st.open = gb(stobj, "open", path, idx)
 	av, aok := tint(stobj["alpha"])
 	texpect(aok, path, "alpha is int", idx)
@@ -174,6 +175,7 @@ step_expected :: proc(
 	cur: S.State, cur_open: bool, op, sample_name_, page_name_: string, path: string, idx: int,
 ) -> (accepted, fault: bool, alpha: int, last: S.Sample, next: S.State, open_after: bool) {
 	known_op := op == "Step" || op == "Resize" || op == "Panel" || op == "Close" || op == "Reopen"
+	texpect(!cur_open || op != "Reopen", path, "reopen requires close", idx)
 	texpect(known_op, path, "known op", idx)
 	if op == "Close" {
 		texpect(sample_name_ == "Invalid" && page_name_ == "Dashboard", path, "close inputs", idx)
@@ -197,7 +199,7 @@ step_expected :: proc(
 	return plan.ok, !plan.ok, int(plan.alpha_pct), plan.next.last, plan.next, open_after
 }
 
-replay_trace :: proc(path: string) -> bool {
+replay_trace :: proc(path: string, fixture: bool) -> bool {
 	bytes, err := os.read_entire_file(path, context.allocator)
 	if err != nil {
 		fmt.eprintln("replay-trace:", path, err)
@@ -216,9 +218,12 @@ replay_trace :: proc(path: string) -> bool {
 		return false
 	}
 	states, is_arr := obj["states"].(json.Array)
-	if !is_arr || len(states) < 1 {
-		fmt.eprintln("replay-trace:", path, "no states")
+	if !is_arr || len(states) < 2 {
+		fmt.eprintln("replay-trace:", path, "missing transition")
 		return false
+	}
+	if !fixture {
+		texpect(len(states) == 61, path, "expected 60 transitions", 0)
 	}
 	cur := S.State{}
 	cur_open := true
@@ -226,6 +231,7 @@ replay_trace :: proc(path: string) -> bool {
 		rowobj, is_obj := states[idx].(json.Object)
 		texpect(is_obj, path, "state row is object", idx)
 		row := decode_state(rowobj, path, idx)
+		texpect(row.was_open == cur_open, path, "previous phase", idx)
 		if idx == 0 {
 			texpect(row.op == "Init" && row.last == "Invalid" && row.prior == "Invalid" && row.sample == "Invalid" && row.page == "Dashboard" && row.alpha == 0 && !row.accepted && !row.fault && row.open, path, "first state is init", idx)
 			continue
@@ -254,10 +260,12 @@ main :: proc() {
 		return
 	}
 	directed_checks()
-	for i in 1 ..< len(args) {
-		expect(replay_trace(args[i]), "trace replay")
+	fixture := len(args) == 3 && args[1] == "--fixture"
+	start := 2 if fixture else 1
+	for i in start ..< len(args) {
+		expect(replay_trace(args[i], fixture), "trace replay")
 	}
 	if len(args) > 1 {
-		fmt.printfln("replay-trace: ok files=%d checks=%d", len(args) - 1, trace_checks)
+		fmt.printfln("replay-trace: ok files=%d checks=%d", len(args) - start, trace_checks)
 	}
 }
