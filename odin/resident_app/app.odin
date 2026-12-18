@@ -446,7 +446,7 @@ answer :: proc(sc: ^Scope) -> win.Resident_Request {
 		emit(sc, .Internal, .Issue, .Accepted)
 		return win.Resident_Request {
 			action = .Open,
-			config = win.Config{title = WINDOW_TITLE, width = WINDOW_WIDTH, height = WINDOW_HEIGHT, activate = true, key_mode = .Normal},
+			config = win.Config{title = WINDOW_TITLE, width = WINDOW_WIDTH, height = WINDOW_HEIGHT, activate = true, key_mode = .Normal, appearance = dashboard_request()},
 			hooks = attempt_hooks(),
 			user = &a.host,
 		}
