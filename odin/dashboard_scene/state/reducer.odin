@@ -617,21 +617,18 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			r.reject = .Ignored
 			return
 		}
+		page_dy := ev.qy
 		if n.resident {
-			if n.chart.held {return}
-			if plot && mx > 0 {
+			if plot && mx > 0 && !n.chart.held {
 				prev := n.sx*256+n.rx
 				_ = chart_step(n,mx,.Wheel,ev.qx,ev.qy,ev.shift)
-				if n.sx*256+n.rx != prev {
-					n.hover,n.press = {},{}
-					return
-				}
+				page_dy = cp.page_delta(prev,n.sx*256+n.rx,ev.qy)
 			}
 		} else if plot {
 			n.sx, n.rx = scroll_axis(n.sx, n.rx, ev.qx, mx)
 		}
 		if doc {
-			n.sy, n.ry = scroll_axis(n.sy, n.ry, ev.qy, my)
+			n.sy, n.ry = scroll_axis(n.sy, n.ry, page_dy, my)
 		}
 		n.hover = {}
 		n.press = {}
@@ -765,7 +762,7 @@ dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 			return Result{reject = .Exhausted}
 		}
 		if ev.kind != .Wheel && !(ev.kind == .Activate && ev.flag) {n.drag = {}}
-		if ev.kind != .Pointer || ev.pk != .Drag {n.chart = {}}
+		if ev.kind != .Wheel && (ev.kind != .Pointer || ev.pk != .Drag) {n.chart = {}}
 		n.generation = s.generation + 1
 		n.hover = {}
 		n.press = {}

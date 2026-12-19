@@ -40,4 +40,22 @@ theorem reverse_at_left (p m d a : Int) (l : p ≤ 128) (neg : d < 0) (pos : 0 �
 
 theorem reverse_at_right (p m d a : Int) (r : m - 128 ≤ p) (pos : 0 < d) (neg : a ≤ 0) :
     edge p m d a = d := by unfold edge; split <;> first | omega | split <;> omega
+-- A wheel event belongs to the plot only if its viewport moved.
+def pageDelta (before after dy : Int) := if before = after then dy else 0
+
+theorem wheel_exclusive (p m dx dy : Int) (h : move p m dx ≠ p) :
+    pageDelta p (move p m dx) dy = 0 := by simp [pageDelta, Ne.symm h]
+
+theorem held_passthrough (p dy : Int) : pageDelta p p dy = dy := by simp [pageDelta]
+
+theorem left_boundary (m dx dy : Int) (h : 0 ≤ dx) :
+    pageDelta 0 (move 0 m dx) dy = dy := by
+  have h0 : move 0 m dx = 0 := by unfold move; omega
+  simp [h0, pageDelta]
+
+theorem right_boundary (m dx dy : Int) (hm : 0 ≤ m) (h : dx ≤ 0) :
+    pageDelta m (move m m dx) dy = dy := by
+  have h0 : move m m dx = m := by unfold move; omega
+  simp [h0, pageDelta]
+
 end Chart

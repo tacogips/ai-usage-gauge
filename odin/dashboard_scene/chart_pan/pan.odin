@@ -38,3 +38,8 @@ step :: proc(s: ^State, pos, limit: i64, op: Action, x: i64, y: i64 = 0, shift :
 	}
 	return pos,0
 }
+
+// Match GPUI stop_propagation only when the chart actually moved.
+page_delta :: proc(before, after, dy: i64) -> i64 {
+	return dy if before == after else 0
+}

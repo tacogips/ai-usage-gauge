@@ -29,6 +29,9 @@ chart_resident_input :: proc(t: ^testing.T) {
 	x,y := f64(r.x+55),f64(r.y-v.state.sy+15)
 	m := v.max_sx
 	if !testing.expect(t,laid && m > 100 && v.state.sx == m && m+r.w == 780 && over_plot(&s,x,y)) {return}
+	_,_ = on_wheel(&s,x,y,-10,-4,true)
+	testing.expect(t,s.st.sx == m && s.st.sy == 304)
+	_,_ = on_wheel(&s,x,y,0,4,true)
 	_,_ = on_pointer(&s,.Down,x,y)
 	_,_ = on_pointer(&s,.Up,x,y)
 	testing.expect(t,s.st.pin == -1 && !s.st.chart.held && s.st.sx == m)
@@ -39,8 +42,8 @@ chart_resident_input :: proc(t: ^testing.T) {
 	_,_ = on_wheel(&s,x,y,0,-4,true)
 	testing.expect(t,s.st.sx == m-60 && s.st.sy == 304)
 	_,_ = on_pointer(&s,.Down,x,y)
-	_,_ = on_wheel(&s,x,y,40,0,true)
-	testing.expect(t,s.st.sx == m-60 && s.st.chart.held)
+	_,_ = on_wheel(&s,x,y,40,-4,true)
+	testing.expect(t,s.st.sx == m-60 && s.st.sy == 308 && s.st.chart.held)
 	_,_ = on_pointer(&s,.Drag,x+40,y)
 	testing.expect(t,s.st.sx == m-100 && s.st.hover.kind == .None)
 	_,_ = on_pointer(&s,.Leave,0,0)

@@ -27,5 +27,7 @@ if __name__ == "__main__":
     check(directory, "click", "held", False, True)
     check(directory, "capture", "held", False, True)
     check(directory, "wheel", "pos", {"#bigint": "22528"}, {"#bigint": "22529"})
+    check(directory, "wheel", "pageDelta", {"#bigint": "2560"}, {"#bigint": "0"})
+    check(directory, "capture", "pageDelta", {"#bigint": "-2560"}, {"#bigint": "0"})
     for name, direction in (("left", "-1"), ("right", "1")):
         check(directory, name, "period", {"#bigint": direction}, {"#bigint": "0"})

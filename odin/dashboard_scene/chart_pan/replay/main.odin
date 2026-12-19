@@ -5,7 +5,7 @@ import q "../../../../vendor/raven/quint-odin"
 import "core:os"
 import "core:fmt"
 
-State :: struct {pan: p.State, pos,period: i64, started: bool}
+State :: struct {pan: p.State, pos,period,page_delta: i64, started: bool}
 
 act :: proc(s: ^State, row: q.Row) -> bool {
 	x,a := q.integer(row["x"])
@@ -26,7 +26,9 @@ act :: proc(s: ^State, row: q.Row) -> bool {
 	case "cancel": k = .Cancel
 	case: return false
 	}
+	before := s.pos
 	s.pos,s.period = p.step(&s.pan,s.pos,25600,k,x,y,shift)
+	s.page_delta = p.page_delta(before,s.pos,y) if k == .Wheel else 0
 	return true
 }
 
@@ -36,7 +38,8 @@ matches :: proc(s: ^State,row: q.Row) -> bool {
 	edge,c := q.integer(row["edge"])
 	period,d := q.integer(row["period"])
 	held,e := row["held"].(bool)
-	return a && b && c && d && e && s.pos==pos && s.period==period &&
+	page,f := q.integer(row["pageDelta"])
+	return f && s.page_delta == page && a && b && c && d && e && s.pos==pos && s.period==period &&
 	       s.pan.held==held && s.pan.last==last && s.pan.edge==edge
 }
 
