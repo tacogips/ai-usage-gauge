@@ -220,6 +220,10 @@ Attempt :: struct {
 	settings_win:                            ui.Window,
 	settings_win_ready:                      bool,
 	settings_committed_w, settings_committed_h: f64,
+	settings_dirty: bool,
+	settings_pressed: Panel_Target,
+	settings_candidate: u32,
+	settings_visible: bool,
 	host:                                    gp.Host,
 	sc:                                      ds.Scene,
 	win:                                     ^win.Window,
@@ -410,18 +414,34 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 	a.win = nil
 }
 
-// commit_settings_scene (re)commits the dedicated settings ui.Window as an
-// empty committed frame at the given logical size: no full-viewport
-// decoration, so the straight-alpha settings clear alone supplies the dark
-// translucent field over the backdrop. Near-white settings labels are
-// painted over this scene only -- never over the dashboard scene (B4).
+// The settings painter owns the control backgrounds and text.
 @(private = "package")
 commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
 	if !a.settings_win_ready { return false }
 	vp := ui.Rect{left = 0, top = 0, width = f32(width), height = f32(height)}
 	if ui.begin_frame(&a.settings_win, vp) != .None { return false }
+	for target in Panel_Target {
+		if target == .None { continue }
+		r := panel_bounds(target, width, height)
+		if r.height < 18 || r.width <= 0 { continue }
+		color := ui.Color{0.16, 0.18, 0.22, 1}
+		if target == .Apply { color = {0.04, 0.36, 0.36, 1} }
+		if !panel_enabled(&a.panel, target) { color = {0.11, 0.12, 0.14, 1} }
+		if ui.add_decoration(&a.settings_win, r, .Overlay, color) != .None {
+			ui.abort_frame(&a.settings_win)
+			return false
+		}
+		if a.panel.focus == panel_focus(target) && panel_enabled(&a.panel, target) {
+			r.width = min(r.width, 4)
+			if ui.add_decoration(&a.settings_win, r, .Overlay, {0.33, 0.88, 0.84, 1}) != .None {
+				ui.abort_frame(&a.settings_win)
+				return false
+			}
+		}
+	}
 	_, err := ui.commit_frame(&a.settings_win)
 	if err != .None { return false }
+	a.settings_dirty = false
 	a.settings_committed_w, a.settings_committed_h = width, height
 	return true
 }
@@ -431,7 +451,7 @@ draw_settings_page :: proc(a: ^Attempt, frame: win.Frame, clear: [4]f32) -> gp.E
 	if a.settings_gen == max(u64) { return .Capacity }
 	if !a.settings_win_ready { return .Bad_Input }
 	// Recommit when the viewport moved (resize while panel active).
-	if frame.metrics.width != a.settings_committed_w || frame.metrics.height != a.settings_committed_h {
+	if a.settings_dirty || frame.metrics.width != a.settings_committed_w || frame.metrics.height != a.settings_committed_h {
 		if !commit_settings_scene(a, frame.metrics.width, frame.metrics.height) { return .Bad_Input }
 	}
 	labels, n := settings_labels(&a.panel, frame.metrics.width, frame.metrics.height, &a.panel_label_text)
@@ -467,6 +487,8 @@ h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 	}
 	clear := dsurf.straight(plan)
 	if page == .Settings {
+		// Resolve the previous candidate before a retry can reuse its sequence.
+		_ = settings_submitted(a)
 		if !a.settings_ready {
 			a.mb.fault_paint = .Bad_Input
 			a.mb.fault = true
@@ -481,6 +503,7 @@ h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 			a.mb.fault_stage = .Draw
 			return false
 		}
+		a.settings_candidate = frame.sequence
 	} else if e := dp.draw_with_clear(&a.painter, &a.sc, frame, clear); e != .None {
 		a.mb.fault_paint = e
 		a.mb.fault = true
@@ -511,6 +534,9 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	if a == nil || a.mb.fault {
 		return
 	}
+	a.settings_pressed = .None
+	a.settings_visible = false
+	a.settings_candidate = 0
 	a.mb.resizes += 1
 	// Finding 2: always forward to the dashboard scene, even while the
 	// settings page suppresses dashboard inputs, so returning via Back does
@@ -524,10 +550,29 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	a.mb.changed = prior
 }
 
+@(private = "package")
+settings_submitted :: proc(a: ^Attempt) -> bool {
+	if a.win == nil || a.mb.closed || a.mb.fault || !panel_active_now(a) { return false }
+	if !a.settings_visible && a.settings_candidate != 0 && win.gpu_snapshot(a.win).submitted >= a.settings_candidate {
+		a.settings_visible = true
+	}
+	return a.settings_visible && a.scope.s.phase == .Live && !a.scope.s.quitting
+}
+
 @(private = "file")
 h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	a := attempt_of(user, w)
-	if a == nil || a.mb.fault || panel_active_now(a) {
+	if a == nil || a.mb.fault { return }
+	if panel_active_now(a) {
+		if !settings_submitted(a) {
+			a.settings_pressed = .None
+			return
+		}
+		hit := panel_target(&a.panel, a.settings_committed_w, a.settings_committed_h, e.x, e.y)
+		if target := panel_gesture(&a.settings_pressed, e.kind, hit); target != .None {
+			a.mb.inputs += 1
+			_ = panel_enqueue_key(&a.mb, Panel_Key{kind = .Pointer, target = target})
+		}
 		return
 	}
 	k: dst.Pointer_Kind
@@ -569,6 +614,7 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 		// Finding 3: decode from key_code/modifiers only; never e.event.
 		key, captured := decode_panel_key(e.key_code, e.modifiers, e.kind)
 		if !captured { return false }
+		if !settings_submitted(a) { return true }
 		a.mb.inputs += 1
 		_ = panel_enqueue_key(&a.mb, key)
 		return true

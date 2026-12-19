@@ -71,3 +71,23 @@ day. A real scanner test distinguishes two models on one day. A separate
 test erases the worker pool after publication and checks the bank's strings.
 These are still daily aggregates. Individual session times, local-day
 selection, filter controls and visual parity need their own checks.
+
+## Settings pointer follow-up
+
+Both explicit launch routes now open the requested page with a private
+state directory and an explicit source. On the signed developer build,
+clicking Budget cycle changed Daily to Weekly and moved the focus marker.
+Clicking Back returned to the seven-day dashboard showing $3.195 and
+165,000 tokens. No real account or saved user configuration was involved.
+
+The resident uses the same bounds for labels, backgrounds and pointer
+targets. It ignores disabled sources and cancels a press on leaving,
+dragging out, resizing or switching pages. The app consumes clicks and
+keys from one ordered mailbox. The compact controls cover the original
+budget, refresh, cycle, source and action fields. Full preferences,
+persistence, native close races and menu controls still need review.
+
+Run `mise run verify:settings-gesture` to compare the native gesture
+transition with Lean over 11 possible held targets, 6 pointer events and
+11 possible hits. The checker also replays Quint traces against that
+table. Geometry, OS delivery and focus are checked separately.

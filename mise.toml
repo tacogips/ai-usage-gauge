@@ -51,9 +51,13 @@ run = ".raven/raven verify"
 depends = ["builds:prepare"]
 run = "python -B tests/ui_boundary.py"
 
+[tasks."verify:settings-gesture"]
+depends = ["build:port-raven"]
+run = "python -B tests/settings_gesture.py"
+
 [tasks."verify:resident-app"]
 description = "Check menu and dashboard integration, window lifecycle, proof replay and native recovery"
-depends = ["verify:ui-boundary"]
+depends = ["verify:ui-boundary", "verify:settings-gesture"]
 run = ["python -B tests/test_resident_mirror.py", "python -B odin/resident_app/check.py"]
 
 [tasks."verify:usage-sources"]

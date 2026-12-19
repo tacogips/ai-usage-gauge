@@ -74,10 +74,13 @@ Failure :: struct {
 
 Panel_Focus :: enum u8 {Budget, Interval, Cycle, Sources, Apply, Cancel_Edit, Cancel_Refresh, Back}
 
-Panel_Key_Kind :: enum u8 {None, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape}
+Panel_Target :: enum u8 {None, Budget, Interval, Cycle, Claude, Codex, Agy, Apply, Cancel_Edit, Cancel_Refresh, Back}
+
+Panel_Key_Kind :: enum u8 {None, Pointer, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape}
 
 Panel_Key :: struct {
 	kind:  Panel_Key_Kind,
+	target: Panel_Target,
 	digit: u8,
 	shift: bool,
 }

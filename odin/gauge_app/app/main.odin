@@ -400,6 +400,25 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
 	gp.digit = key.digit
 	gp.shift = key.shift
 	switch key.kind {
+	case .Pointer:
+		if !c.panel.active || key.target == .None { return }
+		switch key.target {
+		case .None: return
+		case .Budget: c.panel.focus = .Budget; return
+		case .Interval: c.panel.focus = .Interval; return
+		case .Cycle: c.panel.focus = .Cycle
+		case .Claude, .Codex, .Agy:
+			index := int(key.target)-int(ra.Panel_Target.Claude)
+			if c.configured_mask & (u32(1) << uint(index)) == 0 { return }
+			c.panel.focus = .Sources
+			gp.kind = .Digit
+			gp.digit = '1' + u8(index)
+		case .Apply: c.panel.focus = .Apply
+		case .Cancel_Edit: c.panel.focus = .Cancel_Edit
+		case .Cancel_Refresh: c.panel.focus = .Cancel_Refresh
+		case .Back: c.panel.focus = .Back
+		}
+		if gp.kind != .Digit { gp.kind = .Space }
 	case .None: gp.kind = .None
 	case .Tab: gp.kind = .Tab
 	case .Back_Tab: gp.kind = .Back_Tab

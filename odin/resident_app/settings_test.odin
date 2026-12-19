@@ -3,6 +3,7 @@
 package resident_app
 
 import "core:testing"
+import "core:fmt"
 import win "gekko:window"
 
 @(test)
@@ -88,4 +89,60 @@ settings_labels_are_bounded :: proc(t: ^testing.T) {
 		}
 		prev = y
 	}
+}
+
+@(test)
+settings_controls_use_visible_half_open_bounds :: proc(t: ^testing.T) {
+	p := Settings_Panel{active = true, configured_mask = 7}
+	for h in ([3]f64{720, 450, 340}) {
+		prev := 0.0
+		for target in Panel_Target {
+			if target == .None { continue }
+			r := panel_bounds(target, 480, h)
+			x, y := f64(r.left), f64(r.top)
+			testing.expect(t, y >= prev && r.height >= 18)
+			testing.expect_value(t, panel_target(&p, 480, h, x, y), target)
+			testing.expect_value(t, panel_target(&p, 480, h, x+f64(r.width), y), Panel_Target.None)
+			testing.expect_value(t, panel_target(&p, 480, h, x, y+f64(r.height)), Panel_Target.None)
+			prev = y+f64(r.height)
+		}
+	}
+	p.configured_mask = 1
+	r := panel_bounds(.Codex, 480, 720)
+	testing.expect(t, panel_target(&p, 480, 720, f64(r.left)+2, f64(r.top)+2) == .None)
+	testing.expect(t, panel_target(&p, 480, 78, 32, 79) == .None)
+}
+
+@(test)
+settings_release_requires_continuous_press :: proc(t: ^testing.T) {
+	held: Panel_Target
+	for kind in ([3]win.Pointer_Kind{.Drag, .Leave, .Move}) {
+		testing.expect(t, panel_gesture(&held, .Down, .Cycle) == .None)
+		testing.expect(t, panel_gesture(&held, kind, .Apply) == .None)
+		testing.expect(t, panel_gesture(&held, .Up, .Cycle) == .None)
+	}
+	_ = panel_gesture(&held, .Down, .Apply)
+	testing.expect(t, panel_gesture(&held, .Up, .Back) == .None)
+	_ = panel_gesture(&held, .Down, .Cycle)
+	testing.expect(t, panel_gesture(&held, .Up, .Cycle) == .Cycle)
+	testing.expect(t, panel_gesture(&held, .Up, .Cycle) == .None)
+}
+
+@(test)
+settings_gesture_vectors :: proc(t: ^testing.T) {
+	count := 0
+	for before in Panel_Target {
+		for event in win.Pointer_Kind {
+			for hit in Panel_Target {
+				held := before
+				result := panel_gesture(&held, event, hit)
+				if #config(GAUGE_GESTURE_VECTORS, false) {
+					fmt.printfln("gesture %d %d %d %d %d", int(before), int(event), int(hit), int(held), int(result))
+				}
+				testing.expect(t, (result != .None) == (event == .Up && before == hit && hit != .None))
+				count += 1
+			}
+		}
+	}
+	testing.expect(t, count == 726)
 }

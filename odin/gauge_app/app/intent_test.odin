@@ -511,3 +511,25 @@ startup_route_once :: proc(t: ^testing.T) {
 		testing.expect(t, next.command != .Open)
 	}
 }
+
+@(test)
+settings_pointer_shares_keyboard_draft :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer free_ctx(c)
+	apply_intent(c, tm.Intent{kind = .OpenSettings})
+	original := c.panel.enabled_mask
+	apply_panel_key(c, {kind = .Pointer, target = .Interval})
+	testing.expect(t, c.panel.focus == .Interval)
+	apply_panel_key(c, {kind = .Pointer, target = .Cycle})
+	testing.expect(t, c.panel.cycle_weekly)
+	apply_panel_key(c, {kind = .Space})
+	testing.expect(t, !c.panel.cycle_weekly)
+	apply_panel_key(c, {kind = .Pointer, target = .Codex})
+	testing.expect(t, c.panel.enabled_mask == (original ~ gauge.SRC_CODEX_BIT))
+	apply_panel_key(c, {kind = .Digit, digit = '2'})
+	testing.expect(t, c.panel.enabled_mask == original)
+	apply_panel_key(c, {kind = .Pointer, target = .Agy})
+	testing.expect(t, c.panel.enabled_mask == original)
+	apply_panel_key(c, {kind = .Pointer, target = .Back})
+	testing.expect(t, !c.panel.active)
+}

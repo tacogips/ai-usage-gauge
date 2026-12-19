@@ -368,9 +368,11 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 	a := sc.attempt
 	if a == nil { return }
 	mb := &a.mb
-	v.panel_keys = mb.panel_keys
-	v.panel_key_count = mb.panel_key_count
-	v.panel_overflow = mb.panel_overflow
+	if sc.s.phase == .Live && !sc.s.quitting && !mb.closed && !mb.fault && panel_active_now(a) {
+		v.panel_keys = mb.panel_keys
+		v.panel_key_count = mb.panel_key_count
+		v.panel_overflow = mb.panel_overflow
+	}
 	mb.panel_keys = {}
 	mb.panel_key_count = 0
 	mb.panel_overflow = false
@@ -405,6 +407,12 @@ do_next :: proc(sc: ^Scope) {
 		sc.have_panel = true
 		if a := sc.attempt; a != nil {
 			was := panel_changed(a.panel, in_.panel) || !a.panel_present
+			if was { a.settings_dirty = true }
+			if !a.panel_present || a.panel.active != in_.panel.active {
+				a.settings_pressed = .None
+				a.settings_visible = false
+				a.settings_candidate = 0
+			}
 			a.panel = in_.panel
 			a.panel_present = true
 			// Finding 4: request display on settings changes only in the
