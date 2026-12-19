@@ -518,7 +518,7 @@ apply_action :: proc(b: ^Bank, meta: Meta) -> (delta: bool) {
 	case .None, .Refresh, .Settings, .Login:
 		return false
 	case .Dashboard:
-		inp.dashboard_open = !inp.dashboard_open
+		inp.dashboard_open = true
 	case .ClearOverride:
 		inp.override_refresh = OptU32{}
 	case .ShowCost:

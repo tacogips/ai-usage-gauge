@@ -56,7 +56,7 @@ def allOps : List Op :=
    .Invalidated]
 
 def allKinds : List Kind :=
-  [.None, .OpenDashboard, .CloseDashboard, .Refresh, .OpenSettings, .ClearRefreshOverride,
+  [.None, .OpenDashboard, .Refresh, .OpenSettings, .ClearRefreshOverride,
    .SetLaunchAtLogin, .SetShowCost, .SetBudgetDisplay, .SetPieMask, .SetRatioMask, .Quit]
 
 /-- Scripted lifecycles. Each element is the next input; the run starts at `s0`. -/

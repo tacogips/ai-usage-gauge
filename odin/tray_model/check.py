@@ -73,7 +73,7 @@ WITNESSES = [
 # exported traces and be replayed.
 REQUIRED_MARKERS = {
     "AcceptedToggle", "LastPie", "RejectedClicks", "TerminalQuit", "UnchangedInput", "ResetOnlyTick",
-    "SameLabelFraction", "Approval", "CustomClear", "BudgetCoupled", "DashboardReversal",
+    "SameLabelFraction", "Approval", "CustomClear", "BudgetCoupled", "DashboardReopen",
 }
 TAMPERS = ("gen", "res", "pie", "token", "obs", "chg", "intent")
 REQUIRED_RESULTS = {

@@ -390,7 +390,7 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{ratio_set = true, ratio_mask = intent.mask}, configured = c.configured_mask})
 	case .SetBudgetDisplay:
 		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{ratio_set = true, ratio_mask = intent.mask, cost_only_set = true, cost_only = intent.flag}, configured = c.configured_mask})
-	case .None, .OpenDashboard, .CloseDashboard, .Quit:
+	case .None, .OpenDashboard, .Quit:
 		// Internal to resident_app; nothing to forward.
 	}
 }

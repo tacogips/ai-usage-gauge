@@ -689,23 +689,23 @@ coupled_budget_controls_for_every_imported_pair :: proc(t: ^testing.T) {
 }
 
 @(test)
-dashboard_reversal_keeps_old_tokens_dead :: proc(t: ^testing.T) {
+dashboard_reopen_keeps_old_tokens_dead :: proc(t: ^testing.T) {
 	f := mk_fixture(6)
 	defer free_fixture(f)
 	inp := mk_input()
 	update(f.m, &inp, scr(f))
 	v0, _ := view(f.m)
 	d0, _ := entry_by_id(v0, "open_dashboard")
-	testing.expect_value(t, d0.label, "Open dashboard window")
+	testing.expect_value(t, d0.label, "Dashboard")
 	err, _, intent := activate(f.m, 6, v0.generation, "open_dashboard", scr(f))
 	testing.expect_value(t, err, Error.None)
 	testing.expect_value(t, intent.kind, Intent_Kind.OpenDashboard)
 	v1, _ := view(f.m)
 	d1, _ := entry_by_id(v1, "open_dashboard")
-	testing.expect_value(t, d1.label, "Close dashboard")
+	testing.expect_value(t, d1.label, "Dashboard")
 	err, _, intent = activate(f.m, 6, v1.generation, "open_dashboard", scr(f))
 	testing.expect_value(t, err, Error.None)
-	testing.expect_value(t, intent.kind, Intent_Kind.CloseDashboard)
+	testing.expect_value(t, intent.kind, Intent_Kind.OpenDashboard)
 	v2, _ := view(f.m)
 	testing.expect(t, v2.generation == v0.generation + 2)
 	err, _, _ = activate(f.m, 6, v0.generation, "open_dashboard", scr(f))

@@ -462,7 +462,7 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs) -> bool {
 	_, _, ap := flag(v, "launch_approval")
 	ok &= same(c, "ap", ap, want.ap)
 	dash, _ := find_entry(v, "open_dashboard")
-	ok &= same(c, "dash", dash.label, "Close dashboard" if want.dash else "Open dashboard window")
+	ok &= same(c, "dash", dash.label, "Dashboard")
 	hc, _ := find_entry(v, "vendor_hdr_claude")
 	ok &= same(c, "h-claude", hc.label, "Claude Code — Unavailable" if want.h == 2 else "Claude Code")
 	hx, _ := find_entry(v, "vendor_hdr_codex")

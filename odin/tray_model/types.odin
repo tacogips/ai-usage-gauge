@@ -147,7 +147,6 @@ BUDGET_BIT :: u32(1)
 Intent_Kind :: enum u8 {
 	None,
 	OpenDashboard,
-	CloseDashboard,
 	Refresh,
 	OpenSettings,
 	ClearRefreshOverride,

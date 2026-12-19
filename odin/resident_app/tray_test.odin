@@ -60,7 +60,7 @@ intent_round_trip :: proc(t: ^testing.T) {
 @(test)
 external_intents_exclude_internal_ones :: proc(t: ^testing.T) {
 	for k in pol.Kind {
-		internal := k == .None || k == .OpenDashboard || k == .CloseDashboard || k == .Quit
+		internal := k == .None || k == .OpenDashboard || k == .Quit
 		testing.expect_value(t, external_intent(k), !internal)
 	}
 }

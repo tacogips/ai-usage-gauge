@@ -67,7 +67,7 @@ Emit the first three command rows below, then `sep_top`, `budget_summary`, then 
 
 | ID and label | Live state | Intent | Optimistic mutation and generation delta |
 |---|---|---|---|
-| open_dashboard, Open dashboard window or Close dashboard | enabled, label follows closed/open | open or close | invert dashboard_open, +1 |
+| open_dashboard, Dashboard | always enabled | open or focus existing window | set dashboard_open true, +1 |
 | refresh, Refresh | enabled | refresh once | none, 0 |
 | open_settings, Settings... | enabled | open settings | none, 0 |
 | refresh_interval, Every N seconds | disabled text, effective seconds | none | none, 0 |
@@ -133,7 +133,7 @@ Pin both scale hashes from an independent rational Python implementation using e
 ## Intentional Departures
 
 - Add 1x reduction and deterministic sampled bars in place of tiny-skia bar edges.
-- Add dashboard close, refresh preferences, login and approval rows, display toggles, generation validation and terminal quit to the static runtime menu.
+- Add dashboard focus, refresh preferences, login and approval rows, display toggles, generation validation and terminal quit to the static runtime menu.
 - Strip legacy bits before Budget fallback, floor default refresh at one second and allow one unmapped warning report.
 - Normalize nonfinite fields independently, suppress monetary negative zero and clamp negative Budget fractions. Direct rational conversion avoids the intermediate Rust Decimal division and can differ at rounding boundaries.
 

@@ -178,8 +178,6 @@ portable_core_routes_every_action_into_policy :: proc(t: ^testing.T) {
 			switch k {
 			case .OpenDashboard:
 				testing.expect(t, s.request == .Open && s.model_toggle, name)
-			case .CloseDashboard:
-				testing.expect(t, s.request == .Close && !s.model_toggle, name)
 			case .ClearRefreshOverride, .SetShowCost, .SetBudgetDisplay, .SetPieMask, .SetRatioMask:
 				testing.expect(t, s.model_prefs_dirty && s.request == .Wait && !s.quitting, name)
 			case .Quit:
@@ -262,8 +260,7 @@ portable_core_rejections_are_dropped_without_notification :: proc(t: ^testing.T)
 
 @(test)
 portable_core_failed_replacement_resyncs_once :: proc(t: ^testing.T) {
-	// The dashboard is open, so the toggling row yields CloseDashboard (request Close),
-	// which leaves no admission to run and lets the behind host reach its resync.
+	// A repeated Dashboard request should coalesce while the host resyncs.
 	inp := synthetic_input(true)
 	c := synthetic_core(&inp)
 	testing.expect(t, c != nil)
@@ -276,11 +273,13 @@ portable_core_failed_replacement_resyncs_once :: proc(t: ^testing.T) {
 	rep := deliver(c, ev, .Refuse)
 	testing.expect(t, rep.outcome == .Native_Error && rep.stage == .Replace && rep.phase == .Behind && rep.snapshot_valid)
 	testing.expect_value(t, host_class(rep), pol.Host_Result.Replace_Failed)
-	s, e := poll_step(routing_state(), rep)
+	live := routing_state()
+	live.phase, live.model_toggle = .Live, true
+	s, e := poll_step(live, rep)
 	// The intent was committed in the model, so it is still delivered once, with a
 	// recoverable publish fault and a host that is behind.
 	testing.expect(t, e.notify && e.fault == .Publish && s.host_behind && s.terminal == .None)
-	testing.expect_value(t, tray_intent(e.intent).kind, tm.Intent_Kind.CloseDashboard)
+	testing.expect_value(t, tray_intent(e.intent).kind, tm.Intent_Kind.OpenDashboard)
 
 	// Later deliveries stamped for the old installation are stale while behind.
 	stale := deliver(c, ev, .Skip)

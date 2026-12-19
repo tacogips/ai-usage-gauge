@@ -56,8 +56,6 @@ policy_kind :: proc(k: tm.Intent_Kind) -> pol.Kind {
 		return .None
 	case .OpenDashboard:
 		return .OpenDashboard
-	case .CloseDashboard:
-		return .CloseDashboard
 	case .Refresh:
 		return .Refresh
 	case .OpenSettings:
@@ -87,8 +85,6 @@ tray_kind :: proc(k: pol.Kind) -> tm.Intent_Kind {
 		return .None
 	case .OpenDashboard:
 		return .OpenDashboard
-	case .CloseDashboard:
-		return .CloseDashboard
 	case .Refresh:
 		return .Refresh
 	case .OpenSettings:
@@ -204,7 +200,7 @@ external_intent :: proc(k: pol.Kind) -> bool {
 	switch k {
 	case .Refresh, .OpenSettings, .ClearRefreshOverride, .SetLaunchAtLogin, .SetShowCost, .SetBudgetDisplay, .SetPieMask, .SetRatioMask:
 		return true
-	case .None, .OpenDashboard, .CloseDashboard, .Quit:
+	case .None, .OpenDashboard, .Quit:
 		return false
 	}
 	return false

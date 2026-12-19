@@ -25,7 +25,7 @@ inductive Action where
   deriving DecidableEq, Repr, Inhabited
 
 inductive Kind where
-  | None | OpenDashboard | CloseDashboard | Refresh | OpenSettings | ClearRefreshOverride
+  | None | OpenDashboard | Refresh | OpenSettings | ClearRefreshOverride
   | SetLaunchAtLogin | SetShowCost | SetBudgetDisplay | SetPieMask | SetRatioMask | Quit
   deriving DecidableEq, Repr, Inhabited
 
@@ -192,7 +192,6 @@ def route (n : State) (i : Intent) : State :=
   match i.kind with
   | .None | .Refresh | .OpenSettings | .SetLaunchAtLogin => n
   | .OpenDashboard => { n with request := merge n.request .Open, modelToggle := true }
-  | .CloseDashboard => { n with request := merge n.request .Close, modelToggle := false }
   | .ClearRefreshOverride | .SetShowCost | .SetBudgetDisplay | .SetPieMask | .SetRatioMask =>
       { n with modelPrefsDirty := true }
   | .Quit => quitS { n with trayModelClosed := true } .Tray

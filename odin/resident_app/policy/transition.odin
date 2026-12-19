@@ -15,7 +15,7 @@ Phase :: enum u8 {Idle, Preparing, Issued, Live, Closing, Draining, Retired, Ret
 Quit_Source :: enum u8 {None, Tray, Source, Hook, Fatal}
 Action :: enum u8 {Wait, Open, Close, Quit}
 Kind :: enum u8 {
-	None, OpenDashboard, CloseDashboard, Refresh, OpenSettings, ClearRefreshOverride,
+	None, OpenDashboard, Refresh, OpenSettings, ClearRefreshOverride,
 	SetLaunchAtLogin, SetShowCost, SetBudgetDisplay, SetPieMask, SetRatioMask, Quit,
 }
 Intent :: struct {
@@ -699,9 +699,6 @@ route :: proc(n: ^State, in_: Intent) {
 	case .OpenDashboard:
 		n.request = merge(n.request, .Open)
 		n.model_toggle = true
-	case .CloseDashboard:
-		n.request = merge(n.request, .Close)
-		n.model_toggle = false
 	case .ClearRefreshOverride, .SetShowCost, .SetBudgetDisplay, .SetPieMask, .SetRatioMask:
 		n.model_prefs_dirty = true
 	case .Quit:

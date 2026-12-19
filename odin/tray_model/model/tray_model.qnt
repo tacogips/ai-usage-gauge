@@ -286,14 +286,14 @@ module tray_model {
   }
 
   pure def clickNext(r: Inp, k: int): Inp =
-    if (k == 0) { ...r, dash: not(r.dash) }
+    if (k == 0) { ...r, dash: true }
     else if (k == 1) { ...r, cu: 0 }
     else if (k == 3) { ...r, sc: not(r.sc) }
     else if (k == 4 or k == 5) { ...r, ratio: (if (bOn(r)) r.ratio.exclude(Set(0)) else r.ratio.union(Set(0))), co: bOn(r) }
     else { ...r, ratio: flip(r.ratio, k - 5) }
 
   pure def clickIntent(r: Inp, k: int): Intent =
-    if (k == 0) mkIntent(if (r.dash) "CloseDashboard" else "OpenDashboard", false, Set())
+    if (k == 0) mkIntent("OpenDashboard", false, Set())
     else if (k == 1) mkIntent("ClearRefreshOverride", false, Set())
     else if (k == 3) mkIntent("SetShowCost", not(r.sc), Set())
     else if (k == 4 or k == 5) mkIntent("SetBudgetDisplay", bOn(r), clickNext(r, k).ratio)
@@ -615,11 +615,11 @@ module tray_model {
       .then(doEnd("BudgetCoupled"))
       .expect(last.res == "BudgetCoupled" and gen == 2 and inp.co and inp.ratio == Set() and obs.cck)
 
-  run dashboardReversalRun =
+  run dashboardReopenRun =
     init.then(doInit(1)).then(upd(Set(0)))
       .then(doClick(1, 1, 0))
       .then(doClick(1, 1, 0))
       .then(doClick(1, 2, 0))
-      .then(doEnd("DashboardReversal"))
-      .expect(last.res == "DashboardReversal" and gen == 3 and not(inp.dash))
+      .then(doEnd("DashboardReopen"))
+      .expect(last.res == "DashboardReopen" and gen == 3 and inp.dash)
 }

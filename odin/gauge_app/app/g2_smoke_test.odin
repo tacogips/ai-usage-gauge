@@ -189,7 +189,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		obs0 := ra.test_tray_view()
 		if c.state.status == .Ready && c.state.has_projection &&
 		   v.accepted_revision == c.state.accepted_revision &&
-		   tray_is_1_50(&obs0, "Open dashboard window") {
+		   tray_is_1_50(&obs0, "Dashboard") {
 			g.saw_first_ready = true
 			g.step = 1
 			out.command = .Open
@@ -204,7 +204,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			// simply retries next turn; the 3000-turn cap fails a
 			// genuine never-match (Pass-3 B3 additions).
 			if ok && present && tokens == 100_000 && cok && cost12 == 1_500_000_000_000 &&
-			   tray_tooltip(&obs) == "" && tray_is_1_50(&obs, "Close dashboard") {
+			   tray_tooltip(&obs) == "" && tray_is_1_50(&obs, "Dashboard") {
 				g.scene_first = tokens
 				g.scene_cost_first = cost12
 				g.ring_first = obs.strip_checksum
@@ -231,7 +231,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		obs := ra.test_tray_view()
 		if c.state.status == .Ready && c.state.has_projection &&
 		   v.accepted_revision == c.state.accepted_revision &&
-		   tray_is_3_00(&obs, "Open dashboard window") {
+		   tray_is_3_00(&obs, "Dashboard") {
 			g.ring_second = obs.strip_checksum
 			g.draws_idle_delta = g.draws_closed_final - g.draws_at_close
 			g.step = 4
@@ -244,7 +244,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			cost12, cok := scene_cost_scale12(mag, scale, neg)
 			obs := ra.test_tray_view()
 			if ok && present && tokens == 200_000 && cok && cost12 == 3_000_000_000_000 &&
-			   tray_tooltip(&obs) == "" && tray_is_3_00(&obs, "Close dashboard") &&
+			   tray_tooltip(&obs) == "" && tray_is_3_00(&obs, "Dashboard") &&
 			   g.ring_second != 0 && obs.strip_checksum == g.ring_second &&
 			   g.ring_first != 0 && obs.strip_checksum != g.ring_first {
 				g.scene_reopened = tokens

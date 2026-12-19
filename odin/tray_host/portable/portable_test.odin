@@ -337,7 +337,7 @@ revision_exhaustion_blocks_replacement :: proc(t: ^testing.T) {
 // one intent of the right kind, and a second delivery of the same event is stale.
 @(test)
 all_actions_route_once :: proc(t: ^testing.T) {
-	want := [?]string{"refresh", "open_dashboard", "close_dashboard", "open_settings", "use_default_refresh",
+	want := [?]string{"refresh", "open_dashboard", "open_settings", "use_default_refresh",
 		"launch_at_login", "show_cost", "cost_only", "ratio_budget", "quit",
 		"pie_budget", "pie_claude_5h", "pie_claude_weekly", "pie_codex_5h", "pie_codex_weekly",
 		"pie_gemini_5h", "pie_gemini_weekly", "pie_kiro_credit", "pie_muse_5h", "pie_muse_weekly",
@@ -391,11 +391,7 @@ all_actions_route_once :: proc(t: ^testing.T) {
 			case name == "refresh":
 				testing.expect_value(t, k, tm.Intent_Kind.Refresh)
 			case name == "open_dashboard":
-				// One row toggles: with the dashboard open it closes it.
-					want_kind := tm.Intent_Kind.CloseDashboard if open == 1 else tm.Intent_Kind.OpenDashboard
-					testing.expect_value(t, k, want_kind)
-			case name == "close_dashboard":
-				testing.expect_value(t, k, tm.Intent_Kind.CloseDashboard)
+				testing.expect_value(t, k, tm.Intent_Kind.OpenDashboard)
 			case name == "open_settings":
 				testing.expect_value(t, k, tm.Intent_Kind.OpenSettings)
 			case name == "use_default_refresh":
@@ -435,7 +431,7 @@ all_actions_route_once :: proc(t: ^testing.T) {
 				testing.expect_value(t, rep.intent.mask, inp.ratio_mask ~ bit)
 			}
 			for w, i in want {
-				if w == name || (w == "close_dashboard" && name == "open_dashboard" && open == 1) {
+				if w == name {
 					seen[i] = true
 				}
 			}

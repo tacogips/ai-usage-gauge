@@ -117,7 +117,6 @@ module resident {
 
   pure def route(n: State, kind: str): State =
     if (kind == "OpenDashboard") { ...n, request: merge(n.request, "Open"), modelToggle: true }
-    else if (kind == "CloseDashboard") { ...n, request: merge(n.request, "Close"), modelToggle: false }
     else if (kind == "ClearRefreshOverride" or kind == "SetShowCost" or kind == "SetBudgetDisplay"
              or kind == "SetPieMask" or kind == "SetRatioMask") { ...n, modelPrefsDirty: true }
     else if (kind == "Quit") quitS({ ...n, trayModelClosed: true }, "Tray")
@@ -420,7 +419,7 @@ module resident {
     "Offer", "Update", "Decide", "Prepared", "Correct", "Resync", "Applied", "Reply",
     "Released", "Fail", "Return", "Invalidated")
   val KINDS: Set[str] = Set(
-    "None", "OpenDashboard", "CloseDashboard", "Refresh", "OpenSettings", "ClearRefreshOverride",
+    "None", "OpenDashboard", "Refresh", "OpenSettings", "ClearRefreshOverride",
     "SetLaunchAtLogin", "SetShowCost", "SetBudgetDisplay", "SetPieMask", "SetRatioMask", "Quit")
 
   // Free exploration: every op with stamps near the current counters.
@@ -518,7 +517,7 @@ module resident {
   val gSource = Set(I("Source")).union(gCmds)
   val gOffer = gRevs.map(r => { ...I("Offer"), revision: r, ok: true })
   val gPoll =
-    tuples(Set("None", "OpenDashboard", "CloseDashboard", "SetShowCost", "Refresh"), Bool, Set(0, 1))
+    tuples(Set("None", "OpenDashboard", "SetShowCost", "Refresh"), Bool, Set(0, 1))
       .map(((k, flag, mask)) =>
         { ...I("Poll"), consumed: true, committed: true, ikind: k, iflag: flag, imask: mask })
   val gPump = Set({ ...I("Pump"), ok: true })

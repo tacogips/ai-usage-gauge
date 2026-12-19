@@ -755,6 +755,8 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				surface_check(c, sok && labels > 0 && commands > 0, "s3_scene_output")
 				fmt.printfln("SURFACE_EVIDENCE s3 labels=%d commands=%d tokens=%d", labels, commands, tokens)
 				if obs, ook := test_scene_observe(); ook {
+					w := test_live_window()
+					surface_check(c, w != nil && win.request_focus(w) && w == test_live_window(), "s3_refocus_live")
 					surface_check(c, obs.state.range == .Days7, "s3_range_default")
 					c.range_before = obs.state.range
 					c.focus_before = obs.state.focus

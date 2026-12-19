@@ -705,8 +705,7 @@ render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
 	slot.approval = inp.approval_required
 
 	// Command rows.
-	dash_label := "Close dashboard" if inp.dashboard_open else "Open dashboard window"
-	add_entry(&b, "open_dashboard", dash_label, .Command, true, false, Meta{comp = .Controls, act = .Dashboard, intent = Intent{kind = Intent_Kind.CloseDashboard if inp.dashboard_open else Intent_Kind.OpenDashboard}})
+	add_entry(&b, "open_dashboard", "Dashboard", .Command, true, false, Meta{comp = .Controls, act = .Dashboard, intent = Intent{kind = Intent_Kind.OpenDashboard}})
 	add_entry(&b, "refresh", "Refresh", .Command, true, false, Meta{comp = .Controls, act = .Refresh, intent = Intent{kind = .Refresh}})
 	add_entry(&b, "open_settings", "Settings...", .Command, true, false, Meta{comp = .Controls, act = .Settings, intent = Intent{kind = .OpenSettings}})
 	add_entry(&b, "sep_top", "", .Separator, false, false, Meta{})

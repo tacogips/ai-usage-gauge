@@ -330,6 +330,12 @@ do_poll :: proc(sc: ^Scope) {
 	}
 	if e.notify {
 		inc(sc, &sc.report.intents)
+		// Open is coalesced by policy for an already live attempt. Front
+		// only that window, never a closing or newly queued replacement.
+		if e.intent.kind == .OpenDashboard && sc.s.phase == .Live && sc.s.request == .Open &&
+		   !sc.s.quitting && sc.attempt != nil && !sc.attempt.mb.closed && !sc.attempt.mb.fault {
+			_ = win.request_focus(sc.attempt.win)
+		}
 		if external_intent(e.intent.kind) && sc.cfg.action != nil {
 			sc.cfg.action(tray_intent(e.intent), sc.cfg.user)
 			emit(sc, .Internal, .Action, .Accepted, Event{intent = tray_intent(e.intent)})
