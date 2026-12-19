@@ -35,6 +35,19 @@ chart_resident_input :: proc(t: ^testing.T) {
 	_,_ = on_pointer(&s,.Down,x,y)
 	_,_ = on_pointer(&s,.Up,x,y)
 	testing.expect(t,s.st.pin == -1 && !s.st.chart.held && s.st.sx == m)
+	// A single fixed-point unit moves the chart even when the visible
+	// pixel stays the same. Only the outward event reaches the page.
+	unit := 1.0/256.0
+	_,_ = on_wheel(&s,x,y,-unit,-2,true)
+	testing.expect(t,s.st.sx == m && s.st.rx == 0 && s.st.sy == 302)
+	_,_ = on_wheel(&s,x,y,unit,-2,true)
+	testing.expect(t,s.st.sx == m-1 && s.st.rx == 255 && s.st.sy == 302)
+	_,_ = on_pointer(&s,.Down,x,y)
+	_,_ = on_pointer(&s,.Up,x,y)
+	testing.expect(t,s.st.rx == 255 && !s.st.chart.held && s.st.pin == -1)
+	_,_ = on_wheel(&s,x,y,0,-unit,true,true)
+	testing.expect(t,s.st.sx == m && s.st.rx == 0 && s.st.sy == 302 && s.st.ry == 0)
+	_,_ = on_wheel(&s,x,y,0,2,true)
 	_,_ = on_wheel(&s,x,y,20,-8,true)
 	testing.expect(t,s.st.sx == m-20 && s.st.sy == 300)
 	_,_ = on_wheel(&s,x,y,0,1,false,true)

@@ -31,6 +31,8 @@ if __name__ == "__main__":
     check(directory, "click", "held", False, True, "up")
     check(directory, "click", "last", {"#bigint": "120"}, {"#bigint": "121"})
     check(directory, "click", "pos", {"#bigint": "23040"}, {"#bigint": "25600"})
+    check(directory, "edgeClick", "pageDelta", {"#bigint": "1"}, {"#bigint": "0"}, "wheel")
+    check(directory, "edgeClick", "pos", {"#bigint": "25599"}, {"#bigint": "25600"}, "wheel")
     check(directory, "capture", "held", False, True)
     check(directory, "wheel", "pos", {"#bigint": "22528"}, {"#bigint": "22529"})
     check(directory, "wheel", "pageDelta", {"#bigint": "2560"}, {"#bigint": "0"})

@@ -66,6 +66,17 @@ For 0 ≤ H ≤ 16384 and 0 ≤ value ≤ peak return zero when H or value is ze
 
 ### Input
 
+The resident dashboard overrides the day-click and wheel rules below.
+Following Emaki GPUI's `stacked_bar.rs` and `stacked_bar_pan.rs`, a primary
+press on the plot starts a pan and release ends it. A stationary click
+preserves the offset, including its fractional part, and leaves the date
+unpinned. Hover updates detail text only. Bar fills and borders stay fixed.
+Horizontal input takes priority over Shift plus vertical input. A line over
+the plot is 40 points. Only a change in horizontal offset consumes the
+wheel event, including a change of 1/256 point. Otherwise the page receives
+the vertical delta, including during capture and at either outward edge.
+The following table describes the standalone scene.
+
 Start active with no focus, pin, hover or press and cursor at latest. Increment checked u64 layout generation once per transaction on source/status, filter, metrics or activation change and effective scroll displacement, rejecting exhaustion. Cancel presses and hover on these changes. Keep plot positions fixed during hover and pin changes by reserving detail space. Any additional target reflow also advances generation and cancels transients.
 
 | Input | Production effect |

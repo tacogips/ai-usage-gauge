@@ -109,4 +109,16 @@ theorem stationary_click_then_scroll (s : Pan) (m x dx dy : Int) (sh : Bool)
   rw [click_with_stationary_drag s m x lo hi]
   rfl
 
+-- This is the directional predicate used by Quint, independent of the
+-- before/after comparison used in Odin. It includes a zero-width range.
+theorem click_wheel_route (s : Pan) (m x dx dy : Int) (sh : Bool)
+    (lo : 0 ≤ s.pos) (hi : s.pos ≤ m) :
+    let d := wheel dx dy sh
+    (scroll (release (press s x)) m dx dy sh).2 =
+      if (0 < d ∧ 0 < s.pos) ∨ (d < 0 ∧ s.pos < m) then 0 else dy := by
+  change pageDelta s.pos (move s.pos m (wheel dx dy sh)) dy = _
+  generalize wheel dx dy sh = d
+  unfold pageDelta move
+  split <;> split <;> omega
+
 end Chart

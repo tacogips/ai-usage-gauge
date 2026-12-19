@@ -289,7 +289,7 @@ p=odin/dashboard_scene/chart_pan
 .raven/raven quint check "$p/pan.qnt"
 quint test "$p/pan.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/replay" -vet -out:"$d/replay"
-"$d/replay" "$d/clickTest.itf.json" "$d/wheelTest.itf.json" "$d/leftTest.itf.json" "$d/rightTest.itf.json" "$d/captureTest.itf.json"
+"$d/replay" "$d/clickTest.itf.json" "$d/edgeClickTest.itf.json" "$d/wheelTest.itf.json" "$d/leftTest.itf.json" "$d/rightTest.itf.json" "$d/captureTest.itf.json"
 python -B tests/chart_pan_negative.py "$d"
 RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/pan.qnt" safe 100 60 12345
 odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
