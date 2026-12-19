@@ -184,10 +184,12 @@ def verify_tlc(run_dir: Path, raven: str) -> bool:
     wrapper = (PKG / "bounded.qnt").read_bytes()
     bound = "pure val MAXV = 18446744073709551615"
     needle = "st.prefs_serial >= 0"
-    if original.count(bound) != 1 or original.count(needle) != 1:
+    recording = "pure val recordTrace = true"
+    if any(original.count(site) != 1 for site in (bound, needle, recording)):
         FAILURES.append("quint-tlc-target")
         return False
     source = original.replace(bound, "pure val MAXV = 8", 1)
+    source = source.replace(recording, "pure val recordTrace = false", 1)
 
     def stage(name, text, code):
         work = run_dir / name
@@ -209,6 +211,17 @@ def verify_tlc(run_dir: Path, raven: str) -> bool:
     failed, output = stage("quint-tlc-bad", mutant, 1)
     if not (failed and "[violation]" in output and "error: found a counterexample" in output):
         FAILURES.append("quint-tlc-bad-witness")
+        return False
+    # A violation introduced after init must survive the observation projection.
+    acquire = "else { ...s, locked: true, eff_ok: true }"
+    if source.count(acquire) != 1:
+        FAILURES.append("quint-tlc-effect-target")
+        return False
+    broken = source.replace(acquire, 'else { ...s, locked: true, eff_ok: true, eff_error: "InvalidEffect" }')
+    failed, output = stage("quint-tlc-effect", broken, 1)
+    if not (failed and "[violation]" in output and "error: found a counterexample" in output
+            and "InvalidEffect" in output and "Acquire" in output):
+        FAILURES.append("quint-tlc-effect-witness")
         return False
     return True
 

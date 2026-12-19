@@ -41,7 +41,21 @@ module usage_storage {
     eff_ok: false, eff_commit: "None", eff_error: "None",
   }
 
-  pure def trans(s0: St, op: str, a: int, b: int, c: int, flag: bool): St = {
+  // Every operation overwrites all nine observation fields before reading
+  // state. Only TLC coalesces their safe values. Preserve invalid effects
+  // verbatim so a violation remains visible in the counterexample.
+  pure val recordTrace = true
+
+  pure def validEffect(post: St): bool =
+    (post.eff_commit == "None" or post.eff_commit == "Replaced" or post.eff_commit == "Replaced_Unsynced") and
+    (not(post.eff_ok) or post.eff_error == "None")
+
+  pure def searchState(post: St): St =
+    if (recordTrace or not(validEffect(post))) post
+    else { ...post, op: "", op_a: 0, op_b: 0, op_c: 0, op_flag: false, op_outcome: "",
+           eff_ok: false, eff_error: "None", eff_commit: "None" }
+
+  pure def applyOp(s0: St, op: str, a: int, b: int, c: int, flag: bool): St = {
     val s = { ...s0, op: op, op_a: a, op_b: b, op_c: c, op_flag: flag,
               op_outcome: "", eff_ok: false, eff_commit: "None", eff_error: "None" }
     if (op == "Acquire") {
@@ -102,6 +116,9 @@ module usage_storage {
       else { ...s, live_epoch: s.live_epoch + 1, eff_ok: true }
     } else s
   }
+
+  pure def trans(s0: St, op: str, a: int, b: int, c: int, flag: bool): St =
+    searchState(applyOp(s0, op, a, b, c, flag))
 
   action init = all { st' = initSt }
 
@@ -199,8 +216,7 @@ module usage_storage {
     (not(st.prefs_present) or st.prefs_serial >= 1) and
     (not(st.index_present) or st.index_serial >= 1) and
     (st.index_present or st.index_serial == 0) and
-    (st.eff_commit == "None" or st.eff_commit == "Replaced" or st.eff_commit == "Replaced_Unsynced") and
-    (not(st.eff_ok) or st.eff_error == "None")
+    validEffect(st)
 
   run acquire_run =
     init.then(doAcquire).then(doAcquire)
