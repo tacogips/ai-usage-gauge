@@ -250,10 +250,10 @@ Attempt :: struct {
 }
 
 // The resident dashboard's one backdrop request: behind-window blur with a
-// transparent title bar, installed and verified by Gekko's public window API.
+// standard AppKit title bar, installed and verified by Gekko's public window API.
 @(private = "package")
 dashboard_request :: proc() -> win.Backdrop_Request {
-	return win.Backdrop_Request{surface = .Blurred, transparent_titlebar = true}
+	return win.Backdrop_Request{surface = .Blurred, transparent_titlebar = false}
 }
 
 // Whitelist decoder specific to dashboard_request: named fields only, exactly
@@ -265,7 +265,7 @@ decode_surface :: proc(a: win.Appearance) -> dsurf.Sample {
 	if !a.valid {
 		return .Invalid
 	}
-	if a.surface == .Blurred && a.transparent_titlebar && a.fallback == .None {
+	if a.surface == .Blurred && !a.transparent_titlebar && a.fallback == .None {
 		return .Blur
 	}
 	if a.surface == .Opaque && !a.transparent_titlebar && a.fallback == .Reduced_Transparency {

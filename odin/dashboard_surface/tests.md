@@ -34,7 +34,7 @@ after every check succeeds.
     contrast — all driven through production dispatch/`on_pointer`;
   - settings scene: 1x blur, solid fallback (alpha 1, backing-independent),
     and 2x captures with gap/alpha/composite/ink/contrast checks.
-- **S3** (live driver): real `run()` window; verified blur + transparent
+- **S3** (live driver): real `run()` window; verified blur + standard AppKit
   titlebar frame; pick resolution for range/day/gap; synthetic mouse click
   transitions `.Days7 → .Days30` (asserted only after the click was
   sent); gap miss keeps selection; Tab focus moves

@@ -16,7 +16,7 @@ import ui "gekko:ui"
 import win "gekko:window"
 
 surface_policy_blur_appearance :: proc() -> win.Appearance {
-	return win.Appearance{valid = true, surface = .Blurred, transparent_titlebar = true, fallback = .None}
+	return win.Appearance{valid = true, surface = .Blurred, transparent_titlebar = false, fallback = .None}
 }
 
 @(test)
@@ -29,8 +29,8 @@ surface_init_rejects_invalid_appearance :: proc(t: ^testing.T) {
 	bad := win.Appearance{valid = true, surface = .Transparent, transparent_titlebar = true, fallback = .None}
 	testing.expect(t, !seed_surface(&a, bad))
 	testing.expect_value(t, a.surface_state, dsurf.State{})
-	// Blurred without the transparent title bar is outside the whitelist.
-	bad2 := win.Appearance{valid = true, surface = .Blurred, transparent_titlebar = false, fallback = .None}
+	// Blurred with a transparent title bar is outside the whitelist.
+	bad2 := win.Appearance{valid = true, surface = .Blurred, transparent_titlebar = true, fallback = .None}
 	testing.expect(t, !seed_surface(&a, bad2))
 	testing.expect_value(t, a.surface_state, dsurf.State{})
 	// The real blurred row seeds the state.

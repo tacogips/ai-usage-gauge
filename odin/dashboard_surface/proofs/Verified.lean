@@ -31,7 +31,7 @@ The theorems establish the formal obligations of `odin/dashboard_surface/design.
 3. Gekko `Appearance` decoder and `window/backdrop.{resolve, refresh}` soundness:
    - Named-field 3-row whitelist decoder rejects unverified zero tuples,
      `.Transparent`, mismatched titlebar flags, and mismatched fallback causes.
-   - Every Gekko `resolve` output for `{surface = .Blurred, transparent_titlebar = true}`
+   - Every Gekko `resolve` output for `{surface = .Blurred, transparent_titlebar = false}`
      is accepted initially, and every arbitrary finite sequence of Gekko
      `refresh` ticks is accepted by `decide`.
 4. Ideal integer source-over composition algebra:
@@ -381,7 +381,7 @@ def decodeResident (a : GekkoAppearance) : Sample :=
     .Invalid
   else
     match a.surface, a.transparentTitlebar, a.fallback with
-    | .Blurred, true,  .None                => .Blur
+    | .Blurred, false, .None                => .Blur
     | .Opaque,  false, .ReducedTransparency => .Reduced
     | .Opaque,  false, .UnsupportedMaterial => .Unsupported
     | _,        _,     _                    => .Invalid
@@ -389,7 +389,7 @@ def decodeResident (a : GekkoAppearance) : Sample :=
 theorem decodeResident_spec (a : GekkoAppearance) :
     decodeResident a ≠ .Invalid ↔
     a.valid = true ∧
-    ((a.surface = .Blurred ∧ a.transparentTitlebar = true ∧ a.fallback = .None) ∨
+    ((a.surface = .Blurred ∧ a.transparentTitlebar = false ∧ a.fallback = .None) ∨
      (a.surface = .Opaque ∧ a.transparentTitlebar = false ∧ a.fallback = .ReducedTransparency) ∨
      (a.surface = .Opaque ∧ a.transparentTitlebar = false ∧ a.fallback = .UnsupportedMaterial)) := by
   rcases a with ⟨v, surf, tb, fb⟩
@@ -405,14 +405,14 @@ theorem decodeResident_rejects_transparent (a : GekkoAppearance) (hs : a.surface
   subst hs
   cases v <;> cases tb <;> cases fb <;> rfl
 
-/-- Gekko `window/backdrop.resolve` instantiated at `dashboard_request = (.Blurred, true)`. -/
+/-- Gekko `window/backdrop.resolve` instantiated at `dashboard_request = (.Blurred, false)`. -/
 def gekkoResolveBlur (reduced supported : Bool) : GekkoAppearance :=
   if reduced then
     { valid := true, surface := .Opaque, transparentTitlebar := false, fallback := .ReducedTransparency }
   else if !supported then
     { valid := true, surface := .Opaque, transparentTitlebar := false, fallback := .UnsupportedMaterial }
   else
-    { valid := true, surface := .Blurred, transparentTitlebar := true, fallback := .None }
+    { valid := true, surface := .Blurred, transparentTitlebar := false, fallback := .None }
 
 /-- Gekko `window/backdrop.refresh` matching `vendor/gekko/window/backdrop/backdrop.odin`. -/
 def gekkoRefresh (prev : GekkoAppearance) (reduced : Bool) : GekkoAppearance :=

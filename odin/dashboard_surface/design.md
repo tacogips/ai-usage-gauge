@@ -42,7 +42,7 @@ bools. The following are proposed signatures and values for implementation.
 | straight(plan Plan) → [4]f32 | accepted plans only, RGB below and alpha_pct / 100 in f32 |
 
 In resident_app define a private dashboard_request() returning win.Backdrop_Request
-with .Blurred and transparent_titlebar true. Put it in the actual Open config.
+with .Blurred and transparent_titlebar false. Keep the standard AppKit title bar above the Metal content area. Put it in the actual Open config.
 Map win.Appearance to Sample by named fields, never numeric enum casts.
 Require valid and exactly one row below. All other tuples including unverified
 zero, unexpected transparent, wrong titlebar or fallback mismatch give Invalid.
@@ -51,7 +51,7 @@ and their explicit config, chrome and paint requests alone.
 
 | Surface | Transparent titlebar | Fallback | Sample | Dashboard / settings alpha percent |
 | --- | --- | --- | --- | --- |
-| Blurred | true | None | Blur | 44 / 88 |
+| Blurred | false | None | Blur | 44 / 88 |
 | Opaque | false | Reduced_Transparency | Reduced | 100 / 100 |
 | Opaque | false | Unsupported_Material | Unsupported | 100 / 100 |
 
@@ -187,7 +187,7 @@ oracle. Require all of the following before success.
 
 * Wait for settled drawing and verify the generated query total, visible
   labels, controls, opaque ink and contrast on the live scene. Require a
-  verified blurred transparent-titlebar frame and fresh drawing on reopen.
+  verified blurred frame with standard native titlebar and fresh drawing on reopen.
   Record a genuine OS fallback separately and fail a missing blur witness.
 * Use ds.find_target_point and ds.pick, then win.send_synthetic_mouse down/up
   at logical coordinates for another range and a nonzero bar. Check selection,

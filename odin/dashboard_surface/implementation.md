@@ -1,7 +1,6 @@
 # Resident dashboard surface — implementation report (S2/S3 review repair)
 
-Scope: this stage only. Production path unchanged in behavior: the resident
-dashboard requests behind-window blur with a transparent title bar through
+The resident dashboard requests behind-window blur with a standard AppKit title bar through
 Gekko's public window/backdrop API; `dashboard_surface.decide` turns the live
 verified appearance into the straight-alpha clear; opaque fallbacks submit
 alpha 1. No vendor files changed. No direct GPU, platform or AppKit calls

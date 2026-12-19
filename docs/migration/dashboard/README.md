@@ -13,6 +13,11 @@ The two columns below show the Odin resident scene before and after the layout c
 
 ## Translucency
 
+AppKit draws the standard title bar and its close, minimize and zoom
+buttons. Gekko places the blurred view and Metal content below the title
+bar. The macOS status item uses NSStatusBar and NSMenu. These controls
+are outside the captured layer.
+
 The dashboard clear has 44% opacity. The panel fill has 48% opacity,
 so about 29% of the backing remains visible through the combined layers.
 Cards transmit about 20% and the chart field transmits about 17%.

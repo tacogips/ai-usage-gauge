@@ -49,7 +49,8 @@ JOBS = {
     "dashboard_surface": """Integrate Gekko's public window appearance API in the actual
     resident dashboard. Study crates/ai-usage-app/src/ui/mod.rs, window/backdrop/design.md
     under vendor/gekko, dashboard_scene, dashboard_paint and the resident host. The
-    production dashboard requests behind-window blur and a transparent title bar.
+    production dashboard requests behind-window blur and a standard AppKit title bar.
+    Keep transparent_titlebar false and the blur confined to the content view.
     Preserve controls, focus, hit testing, legibility and fully opaque text and chart
     ink. Remove occluding full-viewport fills on the transmitting path. Use the live
     effective appearance to select straight-alpha clears and handle reduced transparency,

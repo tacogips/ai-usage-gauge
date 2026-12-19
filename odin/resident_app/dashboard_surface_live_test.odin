@@ -112,7 +112,7 @@ surface_observe :: proc(e: Event, user: rawptr) {
 
 surface_s1 :: proc(c: ^Surface_Ctx) {
 	req := dashboard_request()
-	surface_check(c, req.surface == .Blurred && req.transparent_titlebar, "s1_request")
+	surface_check(c, req.surface == .Blurred && !req.transparent_titlebar, "s1_request")
 	// All reduced/supported pairs (reduction first), fresh resolve each time.
 	for reduced in ([2]bool{false, true}) {
 		for supported in ([2]bool{false, true}) {
@@ -169,7 +169,7 @@ surface_s1 :: proc(c: ^Surface_Ctx) {
 	// Invalid tuples never decode to a submittable sample.
 	surface_check(c, decode_surface(win.Appearance{}) == .Invalid, "s1_zero_invalid")
 	surface_check(c, decode_surface(win.Appearance{valid = true, surface = .Transparent, transparent_titlebar = true, fallback = .None}) == .Invalid, "s1_transparent_invalid")
-	surface_check(c, decode_surface(win.Appearance{valid = true, surface = .Blurred, transparent_titlebar = false, fallback = .None}) == .Invalid, "s1_titlebar_invalid")
+	surface_check(c, decode_surface(win.Appearance{valid = true, surface = .Blurred, transparent_titlebar = true, fallback = .None}) == .Invalid, "s1_titlebar_invalid")
 	surface_check(c, decode_surface(win.Appearance{valid = true, surface = .Opaque, transparent_titlebar = false, fallback = .None}) == .Invalid, "s1_fallback_invalid")
 	bad := dsurf.decide(dsurf.State{.Blur}, .Invalid, .Dashboard)
 	surface_check(c, !bad.ok && bad.alpha_pct == 0 && bad.next.last == .Blur, "s1_invalid_rejected")
@@ -778,7 +778,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			case 0:
 				app, aok := test_live_appearance()
 				sample := decode_surface(app)
-				surface_check(c, aok && app.valid && sample == .Blur, "s3_live_blur")
+				surface_check(c, aok && app.valid && !app.transparent_titlebar && sample == .Blur, "s3_live_blur")
 				if sample == .Blur {
 					c.saw_blur = true
 				}
