@@ -375,23 +375,15 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 		t = r.target
 	}
 	panel := po.Panel.None
+	side := po.Side.Before
 	if s != nil && s.initialized && s.resident && s.st.status == .Ready && inside(s,x,y) &&
 	   (kind == .Down || s.st.drag.source != .None) {
-		l, ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order)
+		l, ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,dst.mode_of(s.st,source_info(&s.src)) == .Empty)
 		if ok && l.sidebar {
-			py := i64(y)+s.st.sy
-			for id in po.DEFAULT {
-				if dst.mode_of(s.st,source_info(&s.src)) == .Empty && (id == .Charts || id == .Detail) {continue}
-				r := l.sections[id]
-				if kind == .Down {r.h = min(r.h, i64(42))}
-				if i64(x) >= r.x && i64(x) < r.x+r.w && py >= r.y && py < r.y+r.h {
-					panel = id
-					break
-				}
-			}
+			panel,side = dst.panel_hit(l,i64(x),i64(y)+s.st.sy,kind == .Down,s.st.drag.source)
 		}
 	}
-	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t, panel = panel})
+	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t, panel = panel, side = side})
 }
 
 on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error) {

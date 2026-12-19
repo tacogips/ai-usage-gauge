@@ -45,7 +45,7 @@ resident_panel_drag :: proc(t: ^testing.T) {
 	testing.expect(t, label_y(&s,"61%") > 74 && label_y(&s,"61%") < 244)
 	testing.expect(t, label_y(&s,"47%") > 74 && label_y(&s,"47%") < 244)
 	order := observe(&s).state.order
-	testing.expect(t, po.valid(order) && order[0] == .Subscription)
+	testing.expect(t, po.valid(order) && order.items[0] == .Subscription)
 	pointer(t,&s,.Down,90)
 	pointer(t,&s,.Drag,270)
 	pointer(t,&s,.Leave,270)
@@ -100,12 +100,13 @@ empty_usage_still_shows_quota :: proc(t: ^testing.T) {
 @(test)
 panel_record_domain :: proc(t: ^testing.T) {
 	accepted := 0
-	for n in 0..<1296 {
+	symbols := "1234ABCD"
+	for n in 0..<4096 {
 		v := n
 		data: po.Record
 		for &b in data {
-			b = u8('0' + v%6)
-			v /= 6
+			b = symbols[v%8]
+			v /= 8
 		}
 		o,ok := po.decode(data[:])
 		if !ok {continue}
@@ -113,9 +114,95 @@ panel_record_domain :: proc(t: ^testing.T) {
 		out,encoded := po.encode(o)
 		testing.expect(t,encoded && out == data && po.valid(o))
 	}
-	testing.expect_value(t,accepted,24)
+	testing.expect_value(t,accepted,120)
 	for text in ([4]string{"","123","12341","123x"}) {
 		_,ok := po.decode(transmute([]u8)text)
 		testing.expect(t,!ok)
 	}
+}
+
+@(test)
+resident_side_drop :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	if !testing.expect_value(t,init_resident(&s,960,720,1,context.allocator),Error.None) {return}
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	input := fixture_input(f)
+	input.subscriptions = {count=2,items={0={0,61,-1,false},1={1,80,47,false}}}
+	if !testing.expect_value(t,replace_source(&s,input),Error.None) {return}
+	_,_ = on_active(&s,true)
+	drop :: proc(t: ^testing.T, s: ^Scene, x,y,tx,ty: f64) {
+		before := observe(s).state.order
+		for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+			out,e := on_pointer(s,k,x if i == 0 else tx,y if i == 0 else ty)
+			testing.expect_value(t,e,Error.None)
+			testing.expect_value(t,out.reject,dst.Reject.None)
+			if i != 2 {testing.expect_value(t,observe(s).state.order,before)}
+		}
+	}
+	drop(t,&s,450,350,800,200)
+	o := observe(&s).state.order
+	testing.expect(t, .Overview in o.left && o.items[1] == .Subscription)
+	testing.expect_value(t,label_y(&s,"Subscription Usage"),i64(82))
+	for l in view(&s).labels {
+		if l.text == "61%" {testing.expect(t,l.cell.x > 610)}
+	}
+	// Reflow below the minimum double width without losing the pairing.
+	_,e := on_resize(&s,840,720,1,840,720)
+	testing.expect_value(t,e,Error.None)
+	testing.expect_value(t,label_y(&s,"Subscription Usage"),i64(338))
+	testing.expect_value(t,observe(&s).state.order,o)
+	_,e = on_resize(&s,960,720,1,960,720)
+	testing.expect_value(t,e,Error.None)
+	testing.expect_value(t,label_y(&s,"Subscription Usage"),i64(82))
+	drop(t,&s,800,100,450,200)
+	testing.expect(t,.Subscription in observe(&s).state.order.left)
+	drop(t,&s,450,100,800,475)
+	testing.expect(t,observe(&s).state.order.left == {})
+	testing.expect_value(t,label_y(&s,"Subscription Usage"),i64(338))
+}
+
+@(test)
+resident_chart_right_hit :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	if !testing.expect_value(t,init_resident(&s,960,720,1,context.allocator),Error.None) {return}
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	if !testing.expect_value(t,replace_source(&s,fixture_input(f)),Error.None) {return}
+	_,_ = on_active(&s,true)
+	for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+		_,e := on_pointer(&s,k,450 if i == 0 else 800,350 if i == 0 else 200)
+		testing.expect_value(t,e,Error.None)
+	}
+	o := observe(&s).state.order
+	if !testing.expect(t,.Overview in o.left && o.items[1] == .Charts) {return}
+	for scale in ([2]int{1,2}) {
+		_,e := on_resize(&s,960,720,f64(scale),960*scale,720*scale)
+		testing.expect_value(t,e,Error.None)
+		for metric in ([2]dst.Metric{.Cost,.Tokens}) {
+			x,y,found := find_target_point(&s,{.Day,5,metric})
+			if !testing.expect(t,found && x >= 683 && x < 928 && y > 110 && y < 445) {return}
+			_,_ = on_pointer(&s,.Down,x,y)
+			_,_ = on_pointer(&s,.Up,x,y)
+			_,_ = on_pointer(&s,.Leave,0,0)
+			testing.expect_value(t,observe(&s).state.pin,i64(5))
+			_,_ = on_pointer(&s,.Down,x,y)
+			_,_ = on_pointer(&s,.Up,x,y)
+			testing.expect_value(t,observe(&s).state.pin,i64(-1))
+		}
+	}
+	x,y,found := find_target_point(&s,{.Range,2,.Cost})
+	if !testing.expect(t,found) {return}
+	_,_ = on_pointer(&s,.Down,x,y)
+	_,_ = on_pointer(&s,.Up,x,y)
+	before := observe(&s)
+	testing.expect(t,before.state.sx > 0)
+	_,_ = on_wheel(&s,450,145,40,0,true)
+	testing.expect_value(t,observe(&s).state.sx,before.state.sx)
+	_,_ = on_wheel(&s,750,145,40,0,true)
+	testing.expect(t,observe(&s).state.sx < before.state.sx)
 }

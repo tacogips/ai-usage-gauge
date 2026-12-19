@@ -1,14 +1,20 @@
 package panel_order
 
 Panel :: enum u8 { None, Overview, Subscription, Charts, Detail }
-Order :: [4]Panel
-DEFAULT :: Order{.Overview, .Subscription, .Charts, .Detail}
-Gesture :: struct { source, over: Panel, dragged: bool }
+Order :: struct {
+	items: [4]Panel,
+	left: bit_set[Panel], // next item shares this row
+}
+Side :: enum u8 { Before, After, Left, Right }
+DEFAULT :: [4]Panel{.Overview, .Subscription, .Charts, .Detail}
+Gesture :: struct { source, over: Panel, dragged: bool, side: Side }
 Action :: enum u8 { Down, Drag, Up, Cancel }
 
 valid :: proc(o: Order) -> bool {
 	seen: bit_set[Panel]
-	for p in o {
+	if .None in o.left {return false}
+	for p,i in o.items {
+		if p in o.left && (i == 3 || o.items[i+1] in o.left) {return false}
 		if p < .Overview || p > .Detail || p in seen {return false}
 		seen += {p}
 	}
@@ -16,11 +22,11 @@ valid :: proc(o: Order) -> bool {
 }
 
 resolve :: proc(o: Order) -> Order {
-	return o if valid(o) else DEFAULT
+	return o if valid(o) else Order{items=DEFAULT}
 }
 
 // The zero order is the default until the first successful drop.
-step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel) -> bool {
+step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel, side := Side.Before) -> bool {
 	switch action {
 	case .Down:
 		g^ = {source = target}
@@ -28,6 +34,7 @@ step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel) -> bool 
 		if g.source != .None {
 			g.dragged = true
 			g.over = target
+			g.side = side
 		}
 	case .Cancel:
 		g^ = {}
@@ -36,18 +43,29 @@ step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel) -> bool 
 		g^ = {}
 		if !dragged || src == .None || target == .None || src == target {return false}
 		o := resolve(order^)
-		from, to := -1, -1
-		for p,i in o {
-			if p == src {from = i}
-			if p == target {to = i}
+		// Detach the source, preserving every other pair by identity.
+		at, anchor := -1,-1
+		for p,i in o.items {
+			if p == src {
+				at = i
+				o.left -= {src}
+				if i > 0 {o.left -= {o.items[i-1]}}
+			}
+			if p == target {anchor = i}
 		}
-		if from < 0 || to < 0 {return false}
-		dir := 1 if from < to else -1
-		for from != to {
-			next := from + dir
-			o[from], o[next] = o[next], o[from]
-			from = next
+		if at < 0 || anchor < 0 {return false}
+		for i in at..<3 {o.items[i] = o.items[i+1]}
+		if at < anchor {anchor -= 1}
+		if anchor > 0 && o.items[anchor-1] in o.left {anchor -= 1}
+		full := o.items[anchor] in o.left
+		if !full {
+			if side == .Left {o.left += {src}}
+			if side == .Right {o.left += {target}}
 		}
+		if side == .After || side == .Right {anchor += 2 if full else 1}
+		for i := 3; i > anchor; i -= 1 {o.items[i] = o.items[i-1]}
+		o.items[anchor] = src
+		if o == resolve(order^) || !valid(o) {return false}
 		order^ = o
 		return true
 	}
@@ -59,7 +77,7 @@ Record :: [4]u8
 
 encode :: proc(o: Order) -> (data: Record, ok: bool) {
 	if !valid(o) {return {},false}
-	for p,i in o {
+	for p,i in o.items {
 		switch p {
 		case .Overview: data[i] = '1'
 		case .Subscription: data[i] = '2'
@@ -67,20 +85,23 @@ encode :: proc(o: Order) -> (data: Record, ok: bool) {
 		case .Detail: data[i] = '4'
 		case .None: return {},false
 		}
+		if p in o.left {data[i] += 16}
 	}
 	return data,true
 }
 
 decode :: proc(data: []u8) -> (o: Order, ok: bool) {
-	if len(data) != len(o) {return {},false}
+	if len(data) != len(o.items) {return {},false}
 	for v,i in data {
-		switch v {
-		case '1': o[i] = .Overview
-		case '2': o[i] = .Subscription
-		case '3': o[i] = .Charts
-		case '4': o[i] = .Detail
+		paired := v >= 'A' && v <= 'D'
+		switch (v-16 if paired else v) {
+		case '1': o.items[i] = .Overview
+		case '2': o.items[i] = .Subscription
+		case '3': o.items[i] = .Charts
+		case '4': o.items[i] = .Detail
 		case: return {},false
 		}
+		if paired {o.left += {o.items[i]}}
 	}
 	if !valid(o) {return {},false}
 	return o,true

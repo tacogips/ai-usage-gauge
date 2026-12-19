@@ -1,24 +1,31 @@
 # Dashboard section order
 
-Use a permutation of four existing vertical sections (Overview, Subscription,
-both history charts together, and breakdown with day detail). The subscription
-slot stays in the permutation when no observations exist. Omit it from layout
-and hit testing. An empty filter result hides history and detail.
+Store four sections in row order. Overview, subscriptions, both history
+charts together, and the breakdown with day detail each appear exactly
+once. Mark the left member of each pair. A mark on the last item or two
+adjacent marks would create an invalid row. There are 24 permutations and
+five valid row partitions per permutation.
 
-Capture a drag only on a visible section header. A drop on another visible
-section moves the source to that index by shifting intervening sections one
-slot. Each shift is an adjacent exchange. No section disappears, duplicates,
-or changes identity. Hover never commits. Leaving the window, changing the
-source, resizing, scrolling or deactivating cancels the gesture. Reject
-generation overflow atomically. Use one placement for draw and pick.
+A header press begins a gesture. The top and bottom 22% of a row select
+insertion before and after it. The middle selects a side by horizontal
+position. Remove the source from its old row first. If the destination
+still has two members, split its vertical extent at the midpoint and
+insert a new row. Hover only previews. Leaving the window, changing the
+source, resizing, scrolling or deactivating cancels the gesture. Generation
+overflow rejects the entire change.
 
-This first step covers vertical moves in the wide resident layout.
-The original side-by-side drop targets and folder panel need separate work.
+The same rectangles drive painting, pointer selection and chart scrolling.
+A 588-point row fits two panels with a 12-point gutter and 16-point inner
+padding on both sides. Below that width expand pairs vertically without
+changing the saved layout. Hide empty history and breakdown panels and
+expand a visible partner to the available width. The separate directories
+panel and provider visibility preferences remain outside this change.
 
 The resident scope retains the committed order between dashboard attempts.
 After a successful drop the next ordinary turn writes dashboard-panels-v1
-relative to the locked private state directory. Its four ASCII digits are
+relative to the locked private state directory. Four ASCII bytes hold
 the stable IDs 1 (overview), 2 (subscriptions), 3 (charts) and 4 (detail).
+A through D encode those same IDs on the left side of a pair.
 A successful rename commits a complete permutation. A missing, truncated,
 duplicated or unknown record selects the default. A failed write leaves
 the prior file in place and the current in-memory order usable. Restarting
@@ -28,7 +35,7 @@ The previous application's dashboard-layout.json remains untouched.
 ## Regression checks
 
 Run `mise run verify:dashboard-panels` on macOS. Lean proves permutation
-preservation under adjacent exchanges and the minimum of available quota
+preservation under removal and reinsertion and the minimum of available quota
 percentages. Quint exercises pointer sequences. The Odin runner checks
 the held panel, hover, motion and order after every action. A duplicate
 in the final ITF state must fail on the drop.
@@ -44,5 +51,6 @@ a temporary rate-limits.json and usage log. It checks ring commands,
 dispatches through the resident pointer hooks, waits for another frame,
 closes the window, refreshes while closed and checks the reopened order
 and updated budget. The panels task also starts a second process against
-the same state directory and verifies the first rendered layout. It does not exercise OS mouse delivery, desktop
+the same state directory and verifies the first rendered layout. Two more processes check recovery from a
+duplicate entry, a right-side drop and restoration of the resulting pair. It does not exercise OS mouse delivery, desktop
 compositing or provider network access.

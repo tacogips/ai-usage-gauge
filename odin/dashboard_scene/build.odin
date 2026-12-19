@@ -498,7 +498,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		compose_header(&b, false)
 		compose_message(&b, reason, C_TEXT)
 	case .Empty, .Normal:
-		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions, st.order)
+		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions, st.order, b.mode == .Empty)
 		b.l = l
 		b.sy = st.sy
 		if l.sidebar {
@@ -572,7 +572,7 @@ compose_message :: proc(b: ^Builder, msg: string, c: Color) {
 @(private)
 compose_empty :: proc(b: ^Builder) {
 	cell := dst.Rect_I{b.l.left, b.l.cards_top, b.l.cw, 24}
-	if b.l.sidebar {cell.y = b.l.sections[.Overview].y+14; cell.x += 108; cell.w -= 150}
+	if b.l.sidebar {r := b.l.sections[.Overview]; cell = {r.x+124,r.y+14,r.w-182,24}}
 	b_label(b, "No usage for these filters", abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
 }
 
@@ -664,7 +664,7 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	n := dst.days_in_range(b.st.range)
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
-	title := dst.Rect_I{b.l.left, b.l.chart_top[ci], b.l.cw, dst.CHART_TITLE_H}
+	title := dst.Rect_I{plot_doc.x-dst.GUTTER, b.l.chart_top[ci], plot_doc.w+dst.GUTTER, dst.CHART_TITLE_H}
 	b_label(b, "Daily cost (USD)" if ci == 0 else "Daily tokens", abs_to_screen(b, title), b.vp, SIZE_BODY, C_TEXT, .Left)
 	b_fill(b, plot, PLOT_DARK if b.resident else C_PLOT)
 	b_fill(b, dst.Rect_I{plot.x, plot.y + plot.h, plot.w, 1}, C_GRID)
@@ -678,10 +678,10 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		}
 		peak_tok = max(peak_tok, v.days[i].tokens)
 	}
-	gutter := dst.Rect_I{b.l.left, plot.y, dst.GUTTER - 6, 16}
+	gutter := dst.Rect_I{plot.x-dst.GUTTER, plot.y, dst.GUTTER - 6, 16}
 	peak_label := usd(b, peak_cost) if ci == 0 else token_label(b, peak_tok)
 	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
-	zero := dst.Rect_I{b.l.left, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
+	zero := dst.Rect_I{plot.x-dst.GUTTER, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
 	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
 
 	hw := dst.history_width(plot_doc.w, n)
@@ -779,7 +779,7 @@ compose_detail :: proc(b: ^Builder) {
 @(private)
 compose_breakdown :: proc(b: ^Builder) {
 	v := current_view(b)
-	head := dst.Rect_I{b.l.left, b.l.break_top, b.l.cw, dst.BREAK_HEAD_H}
+	head := dst.Rect_I{b.l.detail.x, b.l.break_top, b.l.detail.w, dst.BREAK_HEAD_H}
 	b_label(b, group_title(b) if b.resident else "Providers", abs_to_screen(b, head), b.vp, SIZE_BODY, C_TEXT, .Left)
 	peak: uw.Decimal
 	for j in 0 ..< len(v.rows) {
@@ -787,7 +787,7 @@ compose_breakdown :: proc(b: ^Builder) {
 			peak = v.rows[j].t.cost
 		}
 	}
-	wide := b.l.w >= dst.WIDE_W
+	wide := b.l.row_h == dst.ROW_H_WIDE
 	k: i64
 	for j in 0 ..< len(v.rows) {
 		row := v.rows[j]

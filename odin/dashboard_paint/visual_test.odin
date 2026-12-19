@@ -13,7 +13,7 @@ import gp "../../vendor/gekko/scene_paint"
 
 // Capture the same scene and labels used in the resident window. The PNG
 // stores straight alpha so viewers can composite against either backing.
-visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false) {
+visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false, paired := false) {
 	clear := surface.straight(surface.decide({}, .Blur, .Dashboard))
 	px, e := capture_with_clear(p, s, clear)
 	if !testing.expect_value(t, e, gp.Error.None) { return }
@@ -42,6 +42,10 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, c
 			cx := 647 if i == 0 || i%2 == 0 else 318
 			cy := (432 if i < 3 else 544) - (256 if moved else 0)
 			if i == 0 {cy = 168 + (286 if moved else 0)}
+			if paired {
+				cx = 318 if i == 0 else 663
+				cy = 260 if i == 0 else 176+112*(i-1)
+			}
 			coloured, samples := 0,0
 			for dy in -24*scale..<24*scale {
 				for dx in -24*scale..<24*scale {
@@ -118,4 +122,12 @@ visual_interactions :: proc(t: ^testing.T) {
 	_, resize_err := scene.on_resize(&s,960,720,2,1920,1440)
 	if !testing.expect_value(t,resize_err,scene.Error.None) { return }
 	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-2x.png",dir),true,true)
+	for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+		_,e := scene.on_pointer(&s,k,450 if i == 0 else 800,96 if i == 0 else 466)
+		if !testing.expect_value(t,e,scene.Error.None) {return}
+	}
+	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-pair-2x.png",dir),true,false,true)
+	_,e := scene.on_resize(&s,960,720,1,960,720)
+	if !testing.expect_value(t,e,scene.Error.None) {return}
+	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-pair.png",dir),true,false,true)
 }

@@ -33,7 +33,7 @@ import ra "../../resident_app"
 import tm "../../tray_model"
 
 G2_Ctx :: struct {
-	restore: bool,
+	restore, paired: bool,
 	c:                 ^Ctx,
 	dir:               string,
 	claude_path:       string,
@@ -215,13 +215,13 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 				g.ring_first = obs.strip_checksum
 				g.saw_live_first = true
 				if g.restore {
-					if !ra.test_subscription_first() {g.failed_checks += 1}
+					if !ra.test_subscription_layout(g.paired) {g.failed_checks += 1}
 					g.step = 2
 					out.command = .Close
 					out.attempt = v.attempt
 					return out
 				}
-				if ra.test_subscription_first() || !ra.test_drag_subscription() {
+				if ra.test_subscription_layout(g.paired) || !ra.test_drag_subscription(g.paired) {
 					fmt.println("Drag failed")
 					g.failed_checks += 1
 				}
@@ -231,7 +231,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 	case 5:
 		if v.phase == .Live && v.draw_sequence > g.draws_at_close && applied && g2_gpu_settled(v) {
-				if !ra.test_subscription_first() || !ra.test_scene_ring("61%") {g.failed_checks += 1}
+				if !ra.test_subscription_layout(g.paired) || !ra.test_scene_ring("61%") {g.failed_checks += 1}
 				g.step = 2
 				out.command = .Close
 				out.attempt = v.attempt
@@ -273,7 +273,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 					fmt.println("Missing dashboard rings",ra.test_scene_ring("30%"),ra.test_scene_ring("61%"),ra.test_scene_ring("83%"))
 					g.failed_checks += 1
 				}
-				if !ra.test_subscription_first() {g.failed_checks += 1}
+				if !ra.test_subscription_layout(g.paired) {g.failed_checks += 1}
 				g.scene_reopened = tokens
 				g.scene_cost_second = cost12
 				g.saw_live_reopen = true
@@ -293,7 +293,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		return
 	}
 	persist :: #config(PANEL_RESTART_DIR,"")
-	restore := mode == "restore"
+	restore := mode == "restore" || mode == "paired"
 	corrupt := mode == "corrupt"
 	if mode != "baseline" && !restore && !corrupt { return }
 	if (restore || corrupt) && !testing.expect(t, len(persist) > 0) {return}
@@ -310,7 +310,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		testing.expect(t, os.chmod(state_dir, {.Read_User, .Write_User, .Execute_User}) == nil)
 	}
 	claude_path := fmt.tprintf("%s/a.jsonl", dir)
-	g := G2_Ctx{restore = restore, dir = dir, claude_path = claude_path, started_at = time.now()}
+	g := G2_Ctx{restore = restore, paired = corrupt || mode == "paired", dir = dir, claude_path = claude_path, started_at = time.now()}
 	// Fixed noon UTC today (design G2), via the worker clock seam.
 	now_s := g2_now_secs()
 	g.fixed_noon = gauge.floor_div(now_s, 86400) * 86400 + 43200
@@ -354,7 +354,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	testing.expect(t, locked && !busy)
 	defer release_lock(c)
 	if restore {
-		testing.expect(t, c.last_order[0] == .Subscription)
+		testing.expect(t, (.Overview in c.last_order.left) if g.paired else c.last_order.items[0] == .Subscription)
 	} else {
 		testing.expect(t, c.last_order == {})
 	}
@@ -380,7 +380,12 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	})
 
 	saved := read_order(c.state_fd)
-	testing.expect(t, saved[0] == .Subscription && saved[1] == .Overview && saved == c.last_order)
+	testing.expect(t,saved == c.last_order)
+	if g.paired {
+		testing.expect(t, saved.items[0] == .Overview && saved.items[1] == .Subscription && .Overview in saved.left)
+	} else {
+		testing.expect(t, saved.items[0] == .Subscription && saved.items[1] == .Overview && saved.left == {})
+	}
 	testing.expect(t, g.saw_first_ready)
 	testing.expect(t, g.saw_live_first)
 	testing.expect(t, g.saw_live_reopen)

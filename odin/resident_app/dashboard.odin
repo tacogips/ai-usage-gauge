@@ -28,24 +28,26 @@ when ODIN_TEST {
 	@(private = "package")
 	test_scope: ^Scope
 
-	test_drag_subscription :: proc() -> bool {
+	test_drag_subscription :: proc(paired: bool) -> bool {
 		if !test_send_focus(true) {return false}
 		a := test_scope.attempt
 		h := attempt_hooks()
 		if h.pointer == nil {return false}
+		x,y := f64(450), f64(100)
+		if paired {x,y = 800,200}
 		h.pointer(a.win,&a.host,{kind=.Down,x=450,y=350})
-		h.pointer(a.win,&a.host,{kind=.Drag,x=450,y=100})
-		h.pointer(a.win,&a.host,{kind=.Up,x=450,y=100})
-		return !a.mb.fault && test_subscription_first()
+		h.pointer(a.win,&a.host,{kind=.Drag,x=x,y=y})
+		h.pointer(a.win,&a.host,{kind=.Up,x=x,y=y})
+		return !a.mb.fault && test_subscription_layout(paired)
 	}
 
-	test_subscription_first :: proc() -> bool {
+	test_subscription_layout :: proc(paired: bool) -> bool {
 		if test_scope == nil || test_scope.attempt == nil {return false}
 		heading, ring, overview := false,false,false
 		for l in ds.view(&test_scope.attempt.sc).labels {
-			if l.text == "Subscription Usage" && l.cell.y == 82 {heading = true}
-			if l.text == "61%" && l.cell.h == 24 && l.cell.y < 200 {ring = true}
-			if l.text == "Overview" && l.cell.y > 450 {overview = true}
+			if l.text == "Subscription Usage" && l.cell.y == 82 && (l.cell.x > 610) == paired {heading = true}
+			if l.text == "61%" && l.cell.h == 24 && l.cell.y < 200 && (l.cell.x > 610) == paired {ring = true}
+			if l.text == "Overview" && (l.cell.y == 84 if paired else l.cell.y > 450) {overview = true}
 		}
 		return heading && ring && overview
 	}

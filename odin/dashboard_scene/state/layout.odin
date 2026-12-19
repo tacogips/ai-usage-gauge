@@ -38,7 +38,9 @@ Rect_I :: struct {
 }
 
 Layout :: struct {
-	sections: [po.Panel]Rect_I,
+	sections, rows: [po.Panel]Rect_I,
+	neighbour: [po.Panel]po.Panel,
+	sub_cols, sub_width: i64,
 	sidebar: bool,
 	left: i64,
 	w, h:           i64,
@@ -71,7 +73,7 @@ ceil_div :: proc(a, b: i64) -> i64 {
 	return (a + b - 1) / b
 }
 
-layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}) -> (l: Layout, ok: bool) {
+layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}, empty := false) -> (l: Layout, ok: bool) {
 	if !size_ok(w, h) || w > MAX_EXTENT || h > MAX_EXTENT || providers < 0 || providers > MAX_PROVIDERS {
 		return {}, false
 	}
@@ -110,37 +112,89 @@ layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions :=
 		l.cw = w-l.left-32
 		l.cols, l.card_w = 2, (l.cw-GAP)/2
 		l.range_top, l.prov_top = 108, 206
-		// Each section owns its trailing gap. All title, plot and pick
-		// coordinates are derived from the same ordered rectangles.
 		top := i64(74)
-		for id in po.resolve(order) {
-			height := i64(0)
-			switch id {
-			case .Overview:
-				height = 256
-				l.cards_top = top+54
-			case .Subscription:
-				if subscriptions == 0 {continue}
-				height = 62 + 112*i64((min(5,subscriptions)+1)/2)
-			case .Charts:
-				height = 406
-				l.chart_top = {top+20, top+222}
-				for i in 0..<2 {
-					l.plot[i] = {l.left+GUTTER, l.chart_top[i]+CHART_TITLE_H, l.cw-GUTTER, PLOT_H}
-				}
-			case .Detail:
-				l.detail = {l.left, top+16, l.cw, DETAIL_H}
-				l.break_top = top+124
-				l.rows_top = l.break_top+BREAK_HEAD_H
-				height = 124+BREAK_HEAD_H+providers*l.row_h+40
-			case .None: continue
+		grid := po.resolve(order)
+		for i := 0; i < len(grid.items); {
+			id := grid.items[i]
+			i += 1
+			if !shown(id,subscriptions,empty) {continue}
+			row := Rect_I{l.left-16,top,l.cw+32,0}
+			if row.w >= 588 && id in grid.left && shown(grid.items[i],subscriptions,empty) {
+				right := grid.items[i]
+				i += 1
+				width := (row.w-GAP)/2
+				a := place(&l,id,row.x,top,width,subscriptions)
+				b := place(&l,right,row.x+width+GAP,top,row.w-width-GAP,subscriptions)
+				row.h = max(a,b)-16
+				l.neighbour[id],l.neighbour[right] = right,id
+				l.rows[right] = row
+			} else {
+				row.h = place(&l,id,row.x,top,row.w,subscriptions)-16
 			}
-			l.sections[id] = {l.left-16,top,l.cw+32,height-16}
-			top += height
+			l.rows[id] = row
+			top += row.h+16
 		}
 		l.content_h = max(top, l.prov_top+providers*36+48)
 	}
 	return l, true
+}
+
+shown :: proc(id: po.Panel, subscriptions: int, empty: bool) -> bool {
+	if id == .Subscription {return subscriptions > 0}
+	return !empty || id == .Overview
+}
+
+@(private)
+place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int) -> i64 {
+	left, cw := x+16, width-32
+	cols := i64(1) if width < l.cw+32 && cw < 510 else i64(2)
+	height: i64
+	switch id {
+	case .Overview:
+		l.cols, l.card_w = cols,(cw-(cols-1)*GAP)/cols
+		l.cards_top = top+54
+		height = 72 + 92*(4/cols)
+	case .Subscription:
+		l.sub_cols, l.sub_width = cols,(cw-(cols-1)*GAP)/cols
+		height = 62 + 112*ceil_div(i64(min(5,subscriptions)),cols)
+	case .Charts:
+		height = 406
+		l.chart_top = {top+20,top+222}
+		for i in 0..<2 {
+			l.plot[i] = {left+GUTTER,l.chart_top[i]+CHART_TITLE_H,cw-GUTTER,PLOT_H}
+		}
+	case .Detail:
+		l.detail = {left,top+16,cw,DETAIL_H}
+		l.break_top = top+124
+		l.rows_top = l.break_top+BREAK_HEAD_H
+		if cw < WIDE_W {l.row_h = ROW_H_NARROW}
+		height = 124+BREAK_HEAD_H+l.providers*l.row_h+40
+	case .None: return 0
+	}
+	l.sections[id] = {x,top,width,height-16}
+	return height
+}
+
+// Use the entire row, including the gap and space below a shorter peer.
+panel_hit :: proc(l: Layout, x,y: i64, down: bool, source: po.Panel) -> (po.Panel,po.Side) {
+	for id in po.DEFAULT {
+		r := l.sections[id] if down else l.rows[id]
+		if r.w == 0 || x < r.x || x >= r.x+r.w || y < r.y || y >= r.y+r.h {continue}
+		if down {
+			if y < r.y+42 {return id,.Before}
+			continue
+		}
+		peer := l.neighbour[id]
+		anchor := peer if id == source else id
+		if anchor == .None {return .None,.Before}
+		dy := y-r.y
+		full := peer != .None && source != peer && source != id
+		if full || r.w < 588 {return anchor, .Before if 2*dy < r.h else .After}
+		if 100*dy < 22*r.h {return anchor,.Before}
+		if 100*dy > 78*r.h {return anchor,.After}
+		return anchor, .Left if (x-r.x)*2 < r.w else .Right
+	}
+	return .None,.Before
 }
 
 range_slot :: proc(l: Layout, i: i64) -> Rect_I {
@@ -164,13 +218,13 @@ provider_slot :: proc(l: Layout, i: i64) -> Rect_I {
 card_slot :: proc(l: Layout, i: i64) -> Rect_I {
 	row := i / l.cols
 	col := i % l.cols
-	if l.sidebar { return {l.left+col*(l.card_w+GAP), l.cards_top+row*92, l.card_w, 80} }
+	if l.sidebar { return {l.sections[.Overview].x+16+col*(l.card_w+GAP), l.cards_top+row*92, l.card_w, 80} }
 	return Rect_I{MARGIN + col * (l.card_w + GAP), l.cards_top + row * (CARD_H + GAP), l.card_w, CARD_H}
 }
 
 // Breakdown row k (0-based) in document coordinates.
 break_row :: proc(l: Layout, k: i64) -> Rect_I {
-	return Rect_I{l.left, l.rows_top + k * l.row_h, l.cw, l.row_h}
+	return Rect_I{l.detail.x, l.rows_top + k * l.row_h, l.detail.w, l.row_h}
 }
 
 days_in_range :: proc(r: Range) -> i64 {

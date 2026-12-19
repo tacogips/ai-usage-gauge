@@ -132,6 +132,7 @@ Event_Kind :: enum u8 {
 
 Event :: struct {
 	panel: po.Panel,
+	side: po.Side,
 	kind:      Event_Kind,
 	w, h:      i64, // Resize
 	scale:     i64,
@@ -280,7 +281,7 @@ days :: proc(s: State) -> i64 {
 // Maximum offsets for the committed mode (independent of the active flag).
 max_offsets :: proc(s: State, src: Source) -> (mx, my: i64) {
 	m := mode_of(s, src)
-	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions, s.order)
+	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions, s.order, m == .Empty)
 	if !ok || (m != .Normal && m != .Empty) {
 		return 0, 0
 	}
@@ -379,7 +380,7 @@ focus_rect :: proc(l: Layout, n: State) -> (r: Rect_I, ok: bool) {
 // Smallest scroll that brings the focused item into the viewport.
 @(private)
 reveal :: proc(n: ^State, src: Source) {
-	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions, n.order)
+	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions, n.order, mode_of(n^,src) == .Empty)
 	if !ok {
 		return
 	}
@@ -525,8 +526,9 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			}
 			if n.drag.source != .None {
 				switch ev.pk {
-				case .Drag: po.step(&n.order, &n.drag, .Drag, ev.panel)
-				case .Up: po.step(&n.order, &n.drag, .Up, ev.panel)
+				case .Drag: po.step(&n.order, &n.drag, .Drag, ev.panel, ev.side)
+				case .Up:
+					if po.step(&n.order, &n.drag, .Up, ev.panel, ev.side) {clamp_offsets(n,src)}
 				case .Leave, .Down: n.drag = {}
 				case .Enter, .Move:
 				}

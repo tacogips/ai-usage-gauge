@@ -85,3 +85,30 @@ theorem order_roundtrip (xs : List Panel) :
   | nil => rfl
   | cons x xs ih => simp [List.map_cons, code_roundtrip, ih]
 end DashboardPanels
+
+namespace DashboardPanels
+-- Moving one tile to a row boundary or alongside an unpaired tile
+-- is insertion in a split of the remaining sequence.
+theorem insert_perm (p : Panel) (a b : List Panel) :
+    (a ++ p :: b).Perm (p :: (a ++ b)) := by
+  induction a with
+  | nil => exact .refl _
+  | cons x xs ih => exact (ih.cons x).trans (List.Perm.swap p x (xs ++ b))
+
+theorem drop_preserves (p : Panel) (a b c d : List Panel)
+    (same : a ++ b = c ++ d) :
+    (a ++ p :: b).Perm (c ++ p :: d) := by
+  apply (insert_perm p a b).trans
+  rw [same]
+  exact (insert_perm p c d).symm
+
+theorem two_columns (width : Nat) (fits : 588 ≤ width) :
+    255 ≤ (width - 12) / 2 - 32 ∧
+    255 ≤ width - 12 - (width - 12) / 2 - 32 := by omega
+
+def tileCode (p : Panel) (left : Bool) := code p + if left then 16 else 0
+theorem tile_roundtrip (p : Panel) (left : Bool) :
+    let n := tileCode p left
+    (parseCode (if n ≥ 65 then n - 16 else n), decide (n ≥ 65)) = (some p, left) := by
+  cases p <;> cases left <;> rfl
+end DashboardPanels

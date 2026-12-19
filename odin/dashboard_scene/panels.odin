@@ -110,10 +110,12 @@ compose_sidebar :: proc(b: ^Builder) {
 		panel_text(b,"⚙" if action == .Settings else "↻",slot,18,INK,.Center)
 	}
 	glass_panel(b,l.sections[.Overview])
-	panel_text(b,"Overview",{l.left,l.sections[.Overview].y+10,l.cw,32},15,INK)
+	ov := l.sections[.Overview]
+	panel_text(b,"Overview",{ov.x+16,ov.y+10,ov.w-64,32},15,INK)
 	if b.src.subscriptions.count > 0 { subscription_panel(b) }
 	if b.mode != .Empty {
-		for top in l.chart_top { glass_panel(b,{x,top-16,w,dst.CHART_H+26}) }
+		chart := l.sections[.Charts]
+		for top in l.chart_top { glass_panel(b,{chart.x,top-16,chart.w,dst.CHART_H+26}) }
 		glass_panel(b,l.sections[.Detail])
 	}
 	for id in po.DEFAULT {
@@ -123,9 +125,19 @@ compose_sidebar :: proc(b: ^Builder) {
 		for i in 0..<3 {
 			b_fill(b,abs_to_screen(b,{r.x+r.w-32,r.y+20+4*i64(i),14,2}),color)
 		}
-		if b.st.drag.over == id && b.st.drag.source != id {
-			b_ring(b,abs_to_screen(b,r),2,MINT)
+	}
+	if g := b.st.drag; g.over != .None {
+		row := l.rows[g.over]
+		switch g.side {
+		case .Before: row.h = 4
+		case .After: row.y += row.h-4; row.h = 4
+		case .Left: row.w = (row.w-dst.GAP)/2
+		case .Right:
+			offset := (row.w-dst.GAP)/2+dst.GAP
+			row.x += offset
+			row.w -= offset
 		}
+		b_ring(b,abs_to_screen(b,row),2,MINT)
 	}
 }
 
@@ -144,7 +156,7 @@ overview :: proc(b: ^Builder) {
 			caption = "Today" if b.st.range == .Today else fmts(b,"Last %d days",dst.days_in_range(b.st.range))
 		case 1:
 			title = "Weekly Budget" if budget.weekly else "Daily Budget"
-			if r.w >= 264 && (!budget.configured || !budget.measured) {
+			if r.w >= 250 && (!budget.configured || !budget.measured) {
 				progress_ring(b,r.x+36,r.y+40,0,DIM,"—")
 				r.x += 60
 				r.w -= 60
@@ -168,7 +180,7 @@ overview :: proc(b: ^Builder) {
 					color = {1,0.38,0.41,1}
 					amount = color
 				}
-				if r.w >= 264 {
+				if r.w >= 250 {
 					label := fmts(b,"%d%%",filled)
 					caption = "Used"
 					if amount != INK { label,caption = ">100%", "Over budget" }
@@ -201,12 +213,13 @@ quota_primary :: proc(w,h: i16) -> i16 {
 
 subscription_panel :: proc(b: ^Builder) {
 	l := b.l
-	top := l.sections[.Subscription].y
+	section := l.sections[.Subscription]
+	top := section.y
 	glass_panel(b,l.sections[.Subscription])
-	panel_text(b,"Subscription Usage",{l.left,top+8,l.cw,30},15,INK)
+	panel_text(b,"Subscription Usage",{section.x+16,top+8,section.w-64,30},15,INK)
 	names := [5]string{"Claude Code","Codex","Gemini","Kiro","Muse"}
 	for item,i in b.src.subscriptions.items[:b.src.subscriptions.count] {
-		slot := dst.Rect_I{l.left+i64(i%2)*(l.card_w+dst.GAP),top+44+i64(i/2)*112,l.card_w,100}
+		slot := dst.Rect_I{section.x+16+i64(i)%l.sub_cols*(l.sub_width+dst.GAP),top+44+i64(i)/l.sub_cols*112,l.sub_width,100}
 		rounded(b,abs_to_screen(b,slot),7,TILE)
 		name := names[item.provider]
 		if item.stale { name = fmts(b,"%s  ·  Not current",name) }

@@ -104,12 +104,12 @@ p=odin/dashboard_scene/panel_order
 .raven/raven quint check "$p/order.qnt"
 quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/replay" -vet -out:"$d/replay"
-"$d/replay" "$d/forwardTest.itf.json" "$d/backwardTest.itf.json" "$d/cancelTest.itf.json" "$d/restartTest.itf.json"
+"$d/replay" "$d/forwardTest.itf.json" "$d/backwardTest.itf.json" "$d/cancelTest.itf.json" "$d/restartTest.itf.json" "$d/twoPairsTest.itf.json"
 python -B - "$d" <<'PYTHON'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
 trace = json.loads((d / "forwardTest.itf.json").read_text())
-panels = trace["states"][-1]["panels"]
+panels = trace["states"][-1]["rows"]
 panels[0] = panels[1]
 (d / "duplicate.json").write_text(json.dumps(trace))
 PYTHON
@@ -123,7 +123,8 @@ GAUGE_G2=baseline odin test odin/gauge_app/app -vet -collection:gekko=vendor/gek
 GAUGE_G2=restore "$d/restart"
 printf '2214' >"$d/state/dashboard-panels-v1"
 GAUGE_G2=corrupt "$d/restart"
-test "$(cat "$d/state/dashboard-panels-v1")" = 2134
+test "$(cat "$d/state/dashboard-panels-v1")" = A234
+GAUGE_G2=paired "$d/restart"
 '''
 
 [tasks.test]
