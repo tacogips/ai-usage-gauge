@@ -35,16 +35,25 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, c
 	if check_rings {
 		// Count coloured pixels in the annulus, excluding the label and bars.
 		// Positions are fixed independently of the layout implementation.
-		scale := px.width/960
-		testing.expect(t, (scale == 1 || scale == 2) && px.height == 720*scale)
-		if px.width != 960*scale || px.height != 720*scale || scale < 1 {return}
-		for pct,i in ([5]int{25,61,47,59,25}) {
+		compact := px.width == 320 || px.width == 640
+		width,height := 320 if compact else 960, 1440 if compact else 720
+		scale := px.width/width
+		if !testing.expect(t, (scale == 1 || scale == 2) && px.width == width*scale && px.height == height*scale) {return}
+		expected := [6]int{25,61,47,59,25,75}
+		for pct,i in expected {
+			if !compact && i == 5 {break}
 			cx := 647 if i == 0 || i%2 == 0 else 318
 			cy := (432 if i < 3 else 544) - (256 if moved else 0)
 			if i == 0 {cy = 168 + (286 if moved else 0)}
 			if paired {
 				cx = 318 if i == 0 else 663
 				cy = 260 if i == 0 else 176+112*(i-1)
+			}
+			if compact {
+				// Two filters above the first header, then a single column.
+				cx = 68
+				cy = 408 + 112*(i-1) + (0 if moved else 440)
+				if i == 0 {cy = 492 + (622 if moved else 0)}
 			}
 			coloured, samples := 0,0
 			for dy in -24*scale..<24*scale {
@@ -130,4 +139,16 @@ visual_interactions :: proc(t: ^testing.T) {
 	_,e := scene.on_resize(&s,960,720,1,960,720)
 	if !testing.expect_value(t,e,scene.Error.None) {return}
 	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-pair.png",dir),true,false,true)
+
+	input.subscriptions.count = 5
+	input.subscriptions.items[4] = {3,75,-1,false}
+	if !testing.expect_value(t,scene.replace_source(&s,input),scene.Error.None) {return}
+	_,compact_err := scene.on_resize(&s,320,1440,1,320,1440)
+	if !testing.expect_value(t,compact_err,scene.Error.None) {return}
+	visual_save(t,&p,&s,fmt.tprintf("%s/compact.png",dir),true)
+	for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+		_,drag_err := scene.on_pointer(&s,k,279,770 if i == 0 else 330)
+		if !testing.expect_value(t,drag_err,scene.Error.None) {return}
+	}
+	visual_save(t,&p,&s,fmt.tprintf("%s/compact-moved.png",dir),true,true)
 }
