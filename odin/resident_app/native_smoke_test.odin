@@ -69,10 +69,13 @@ fixture_destroy :: proc(f: ^Fixture) {
 }
 
 snapshot_for :: proc(f: Fixture, revision: u64, spend_mag: u64) -> Snapshot {
+	// Tenths of a dollar must be canonical before the dashboard reads them.
+	spend,err := uw.decimal_make(u128(spend_mag),1,false)
+	assert(err == .None)
 	return Snapshot {
 		revision = revision,
 		tray = tm.Input {
-			sample = tm.Sample{present = true, spend = uw.Decimal{mag = u128(spend_mag), scale = 1}},
+			sample = tm.Sample{present = true, spend = spend},
 			budget = tm.OptDecimal{present = true, value = uw.Decimal{mag = 10}},
 			cycle = uw.Cycle{kind = .Daily},
 			pie_mask = tm.BUDGET_BIT,

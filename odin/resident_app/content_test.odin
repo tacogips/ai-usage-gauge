@@ -57,6 +57,10 @@ content_transactions_preserve_scene_and_reject_invalid_source :: proc(t: ^testin
 	total2 := v2.total.tokens
 	testing.expect(t, total1 != total2)
 	invalid := two
+	// A noncanonical budget amount is rejected without replacing the scene.
+	invalid.tray.sample.spend = {mag=10,scale=1}
+	testing.expect_value(t, apply_content(a, &invalid, sc.allocator), ds.Error.Malformed)
+	invalid = two
 	invalid.source.table.days = nil
 	testing.expect(t, apply_content(a, &invalid, sc.allocator) != .None)
 	v3, ok3 := ds.query_view(scene, .Days30, 0)
