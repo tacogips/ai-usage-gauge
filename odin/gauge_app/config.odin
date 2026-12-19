@@ -66,23 +66,84 @@ push_file :: proc(specs: ^[dynamic]File_Spec, raw_path: string, src: S.Source, c
 	return .None
 }
 
-// parse validates argv (without program name). Bounds: 1..128 exact files,
-// <=2048 bytes per resolved path, <=256 per conversation, <=512 KiB total
-// argument bytes, no unknown/repeated scalars, no duplicate paths or file
-// identities, no symlinks or special files among existing inputs. A missing
-// input file is admitted here and fails recoverably at scan time instead.
-parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Config_Error) {
+// Presence-aware resident options (storage startup): every flag is
+// optional except exactly one --state-dir; explicitly-present fields
+// override stored preferences, absent fields never overwrite them
+// (notably the refresh default of 60). Owned by destroy_options.
+Name_Raw :: struct {
+	directory: string, // owned clone, exact bytes (opaque key)
+	label:     string, // owned clone, raw (validated/trimmed at merge)
+}
+
+Options :: struct {
+	state_dir:       string, // owned clone, absolute cleaned
+	clear_cache:     bool,
+	files:           []File_Spec, // owned
+	has_files:       bool,
+	has_budget:      bool,
+	budget_cents:    u64,
+	has_refresh:     bool,
+	refresh_secs:    u32, // 60 default; meaningful only with has_refresh
+	has_cycle:       bool,
+	cycle:           Cycle_Kind,
+	names:           []Name_Raw, // owned
+	has_names:       bool,
+	directories:     []string, // owned, --directory values
+	has_directories: bool,
+	all_directories: bool,
+	device_inodes:   [MAX_FILES][2]u64,
+	ident_count:     int,
+	allocator:       mem.Allocator,
+}
+
+destroy_options :: proc(o: ^Options) {
+	if o == nil { return }
+	a := o.allocator
+	if a.procedure == nil { a = context.allocator }
+	if o.state_dir != "" { delete(o.state_dir, a) }
+	for f in o.files {
+		if f.path != "" { delete(f.path, a) }
+		if f.conversation != "" { delete(f.conversation, a) }
+	}
+	if o.files != nil { delete(o.files, a) }
+	for n in o.names {
+		if n.directory != "" { delete(n.directory, a) }
+		if n.label != "" { delete(n.label, a) }
+	}
+	if o.names != nil { delete(o.names, a) }
+	for d in o.directories { if d != "" { delete(d, a) } }
+	if o.directories != nil { delete(o.directories, a) }
+	o^ = {}
+}
+
+// parse_options validates argv (without program name) presence-aware.
+// Bounds: <=128 exact files, <=2048 bytes per resolved path, <=256 per
+// conversation, <=512 KiB total argument bytes, no unknown/repeated
+// scalars, no duplicate paths/file identities/directory keys, no
+// symlinks or special files among existing inputs. A missing input
+// file is admitted and fails recoverably at scan time instead.
+// Zero files is allowed here (stored selection may be restored);
+// the strict `parse` wrapper below still requires 1..128 files.
+parse_options :: proc(args: []string, allocator: mem.Allocator) -> (opts: Options, err: Config_Error) {
 	a := allocator
 	if a.procedure == nil { a = context.allocator }
+	opts.allocator = a
+	opts.refresh_secs = 60
 
 	state_dir: string
 	seen_state := false
 	seen_budget := false
 	seen_refresh := false
+	seen_cycle := false
+	seen_clear := false
+	seen_all_dirs := false
 	has_budget := false
 	budget_cents: u64
 	refresh_secs: u32 = 60
+	cycle := Cycle_Kind.Daily
 	total := 0
+	names := make([dynamic]Name_Raw, 0, 4, a)
+	dirs := make([dynamic]string, 0, 4, a)
 
 	specs := make([dynamic]File_Spec, 0, 8, a)
 	defer {
@@ -91,8 +152,15 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 				if f.path != "" { delete(f.path, a) }
 				if f.conversation != "" { delete(f.conversation, a) }
 			}
+			for n in names {
+				if n.directory != "" { delete(n.directory, a) }
+				if n.label != "" { delete(n.label, a) }
+			}
+			for d in dirs { if d != "" { delete(d, a) } }
 		}
 		if specs != nil { delete(specs) }
+		if names != nil { delete(names) }
+		if dirs != nil { delete(dirs) }
 	}
 
 	add_bytes :: proc(total: ^int, s: string) -> bool {
@@ -145,6 +213,59 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			if !add_bytes(&total, conv) || !add_bytes(&total, args[i + 1]) { err = .Usage; return {}, err }
 			if e := push_file(&specs, args[i + 1], .Antigravity, conv, a); e != .None { err = e; return {}, err }
 			i += 1
+		case "--cycle":
+			if seen_cycle { err = .Usage; return {}, err }
+			seen_cycle = true
+			i += 1
+			if i >= len(args) { err = .Usage; return {}, err }
+			if !add_bytes(&total, args[i]) { err = .Usage; return {}, err }
+			switch args[i] {
+			case "daily": cycle = .Daily
+			case "weekly": cycle = .Weekly
+			case: err = .Usage; return {}, err
+			}
+		case "--clear-cache":
+			if seen_clear { err = .Usage; return {}, err }
+			seen_clear = true
+		case "--all-directories":
+			if seen_all_dirs { err = .Usage; return {}, err }
+			seen_all_dirs = true
+			if len(dirs) > 0 { err = .Usage; return {}, err }
+		case "--directory":
+			if seen_all_dirs { err = .Usage; return {}, err }
+			i += 1
+			if i >= len(args) { err = .Usage; return {}, err }
+			if !add_bytes(&total, args[i]) { err = .Usage; return {}, err }
+			dval := args[i]
+			if len(dval) == 0 || len(dval) > 4096 || !utf8.valid_string(dval) { err = .Usage; return {}, err }
+			for r in dval { if r < 0x20 || (r >= 0x7f && r < 0xa0) { err = .Usage; return {}, err } }
+			for d in dirs { if d == dval { err = .Usage; return {}, err } }
+			if len(dirs) >= 128 { err = .Usage; return {}, err }
+			owned_d, derr := strings.clone(dval, a)
+			if derr != nil { err = .Allocation; return {}, err }
+			if append(&dirs, owned_d) == 0 { delete(owned_d, a); err = .Allocation; return {}, err }
+		case "--name":
+			i += 1
+			if i + 1 >= len(args) { err = .Usage; return {}, err }
+			ndir := args[i]
+			nlab := args[i + 1]
+			if !add_bytes(&total, ndir) || !add_bytes(&total, nlab) { err = .Usage; return {}, err }
+			if len(ndir) == 0 || len(ndir) > 4096 || !utf8.valid_string(ndir) { err = .Usage; return {}, err }
+			for r in ndir { if r < 0x20 || (r >= 0x7f && r < 0xa0) { err = .Usage; return {}, err } }
+			for n in names { if n.directory == ndir { err = .Usage; return {}, err } }
+			if len(names) >= 256 { err = .Usage; return {}, err }
+			// Raw label control/length validation (N5 order lives in
+			// the merge via storage.prepare_directory_label; here we
+			// only bound the raw bytes so trim/delete can apply).
+			if len(nlab) > 4096 || !utf8.valid_string(nlab) { err = .Usage; return {}, err }
+			owned_dir, derr1 := strings.clone(ndir, a)
+			if derr1 != nil { err = .Allocation; return {}, err }
+			owned_lab, derr2 := strings.clone(nlab, a)
+			if derr2 != nil { delete(owned_dir, a); err = .Allocation; return {}, err }
+			if append(&names, Name_Raw{directory = owned_dir, label = owned_lab}) == 0 {
+				delete(owned_dir, a); delete(owned_lab, a); err = .Allocation; return {}, err
+			}
+			i += 1
 		case:
 			err = .Usage; return {}, err
 		}
@@ -155,7 +276,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	clean_state, ok := clean_abs_path(state_dir, a)
 	if !ok { err = .State_Dir; return {}, err }
 	defer if err != .None { delete(clean_state, a) }
-	if len(specs) == 0 || len(specs) > MAX_FILES { err = .Files; return {}, err }
+	if len(specs) > MAX_FILES { err = .Files; return {}, err }
 
 	idents: [MAX_FILES][2]u64
 	ident_count := 0
@@ -183,19 +304,65 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	}
 
 	files, ferr := make([]File_Spec, len(specs), a)
-	if ferr != nil { err = .Allocation; return {}, err }
+	if ferr != nil && len(specs) > 0 { err = .Allocation; return {}, err }
 	copy(files, specs[:])
-	cfg = Config{
-		state_dir = clean_state,
-		files = files,
-		has_budget = has_budget,
-		budget_cents = budget_cents,
-		refresh_secs = refresh_secs,
-		allocator = a,
-		ident_count = ident_count,
+	name_list, nerr := make([]Name_Raw, len(names), a)
+	if nerr != nil && len(names) > 0 { err = .Allocation; return {}, err }
+	copy(name_list, names[:])
+	dir_list, derr := make([]string, len(dirs), a)
+	if derr != nil && len(dirs) > 0 { err = .Allocation; return {}, err }
+	copy(dir_list, dirs[:])
+	opts.state_dir = clean_state
+	opts.clear_cache = seen_clear
+	opts.files = files
+	opts.has_files = len(specs) > 0
+	opts.has_budget = has_budget
+	opts.budget_cents = budget_cents
+	opts.has_refresh = seen_refresh
+	opts.refresh_secs = refresh_secs
+	opts.has_cycle = seen_cycle
+	opts.cycle = cycle
+	opts.names = name_list
+	opts.has_names = len(names) > 0
+	opts.directories = dir_list
+	opts.has_directories = len(dirs) > 0
+	opts.all_directories = seen_all_dirs
+	opts.ident_count = ident_count
+	copy(opts.device_inodes[:], idents[:])
+	// Ownership of clean_state and file/name/dir strings transfers to opts.
+	return opts, .None
+}
+
+// parse is the strict historical wrapper: 1..128 files required and
+// the storage-only flags (--cycle/--name/--directory/--all-directories/
+// --clear-cache) are rejected as usage errors.
+parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Config_Error) {
+	opts, oe := parse_options(args, allocator)
+	if oe != .None { return {}, oe }
+	if opts.clear_cache || opts.has_cycle || opts.has_names || opts.has_directories || opts.all_directories {
+		destroy_options(&opts)
+		return {}, .Usage
 	}
-	copy(cfg.device_inodes[:], idents[:])
-	// Ownership of clean_state and file strings transfers to cfg.
+	if !opts.has_files {
+		destroy_options(&opts)
+		return {}, .Files
+	}
+	cfg = Config{
+		state_dir = opts.state_dir,
+		files = opts.files,
+		has_budget = opts.has_budget,
+		budget_cents = opts.budget_cents,
+		refresh_secs = opts.refresh_secs,
+		allocator = opts.allocator,
+		ident_count = opts.ident_count,
+	}
+	copy(cfg.device_inodes[:], opts.device_inodes[:])
+	// Ownership transfers to cfg; remaining option slices are empty here.
+	opts.state_dir = ""
+	opts.files = nil
+	opts.names = nil
+	opts.directories = nil
+	destroy_options(&opts)
 	return cfg, .None
 }
 

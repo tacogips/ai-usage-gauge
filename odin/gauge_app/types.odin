@@ -273,4 +273,5 @@ Result :: struct {
 	outcome:  Outcome,
 	diagnostic: Diagnostic,
 	projection: Projection, // valid only when outcome == .Ok
+	uncached: bool, // derived generation absent/stale/overflow (diagnostic only)
 }

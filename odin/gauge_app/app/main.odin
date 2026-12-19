@@ -16,9 +16,11 @@ import "core:fmt"
 import "core:os"
 import "core:strings"
 import "core:sys/posix"
+import "core:time"
 import gauge ".."
 import ra "../../resident_app"
 import tm "../../tray_model"
+import storage "../../usage_storage"
 
 Day_Slice :: ra.Day_Slice
 Session_Slice :: ra.Session_Slice
@@ -64,6 +66,28 @@ Ctx :: struct {
 	feedback:        [gauge.MAX_REASON_BYTES]u8,
 	feedback_len:    u8,
 	launch:          gauge.Launch_Adapter, // injected; zero = Unavailable
+	// Storage state (nil-store tests construct Ctx manually and skip
+	// persistence; production startup populates all of these).
+	store:           storage.Store,
+	has_store:       bool,
+	prefs:           storage.Preferences,
+	prefs_rev:       storage.Revision,
+	names:           []storage.Name_Pair,
+	dir_filter:      []string,
+}
+
+stamps_still_match :: proc(stamps: [gauge.MAX_FILES]gauge.File_Stamp, n: int) -> bool {
+	for i in 0 ..< n {
+		st := stamps[i]
+		info, err := os.lstat(st.path, context.temp_allocator)
+		if err != nil { return false }
+		if u64(info.device) != st.dev || u64(info.inode) != st.ino ||
+			u64(info.size) != st.size ||
+			time.time_to_unix_nano(info.modification_time) != st.mtime_nano {
+			return false
+		}
+	}
+	return true
 }
 
 now_mono_secs :: proc() -> i64 {
@@ -116,6 +140,7 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 	}
 	if eff.dispatch {
 		gauge.clear_stop(&c.worker)
+		gauge.set_request_dirs(&c.worker, c.dir_filter)
 		if !gauge.dispatch(&c.worker, eff.dispatch_job) {
 			// Slot busy is a coordinator bug; fail closed via quit.
 			c.want_quit = true
@@ -129,9 +154,42 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 	}
 }
 
+// try_persist_edit previews a durable edit through the production
+// pure step and saves preferences BEFORE the edit is assigned,
+// executed or acknowledged. Precommit failure keeps the previous
+// committed record, live settings and panel draft untouched.
+try_persist_edit :: proc(c: ^Ctx, ev: gauge.Event) -> bool {
+	preview, _ := gauge.step(c.state, ev)
+	if !gauge.settings_durable_differs(c.state.settings, preview.settings) {
+		return true // display-only (e.g. login) or invalid/inert edit
+	}
+	cand, ok := gauge.build_preferences_owned(&c.cfg, preview.settings, c.names, c.dir_filter, c.allocator)
+	if !ok {
+		gauge.panel_set_feedback(&c.panel, "Settings could not be saved; your draft is kept")
+		set_ctx_feedback(c, "Settings could not be saved; retry")
+		c.publish_pending = true
+		return false
+	}
+	rev, _, serr := storage.save_preferences(&c.store, c.prefs_rev, &cand)
+	if serr != .None {
+		storage.destroy_preferences(&cand, c.allocator)
+		gauge.panel_set_feedback(&c.panel, "Settings could not be saved; your draft is kept")
+		set_ctx_feedback(c, "Settings could not be saved; retry")
+		c.publish_pending = true
+		return false
+	}
+	storage.destroy_preferences(&c.prefs, c.allocator)
+	c.prefs = cand
+	c.prefs_rev = rev
+	return true
+}
+
 do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	ev := ev_in
 	ev.binding_key = binding_key_now(c)
+	if c.has_store && (ev.kind == .Edit_Display || ev.kind == .Edit_Query) {
+		if !try_persist_edit(c, ev) { return {} }
+	}
 	// Explicit user-driven lifecycle progress clears transient
 	// launch feedback before the transition (B2).
 	if ev.kind == .Refresh || ev.kind == .Edit_Query || ev.kind == .Cancel {
@@ -348,6 +406,15 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 	case .OpenSettings:
 		gauge.panel_open(&c.panel, s.settings)
 		if c.feedback_len > 0 { gauge.panel_set_feedback(&c.panel, ctx_feedback(c)) }
+		// Selected-directory summary fills feedback only when no real
+		// transient feedback is present (N7, UTF-8-boundary clipped).
+		if c.panel.feedback_len == 0 && len(c.dir_filter) > 0 {
+			summary := gauge.selected_directory_summary(c.names, c.dir_filter, c.allocator)
+			if summary != "" {
+				gauge.panel_set_feedback(&c.panel, summary)
+				delete(summary, c.allocator)
+			}
+		}
 		c.open_requested = true
 	case .SetLaunchAtLogin:
 		// Injected adapter (B2): production injects launch_get/set in
@@ -485,10 +552,47 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 	}
 
-	// Worker completion: poll only, never wait.
+	// Worker completion: poll only, never wait. The paired stage is
+	// fenced against PRE-completion state (job, epoch, cancel,
+	// stopping, base) and source stamps are revalidated before any
+	// install; a changed source delivers a recoverable Changed
+	// failure for the matching job plus a coalesced refresh.
 	if gauge.completion_ready(&c.worker) {
-		if res, got := gauge.take_completion(&c.worker); got {
-			_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
+		res, stage, has_stage, stamps, stamp_n, got := gauge.take_completion_stage(&c.worker)
+		if got {
+			changed := false
+			if has_stage {
+				installable := c.has_store &&
+					res.id != 0 && res.id == stage.binding.ticket &&
+					res.epoch == stage.binding.epoch &&
+					(res.outcome == .Ok || (res.outcome == .Err && res.diagnostic.stage == gauge.Stage.Quality))
+				if installable && !stamps_still_match(stamps, stamp_n) {
+					changed = true
+					storage.discard(&stage)
+					cres := res
+					cres.outcome = .Err
+					cres.projection = {}
+					cres.uncached = true
+					d: gauge.Diagnostic
+					d.stage = .Scan
+					d.code = 77
+					gauge.set_reason(&d, "Sources changed during refresh; retrying with fresh data")
+					cres.diagnostic = d
+					_ = do_step(c, gauge.Event{kind = .Complete, result = cres, now_mono = now_mono_secs()})
+					_ = do_step(c, gauge.Event{kind = .Refresh})
+				} else if installable {
+					_, ierr := storage.install(&c.store, &stage, c.state.issued_job, c.state.settings_epoch, c.state.canceled, c.state.stopping)
+					if ierr != .None {
+						set_ctx_feedback(c, "Derived cache update failed; showing live result")
+						c.publish_pending = true
+					}
+				} else {
+					storage.discard(&stage)
+				}
+			}
+			if !changed {
+				_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
+			}
 		}
 	}
 
@@ -667,75 +771,189 @@ main :: proc() {
 	os.exit(code)
 }
 
-run_app :: proc(allocator: mem.Allocator) -> int {
-	cfg, cerr := gauge.parse(os.args[1:], allocator)
-	if cerr != .None {
-		fmt.eprintfln("gauge: invalid arguments (%v)", cerr)
-		return 2
+// shutdown_ctx stops and joins the worker, drains/discards any
+// paired stage, frees banks/config/prefs, and releases the storage
+// lock LAST. Safe on partially-built contexts.
+shutdown_ctx :: proc(c: ^Ctx) {
+	if c == nil { return }
+	gauge.signal_stop(&c.worker)
+	gauge.stop_worker(&c.worker)
+	_, stage, has_stage, _, _, _ := gauge.take_completion_stage(&c.worker)
+	if has_stage { storage.discard(&stage) }
+	gauge.destroy_worker(&c.worker)
+	free_banks(c)
+	gauge.destroy_config(&c.cfg)
+	storage.destroy_preferences(&c.prefs, c.allocator)
+	gauge.free_names_dirs(c.names, c.dir_filter, c.allocator)
+	c.names = nil
+	c.dir_filter = nil
+	if c.has_store {
+		storage.close(&c.store)
+		c.has_store = false
 	}
-	ctx := Ctx{allocator = allocator, offered_idx = -1}
-	ctx.cfg = cfg
-	ctx.launch = gauge.Launch_Adapter{get = launch_get, set = launch_set}
-	// Registered first so LIFO exit releases the lock LAST, after
-	// destroy_worker (joins the thread) and destroy_config (N3).
-	// release_lock is a no-op until has_lock is set.
-	defer release_lock(&ctx)
-	defer gauge.destroy_config(&ctx.cfg)
-	// Banks via defer (N3): every early return after the first
-	// build_snapshot frees them; bank_free is idempotent.
-	defer free_banks(&ctx)
-	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
+	release_lock(c)
+}
 
-	settings := gauge.default_settings(ctx.configured_mask)
-	settings.has_budget = cfg.has_budget
-	settings.budget_cents = cfg.budget_cents
-	settings.refresh_secs = cfg.refresh_secs
-	settings.enabled_mask = ctx.configured_mask
+// startup is the shared production entry for both executable builds
+// and the integration harness: parse presence-aware options, lock
+// the exclusive state directory, load+merge preferences, prepare
+// the Loading bank, persist merged changes BEFORE starting work,
+// then start the worker. Exit codes: 2 usage, 3 lock busy, 1 state/
+// IO failure. On success the caller owns the Ctx (shutdown_ctx).
+startup :: proc(args: []string, allocator: mem.Allocator, launch: gauge.Launch_Adapter) -> (^Ctx, int) {
+	opts, oe := gauge.parse_options(args, allocator)
+	if oe != .None {
+		fmt.eprintfln("gauge: invalid arguments (%v)", oe)
+		return nil, 2
+	}
+	if opts.clear_cache {
+		standalone := opts.has_files || opts.has_budget || opts.has_refresh || opts.has_cycle || opts.has_names || opts.has_directories || opts.all_directories
+		if standalone {
+			fmt.eprintfln("gauge: --clear-cache takes only --state-dir")
+			gauge.destroy_options(&opts)
+			return nil, 2
+		}
+		store, se := storage.open_locked(opts.state_dir, allocator)
+		if se == .Busy {
+			fmt.eprintfln("gauge: another instance holds the state directory lock")
+			gauge.destroy_options(&opts)
+			return nil, 3
+		}
+		if se != .None {
+			fmt.eprintfln("gauge: cannot lock the state directory (%v)", se)
+			gauge.destroy_options(&opts)
+			return nil, 1
+		}
+		_, ce := storage.clear_index(&store)
+		storage.close(&store)
+		gauge.destroy_options(&opts)
+		if ce != .None {
+			fmt.eprintfln("gauge: cache clear failed (%v)", ce)
+			return nil, 1
+		}
+		return nil, 0
+	}
+	ctx := new(Ctx, allocator)
+	if ctx == nil {
+		gauge.destroy_options(&opts)
+		return nil, 1
+	}
+	ctx.allocator = allocator
+	ctx.offered_idx = -1
+	ctx.launch = launch
+	fail :: proc(ctx: ^Ctx, opts: ^gauge.Options, loaded: ^storage.Preferences, has_loaded: bool, code: int) -> (^Ctx, int) {
+		if has_loaded && loaded != nil { storage.destroy_preferences(loaded, ctx.allocator) }
+		// shutdown_ctx is safe on partially-built contexts; avoid it
+		// pre-worker-init double paths by only calling when cfg set is
+		// indistinguishable: destroy_config/destroy_worker tolerate
+		// zero values, so always safe here.
+		shutdown_ctx(ctx)
+		free(ctx, ctx.allocator)
+		gauge.destroy_options(opts)
+		return nil, code
+	}
+	store, se := storage.open_locked(opts.state_dir, allocator)
+	if se == .Busy {
+		fmt.eprintfln("gauge: another instance holds the state directory lock")
+		gauge.destroy_options(&opts)
+		free(ctx, allocator)
+		return nil, 3
+	}
+	if se != .None {
+		fmt.eprintfln("gauge: cannot lock the state directory (%v)", se)
+		gauge.destroy_options(&opts)
+		free(ctx, allocator)
+		return nil, 1
+	}
+	ctx.store = store
+	ctx.has_store = true
+	loaded, lrev, le := storage.load_preferences(&ctx.store, allocator)
+	has_loaded := le == .None
+	loaded_ptr: ^storage.Preferences
+	if has_loaded { loaded_ptr = &loaded }
+	if le != .None && le != .Missing {
+		// Protected preferences: bytes/state untouched, even with
+		// explicit CLI flags. Distinct actionable diagnostic, exit 1.
+		fmt.eprintfln("gauge: preferences unreadable and preserved (%v); fix or remove preferences.bin and retry", le)
+		return fail(ctx, &opts, &loaded, false, 1)
+	}
+	if le == .Missing && !opts.has_files {
+		fmt.eprintfln("gauge: first launch needs explicit source files (e.g. --claude PATH) with --state-dir")
+		return fail(ctx, &opts, &loaded, false, 2)
+	}
+	cfg, settings, names, dirs, changed, me := gauge.merge_startup(&opts, loaded_ptr, allocator)
+	if me != .None {
+		fmt.eprintfln("gauge: merged configuration invalid (%v)", me)
+		return fail(ctx, &opts, &loaded, has_loaded, 1)
+	}
+	ctx.cfg = cfg
+	ctx.names = names
+	ctx.dir_filter = dirs
+	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
 	ctx.state = gauge.init_state(settings)
 	ctx.panel = {}
-
+	if has_loaded {
+		ctx.prefs = loaded
+		loaded = {}
+	} else {
+		ctx.prefs = {}
+	}
+	ctx.prefs_rev = lrev
 	if !gauge.init_worker(&ctx.worker, &ctx.cfg, allocator) {
 		fmt.eprintfln("gauge: worker init failed")
-		return 1
+		return fail(ctx, &opts, &loaded, false, 1)
 	}
-	defer gauge.destroy_worker(&ctx.worker)
-
-	busy, locked := acquire_lock(cfg.state_dir, &ctx)
-	if busy {
-		fmt.eprintfln("gauge: another instance holds the state directory lock")
-		return 3
-	}
-	if !locked {
-		fmt.eprintfln("gauge: cannot lock the state directory")
-		return 1
-	}
-
-	// Initial snapshot: revision 1 Loading in bank 0.
+	gauge.set_worker_store(&ctx.worker, &ctx.store)
 	ctx.accepted_idx = 0
-	if !build_snapshot(&ctx, 0, 1) { return 1 }
+	if !build_snapshot(ctx, 0, 1) {
+		fmt.eprintfln("gauge: initial snapshot failed")
+		return fail(ctx, &opts, &loaded, false, 1)
+	}
 	ctx.banks[0].snap.revision = 1
-
+	if changed {
+		cand, ok := gauge.build_preferences_owned(&ctx.cfg, ctx.state.settings, ctx.names, ctx.dir_filter, allocator)
+		if !ok {
+			fmt.eprintfln("gauge: cannot prepare preferences")
+			return fail(ctx, &opts, &loaded, false, 1)
+		}
+		rev, commit, serr := storage.save_preferences(&ctx.store, ctx.prefs_rev, &cand)
+		if serr != .None {
+			storage.destroy_preferences(&cand, allocator)
+			fmt.eprintfln("gauge: cannot save preferences (%v)", serr)
+			return fail(ctx, &opts, &loaded, false, 1)
+		}
+		storage.destroy_preferences(&ctx.prefs, allocator)
+		ctx.prefs = cand
+		ctx.prefs_rev = rev
+		if commit == .Replaced_Unsynced {
+			fmt.eprintfln("gauge: warning: preferences saved but durability is uncertain; restart to resume writes")
+		}
+	}
+	gauge.destroy_options(&opts)
 	if !gauge.start_worker(&ctx.worker) {
 		fmt.eprintfln("gauge: worker start failed")
-		return 1
+		// opts already destroyed: shutdown without it.
+		shutdown_ctx(ctx)
+		free(ctx, allocator)
+		return nil, 1
 	}
+	return ctx, 0
+}
 
+run_app :: proc(allocator: mem.Allocator) -> int {
+	ctx, code := startup(os.args[1:], allocator, gauge.Launch_Adapter{get = launch_get, set = launch_set})
+	if ctx == nil { return code }
 	rep := ra.run(ra.Config{
 		instance = 1,
 		initial = &ctx.banks[0].snap,
 		next = app_next,
 		action = app_action,
 		observe = app_observe,
-		user = &ctx,
+		user = ctx,
 		allocator = allocator,
 	})
-
-	// Signal, join once outside run, drain; banks are released by
-	// the free_banks defer and the lock last (N3).
-	gauge.signal_stop(&ctx.worker)
-	gauge.stop_worker(&ctx.worker)
-	_, _ = gauge.take_completion(&ctx.worker)
-
+	shutdown_ctx(ctx)
+	free(ctx, allocator)
 	clean := rep.severity == .Clean || rep.severity == .Recovered
 	if !clean {
 		fmt.eprintfln("gauge: resident finished with severity %v (first error %v at %v)", rep.severity, rep.first_error.code, rep.first_error.stage)
