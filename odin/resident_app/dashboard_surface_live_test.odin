@@ -612,6 +612,10 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		}
 		// Hover then pin on a nonzero day bar (30-day range after the
 		// focused range click above).
+		// At 800 pt the Overview stacks four cards. Scroll through
+		// the production input path before picking the chart below it.
+		_, scroll_err := ds.on_wheel(&sc, 400, 300, 0, -300, true)
+		surface_check(c, scroll_err == .None && ds.observe(&sc).state.sy == 300, "s2_chart_scroll")
 		day_x, day_y: f64
 		day_idx: i64 = -1
 		for i in i64(0) ..< dst.days_in_range(.Days30) {
