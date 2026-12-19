@@ -29,7 +29,7 @@ NEW_GATES = {
     "s3_settings_clear_blur", "s3_settings_return_redraw",
     "s3_settings_return_clear", "s3_settings_return_range",
     "s3_resize_refocus_send", "s3_resize_focus_established",
-    "s3_resize_focus_kept",
+    "s3_resize_focus_kept", "s3_click_wheel", "s3_click_wheel_restore",
 }
 
 

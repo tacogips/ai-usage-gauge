@@ -976,6 +976,18 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				} else if surface_settled_newer(c, v) {
 					if obs, ook := test_scene_observe(); ook {
 						surface_check(c, obs.state.pin == c.pin_before && !obs.state.chart.held && obs.state.hover.kind == .None, "s3_click_released")
+						x, y, found := test_scene_target_point(dst.Target{.Day, c.day_index, .Cost})
+						// A click must release the plot and pass vertical wheel input to the page.
+						step: i64 = 1 if obs.state.sy < obs.max_sy else -1
+						if found {test_chart_scroll(x, y, -f64(step))}
+						moved, ok := test_scene_observe()
+						surface_check(c, found && ok && moved.state.sy == obs.state.sy+step &&
+							moved.state.sx == obs.state.sx && !moved.state.chart.held &&
+							moved.state.pin == c.pin_before, "s3_click_wheel")
+						if found {test_chart_scroll(x, y, f64(step))}
+						back, restored := test_scene_observe()
+						surface_check(c, restored && back.state.sy == obs.state.sy &&
+							back.state.sx == obs.state.sx, "s3_click_wheel_restore")
 					}
 					c.stage = 2
 					c.sub = 0

@@ -159,6 +159,14 @@ when ODIN_TEST {
 		return ds.find_target_point(&sc.attempt.sc, t)
 	}
 
+	// Deliver at a deterministic plot location without moving the user's cursor.
+	@(private = "package")
+	test_chart_scroll :: proc(x, y, dy: f64) {
+		if test_scope == nil || test_scope.attempt == nil {return}
+		a := test_scope.attempt
+		h_scroll(a.win, &a.host, {x=x, y=y, dy=dy, precise=true})
+	}
+
 	@(private = "package")
 	test_scene_observe :: proc() -> (ds.Observation, bool) {
 		sc := test_scope
