@@ -2,6 +2,7 @@
 """Offline checks for the locally built developer bundle; never start its GUI."""
 import fcntl
 import os
+import signal
 from pathlib import Path
 import subprocess
 import sys
@@ -34,9 +35,17 @@ def main():
     # Use disposable namespaces for fault injection. No other builder can
     # replace the reference app while a preservation assertion is running.
     for script in ('test_gauge_bundle_workflow.py', 'test_gauge_bundle_paths.py',
-                   'test_gauge_publication.py'):
-        subprocess.run([sys.executable, '-B', str(ROOT / 'tests' / script), '-v'],
-                       check=True, timeout=2400)
+                   'test_gauge_output.py', 'test_gauge_publication.py'):
+        process = subprocess.Popen([sys.executable, '-B', str(ROOT / 'tests' / script), '-v'],
+                                   start_new_session=True)
+        try:
+            status = process.wait(timeout=2400)
+        except BaseException:
+            os.killpg(process.pid, signal.SIGKILL)
+            process.wait()
+            raise
+        if status:
+            raise subprocess.CalledProcessError(status, process.args)
     print('Bundle validation and failed-compiler preservation passed')
 
 

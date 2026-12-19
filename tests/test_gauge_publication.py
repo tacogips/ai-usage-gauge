@@ -26,6 +26,33 @@ def snapshot(path):
             for p in [path, *sorted(path.rglob("*"))]]
 
 
+def run_workers(command, cwd, timeout=1400, popen=subprocess.Popen):
+    reader, writer = os.pipe()
+    workers = []
+    try:
+        for _ in range(2):
+            workers.append(popen([*command, str(reader)], cwd=cwd, pass_fds=(reader,)))
+        os.close(reader)
+        reader = None
+        os.close(writer)
+        writer = None
+        return [worker.wait(timeout=timeout) for worker in workers]
+    finally:
+        if reader is not None:
+            os.close(reader)
+        if writer is not None:
+            os.close(writer)
+        for worker in workers:
+            if worker.poll() is None:
+                worker.terminate()
+        for worker in workers:
+            try:
+                worker.wait(timeout=5)
+            except subprocess.TimeoutExpired:
+                worker.kill()
+                worker.wait()
+
+
 @unittest.skipUnless(sys.platform == "darwin", "macOS bundle")
 class Publication(unittest.TestCase):
     def setUp(self):
@@ -167,15 +194,23 @@ class Publication(unittest.TestCase):
                                                                       side_effect=OSError("swap")):
             self.reject()
 
+    def test_worker_start_failure_reaps_child(self):
+        started = []
+        def fail_second(*args, **kwargs):
+            if started:
+                raise OSError("injected startup failure")
+            child = subprocess.Popen(*args, **kwargs)
+            started.append(child)
+            return child
+        with self.assertRaises(OSError):
+            run_workers([sys.executable, "-c", "import time; time.sleep(60)"],
+                        self.repo, popen=fail_second)
+        self.assertIsNotNone(started[0].returncode)
+
     def test_publication(self):
         start = ("import os,sys;os.read(int(sys.argv[1]),1);"
                  "sys.path.insert(0,'scripts');import gauge_bundle;gauge_bundle.build()")
-        reader, writer = os.pipe()
-        workers = [subprocess.Popen([sys.executable, "-B", "-c", start, str(reader)],
-                                    cwd=self.repo, pass_fds=(reader,)) for _ in range(2)]
-        os.close(reader)
-        os.close(writer)
-        self.assertEqual([p.wait(timeout=1400) for p in workers], [0, 0])
+        self.assertEqual(run_workers([sys.executable, "-B", "-c", start], self.repo), [0, 0])
         self.assertEqual(os.readlink(self.link), str(self.leaf))
         self.assertEqual(set(p.name for p in self.ns.iterdir()), {"build.lock", self.app.name})
         plist = self.app / "Contents/Info.plist"
