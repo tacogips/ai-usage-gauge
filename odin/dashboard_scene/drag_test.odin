@@ -206,3 +206,34 @@ resident_chart_right_hit :: proc(t: ^testing.T) {
 	_,_ = on_wheel(&s,750,145,40,0,true)
 	testing.expect(t,observe(&s).state.sx < before.state.sx)
 }
+
+@(test)
+resident_compact_rings_and_drag :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	input := fixture_input(f)
+	input.subscriptions = {count=2,items={0={0,61,-1,false},1={1,80,47,false}}}
+	for w in ([6]i64{320,575,576,739,740,826}) {
+		s: Scene
+		if !testing.expect_value(t,init_resident(&s,w,1440,1,context.allocator),Error.None) {return}
+		defer destroy(&s)
+		testing.expect_value(t,replace_source(&s,input),Error.None)
+		_,e := on_active(&s,true)
+		testing.expect_value(t,e,Error.None)
+		from_y,to_y := label_y(&s,"Subscription Usage"),label_y(&s,"Overview")
+		if !testing.expect(t,from_y > to_y && to_y > 0) {return}
+		x := f64(w-41)
+		_,_ = on_pointer(&s,.Down,x,f64(from_y+16))
+		_,_ = on_pointer(&s,.Drag,x,f64(to_y+8))
+		_,_ = on_pointer(&s,.Up,x,f64(to_y+8))
+		testing.expect(t,label_y(&s,"Overview") > label_y(&s,"Subscription Usage"))
+		for text in ([2]string{"61%","47%"}) {
+			found := false
+			for l in view(&s).labels {
+				if l.text == text && l.cell.h == 24 && l.cell.y < label_y(&s,"Overview") {found = true}
+			}
+			testing.expect(t,found)
+		}
+	}
+}

@@ -106,13 +106,18 @@ layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions :=
 	l.break_top = l.detail.y + DETAIL_H + GAP
 	l.rows_top = l.break_top + BREAK_HEAD_H
 	l.content_h = l.rows_top + providers * l.row_h + MARGIN
-	if resident && w >= 740 {
+	if resident {
 		l.sidebar = true
 		l.left = 282
 		l.cw = w-l.left-32
 		l.cols, l.card_w = 2, (l.cw-GAP)/2
 		l.range_top, l.prov_top = 108, 206
 		top := i64(74)
+		// Keep the same panel order and hit geometry below the filters.
+		if w < 740 {
+			l.left, l.cw = 32, w-64
+			top = l.prov_top + providers*36 + 28
+		}
 		grid := po.resolve(order)
 		for i := 0; i < len(grid.items); {
 			id := grid.items[i]
@@ -147,7 +152,7 @@ shown :: proc(id: po.Panel, subscriptions: int, empty: bool) -> bool {
 @(private)
 place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int) -> i64 {
 	left, cw := x+16, width-32
-	cols := i64(1) if width < l.cw+32 && cw < 510 else i64(2)
+	cols := i64(1) if cw < 512 else i64(2)
 	height: i64
 	switch id {
 	case .Overview:

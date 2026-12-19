@@ -1,6 +1,7 @@
 package main
 
 import po ".."
+import dst "../../state"
 import q "../../../../vendor/raven/quint-odin"
 import "core:encoding/json"
 import "core:fmt"
@@ -52,7 +53,23 @@ matches :: proc(s: ^State, row: q.Row) -> bool {
 			i += 1
 		}
 	}
-	return i == 4
+	if i != 4 {return false}
+	// Replay every model state against the layout and the real header picker.
+	for w in ([11]i64{320,575,576,619,620,739,740,825,826,870,960}) {
+		l, laid_out := dst.layout_compute(w,720,2,true,5,order)
+		if !laid_out || l.card_w < 250 || l.sub_width < 250 {return false}
+		for id,j in order.items {
+			r := l.sections[id]
+			hit,_ := dst.panel_hit(l,r.x+r.w-25,r.y+24,true,.None)
+			if hit != id || r.x < 0 || r.x+r.w > w || r.y+r.h > l.content_h {return false}
+			if j > 0 {
+				prev := order.items[j-1]
+				paired := prev in order.left && ((620 <= w && w < 740) || w >= 870)
+				if paired != (l.sections[prev].y == r.y) || l.sections[prev].y > r.y {return false}
+			}
+		}
+	}
+	return true
 }
 
 main :: proc() {

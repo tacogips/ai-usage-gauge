@@ -518,7 +518,7 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			r.reject = .Invalid
 			return
 		}
-		if n.resident && n.active && n.status == .Ready && n.vp.w >= 740 {
+		if n.resident && n.active && n.status == .Ready {
 			if ev.pk == .Down && ev.panel != .None {
 				n.hover, n.press = {}, {}
 				po.step(&n.order, &n.drag, .Down, ev.panel)

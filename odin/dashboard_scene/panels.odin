@@ -74,7 +74,8 @@ sidebar_button :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, name: string, s
 
 compose_sidebar :: proc(b: ^Builder) {
 	l := b.l
-	glass_panel(b,{16,14,233,204+36*l.providers})
+	compact := l.w < 740
+	glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
 	panel_text(b,"Filters",{32,25,198,32},16,INK)
 	b_fill(b,abs_to_screen(b,{32,66,201,1}),{1,1,1,0.12})
 	panel_text(b,"Date Range",{32,77,201,24},13,DIM)
@@ -98,12 +99,12 @@ compose_sidebar :: proc(b: ^Builder) {
 		sidebar_button(b,dst.provider_slot(l,i),id,key,b.st.provider==i,b.st.focus==dst.Focus{.Provider,i},j)
 	}
 	x, w := l.left-16, l.cw+32
-	glass_panel(b,{x,14,w,46})
+	if !compact {glass_panel(b,{x,14,w,46})}
 	first := b.src.dates[DAYS-int(dst.days_in_range(b.st.range))]
 	last := b.src.dates[DAYS-1]
 	summary := fmts(b,"%s  ·  %02d/%02d – %02d/%02d UTC  ·  %s",names[int(b.st.range)],first.month,first.day,last.month,last.day,filter)
 	if b.st.range == .Today { summary = fmts(b,"Today  ·  %02d/%02d UTC  ·  %s",last.month,last.day,filter) }
-	panel_text(b,summary,{l.left,14,l.cw-74,46},13,DIM)
+	if !compact {panel_text(b,summary,{l.left,14,l.cw-74,46},13,DIM)}
 	for action in ([2]Toolbar{.Settings,.Refresh}) {
 		slot := toolbar_slot(l.w,action)
 		rounded(b,abs_to_screen(b,slot),5,BUTTON)

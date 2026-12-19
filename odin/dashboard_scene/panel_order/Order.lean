@@ -112,3 +112,21 @@ theorem tile_roundtrip (p : Panel) (left : Bool) :
     (parseCode (if n ≥ 65 then n - 16 else n), decide (n ≥ 65)) = (some p, left) := by
   cases p <;> cases left <;> rfl
 end DashboardPanels
+
+namespace DashboardPanels
+-- Widths in logical points. A paired row reserves a 12pt gutter.
+def panelWidth (w : Nat) :=
+  let row := if w < 740 then w - 32 else w - 282
+  if 588 ≤ row then (row - 12) / 2 else row
+
+def tileWidth (panel : Nat) :=
+  let inside := panel - 32
+  if inside < 512 then inside else (inside - 12) / 2
+
+theorem ring_space (w panel : Nat) (valid : 320 ≤ w)
+    (placed : panelWidth w ≤ panel) : 250 ≤ tileWidth panel := by
+  unfold panelWidth at placed
+  unfold tileWidth
+  simp only at placed ⊢
+  split at placed <;> split at placed <;> split <;> omega
+end DashboardPanels
