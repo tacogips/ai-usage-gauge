@@ -47,3 +47,27 @@ Apply Lean to arithmetic and transition properties, and Quint to action
 ordering, stale results, close and reopen. Replay against Odin and exercise
 native input and rendered output separately. A passing model cannot establish
 pixel appearance, menu delivery, actual subscription data or launch at login.
+
+## Signed developer build follow-up
+
+The original Odin menu projection produced 61 entries with nine windows
+selected. It passed template bitmaps of 39×18 and 78×36 to the host. The
+fixture produced a rounded $2 title and $1.73 of $10 in the menu, consistent
+with the dashboard's $1.7325 UTC day. This probe reads the input to AppKit.
+It does not exercise native clicks.
+
+The first signed LSUIElement app exited at Accessory during launch. Running
+the identical executable outside its bundle or removing LSUIElement in a
+disposable copy allowed launch. Gekko now checks the existing activation
+policy before requesting a change. The signed fresh_accessory fixture failed
+before the fix and passed afterward in debug and speed builds. The combined
+developer app kept its original icon bytes, remained running with a synthetic
+source and rejected a second launch against the same private state directory
+with exit 3. The smoke test explicitly supplies --state-dir and --claude.
+It does not cover launch from Finder.
+
+The worker now retains the snapshot machine, agent and model for each UTC
+day. A real scanner test distinguishes two models on one day. A separate
+test erases the worker pool after publication and checks the bank's strings.
+These are still daily aggregates. Individual session times, local-day
+selection, filter controls and visual parity need their own checks.
