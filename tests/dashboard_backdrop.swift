@@ -1,5 +1,5 @@
-// Manual macOS compositor check. Only a 4 x 4 pt area of the dashboard
-// gutter is sampled. The synthetic background never receives clicks.
+// Manual macOS compositor check. Only two 4 x 4 pt areas of the dashboard
+// gutter are sampled. The synthetic background never receives clicks.
 import AppKit
 import CoreGraphics
 
@@ -43,9 +43,13 @@ backdrop.ignoresMouseEvents = true
 backdrop.hasShadow = false
 gauge.activate(options: [])
 RunLoop.main.run(until: Date().addingTimeInterval(0.3))
-let sample = CGRect(x: frame.minX + 256, y: frame.minY + 410, width: 4, height: 4)
+// CG coordinates run down the screen. AppKit coordinates run up the window.
+let samples = [210, 410].map { CGRect(x: frame.minX + 256, y: frame.minY + CGFloat($0), width: 4, height: 4) }
+let upper = NSView(frame: CGRect(x: 0, y: box.height - 310, width: box.width, height: 310))
+upper.wantsLayer = true
+backdrop.contentView!.addSubview(upper)
 
-func checkOrder() {
+func checkOrder(_ sample: CGRect) {
     let layers = windows().filter { ($0[kCGWindowLayer as String] as? Int) == 0 && bounds($0).intersects(sample) }
     guard layers.count >= 2, bounds(layers[0]) == frame,
           layers[0][kCGWindowNumber as String] as? Int == number,
@@ -53,11 +57,8 @@ func checkOrder() {
     else { fail("the window moved or the sample was obscured") }
 }
 
-func measure(_ color: NSColor) throws -> (Int, Int) {
-    backdrop.backgroundColor = color
-    backdrop.order(.below, relativeTo: number)
-    RunLoop.main.run(until: Date().addingTimeInterval(1))
-    checkOrder()
+func measure(_ sample: CGRect) throws -> (Int, Int) {
+    checkOrder(sample)
     let path = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString + ".png")
     defer { try? FileManager.default.removeItem(at: path) }
     let capture = Process()
@@ -65,7 +66,7 @@ func measure(_ color: NSColor) throws -> (Int, Int) {
     capture.arguments = ["-x", "-R", "\(Int(sample.minX)),\(Int(sample.minY)),4,4", path.path]
     try capture.run()
     capture.waitUntilExit()
-    checkOrder()
+    checkOrder(sample)
     guard capture.terminationStatus == 0,
           let image = NSBitmapImageRep(data: try Data(contentsOf: path)),
           let pixel = image.colorAt(x: image.pixelsWide/2, y: image.pixelsHigh/2)?.usingColorSpace(.sRGB)
@@ -73,9 +74,22 @@ func measure(_ color: NSColor) throws -> (Int, Int) {
     return (Int(pixel.redComponent * 255), Int(pixel.blueComponent * 255))
 }
 
-let red = try measure(.red)
-let blue = try measure(.blue)
+func pattern(_ top: NSColor, _ bottom: NSColor) throws -> [(Int, Int)] {
+    backdrop.backgroundColor = bottom
+    upper.layer!.backgroundColor = top.cgColor
+    backdrop.order(.below, relativeTo: number)
+    RunLoop.main.run(until: Date().addingTimeInterval(1))
+    return try samples.map(measure)
+}
+
+func check(_ red: (Int, Int), _ blue: (Int, Int), _ label: String) {
+    let delta = (red.0 - blue.0, blue.1 - red.1)
+    print(label, "red and blue channel differences", delta)
+    guard delta.0 >= 80 && delta.1 >= 80 else { fail("backdrop transmission too low at " + label) }
+}
+
+let first = try pattern(.red, .blue)
+let second = try pattern(.blue, .red)
 backdrop.orderOut(nil)
-let delta = (red.0 - blue.0, blue.1 - red.1)
-print("Red and blue channel differences", delta)
-guard delta.0 >= 80 && delta.1 >= 80 else { fail("backdrop transmission too low") }
+check(first[0], second[0], "upper patch")
+check(second[1], first[1], "lower patch")

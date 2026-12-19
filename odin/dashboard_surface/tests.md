@@ -107,11 +107,14 @@ With a visible Odin dashboard at least 740 × 450 points, use
 `mise run manual:dashboard-backdrop PID` after building Raven. Supply the
 running Gauge process ID. This opt-in Swift test needs screen capture access
 and an active desktop with Reduce Transparency off. It brings the app forward
-and briefly places a red and then a blue test window immediately behind it.
-It samples only a 4 × 4 point patch in the gutter between filters and panels.
+and places a test window with red and blue halves immediately behind it.
+It swaps the colors and checks two 4 × 4 point patches in the gutter
+between filters and panels. They must change in opposite directions,
+so a single desktop-wide tint cannot pass.
 The temporary images are removed after sampling.
 
-Both sRGB channel deltas must reach 80 of 255. On the development Mac the
+Both sRGB channel deltas must reach 80 of 255 at each patch. In the previous
+single-patch test on the development Mac the
 stock material yielded 30 and 29, and the tint-corrected material yielded
 157 and 125. This tests the composited desktop, which a Metal texture
 readback or an isolated window capture cannot measure. If another window
