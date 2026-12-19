@@ -817,3 +817,34 @@ test_compact_overview_preserves_exact_source :: proc(t: ^testing.T) {
 		testing.expect(t, has_label(view(&s), "164.9K / 29"))
 	}
 }
+
+// Text may change on hover, but the geometry and colors sent to Gekko must not.
+@(test)
+bar_hover_preserves_paint :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	for resident in ([2]bool{false, true}) {
+		s: Scene
+		start := init_resident if resident else init
+		if !testing.expect_value(t, start(&s, 1024, 1200, 1, context.allocator), Error.None) {return}
+		defer destroy(&s)
+		testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+		before := make([]ui.Command, len(view(&s).commands))
+		defer delete(before)
+		copy(before, view(&s).commands)
+		for metric in ([2]dst.Metric{.Cost, .Tokens}) {
+			target := dst.Target{.Day, 5, metric}
+			x, y, ok := find_target_point(&s, target)
+			if !testing.expect(t, ok) {return}
+			_, err := on_pointer(&s, .Move, x, y)
+			testing.expect_value(t, err, Error.None)
+			testing.expect_value(t, observe(&s).state.hover, target)
+			after := view(&s).commands
+			if !testing.expect_value(t, len(after), len(before)) {return}
+			for cmd, i in after {
+				if !testing.expect_value(t, cmd, before[i]) {return}
+			}
+		}
+	}
+}

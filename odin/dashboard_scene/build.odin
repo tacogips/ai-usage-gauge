@@ -36,7 +36,6 @@ C_BTN_ON :: Color{0.11, 0.29, 0.35, 1}
 C_PLOT :: Color{0.92, 0.94, 0.97, 1}
 C_GRID :: Color{0.70, 0.74, 0.80, 1}
 C_PIN :: Color{0.07, 0.09, 0.15, 1}
-C_HOVER :: Color{0.96, 0.62, 0.04, 1}
 C_FOCUS :: Color{0.15, 0.39, 0.92, 1}
 
 SWATCHES := [6]Color {
@@ -721,9 +720,6 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		}
 		if b.st.pin == i {
 			b_ring(b, col, 2, Color{0.99, 0.82, 0.45, 1} if b.resident else C_PIN)
-		}
-		if !b.resident && b.st.hover.kind == .Day && b.st.hover.index == i {
-			b_ring(b, dst.Rect_I{col.x + 1, col.y + 1, col.w - 2, col.h - 2}, 2, C_HOVER)
 		}
 		if b.st.focus.kind == .Day && b.st.cursor == i {
 			b_ring(b, dst.Rect_I{col.x + 2, col.y + 2, col.w - 4, col.h - 4}, 2, C_FOCUS)

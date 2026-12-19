@@ -100,4 +100,13 @@ theorem wheel_after_release (s : Pan) (m dx dy : Int) (sh : Bool) :
     let p := move s.pos m (wheel dx dy sh)
     scroll (release s) m dx dy sh = (⟨p, none, 0⟩, pageDelta s.pos p dy) := rfl
 
+-- A stationary click anywhere inside the history must not consume the
+-- next wheel event, even when the viewport is already at either edge.
+theorem stationary_click_then_scroll (s : Pan) (m x dx dy : Int) (sh : Bool)
+    (lo : 0 ≤ s.pos) (hi : s.pos ≤ m) :
+    scroll (release (pointerDrag (press s x) m x)) m dx dy sh =
+      scroll (release s) m dx dy sh := by
+  rw [click_with_stationary_drag s m x lo hi]
+  rfl
+
 end Chart
