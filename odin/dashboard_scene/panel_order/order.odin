@@ -8,7 +8,7 @@ Order :: struct {
 Side :: enum u8 { Before, After, Left, Right }
 DEFAULT :: [4]Panel{.Overview, .Subscription, .Charts, .Detail}
 Gesture :: struct { source, over: Panel, dragged: bool, side: Side }
-Action :: enum u8 { Down, Drag, Up, Cancel }
+Action :: enum u8 { Down, Drag, Up, Cancel, Scroll }
 
 valid :: proc(o: Order) -> bool {
 	seen: bit_set[Panel]
@@ -36,6 +36,10 @@ step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel, side := 
 			g.over = target
 			g.side = side
 		}
+	case .Scroll:
+		// A wheel event moves the content, not the pointer capture.
+		// Re-hit-test the destination on the next drag or release.
+		g.over, g.side = .None, .Before
 	case .Cancel:
 		g^ = {}
 	case .Up:

@@ -24,6 +24,7 @@ act :: proc(s: ^State, row: q.Row) -> bool {
 	case "down": a = .Down
 	case "drag": a = .Drag
 	case "up": a = .Up
+	case "scroll": a = .Scroll
 	case "cancel": a = .Cancel
 	case: return false
 	}
@@ -77,7 +78,7 @@ main :: proc() {
 	model := q.Model(State){selector="op",matches=matches}
 	model.actions = make(type_of(model.actions))
 	defer delete(model.actions)
-	for op in ([6]string{"init","down","drag","up","cancel","restart"}) {model.actions[op] = act}
+	for op in ([7]string{"init","down","drag","up","cancel","restart","scroll"}) {model.actions[op] = act}
 	for file in os.args[1:] {
 		s: State
 		if !q.replay(model,&s,file) {os.exit(1)}

@@ -11,7 +11,10 @@ insertion before and after it. The middle selects a side by horizontal
 position. Remove the source from its old row first. If the destination
 still has two members, split its vertical extent at the midpoint and
 insert a new row. Hover only previews. Leaving the window, changing the
-source, resizing, scrolling or deactivating cancels the gesture. Generation
+source, resizing or deactivating cancels the gesture. Scrolling preserves
+the source and whether dragging began, and clears the obsolete drop zone.
+Release uses the new document point even without another drag event.
+Generation
 overflow rejects the entire change.
 
 The same rectangles drive painting, pointer selection and chart scrolling.
@@ -41,9 +44,9 @@ the held panel, hover, motion and order after every action. A duplicate
 in the final ITF state must fail on the drop.
 
 The scene suite covers a drag, cancellation and source replacement.
-The Metal capture test measures the coloured arc of the budget and four
-provider rings at fixed locations before and after the drop, including
-a 2x capture. These images use synthetic data. The tolerance is three
+The Metal capture test measures the coloured arc of the budget and all five
+provider rings at fixed locations before and after the drop at 960 × 720
+points and 2x scale. It also checks the neutral tracks on offline startup. These images use synthetic data. The tolerance is three
 percentage points to accommodate rasterization.
 
 The live G2 test in `mise run verify:gauge-app` starts with

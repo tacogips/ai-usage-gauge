@@ -13,7 +13,7 @@ import gp "../../vendor/gekko/scene_paint"
 
 // Capture the same scene and labels used in the resident window. The PNG
 // stores straight alpha so viewers can composite against either backing.
-visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false, paired := false) {
+visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false, paired := false, five := false, unavailable := false) {
 	clear := surface.straight(surface.decide({}, .Blur, .Dashboard))
 	px, e := capture_with_clear(p, s, clear)
 	if !testing.expect_value(t, e, gp.Error.None) { return }
@@ -41,10 +41,14 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, c
 		if !testing.expect(t, (scale == 1 || scale == 2) && px.width == width*scale && px.height == height*scale) {return}
 		expected := [6]int{25,61,47,59,25,75}
 		for pct,i in expected {
-			if !compact && i == 5 {break}
+			if !compact && !five && i == 5 {break}
 			cx := 647 if i == 0 || i%2 == 0 else 318
 			cy := (432 if i < 3 else 544) - (256 if moved else 0)
 			if i == 0 {cy = 168 + (286 if moved else 0)}
+			if five {
+				if i == 5 {cy = 400 if moved else 656}
+				if moved && i == 0 {cy = 566}
+			}
 			if paired {
 				cx = 318 if i == 0 else 663
 				cy = 260 if i == 0 else 176+112*(i-1)
@@ -55,15 +59,20 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, c
 				cy = 408 + 112*(i-1) + (0 if moved else 440)
 				if i == 0 {cy = 492 + (622 if moved else 0)}
 			}
-			coloured, samples := 0,0
+			coloured, samples, track := 0,0,0
 			for dy in -24*scale..<24*scale {
 				for dx in -24*scale..<24*scale {
 					d := (2*dx+1)*(2*dx+1)+(2*dy+1)*(2*dy+1)
 					if d < 40*40*scale*scale || d > 46*46*scale*scale {continue}
 					j := ((cy*scale+dy)*px.width+cx*scale+dx)*4
 					if int(img.pixels[j+1])-int(img.pixels[j+2]) > 20 {coloured += 1}
+					if img.pixels[j] >= 70 && img.pixels[j+1] >= 70 && img.pixels[j+2] >= 70 && img.pixels[j+3] >= 245 {track += 1}
 					samples += 1
 				}
+			}
+			if unavailable {
+				testing.expect(t, coloured == 0 && track*100 >= 95*samples,fmt.tprintf("missing neutral ring %d: %d/%d",i,track,samples))
+				continue
 			}
 			testing.expect(t, abs(100*coloured-pct*samples) <= 3*samples,fmt.tprintf("ring %d expected %d, saw %d/%d",i,pct,coloured,samples))
 		}
@@ -119,6 +128,31 @@ visual_interactions :: proc(t: ^testing.T) {
 	}
 	input.grouping = .Agents
 	if !testing.expect_value(t,scene.replace_source(&s,input),scene.Error.None) { return }
+	// Match the default resident viewport and all five slots, including
+	// offline startup. Use a separate scene to isolate the persisted order.
+	{
+		full: scene.Scene
+		if !testing.expect_value(t,scene.init_resident(&full,960,720,2),scene.Error.None) {return}
+		defer scene.destroy(&full)
+		full_painter: Painter
+		if !new_capture_painter(t,&full_painter) {return}
+		defer destroy(&full_painter)
+		data := input
+		data.budget = {}
+		data.subscriptions.count = 5
+		for &item,i in data.subscriptions.items {item = {u8(i),-1,-1,true}}
+		if !testing.expect_value(t,scene.replace_source(&full,data),scene.Error.None) {return}
+		visual_save(t,&full_painter,&full,fmt.tprintf("%s/offline.png",dir),check_rings=true,five=true,unavailable=true)
+		data.budget = input.budget
+		data.subscriptions.items = {{0,61,-1,false},{1,80,47,false},{2,59,-1,false},{3,25,-1,false},{4,75,90,false}}
+		if !testing.expect_value(t,scene.replace_source(&full,data),scene.Error.None) {return}
+		visual_save(t,&full_painter,&full,fmt.tprintf("%s/five.png",dir),check_rings=true,five=true)
+		for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+			_,err := scene.on_pointer(&full,k,920,354 if i == 0 else 94)
+			if !testing.expect_value(t,err,scene.Error.None) {return}
+		}
+		visual_save(t,&full_painter,&full,fmt.tprintf("%s/five-moved.png",dir),check_rings=true,five=true,moved=true)
+	}
 	input.subscriptions = {count=4, items={0={0,61,-1,false},1={1,80,47,false},2={2,59,-1,false},3={4,100,25,false}}}
 	if !testing.expect_value(t, scene.replace_source(&s, input), scene.Error.None) { return }
 	visual_save(t, &p, &s, fmt.tprintf("%s/subscriptions.png", dir),true)

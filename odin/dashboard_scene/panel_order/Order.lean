@@ -130,3 +130,23 @@ theorem ring_space (w panel : Nat) (valid : 320 ≤ w)
   simp only at placed ⊢
   split at placed <;> split at placed <;> split <;> omega
 end DashboardPanels
+
+namespace DashboardPanels
+-- The screen-space pointer stays put while the document moves underneath.
+-- The release must use the new document coordinate, even without another drag.
+def afterZone (y scroll top height : Nat) : Prop :=
+  top ≤ y + scroll ∧ y + scroll < top + height ∧
+    78 * height < 100 * (y + scroll - top)
+
+theorem scroll_into_after (y scroll top height : Nat)
+    (inside : top ≤ y + scroll) (below : y + scroll < top + height)
+    (bottom : 100 * top + 78 * height < 100 * (y + scroll)) :
+    afterZone y scroll top height := by
+  unfold afterZone
+  omega
+
+theorem scroll_fixture :
+    ¬ afterZone 370 0 328 382 ∧ afterZone 370 300 328 382 := by
+  unfold afterZone
+  omega
+end DashboardPanels

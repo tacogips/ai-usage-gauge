@@ -237,3 +237,37 @@ resident_compact_rings_and_drag :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+resident_scroll_drag :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	input := fixture_input(f)
+	input.subscriptions.count = 5
+	for &item,i in input.subscriptions.items {item = {u8(i),61,47,false}}
+	s: Scene
+	if !testing.expect_value(t,init_resident(&s,960,480,1,context.allocator),Error.None) {return}
+	defer destroy(&s)
+	testing.expect_value(t,replace_source(&s,input),Error.None)
+	_,_ = on_active(&s,true)
+	_,_ = on_pointer(&s,.Down,450,96)
+	_,_ = on_pointer(&s,.Drag,450,370)
+	testing.expect_value(t,s.st.drag.over,po.Panel.Subscription)
+	// The same screen point changes from the top to the bottom drop zone.
+	_,e := on_wheel(&s,450,370,0,-300,true)
+	testing.expect_value(t,e,Error.None)
+	testing.expect_value(t,s.st.sy,i64(300))
+	testing.expect_value(t,s.st.drag.source,po.Panel.Overview)
+	testing.expect_value(t,s.st.drag.over,po.Panel.None)
+	_,_ = on_pointer(&s,.Up,450,370)
+	testing.expect_value(t,po.resolve(s.st.order).items[0],po.Panel.Subscription)
+	testing.expect_value(t,s.st.drag,po.Gesture{})
+	_,_ = on_wheel(&s,450,370,0,300,true)
+	testing.expect_value(t,label_y(&s,"Subscription Usage"),i64(82))
+	rings := 0
+	for l in view(&s).labels {
+		if l.cell.h == 24 && l.text == "47%" {rings += 1}
+	}
+	testing.expect_value(t,rings,5)
+}

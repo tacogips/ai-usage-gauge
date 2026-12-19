@@ -29,13 +29,13 @@ module order {
     all {
       op' = kind, hit' = id, zone' = side,
       rows' = if (dropping) drop(rows,held,id,side) else rows,
-      held' = if (kind == "down") id else if (drag) held else 0,
-      moved' = drag,
+      held' = if (kind == "down") id else if (drag or kind == "scroll") held else 0,
+      moved' = (drag or (kind == "scroll" and moved)),
       over' = if (drag) id else 0
     }
   }
   action step = {
-    nondet k = Set("down","drag","up","cancel","restart").oneOf()
+    nondet k = Set("down","drag","up","cancel","restart","scroll").oneOf()
     nondet i = 0.to(4).oneOf()
     nondet z = 0.to(3).oneOf()
     send(k,i,z)
@@ -44,6 +44,9 @@ module order {
   val safe = panels.length() == 4 and panels.indices().map(i => panels.nth(i)) == 1.to(4)
     and rows.indices().forall(i => 1.to(2).contains(rows.nth(i).length()))
     and (moved implies held != 0)
+  run scrollTest = init.then(send("down",1,0)).then(send("drag",2,0))
+    .then(send("scroll",0,0)).expect(held == 1 and moved and over == 0 and safe)
+    .then(send("up",2,1)).expect(rows == [[2],[1],[3],[4]] and safe)
   run forwardTest = init.then(send("down",1,0)).then(send("drag",3,1)).then(send("up",3,1))
     .expect(rows == [[2],[3],[1],[4]] and safe)
   run backwardTest = init.then(send("down",4,0)).then(send("drag",1,0)).then(send("up",1,0))

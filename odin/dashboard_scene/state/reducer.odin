@@ -700,7 +700,9 @@ view_key :: proc(s: State) -> [8]i64 {
 // displacement) changed; hover and press are then cancelled.
 dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 	n := s^
-	if ev.kind != .Pointer {n.drag = {}}
+	if ev.kind == .Wheel {
+		po.step(&n.order,&n.drag,.Scroll,.None)
+	} else if ev.kind != .Pointer {n.drag = {}}
 	r := apply(&n, src, ev)
 	if r.reject != .None {
 		return r
@@ -710,7 +712,7 @@ dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 		if s.generation == max(u64) {
 			return Result{reject = .Exhausted}
 		}
-		n.drag = {}
+		if ev.kind != .Wheel {n.drag = {}}
 		n.generation = s.generation + 1
 		n.hover = {}
 		n.press = {}

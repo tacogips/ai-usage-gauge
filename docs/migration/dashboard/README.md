@@ -66,3 +66,16 @@ echo "$out"
 ```
 
 Remaining differences include simultaneous filtering across dimensions, twelve-hour and yesterday ranges, verified session totals, reset dates, rearranging cards and the settings layout. Week and Month currently mean rolling seven and thirty UTC days.
+
+## Five providers at the default window size
+
+The [offline view](offline.png) shows neutral rings with no budget or quota
+data. Compare the [populated view](five.png) with [the result of dragging
+Subscription Usage above Overview](five-moved.png). These 2x Metal captures
+use synthetic data. They exclude AppKit window chrome and desktop compositing.
+
+Run `mise run verify:dashboard-panels` to measure the six rings and replay
+panel operations. The short-window regression presses Overview at (450, 96),
+drags to (450, 370), scrolls down 300 points and releases at the same screen
+point. The drop must move Overview below Subscription Usage. The test scrolls
+back and counts all five provider percentages inside the rings.
