@@ -101,6 +101,13 @@ Retina pixel. The standard display image is reduced from the Retina strip.
 Compare 32%, 12.5% and 100% on light and dark backgrounds. Regenerate with
 `python3 -B odin/tray_model/tools/gen_ratio.py` and check with `--check`.
 
+![Menu percentages before and after smoothing](percentage-comparison.png)
+
+The left side shows the previous Odin renderer. The right side shows the
+new coverage masks. Each background shows standard resolution above
+Retina resolution, both enlarged to the same size using nearest-neighbor
+sampling. These are rendered pixels before AppKit composition.
+
 On revision 82ae085 the 75 tray tests passed. The separate integrated
 `mise run --jobs 1 test` completed in 1,995 seconds on macOS. This included
 the live Gauge window check, resident lifecycle, dashboard surface,
