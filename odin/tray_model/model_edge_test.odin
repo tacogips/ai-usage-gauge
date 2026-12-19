@@ -483,3 +483,14 @@ render_outputs_stay_inside_their_buffers :: proc(t: ^testing.T) {
 	testing.expect(t, mem.compare(c2, b2[:BAR2_BYTES]) == 0)
 	testing.expect(t, mem.compare(c1, b1[:BAR1_BYTES]) == 0)
 }
+
+@(test)
+credit_chart_disabled_is_absent :: proc(t: ^testing.T) {
+	providers := [1]Provider{{key = .Kiro, credits = Credits{present = true, enabled = false, used = OptF64{true, 68}}}}
+	inp := Input{providers = providers[:]}
+	_, present := chart_fraction(&inp, 7)
+	testing.expect(t, !present)
+	providers[0].credits.enabled = true
+	fraction, enabled_present := chart_fraction(&inp, 7)
+	testing.expect(t, enabled_present && fraction == 0.68)
+}

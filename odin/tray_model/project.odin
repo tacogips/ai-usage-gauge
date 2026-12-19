@@ -463,7 +463,7 @@ chart_fraction :: proc(inp: ^Input, chart: int) -> (f: f64, ok: bool) {
 			used = norm_opt(prov.weekly.used)
 		}
 	case:
-		if prov.credits.present {
+		if prov.credits.present && prov.credits.enabled {
 			used = norm_opt(prov.credits.used)
 		}
 	}
