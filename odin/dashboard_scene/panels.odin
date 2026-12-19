@@ -2,6 +2,7 @@
 package dashboard_scene
 
 import dst "state"
+import po "panel_order"
 import ui "../../vendor/gekko/ui"
 
 INK :: Color{0.97,0.97,0.99,1}
@@ -108,12 +109,24 @@ compose_sidebar :: proc(b: ^Builder) {
 		rounded(b,abs_to_screen(b,slot),5,BUTTON)
 		panel_text(b,"⚙" if action == .Settings else "↻",slot,18,INK,.Center)
 	}
-	glass_panel(b,{x,74,w,240})
-	panel_text(b,"Overview",{l.left,84,l.cw,32},15,INK)
+	glass_panel(b,l.sections[.Overview])
+	panel_text(b,"Overview",{l.left,l.sections[.Overview].y+10,l.cw,32},15,INK)
 	if b.src.subscriptions.count > 0 { subscription_panel(b) }
-	if b.mode == .Empty { return }
-	for top in l.chart_top { glass_panel(b,{x,top-16,w,dst.CHART_H+26}) }
-	glass_panel(b,{x,l.detail.y-12,w,l.content_h-l.detail.y-6})
+	if b.mode != .Empty {
+		for top in l.chart_top { glass_panel(b,{x,top-16,w,dst.CHART_H+26}) }
+		glass_panel(b,l.sections[.Detail])
+	}
+	for id in po.DEFAULT {
+		r := l.sections[id]
+		if r.w == 0 || b.mode == .Empty && (id == .Charts || id == .Detail) {continue}
+		color := MINT if b.st.drag.source == id else DIM
+		for i in 0..<3 {
+			b_fill(b,abs_to_screen(b,{r.x+r.w-32,r.y+20+4*i64(i),14,2}),color)
+		}
+		if b.st.drag.over == id && b.st.drag.source != id {
+			b_ring(b,abs_to_screen(b,r),2,MINT)
+		}
+	}
 }
 
 overview :: proc(b: ^Builder) {
@@ -131,6 +144,11 @@ overview :: proc(b: ^Builder) {
 			caption = "Today" if b.st.range == .Today else fmts(b,"Last %d days",dst.days_in_range(b.st.range))
 		case 1:
 			title = "Weekly Budget" if budget.weekly else "Daily Budget"
+			if r.w >= 264 && (!budget.configured || !budget.measured) {
+				progress_ring(b,r.x+36,r.y+40,0,DIM,"—")
+				r.x += 60
+				r.w -= 60
+			}
 			if !budget.configured {
 				value, caption = "Not set", "Set a limit in Settings"
 			} else if !budget.measured {
@@ -175,26 +193,37 @@ overview :: proc(b: ^Builder) {
 	}
 }
 
+quota_primary :: proc(w,h: i16) -> i16 {
+	if w < 0 {return h}
+	if h < 0 {return w}
+	return min(w,h)
+}
+
 subscription_panel :: proc(b: ^Builder) {
 	l := b.l
-	glass_panel(b,{l.left-16,330,l.cw+32,l.chart_top[0]-362})
-	panel_text(b,"Subscription Usage",{l.left,338,l.cw,30},15,INK)
+	top := l.sections[.Subscription].y
+	glass_panel(b,l.sections[.Subscription])
+	panel_text(b,"Subscription Usage",{l.left,top+8,l.cw,30},15,INK)
 	names := [5]string{"Claude Code","Codex","Gemini","Kiro","Muse"}
 	for item,i in b.src.subscriptions.items[:b.src.subscriptions.count] {
-		slot := dst.Rect_I{l.left+i64(i%2)*(l.card_w+dst.GAP),374+i64(i/2)*112,l.card_w,100}
+		slot := dst.Rect_I{l.left+i64(i%2)*(l.card_w+dst.GAP),top+44+i64(i/2)*112,l.card_w,100}
 		rounded(b,abs_to_screen(b,slot),7,TILE)
 		name := names[item.provider]
 		if item.stale { name = fmts(b,"%s  ·  Not current",name) }
 		panel_text(b,name,{slot.x+12,slot.y+7,slot.w-24,20},13,INK)
-		if slot.w >= 264 && item.weekly >= 0 {
-			color := usage_color(item.weekly)
-			progress_ring(b,slot.x+36,abs_to_screen(b,slot).y+58,i64(item.weekly),color,fmts(b,"%d%%",item.weekly))
+		if slot.w >= 220 {
+			v := quota_primary(item.weekly_or_credit,item.five_hour)
+			text := fmts(b,"%d%%",v) if v >= 0 else "—"
+			progress_ring(b,slot.x+36,abs_to_screen(b,slot).y+58,i64(max(v,0)),usage_color(max(v,0)),text)
 			slot.x += 60
 			slot.w -= 60
 		}
-		for value,j in ([2]i16{item.weekly,item.five_hour}) {
-			y := slot.y+33+30*i64(j)
-			panel_text(b,"Weekly" if j == 0 else "5-Hour",{slot.x+12,y,62,20},12,DIM)
+		for value,j in ([2]i16{item.weekly_or_credit,item.five_hour}) {
+			credit := item.provider == 3
+			if credit && j == 1 {break}
+			y := slot.y+48 if credit else slot.y+33+30*i64(j)
+			row := "Credits" if credit else ("Weekly" if j == 0 else "5-Hour")
+			panel_text(b,row,{slot.x+12,y,62,20},12,DIM)
 			width := slot.w-132
 			track := abs_to_screen(b,{slot.x+74,y+7,width,6})
 			rounded(b,track,3,{0.32,0.33,0.36,1})

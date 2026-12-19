@@ -93,9 +93,38 @@ description = "Verify dashboard composition, scale changes and native window cle
 depends = ["build:port-raven"]
 run = "python -B scripts/migration/verify.py dashboard_surface --strict"
 
+[tasks."verify:dashboard-panels"]
+description = "Prove panel order, replay gestures and exercise dashboard drawing"
+depends = ["build:port-raven"]
+run = '''
+set -eu
+d=$(mktemp -d "$(.raven/raven home)/panels.XXXXXXXX")
+p=odin/dashboard_scene/panel_order
+.raven/raven lean prove "$p/Order.lean"
+.raven/raven quint check "$p/order.qnt"
+quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
+odin build "$p/replay" -vet -out:"$d/replay"
+"$d/replay" "$d/forwardTest.itf.json" "$d/backwardTest.itf.json" "$d/cancelTest.itf.json"
+python -B - "$d" <<'PYTHON'
+import json, pathlib, sys
+d = pathlib.Path(sys.argv[1])
+trace = json.loads((d / "forwardTest.itf.json").read_text())
+panels = trace["states"][-1]["panels"]
+panels[0] = panels[1]
+(d / "duplicate.json").write_text(json.dumps(trace))
+PYTHON
+if "$d/replay" "$d/duplicate.json" >"$d/rejection.log" 2>&1; then exit 1; fi
+grep -q 'step 3 action up expected' "$d/rejection.log"
+RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/order.qnt" safe 100 50 12345
+odin test odin/dashboard_paint -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=dashboard_paint.visual_interactions -define:VISUAL_PATH="$d" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/pixels"
+odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
+odin test odin/gauge_app/app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits"
+'''
+
 [tasks.test]
 depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
+  "mise run verify:dashboard-panels",
   "mise run verify:dashboard-surface",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",

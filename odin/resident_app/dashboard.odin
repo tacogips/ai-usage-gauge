@@ -28,6 +28,51 @@ when ODIN_TEST {
 	@(private = "package")
 	test_scope: ^Scope
 
+	test_drag_subscription :: proc() -> bool {
+		if !test_send_focus(true) {return false}
+		a := test_scope.attempt
+		h := attempt_hooks()
+		if h.pointer == nil {return false}
+		h.pointer(a.win,&a.host,{kind=.Down,x=450,y=350})
+		h.pointer(a.win,&a.host,{kind=.Drag,x=450,y=100})
+		h.pointer(a.win,&a.host,{kind=.Up,x=450,y=100})
+		return !a.mb.fault && test_subscription_first()
+	}
+
+	test_subscription_first :: proc() -> bool {
+		if test_scope == nil || test_scope.attempt == nil {return false}
+		heading, ring, overview := false,false,false
+		for l in ds.view(&test_scope.attempt.sc).labels {
+			if l.text == "Subscription Usage" && l.cell.y == 82 {heading = true}
+			if l.text == "61%" && l.cell.h == 24 && l.cell.y < 200 {ring = true}
+			if l.text == "Overview" && l.cell.y > 450 {overview = true}
+		}
+		return heading && ring && overview
+	}
+
+	// Probe the submitted ring geometry as well as its percentage. A bar
+	// label alone must not pass the live dashboard regression.
+	test_scene_ring :: proc(text: string) -> bool {
+		sc := test_scope
+		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {return false}
+		v := ds.view(&sc.attempt.sc)
+		for l in v.labels {
+			if l.text != text || l.cell.h != 24 {continue}
+			x, y := f32(l.cell.x+22), f32(l.cell.y+12)
+			if x < 24 || y < 24 || x+24 > WINDOW_WIDTH || y+24 > WINDOW_HEIGHT {continue}
+			mask := 0
+			for cmd in v.commands {
+				r := cmd.rect
+				if r.height <= 0 || r.height > 1 || r.width <= 0 || cmd.color[3] <= 0 {continue}
+				dx, dy := r.left+r.width/2-x, r.top+r.height/2-y
+				if dx*dx+dy*dy < 19*19 || dx*dx+dy*dy > 24*24 {continue}
+				mask |= (1 if dx < 0 else 2) if dy < 0 else (4 if dx < 0 else 8)
+			}
+			if mask == 15 {return true}
+		}
+		return false
+	}
+
 	// Public-in-test read-only scene aggregate for integrators'
 	// live acceptance (gauge_app G2): same real query as below.
 	test_scene_tokens :: proc() -> (tokens: u64, present, ok: bool) {
@@ -621,6 +666,9 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 		k = .Up
 	}
 	out, err := ds.on_pointer(&a.sc, k, e.x, e.y)
+	if k == .Up && err == .None && out.reject == .None {
+		a.scope.panel_order = ds.observe(&a.sc).state.order
+	}
 	hook_outcome(a, out, err, .Input)
 }
 
@@ -730,7 +778,14 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 				i := input.subscriptions.count
 				item := ds.Subscription{u8(provider.key),-1,-1,provider.status != .Ok}
 				if provider.status == .Ok || provider.status == .Stale {
-					item.weekly, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
+					if provider.key == .Kiro {
+						c := provider.credits
+						if c.present && c.enabled && c.used.present && c.used.value >= 0 && c.used.value <= 100 {
+							item.weekly_or_credit = i16(math.round(100-c.used.value))
+						}
+					} else {
+						item.weekly_or_credit, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
+					}
 				}
 				input.subscriptions.items[i] = item
 				input.subscriptions.count += 1
@@ -788,6 +843,7 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 		return
 	}
 	a.scene_ready = true
+	a.sc.st.order = sc.panel_order
 	if e := apply_content(a, &sc.accepted, sc.allocator); e != .None {
 		r = Prepare_Result{code = .Scene, scene = e}
 		unwind(sc, a)

@@ -1,5 +1,7 @@
 package dashboard_state
 
+import po "../panel_order"
+
 // Font-independent document layout in logical points (document coordinates,
 // before vertical scroll). Control slots, plot origins, row heights and the
 // document extent depend only on the viewport width and provider count, never
@@ -36,6 +38,7 @@ Rect_I :: struct {
 }
 
 Layout :: struct {
+	sections: [po.Panel]Rect_I,
 	sidebar: bool,
 	left: i64,
 	w, h:           i64,
@@ -68,7 +71,7 @@ ceil_div :: proc(a, b: i64) -> i64 {
 	return (a + b - 1) / b
 }
 
-layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0) -> (l: Layout, ok: bool) {
+layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}) -> (l: Layout, ok: bool) {
 	if !size_ok(w, h) || w > MAX_EXTENT || h > MAX_EXTENT || providers < 0 || providers > MAX_PROVIDERS {
 		return {}, false
 	}
@@ -107,17 +110,35 @@ layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions :=
 		l.cw = w-l.left-32
 		l.cols, l.card_w = 2, (l.cw-GAP)/2
 		l.range_top, l.prov_top = 108, 206
-		l.cards_top = 128
-		extra := i64(0)
-		if subscriptions > 0 { extra = 62 + 112*i64((min(5,subscriptions)+1)/2) }
-		l.chart_top = {350+extra, 552+extra}
-		for i in 0..<2 {
-			l.plot[i] = {l.left+GUTTER, l.chart_top[i]+CHART_TITLE_H, l.cw-GUTTER, PLOT_H}
+		// Each section owns its trailing gap. All title, plot and pick
+		// coordinates are derived from the same ordered rectangles.
+		top := i64(74)
+		for id in po.resolve(order) {
+			height := i64(0)
+			switch id {
+			case .Overview:
+				height = 256
+				l.cards_top = top+54
+			case .Subscription:
+				if subscriptions == 0 {continue}
+				height = 62 + 112*i64((min(5,subscriptions)+1)/2)
+			case .Charts:
+				height = 406
+				l.chart_top = {top+20, top+222}
+				for i in 0..<2 {
+					l.plot[i] = {l.left+GUTTER, l.chart_top[i]+CHART_TITLE_H, l.cw-GUTTER, PLOT_H}
+				}
+			case .Detail:
+				l.detail = {l.left, top+16, l.cw, DETAIL_H}
+				l.break_top = top+124
+				l.rows_top = l.break_top+BREAK_HEAD_H
+				height = 124+BREAK_HEAD_H+providers*l.row_h+40
+			case .None: continue
+			}
+			l.sections[id] = {l.left-16,top,l.cw+32,height-16}
+			top += height
 		}
-		l.detail = {l.left, 752+extra, l.cw, DETAIL_H}
-		l.break_top = 860+extra
-		l.rows_top = l.break_top+BREAK_HEAD_H
-		l.content_h = max(l.rows_top+providers*l.row_h+40, l.prov_top+providers*36+48)
+		l.content_h = max(top, l.prov_top+providers*36+48)
 	}
 	return l, true
 }

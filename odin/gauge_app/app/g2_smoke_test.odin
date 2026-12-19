@@ -205,14 +205,28 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			// genuine never-match (Pass-3 B3 additions).
 			if ok && present && tokens == 100_000 && cok && cost12 == 1_500_000_000_000 &&
 			   tray_tooltip(&obs) == "" && tray_is_1_50(&obs, "Dashboard") {
+				if !ra.test_scene_ring("15%") || !ra.test_scene_ring("61%") || !ra.test_scene_ring("83%") {
+					fmt.println("Missing dashboard rings",ra.test_scene_ring("15%"),ra.test_scene_ring("61%"),ra.test_scene_ring("83%"))
+					g.failed_checks += 1
+				}
 				g.scene_first = tokens
 				g.scene_cost_first = cost12
 				g.ring_first = obs.strip_checksum
 				g.saw_live_first = true
+				if !ra.test_drag_subscription() {
+					fmt.println("Drag failed")
+					g.failed_checks += 1
+				}
+				g.draws_at_close = v.draw_sequence
+				g.step = 5
+			}
+		}
+	case 5:
+		if v.phase == .Live && v.draw_sequence > g.draws_at_close && applied && g2_gpu_settled(v) {
+				if !ra.test_subscription_first() || !ra.test_scene_ring("61%") {g.failed_checks += 1}
 				g.step = 2
 				out.command = .Close
 				out.attempt = v.attempt
-			}
 		}
 	case 2: // only after Ended + Idle release: append while closed
 		if g.ended_seen >= 1 && v.phase == .Idle {
@@ -247,6 +261,11 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			   tray_tooltip(&obs) == "" && tray_is_3_00(&obs, "Dashboard") &&
 			   g.ring_second != 0 && obs.strip_checksum == g.ring_second &&
 			   g.ring_first != 0 && obs.strip_checksum != g.ring_first {
+				if !ra.test_scene_ring("30%") || !ra.test_scene_ring("61%") || !ra.test_scene_ring("83%") {
+					fmt.println("Missing dashboard rings",ra.test_scene_ring("30%"),ra.test_scene_ring("61%"),ra.test_scene_ring("83%"))
+					g.failed_checks += 1
+				}
+				if !ra.test_subscription_first() {g.failed_checks += 1}
 				g.scene_reopened = tokens
 				g.scene_cost_second = cost12
 				g.saw_live_reopen = true
@@ -283,6 +302,15 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	g.fixed_noon = gauge.floor_div(now_s, 86400) * 86400 + 43200
 	g2_append(&g, "g2-first", g.fixed_noon - 3600, 100_000)
 	testing.expect(t, g.failed_checks == 0)
+
+	limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]}}`},context.temp_allocator)
+	testing.expect(t, alloc_err == nil)
+	f, ferr := os.open(fmt.tprintf("%s/rate-limits.json",state_dir),{.Write,.Create,.Excl})
+	testing.expect(t, ferr == nil)
+	if ferr != nil {return}
+	n, werr := os.write(f,transmute([]u8)limits)
+	_ = os.close(f)
+	testing.expect(t, werr == nil && n == len(limits))
 
 	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--budget", "10", "--refresh", "1"}, context.allocator)
 	testing.expect_value(t, cerr, gauge.Config_Error.None)
@@ -343,5 +371,6 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	testing.expect(t, rep.opens >= 2 && rep.ended >= 2)
 	testing.expect(t, rep.draws >= 2)
 	testing.expect(t, rep.cleanup_complete)
+	if g.failed_checks != 0 || !g.saw_live_reopen {return}
 	fmt.eprintfln("GAUGE_G2_OK opens=%d ended=%d events=%d draws=%d draws_idle_delta=%d scene=%d/%d ring=%x/%x severity=%v first=%v/%v turns=%d", rep.opens, rep.ended, g.events, rep.draws, g.draws_idle_delta, g.scene_first, g.scene_reopened, g.ring_first, g.ring_second, rep.severity, rep.first_error.code, rep.first_error.stage, g.turns)
 }

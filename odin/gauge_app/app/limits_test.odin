@@ -8,13 +8,14 @@ import tm "../../tray_model"
 
 @(test)
 limits_snapshot :: proc(t: ^testing.T) {
-	raw :: `{"codex":{"observedAt":"2026-12-19T08:12:00.123Z","windows":[{"kind":"weekly","remainingPercent":0},{"kind":"fiveHour","usedPercent":27.5}]},"muse":{"observedAt":"2026-12-19T08:01:00Z","windows":[{"kind":"weekly","remainingPercent":98.5}]}}`
+	raw :: `{"codex":{"observedAt":"2026-12-19T08:12:00.123Z","windows":[{"kind":"weekly","remainingPercent":0},{"kind":"fiveHour","usedPercent":27.5}]},"kiro":{"observedAt":"2026-12-19T08:12:00Z","credits":{"enabled":true,"usedPercent":28,"used":245}},"muse":{"observedAt":"2026-12-19T08:01:00Z","windows":[{"kind":"weekly","remainingPercent":98.5}]}}`
 	now,_ := time.rfc3339_to_time_utc("2026-12-19T08:13:00Z")
 	out: [5]tm.Provider
 	testing.expect(t, decode_limits(transmute([]u8)string(raw),time.time_to_unix(now),&out))
 	testing.expect(t, out[1].key == .Codex && out[1].status == .Ok)
 	testing.expect(t, out[1].weekly.remaining.present && out[1].weekly.remaining.value == 0)
 	testing.expect(t, out[1].five_hour.remaining.value == 72.5)
+	testing.expect(t, out[3].credits.enabled && out[3].credits.used == tm.OptF64{true,28})
 	testing.expect(t, out[4].status == .Stale && out[4].weekly.remaining.value == 98.5)
 	testing.expect(t, out[0].status == .Unavailable && !out[0].weekly.present)
 	testing.expect(t, !decode_limits(transmute([]u8)string("["),0,&out))

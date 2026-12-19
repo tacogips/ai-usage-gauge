@@ -71,7 +71,7 @@ decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider) -> bool {
 		}
 		if credits, has := obj["credits"].(json.Object); has {
 			enabled, _ := credits["enabled"].(bool)
-			item.credits = {present = true, enabled = enabled, used = limit_number(credits["used"]), balance = limit_number(credits["balance"])}
+			item.credits = {present = true, enabled = enabled, used = limit_number(credits["usedPercent"]), balance = limit_number(credits["balance"])}
 		}
 	}
 	return true

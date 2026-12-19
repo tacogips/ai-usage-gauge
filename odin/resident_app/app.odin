@@ -7,6 +7,7 @@ package resident_app
 
 import "core:mem"
 import "core:sync"
+import po "../dashboard_scene/panel_order"
 import pol "policy"
 import th "../tray_host"
 import si "gekko:status_item"
@@ -20,6 +21,7 @@ MAX_EFFECT_DEPTH :: 4
 
 @(private = "package")
 Scope :: struct {
+	panel_order: po.Order, // Last committed drop survives dashboard close and reopen.
 	cfg:           Config,
 	allocator:     mem.Allocator,
 	s:             pol.State,

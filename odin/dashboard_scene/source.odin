@@ -47,7 +47,7 @@ group_key :: proc(p: uw.SeriesPoint, grouping: Grouping) -> string {
 
 Subscription :: struct {
 	provider: u8,
-	weekly, five_hour: i16, // remaining percentage or -1 when unavailable
+	weekly_or_credit, five_hour: i16, // remaining percentage or -1 when unavailable
 	stale: bool,
 }
 
@@ -352,7 +352,7 @@ source_build :: proc(
 	if res.subscriptions.count < 0 || res.subscriptions.count > len(res.subscriptions.items) { return {}, .Malformed }
 	seen: [5]bool
 	for item in res.subscriptions.items[:res.subscriptions.count] {
-		if item.provider >= 5 || seen[item.provider] || item.weekly < -1 || item.weekly > 100 ||
+		if item.provider >= 5 || seen[item.provider] || item.weekly_or_credit < -1 || item.weekly_or_credit > 100 ||
 		   item.five_hour < -1 || item.five_hour > 100 { return {}, .Malformed }
 		seen[item.provider] = true
 	}

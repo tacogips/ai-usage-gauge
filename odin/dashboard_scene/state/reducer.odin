@@ -1,5 +1,7 @@
 package dashboard_state
 
+import po "../panel_order"
+
 // Production reducer for the usage overview. The scene resolves pointer
 // coordinates to a semantic Target (via ui.window_pick) and this reducer owns
 // every state transition. dispatch is atomic: a rejected event leaves the
@@ -60,6 +62,8 @@ Viewport :: struct {
 }
 
 State :: struct {
+	order: po.Order,
+	drag: po.Gesture,
 	resident: bool,
 	subscriptions: int,
 	status:     Status,
@@ -127,6 +131,7 @@ Event_Kind :: enum u8 {
 }
 
 Event :: struct {
+	panel: po.Panel,
 	kind:      Event_Kind,
 	w, h:      i64, // Resize
 	scale:     i64,
@@ -275,7 +280,7 @@ days :: proc(s: State) -> i64 {
 // Maximum offsets for the committed mode (independent of the active flag).
 max_offsets :: proc(s: State, src: Source) -> (mx, my: i64) {
 	m := mode_of(s, src)
-	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions)
+	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions, s.order)
 	if !ok || (m != .Normal && m != .Empty) {
 		return 0, 0
 	}
@@ -374,7 +379,7 @@ focus_rect :: proc(l: Layout, n: State) -> (r: Rect_I, ok: bool) {
 // Smallest scroll that brings the focused item into the viewport.
 @(private)
 reveal :: proc(n: ^State, src: Source) {
-	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions)
+	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions, n.order)
 	if !ok {
 		return
 	}
@@ -511,6 +516,22 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 		if !target_well_formed(src, ev.target) {
 			r.reject = .Invalid
 			return
+		}
+		if n.resident && n.active && n.status == .Ready && n.vp.w >= 740 {
+			if ev.pk == .Down && ev.panel != .None {
+				n.hover, n.press = {}, {}
+				po.step(&n.order, &n.drag, .Down, ev.panel)
+				return
+			}
+			if n.drag.source != .None {
+				switch ev.pk {
+				case .Drag: po.step(&n.order, &n.drag, .Drag, ev.panel)
+				case .Up: po.step(&n.order, &n.drag, .Up, ev.panel)
+				case .Leave, .Down: n.drag = {}
+				case .Enter, .Move:
+				}
+				if ev.pk != .Down {return}
+			}
 		}
 		t := ev.target
 		if !target_eligible(n^, src, t) {
@@ -677,15 +698,17 @@ view_key :: proc(s: State) -> [8]i64 {
 // displacement) changed; hover and press are then cancelled.
 dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 	n := s^
+	if ev.kind != .Pointer {n.drag = {}}
 	r := apply(&n, src, ev)
 	if r.reject != .None {
 		return r
 	}
-	bump := ev.kind == .Status || ev.kind == .Source || view_key(n) != view_key(s^)
+	bump := n.order != s.order || ev.kind == .Status || ev.kind == .Source || view_key(n) != view_key(s^)
 	if bump {
 		if s.generation == max(u64) {
 			return Result{reject = .Exhausted}
 		}
+		n.drag = {}
 		n.generation = s.generation + 1
 		n.hover = {}
 		n.press = {}

@@ -11,6 +11,7 @@ package dashboard_scene
 import "core:math"
 import "core:mem"
 import dst "state"
+import po "panel_order"
 import uw "../usage_windows"
 import bridge "../../vendor/gekko/bridge"
 import gpu "../../vendor/gekko/gpu"
@@ -373,7 +374,24 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 		}
 		t = r.target
 	}
-	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t})
+	panel := po.Panel.None
+	if s != nil && s.initialized && s.resident && s.st.status == .Ready && inside(s,x,y) &&
+	   (kind == .Down || s.st.drag.source != .None) {
+		l, ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order)
+		if ok && l.sidebar {
+			py := i64(y)+s.st.sy
+			for id in po.DEFAULT {
+				if dst.mode_of(s.st,source_info(&s.src)) == .Empty && (id == .Charts || id == .Detail) {continue}
+				r := l.sections[id]
+				if kind == .Down {r.h = min(r.h, i64(42))}
+				if i64(x) >= r.x && i64(x) < r.x+r.w && py >= r.y && py < r.y+r.h {
+					panel = id
+					break
+				}
+			}
+		}
+	}
+	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t, panel = panel})
 }
 
 on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error) {
@@ -394,7 +412,7 @@ on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error
 		over_doc = inside(s, x, y),
 	}
 	if ev.over_doc && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions)
+		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order)
 		if lok {
 			for p in l.plot {
 				px := f64(p.x)

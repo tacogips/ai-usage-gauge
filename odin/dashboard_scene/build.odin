@@ -498,7 +498,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		compose_header(&b, false)
 		compose_message(&b, reason, C_TEXT)
 	case .Empty, .Normal:
-		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions)
+		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions, st.order)
 		b.l = l
 		b.sy = st.sy
 		if l.sidebar {
@@ -509,6 +509,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 			compose_controls(&b)
 		}
 		if b.mode == .Empty {
+			if l.sidebar {overview(&b)}
 			compose_empty(&b)
 		} else {
 			compose_cards(&b)
@@ -571,6 +572,7 @@ compose_message :: proc(b: ^Builder, msg: string, c: Color) {
 @(private)
 compose_empty :: proc(b: ^Builder) {
 	cell := dst.Rect_I{b.l.left, b.l.cards_top, b.l.cw, 24}
+	if b.l.sidebar {cell.y = b.l.sections[.Overview].y+14; cell.x += 108; cell.w -= 150}
 	b_label(b, "No usage for these filters", abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
 }
 

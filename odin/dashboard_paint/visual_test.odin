@@ -13,7 +13,7 @@ import gp "../../vendor/gekko/scene_paint"
 
 // Capture the same scene and labels used in the resident window. The PNG
 // stores straight alpha so viewers can composite against either backing.
-visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string) {
+visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false) {
 	clear := surface.straight(surface.decide({}, .Blur, .Dashboard))
 	px, e := capture_with_clear(p, s, clear)
 	if !testing.expect_value(t, e, gp.Error.None) { return }
@@ -30,6 +30,29 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string) {
 				img.pixels[j+k] = u8(min(255, (255*int(px.data[i+2-k])+alpha/2)/max(1,alpha)))
 			}
 			img.pixels[j+3] = u8(alpha)
+		}
+	}
+	if check_rings {
+		// Count coloured pixels in the annulus, excluding the label and bars.
+		// Positions are fixed independently of the layout implementation.
+		scale := px.width/960
+		testing.expect(t, (scale == 1 || scale == 2) && px.height == 720*scale)
+		if px.width != 960*scale || px.height != 720*scale || scale < 1 {return}
+		for pct,i in ([5]int{25,61,47,59,25}) {
+			cx := 647 if i == 0 || i%2 == 0 else 318
+			cy := (432 if i < 3 else 544) - (256 if moved else 0)
+			if i == 0 {cy = 168 + (286 if moved else 0)}
+			coloured, samples := 0,0
+			for dy in -24*scale..<24*scale {
+				for dx in -24*scale..<24*scale {
+					d := (2*dx+1)*(2*dx+1)+(2*dy+1)*(2*dy+1)
+					if d < 40*40*scale*scale || d > 46*46*scale*scale {continue}
+					j := ((cy*scale+dy)*px.width+cx*scale+dx)*4
+					if int(img.pixels[j+1])-int(img.pixels[j+2]) > 20 {coloured += 1}
+					samples += 1
+				}
+			}
+			testing.expect(t, abs(100*coloured-pct*samples) <= 3*samples,fmt.tprintf("ring %d expected %d, saw %d/%d",i,pct,coloured,samples))
 		}
 	}
 	testing.expect(t, png.save_to_file(path, &img) == nil)
@@ -85,8 +108,14 @@ visual_interactions :: proc(t: ^testing.T) {
 	if !testing.expect_value(t,scene.replace_source(&s,input),scene.Error.None) { return }
 	input.subscriptions = {count=4, items={0={0,61,-1,false},1={1,80,47,false},2={2,59,-1,false},3={4,100,25,false}}}
 	if !testing.expect_value(t, scene.replace_source(&s, input), scene.Error.None) { return }
-	visual_save(t, &p, &s, fmt.tprintf("%s/subscriptions.png", dir))
+	visual_save(t, &p, &s, fmt.tprintf("%s/subscriptions.png", dir),true)
+	_, _ = scene.on_active(&s,true)
+	for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+		_,e := scene.on_pointer(&s,k,450,350 if i == 0 else 100)
+		if !testing.expect_value(t,e,scene.Error.None) {return}
+	}
+	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-moved.png",dir),true,true)
 	_, resize_err := scene.on_resize(&s,960,720,2,1920,1440)
 	if !testing.expect_value(t,resize_err,scene.Error.None) { return }
-	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-2x.png",dir))
+	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-2x.png",dir),true,true)
 }
