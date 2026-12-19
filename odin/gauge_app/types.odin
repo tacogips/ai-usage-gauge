@@ -13,7 +13,7 @@ MAX_FILES :: 128
 MAX_PATH_BYTES :: 2048
 MAX_CONVERSATION_BYTES :: 256
 MAX_REASON_BYTES :: 160
-MAX_CELLS :: 90 // 30 days x 3 sources
+MAX_CELLS :: IDENTITY_GROUP_LIMIT
 DAYS :: 30
 GUARD_DAYS :: 7
 
@@ -232,8 +232,7 @@ Outcome :: enum u8 { Ok, Err, Canceled }
 
 Cell :: struct {
 	date_ordinal: i64,
-	agent:        [24]u8,
-	agent_len:    u8,
+	key:          [3]Identity_Span, // machine, agent, model
 	input:        u64,
 	output:       u64,
 	creation:     u64,
@@ -251,6 +250,8 @@ Projection :: struct {
 	has_spend:    bool,
 	spend:        SW.Decimal, // active-cycle spend
 	cells:        [MAX_CELLS]Cell,
+	pool:         [IDENTITY_POOL_BYTES]u8,
+	used:         u32,
 	cell_count:   int,
 	today_ordinal: i64,
 	sel_start:    SW.Instant, // 30-day window start (UTC midnight)
@@ -273,4 +274,42 @@ Result :: struct {
 	outcome:  Outcome,
 	diagnostic: Diagnostic,
 	projection: Projection, // valid only when outcome == .Ok
+}
+
+// Packed identity storage limits for the full-key projection. Offsets must
+// cover the whole pool, including strings beginning beyond 64 KiB.
+IDENTITY_GROUP_LIMIT :: 256
+IDENTITY_MACHINE_BYTES :: 256
+IDENTITY_AGENT_BYTES :: 24
+IDENTITY_MODEL_BYTES :: 256
+IDENTITY_POOL_BYTES :: IDENTITY_GROUP_LIMIT * (IDENTITY_MACHINE_BYTES + IDENTITY_AGENT_BYTES + IDENTITY_MODEL_BYTES)
+#assert(IDENTITY_POOL_BYTES <= max(u32))
+
+Identity_Span :: struct {
+	offset: u32,
+	length: u16,
+}
+
+// Validate before slicing, using subtraction to avoid an overflowing end.
+identity_span_valid :: proc(span: Identity_Span, used: u32, field_limit: u32) -> bool {
+	return used <= IDENTITY_POOL_BYTES && span.offset <= used &&
+		u32(span.length) <= field_limit && u32(span.length) <= used - span.offset
+}
+
+IDENTITY_LIMITS :: [3]u32{IDENTITY_MACHINE_BYTES, IDENTITY_AGENT_BYTES, IDENTITY_MODEL_BYTES}
+
+valid_projection :: proc(p: ^Projection) -> bool {
+	limits := IDENTITY_LIMITS
+	if p.cell_count < 0 || p.cell_count > MAX_CELLS || p.used > IDENTITY_POOL_BYTES { return false }
+	if p.cell_count == 0 && p.used != 0 { return false }
+	for &cell in p.cells[:p.cell_count] {
+		for span, i in cell.key {
+			if !identity_span_valid(span, p.used, limits[i]) { return false }
+		}
+	}
+	return true
+}
+
+identity_text :: proc(pool: []u8, span: Identity_Span) -> string {
+	return string(pool[span.offset:span.offset+u32(span.length)])
 }

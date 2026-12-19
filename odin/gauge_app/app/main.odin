@@ -24,10 +24,13 @@ Day_Slice :: ra.Day_Slice
 Session_Slice :: ra.Session_Slice
 Offset_Slice :: ra.Offset_Slice
 
+#assert(gauge.MAX_CELLS == ra.MAX_SESSIONS)
+#assert(gauge.IDENTITY_MACHINE_BYTES == ra.MAX_FIELD_BYTES)
+#assert(gauge.IDENTITY_MODEL_BYTES == ra.MAX_FIELD_BYTES)
+
 Bank :: struct {
 	snap:     ra.Snapshot,
 	reason:   [gauge.MAX_REASON_BYTES]u8,
-	agents:   [gauge.MAX_CELLS][24]u8,
 	days:     Day_Slice,
 	sessions: Session_Slice,
 	offsets:  Offset_Slice,
@@ -240,6 +243,7 @@ set_decimal :: proc(dst: ^$T, mag: u128, scale: u8, neg: bool) {
 }
 
 fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
+	if !gauge.valid_projection(proj) { return false }
 	tray := &b.snap.tray
 	tray.now.secs = proj.now_secs
 	tray.now.nanos = proj.now_nanos
@@ -269,30 +273,25 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	offs[0].start.secs = proj.sel_start.secs
 	offs[0].end.secs = proj.sel_end.secs
 	offs[0].offset_seconds = 0
-	b.days = days
-	b.offsets = offs
-	b.snap.source.table.days = days
-	b.snap.source.offsets = offs
-	b.snap.source.end.secs = proj.sel_end.secs
-	b.snap.source.end.nanos = proj.sel_end.nanos
-	// Folded cells -> session records (day-start timestamps, model All).
-	sessions, serr := make(Session_Slice, proj.cell_count, c.allocator)
+	// Reserve whole trailing records for the bank's immutable key bytes.
+	// valid_projection bounds both terms by the fixed projection capacities.
+	stride :: size_of(type_of(b.sessions[0]))
+	extra := (int(proj.used) + stride - 1) / stride
+	sessions, serr := make(Session_Slice, proj.cell_count + extra, c.allocator)
 	if serr != nil || (proj.cell_count > 0 && sessions == nil) {
 		delete(days, c.allocator)
 		delete(offs, c.allocator)
-		b.days, b.offsets = nil, nil
-		b.snap.source.table.days = nil
-		b.snap.source.offsets = nil
 		return false
 	}
+	keys := mem.slice_to_bytes(sessions[proj.cell_count:])[:proj.used]
+	copy(keys, proj.pool[:proj.used])
 	for ci in 0 ..< proj.cell_count {
-		cell := proj.cells[ci]
-		copy(b.agents[ci][:], cell.agent[:cell.agent_len])
+		cell := &proj.cells[ci]
 		r := &sessions[ci]
 		r.timestamp.secs = cell.date_ordinal * 86400
 		r.timestamp.nanos = 0
-		r.agent = string(b.agents[ci][:cell.agent_len])
-		r.model = "All"
+		r.agent = gauge.identity_text(keys, cell.key[1])
+		r.model = gauge.identity_text(keys, cell.key[2])
 		set_decimal(&r.cost, cell.cost.mag, cell.cost.scale, cell.cost.neg)
 		r.input_tokens = cell.input
 		r.output_tokens = cell.output
@@ -300,10 +299,16 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 		r.cache_read_tokens = cell.read
 		r.total_tokens = cell.total_tokens
 		r.quality = .SessionEstimated if cell.estimated else .Timestamped
-		r.machine = "local"
+		r.machine = gauge.identity_text(keys, cell.key[0])
 	}
+	b.days = days
+	b.offsets = offs
+	b.snap.source.table.days = days
+	b.snap.source.offsets = offs
+	b.snap.source.end.secs = proj.sel_end.secs
+	b.snap.source.end.nanos = proj.sel_end.nanos
 	b.sessions = sessions
-	b.snap.source.sessions = sessions
+	b.snap.source.sessions = sessions[:proj.cell_count]
 	return true
 }
 
@@ -673,17 +678,26 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 		fmt.eprintfln("gauge: invalid arguments (%v)", cerr)
 		return 2
 	}
-	ctx := Ctx{allocator = allocator, offered_idx = -1}
+	// The worker and coordinator each retain a full projection. Keep the
+	// context stable across callbacks without charging it to the main stack.
+	ctx, alloc_err := new(Ctx, allocator)
+	if alloc_err != nil || ctx == nil {
+		gauge.destroy_config(&cfg)
+		return 1
+	}
+	defer free(ctx, allocator)
+	ctx.allocator = allocator
+	ctx.offered_idx = -1
 	ctx.cfg = cfg
 	ctx.launch = gauge.Launch_Adapter{get = launch_get, set = launch_set}
 	// Registered first so LIFO exit releases the lock LAST, after
 	// destroy_worker (joins the thread) and destroy_config (N3).
 	// release_lock is a no-op until has_lock is set.
-	defer release_lock(&ctx)
+	defer release_lock(ctx)
 	defer gauge.destroy_config(&ctx.cfg)
 	// Banks via defer (N3): every early return after the first
 	// build_snapshot frees them; bank_free is idempotent.
-	defer free_banks(&ctx)
+	defer free_banks(ctx)
 	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
 
 	settings := gauge.default_settings(ctx.configured_mask)
@@ -700,7 +714,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	}
 	defer gauge.destroy_worker(&ctx.worker)
 
-	busy, locked := acquire_lock(cfg.state_dir, &ctx)
+	busy, locked := acquire_lock(cfg.state_dir, ctx)
 	if busy {
 		fmt.eprintfln("gauge: another instance holds the state directory lock")
 		return 3
@@ -712,7 +726,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 
 	// Initial snapshot: revision 1 Loading in bank 0.
 	ctx.accepted_idx = 0
-	if !build_snapshot(&ctx, 0, 1) { return 1 }
+	if !build_snapshot(ctx, 0, 1) { return 1 }
 	ctx.banks[0].snap.revision = 1
 
 	if !gauge.start_worker(&ctx.worker) {
@@ -726,7 +740,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 		next = app_next,
 		action = app_action,
 		observe = app_observe,
-		user = &ctx,
+		user = ctx,
 		allocator = allocator,
 	})
 

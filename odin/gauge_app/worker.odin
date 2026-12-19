@@ -492,8 +492,9 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
 
-	// Fold daily rows by (UTC day, agent) over the 30 selected days.
-	proj: Projection
+	// The snapshot is ordered by UTC day, machine, agent and model.
+	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok}
+	proj := &res.projection
 	proj.now_secs = now_secs
 	proj.now_nanos = now_nanos
 	proj.today_ordinal = today_ord
@@ -502,30 +503,15 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	proj.has_spend = view.active.totals.has_cost
 	proj.spend = view.active.totals.cost
 
-	for row in view.daily {
+	for &row in view.daily {
 		if stop_requested(stop) {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 		}
 		ord := SW.date_ordinal(row.date)
 		if ord < first_ord || ord >= today_ord + 1 { continue } // future guard days excluded
-		if len(row.agent) > len(proj.cells[0].agent) {
-			return fail_result(job, .Projection, 1, "Source name too long to display; retry")
-		}
-		idx := -1
-		for ci in 0 ..< proj.cell_count {
-			c := &proj.cells[ci]
-			if c.date_ordinal == ord && string(c.agent[:c.agent_len]) == row.agent { idx = ci }
-		}
-		if idx < 0 {
-			if proj.cell_count >= MAX_CELLS {
-				return fail_result(job, .Projection, 2, "Too many daily groups to display; retry")
-			}
-			idx = proj.cell_count
-			proj.cell_count += 1
-			c := &proj.cells[idx]
-			c.date_ordinal = ord
-			copy(c.agent[:], row.agent)
-			c.agent_len = u8(len(row.agent))
+		idx, err := group_index(proj, ord, {row.machine, row.agent, row.model})
+		if err != 0 {
+			return fail_result(job, .Projection, err, "Invalid daily identity, order or group limit")
 		}
 		c := &proj.cells[idx]
 		t := row.totals
@@ -544,7 +530,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 				return fail_result(job, .Projection, 4, "Cost total overflow; retry")
 			}
 			c.cost = added
-		} else if t.total_tokens > 0 || t.input > 0 || t.output > 0 {
+		} else if t.total_tokens > 0 || t.input > 0 || t.output > 0 || t.creation > 0 || t.read > 0 {
 			return fail_result(job, .Quality, 5, "Some daily cost is unavailable; retry")
 		}
 		if t.estimated > 0 { c.estimated = true }
@@ -561,7 +547,9 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		}
 	}
 
-	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok, projection = proj}
+	if stop_requested(stop) {
+		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
+	}
 	return res
 }
 
@@ -571,10 +559,10 @@ add_u64 :: proc(a, b: u64) -> (u64, bool) {
 }
 
 @(private)
-sum_cells :: proc(proj: Projection, today_only: bool, today_ord: i64) -> (inp, outp, cre, rd, tot: u64, cost: SW.Decimal, ok: bool) {
+sum_cells :: proc(proj: ^Projection, today_only: bool, today_ord: i64) -> (inp, outp, cre, rd, tot: u64, cost: SW.Decimal, ok: bool) {
 	ok = true
 	for ci in 0 ..< proj.cell_count {
-		c := proj.cells[ci]
+		c := &proj.cells[ci]
 		if today_only && c.date_ordinal != today_ord { continue }
 		v, ok1 := add_u64(inp, c.input)
 		v2, ok2 := add_u64(outp, c.output)
@@ -591,19 +579,19 @@ sum_cells :: proc(proj: Projection, today_only: bool, today_ord: i64) -> (inp, o
 }
 
 @(private)
-check_conservation :: proc(proj: Projection, totals: snap.Totals, _first_ord: i64, _today_ord: i64) -> Diagnostic {
+check_conservation :: proc(proj: ^Projection, totals: snap.Totals, _first_ord: i64, _today_ord: i64) -> Diagnostic {
 	d: Diagnostic
 	if perr := conservation_diag(proj, totals, false, 0); perr.stage != .None { return perr }
 	return d
 }
 
 @(private)
-check_today_active :: proc(proj: Projection, totals: snap.Totals, today_ord: i64) -> Diagnostic {
+check_today_active :: proc(proj: ^Projection, totals: snap.Totals, today_ord: i64) -> Diagnostic {
 	return conservation_diag(proj, totals, true, today_ord)
 }
 
 @(private)
-conservation_diag :: proc(proj: Projection, totals: snap.Totals, today_only: bool, today_ord: i64) -> Diagnostic {
+conservation_diag :: proc(proj: ^Projection, totals: snap.Totals, today_only: bool, today_ord: i64) -> Diagnostic {
 	d: Diagnostic
 	inp, outp, cre, rd, tot, cost, sums_ok := sum_cells(proj, today_only, today_ord)
 	bad := !sums_ok || inp != totals.input || outp != totals.output || cre != totals.creation ||
@@ -670,3 +658,49 @@ refresh :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> R
 	return refresh_worker(w, job, stop, scratch)
 }
 
+
+// Called only on the worker's unpublished projection. Any error discards it.
+@(private)
+group_index :: proc(p: ^Projection, day: i64, key: [3]string) -> (int, u32) {
+	limits := IDENTITY_LIMITS
+	for value, i in key {
+		if len(value) > int(limits[i]) { return -1, 1 }
+	}
+	n := p.cell_count
+	if n > 0 {
+		last := &p.cells[n-1]
+		if day < last.date_ordinal { return -1, 6 }
+		if day == last.date_ordinal {
+			equal := true
+			for value, i in key {
+				old := identity_text(p.pool[:], last.key[i])
+				if value < old { return -1, 6 }
+				if value > old { equal = false; break }
+			}
+			if equal { return n-1, 0 }
+		}
+	}
+	if n >= MAX_CELLS { return -1, 2 }
+	cell := &p.cells[n]
+	cell.date_ordinal = day
+	for value, i in key {
+		found := false
+		for &prior in p.cells[:n] {
+			span := prior.key[i]
+			if identity_text(p.pool[:], span) == value {
+				cell.key[i] = span
+				found = true
+				break
+			}
+		}
+		if found { continue }
+		if p.used > IDENTITY_POOL_BYTES || len(value) > IDENTITY_POOL_BYTES - int(p.used) {
+			return -1, 7
+		}
+		cell.key[i] = {p.used, u16(len(value))}
+		copy(p.pool[p.used:], value)
+		p.used += u32(len(value))
+	}
+	p.cell_count += 1
+	return n, 0
+}
