@@ -111,7 +111,7 @@ def assemble(checkout, namespace_stat, stage_fd, compiler):
         inspect_bundle(checkout, namespace_stat)
         require(ICON.read_bytes() == source_icon, "packaged icon differs from source")
         for args, reason in [([], "State_Dir"), (["--unknown"], "Usage")]:
-            result = subprocess.run([BINARY, *args], timeout=30, capture_output=True, text=True)
+            result = subprocess.run([f"./{BINARY}", *args], timeout=30, capture_output=True, text=True)
             require(result.returncode == 2 and
                     f"gauge: invalid arguments ({reason})" in result.stderr,
                     f"invalid-argument check failed for {args}: exit {result.returncode}")
