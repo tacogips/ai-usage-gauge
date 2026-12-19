@@ -13,6 +13,29 @@ class ResidentMirror(unittest.TestCase):
     def setUpClass(cls):
         subprocess.run([sys.executable, "-B", "cli/build_paths.py"], check=True)
 
+    def test_compiled_panel_dependency(self):
+        gate = runpy.run_path("odin/resident_app/check.py")
+        required = gate["APP_DIRS"] | gate["TRANSITIVE_DIRS"]
+        panel = "odin/dashboard_scene/panel_order"
+        with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as tmp:
+            report = Path(tmp) / "resident.json"
+            subprocess.run([
+                "odin", "build", "odin/resident_app", gate["COLLECTION"], gate["ATTRS"],
+                "-build-mode:obj", "-no-entry-point", f"-out:{tmp}/entry.o",
+                "-export-dependencies:json", f"-export-dependencies-file:{report}",
+            ], check=True)
+            actual = gate["deps_set"](report)
+            self.assertIn(panel, actual)
+            for got, expected in ((actual, None), (actual - {panel}, "missing directories"),
+                                  (actual | {panel + "/replay"}, "unexpected directories")):
+                result = Mock()
+                gate["check_closure"](result, "resident_app", got, required, exact=False)
+                if expected is None:
+                    result.problem.assert_not_called()
+                else:
+                    result.problem.assert_called_once()
+                    self.assertIn(expected, result.problem.call_args.args[0])
+
     def test_mirror_rejects_both_replay_libraries(self):
         gate = runpy.run_path("odin/resident_app/check.py")
         with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as tmp:

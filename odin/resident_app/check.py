@@ -79,7 +79,8 @@ INDEP_SETS = {
 }
 APP_DIRS = {
     "odin/resident_app", "odin/resident_app/policy", "odin/tray_host", "odin/tray_host/portable",
-    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_paint", "odin/dashboard_surface", "vendor/gekko/status_item",
+    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_scene/panel_order",
+    "odin/dashboard_paint", "odin/dashboard_surface", "vendor/gekko/status_item",
     "vendor/gekko/scene_paint", "vendor/gekko/window",
 }
 # Verified transitive dependency directories (design-review.md note 2).
