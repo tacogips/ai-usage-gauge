@@ -391,7 +391,7 @@ g5_checked_arithmetic_and_scratch_oom :: proc(t: ^testing.T) {
 	proj.cell_count = 2
 	proj.cells[0].input = max(u64)
 	proj.cells[1].input = 1
-	_, _, _, _, _, _, sums_ok := sum_cells(proj, false, 0)
+	_, _, _, _, _, _, sums_ok := sum_cells(&proj, false, 0)
 	testing.expect(t, !sums_ok)
 	// Scratch OOM in refresh fails cleanly at Allocation (no panic).
 	dir := g1_dir(t, "oom")

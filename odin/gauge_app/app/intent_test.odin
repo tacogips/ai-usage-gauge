@@ -386,12 +386,10 @@ intent_bank_allocation_failure_rejects_admission :: proc(t: ^testing.T) {
 		proj.spend.mag = 150
 		proj.spend.scale = 2
 		proj.cell_count = 2
-		proj.cells[0].agent_len = 2
-		proj.cells[0].agent[0] = 'C'
-		proj.cells[0].agent[1] = 'l'
-		proj.cells[1].agent_len = 2
-		proj.cells[1].agent[0] = 'C'
-		proj.cells[1].agent[1] = 'o'
+		copy(proj.pool[:], "ClCo")
+		proj.used = 4
+		proj.cells[0].key[1] = {0, 2}
+		proj.cells[1].key[1] = {2, 2}
 		c.state.last_projection = proj
 		c.state.has_projection = true
 		c.state.status = .Ready
@@ -475,4 +473,26 @@ bank_fail_alloc :: proc(
 		st.budget -= 1
 	}
 	return st.backing.procedure(st.backing.data, mode, size, alignment, old_ptr, old_size, loc)
+}
+
+@(test)
+ready_bank_owns_identity_after_worker_reuse :: proc(t: ^testing.T) {
+	c := new(Ctx)
+	defer free(c)
+	c.allocator = context.allocator
+	p := &c.state.last_projection
+	p.cell_count = 1
+	p.used = 65_550
+	copy(p.pool[65_536:], "macClaudeModel")
+	p.cells[0].key = {{65_536, 3}, {65_539, 6}, {65_545, 5}}
+	b := &c.banks[0]
+	defer bank_free(b, c.allocator)
+	if !fill_ready(c, b, p) { testing.expect(t, false); return }
+	p.pool = {}
+	rows := b.snap.source.sessions
+	testing.expect(t, len(rows) == 1 && rows[0].machine == "mac" &&
+		rows[0].agent == "Claude" && rows[0].model == "Model")
+	p.used -= 1
+	testing.expect(t, !fill_ready(c, &c.banks[1], p))
+	testing.expect(t, c.banks[1].sessions == nil && rows[0].model == "Model")
 }
