@@ -32,7 +32,7 @@ when ODIN_TEST {
 		if !test_send_focus(true) {return false}
 		a := test_scope.attempt
 		// Exercise the NSView responder and Gekko coordinate conversion too.
-		x,y := f64(450), f64(100)
+		x,y := f64(450), f64(67) // gutter above the first panel
 		if paired {x,y = 800,200}
 		if !win.send_synthetic_mouse(a.win, .Down, 450, 350) {return false}
 		if !win.send_synthetic_mouse(a.win, .Drag, x, y) {return false}

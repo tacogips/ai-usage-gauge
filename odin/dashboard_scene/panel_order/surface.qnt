@@ -14,7 +14,7 @@ module surface {
   }
   action input(k: str, px: int, py: int): bool = {
     val grab = px >= 266 and px < 944 and py >= 330 and py < 372
-    val before = px >= 266 and px < 944 and py >= 74 and py < 127
+    val before = px >= 266 and px < 944 and py >= 60 and py < 127
     val keep = k == "drag" or k == "focus" or k == "metrics"
     all {
       op' = k, x' = px, y' = py, rings' = rings,
@@ -26,5 +26,8 @@ module surface {
   run surfaceTest = init.then(input("down",920,354))
     .then(input("focus",0,0)).then(input("drag",920,94))
     .then(input("metrics",0,0)).expect(captured and dragging)
-    .then(input("up",920,94)).expect(first and not(captured))
+    .then(input("up",920,59)).expect(not(first) and not(captured))
+    .then(input("down",920,354)).then(input("drag",920,94))
+    .then(input("drag",920,67)).then(input("up",920,67))
+    .expect(first and not(captured))
 }

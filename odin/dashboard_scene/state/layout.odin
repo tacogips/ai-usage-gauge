@@ -180,11 +180,17 @@ place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int) ->
 	return height
 }
 
-// Use the entire row, including the gap and space below a shorter peer.
+// Drag across the gutter to insert before its row. Keep the toolbar
+// and the space between panels inert on mouse-down.
 panel_hit :: proc(l: Layout, x,y: i64, down: bool, source: po.Panel) -> (po.Panel,po.Side) {
 	for id in po.DEFAULT {
 		r := l.sections[id] if down else l.rows[id]
-		if r.w == 0 || x < r.x || x >= r.x+r.w || y < r.y || y >= r.y+r.h {continue}
+		if r.w == 0 || x < r.x || x >= r.x+r.w || y >= r.y+r.h {continue}
+		if y < r.y {
+			if down || source == .None || y < max(i64(60),r.y-16) {continue}
+			anchor := l.neighbour[id] if id == source else id
+			return anchor, .Before
+		}
 		if down {
 			if y < r.y+42 {return id,.Before}
 			continue

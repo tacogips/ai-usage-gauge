@@ -172,3 +172,24 @@ theorem all_rings_fit (moved : Bool) :
       24 ≤ c.2 ∧ c.2 + 24 ≤ 720)) = true := by
   cases moved <;> decide
 end DashboardPanels
+
+namespace DashboardPanels
+-- The summary ends at 60 and the first row starts at 74. Only an
+-- existing drag can use the intervening space as a drop target.
+def insertion (top gap y : Nat) (down : Bool) : Option Panel :=
+  if !down && decide (y + gap ≥ top ∧ y < top) then some .overview else none
+
+theorem top_gap (y : Nat) (h : 60 ≤ y ∧ y < 74) :
+    release (.moving .subscription) (insertion 74 14 y false) =
+      some (.subscription, .overview) := by
+  have hy : y + 14 ≥ 74 := by omega
+  simp [insertion, hy, h.2, release]
+
+theorem header_protected (y : Nat) (h : y < 60) :
+    insertion 74 14 y false = none := by
+  have hy : ¬ (y + 14 ≥ 74) := by omega
+  simp [insertion, hy]
+
+theorem gap_no_grab (top gap y : Nat) : insertion top gap y true = none := by
+  simp [insertion]
+end DashboardPanels

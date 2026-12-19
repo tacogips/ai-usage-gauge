@@ -15,7 +15,7 @@ import gp "../../vendor/gekko/scene_paint"
 
 // Capture the same scene and labels used in the resident window. The PNG
 // stores straight alpha so viewers can composite against either backing.
-visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false, paired := false, five := false, unavailable := false) {
+visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, check_rings := false, moved := false, paired := false, five := false, unavailable := false, boundary := false) {
 	clear := surface.straight(surface.decide({}, .Blur, .Dashboard))
 	px, e := capture_with_clear(p, s, clear)
 	if !testing.expect_value(t, e, gp.Error.None) { return }
@@ -42,6 +42,7 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, c
 		scale := px.width/width
 		if !testing.expect(t, (scale == 1 || scale == 2) && px.width == width*scale && px.height == height*scale) {return}
 		expected := [6]int{25,61,47,59,25,75}
+		if boundary {expected = {25,0,1,24,99,100}}
 		for pct,i in expected {
 			if !compact && !five && i == 5 {break}
 			cx := 647 if i == 0 || i%2 == 0 else 318
@@ -72,7 +73,15 @@ visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string, c
 					samples += 1
 				}
 			}
-			if unavailable {
+			if boundary {
+				hits := 0
+				for l in scene.view(s).labels {
+					if l.cell.h == 24 && l.cell.x+22 == i64(cx) && l.cell.y+12 == i64(cy) && l.text == fmt.tprintf("%d%%",pct) {hits += 1}
+				}
+				testing.expect_value(t,hits,1)
+				if pct == 1 {testing.expect(t,coloured > 0)}
+			}
+			if unavailable || pct == 0 {
 				testing.expect(t, coloured == 0 && track*100 >= 95*samples,fmt.tprintf("missing neutral ring %d: %d/%d",i,track,samples))
 				continue
 			}
@@ -146,6 +155,9 @@ visual_interactions :: proc(t: ^testing.T) {
 		if !testing.expect_value(t,scene.replace_source(&full,data),scene.Error.None) {return}
 		visual_save(t,&full_painter,&full,fmt.tprintf("%s/offline.png",dir),check_rings=true,five=true,unavailable=true)
 		data.budget = input.budget
+		data.subscriptions.items = {{0,0,80,false},{1,1,-1,false},{2,-1,24,false},{3,99,-1,false},{4,100,100,false}}
+		if !testing.expect_value(t,scene.replace_source(&full,data),scene.Error.None) {return}
+		visual_save(t,&full_painter,&full,fmt.tprintf("%s/boundary.png",dir),check_rings=true,five=true,boundary=true)
 		data.subscriptions.items = {{0,61,-1,false},{1,80,47,false},{2,59,-1,false},{3,25,-1,false},{4,75,90,false}}
 		if !testing.expect_value(t,scene.replace_source(&full,data),scene.Error.None) {return}
 		visual_save(t,&full_painter,&full,fmt.tprintf("%s/five.png",dir),check_rings=true,five=true)
