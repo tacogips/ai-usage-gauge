@@ -91,3 +91,24 @@ Run `mise run verify:settings-gesture` to compare the native gesture
 transition with Lean over 11 possible held targets, 6 pointer events and
 11 possible hits. The checker also replays Quint traces against that
 table. Geometry, OS delivery and focus are checked separately.
+
+## Menu bar and integrated verification, 19 December 2026
+
+The Rust v0.9.2 tray renderer expands each occupied cell of a 5 × 7 grid
+into four opaque pixels. The Odin strip keeps the previous advance and
+uses a generated 12 × 18 alpha mask with 16 × 16 coverage samples per
+Retina pixel. The standard display image is reduced from the Retina strip.
+Compare 32%, 12.5% and 100% on light and dark backgrounds. Regenerate with
+`python3 -B odin/tray_model/tools/gen_ratio.py` and check with `--check`.
+
+On revision 82ae085 the 75 tray tests passed. The separate integrated
+`mise run --jobs 1 test` completed in 1,995 seconds on macOS. This included
+the live Gauge window check, resident lifecycle, dashboard surface,
+726 settings decisions, four directed scenarios and 6,000 random steps.
+The earlier run during a console logout failed the live window check.
+The successful run used an active local desktop.
+
+The passing suite does not close the pending bundle interruption and
+publication review or demonstrate end-to-end identity for every scanner
+input. The comparison above covers generated menu pixels and synthetic
+desktop data. It does not measure production usage or final packaging.
