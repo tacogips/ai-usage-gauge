@@ -498,6 +498,14 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	}
 	c.pending_n = 0
 
+	if !c.panel.active && !c.want_quit && !v.quitting {
+		switch v.toolbar {
+		case .None:
+		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
+		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh})
+		}
+	}
+
 	// Settings keys drained from the resident mailbox.
 	if c.panel.active {
 		for i in 0 ..< int(v.panel_key_count) {

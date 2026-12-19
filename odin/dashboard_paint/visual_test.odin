@@ -1,0 +1,75 @@
+#+test
+#+build darwin
+package dashboard_paint
+
+import "core:fmt"
+import "core:image"
+import "core:image/png"
+import "core:testing"
+import scene "../dashboard_scene"
+import dst "../dashboard_scene/state"
+import surface "../dashboard_surface"
+import gp "../../vendor/gekko/scene_paint"
+
+// Capture the same scene and labels used in the resident window. The PNG
+// stores straight alpha so viewers can composite against either backing.
+visual_save :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, path: string) {
+	clear := surface.straight(surface.decide({}, .Blur, .Dashboard))
+	px, e := capture_with_clear(p, s, clear)
+	if !testing.expect_value(t, e, gp.Error.None) { return }
+	defer gp.release(&px)
+	img := image.Image{width = px.width, height = px.height, channels = 4, depth = 8}
+	img.pixels = make([dynamic]u8, px.width*px.height*4)
+	defer delete(img.pixels)
+	for y in 0..<px.height {
+		for x in 0..<px.width {
+			i := y*px.stride + x*4
+			j := (y*px.width+x)*4
+			alpha := int(px.data[i+3])
+			for k in 0..<3 {
+				img.pixels[j+k] = u8(min(255, (255*int(px.data[i+2-k])+alpha/2)/max(1,alpha)))
+			}
+			img.pixels[j+3] = u8(alpha)
+		}
+	}
+	testing.expect(t, png.save_to_file(path, &img) == nil)
+}
+
+@(test)
+visual_interactions :: proc(t: ^testing.T) {
+	dir :: #config(VISUAL_PATH, "")
+	if len(dir) == 0 { return }
+	defer free_all(context.temp_allocator)
+	s: scene.Scene
+	if !testing.expect_value(t, scene.init_resident(&s, 960, 720, 1), scene.Error.None) { return }
+	defer scene.destroy(&s)
+	f := fixture_make(false, true)
+	defer fixture_destroy(&f)
+	f.sessions[5].timestamp.secs = f.days[29].start.secs + 7200
+	input := input_of(f)
+	input.budget = {configured=true, measured=true, spend={mag=25,scale=1}, limit={mag=10}}
+	if !testing.expect_value(t, scene.replace_source(&s, input), scene.Error.None) { return }
+	p: Painter
+	if !new_capture_painter(t, &p) { return }
+	defer destroy(&p)
+	visual_save(t, &p, &s, fmt.tprintf("%s/week.png", dir))
+	for target, i in ([3]dst.Target{{.Range,0,.Cost},{.Range,2,.Cost},{.Provider,2,.Cost}}) {
+		x, y, ok := scene.find_target_point(&s, target)
+		if !testing.expect(t, ok) { return }
+		for kind in ([2]dst.Pointer_Kind{.Down,.Up}) {
+			_, err := scene.on_pointer(&s, kind, x, y)
+			if !testing.expect_value(t, err, scene.Error.None) { return }
+		}
+		state := scene.observe(&s).state
+		if i == 0 { testing.expect(t, state.range == .Today) }
+		if i == 1 { testing.expect(t, state.range == .Days30) }
+		if i == 2 { testing.expect(t, state.provider == 2) }
+		visual_save(t, &p, &s, fmt.tprintf("%s/action-%d.png", dir, i))
+	}
+	input.subscriptions = {count=4, items={0={0,61,-1,false},1={1,80,47,false},2={2,59,-1,false},3={4,100,25,false}}}
+	if !testing.expect_value(t, scene.replace_source(&s, input), scene.Error.None) { return }
+	visual_save(t, &p, &s, fmt.tprintf("%s/subscriptions.png", dir))
+	_, resize_err := scene.on_resize(&s,960,720,2,1920,1440)
+	if !testing.expect_value(t,resize_err,scene.Error.None) { return }
+	visual_save(t,&p,&s,fmt.tprintf("%s/subscriptions-2x.png",dir))
+}

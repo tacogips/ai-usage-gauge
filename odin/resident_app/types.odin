@@ -113,6 +113,7 @@ View :: struct {
 	attempt, accepted_revision, applied_revision, draw_sequence: u64,
 	pending_open, quitting, gpu_valid:                       bool,
 	gpu:                                                     win.Gpu_Snapshot,
+	toolbar: ds.Toolbar,
 	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
 	panel_key_count:  u8,
 	panel_overflow:   bool,

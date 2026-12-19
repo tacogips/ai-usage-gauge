@@ -60,6 +60,8 @@ Viewport :: struct {
 }
 
 State :: struct {
+	resident: bool,
+	subscriptions: int,
 	status:     Status,
 	vp:         Viewport,
 	active:     bool,
@@ -273,7 +275,7 @@ days :: proc(s: State) -> i64 {
 // Maximum offsets for the committed mode (independent of the active flag).
 max_offsets :: proc(s: State, src: Source) -> (mx, my: i64) {
 	m := mode_of(s, src)
-	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers)
+	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions)
 	if !ok || (m != .Normal && m != .Empty) {
 		return 0, 0
 	}
@@ -372,7 +374,7 @@ focus_rect :: proc(l: Layout, n: State) -> (r: Rect_I, ok: bool) {
 // Smallest scroll that brings the focused item into the viewport.
 @(private)
 reveal :: proc(n: ^State, src: Source) {
-	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers)
+	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions)
 	if !ok {
 		return
 	}

@@ -373,6 +373,10 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 		v.panel_key_count = mb.panel_key_count
 		v.panel_overflow = mb.panel_overflow
 	}
+	if sc.s.phase == .Live && !sc.s.quitting && !mb.closed && !mb.fault && !panel_active_now(a) {
+		v.toolbar = mb.toolbar
+	}
+	mb.toolbar = .None
 	mb.panel_keys = {}
 	mb.panel_key_count = 0
 	mb.panel_overflow = false
@@ -409,6 +413,7 @@ do_next :: proc(sc: ^Scope) {
 			was := panel_changed(a.panel, in_.panel) || !a.panel_present
 			if was { a.settings_dirty = true }
 			if !a.panel_present || a.panel.active != in_.panel.active {
+				a.tool_pressed = .None
 				a.settings_pressed = .None
 				a.settings_visible = false
 				a.settings_candidate = 0

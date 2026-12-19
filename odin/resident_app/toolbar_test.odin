@@ -1,0 +1,50 @@
+#+test
+#+build darwin
+package resident_app
+
+import "core:testing"
+import ds "../dashboard_scene"
+import tm "../tray_model"
+
+@(test)
+toolbar_release_and_subscription_snapshot :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	f := fixture_make(1)
+	defer fixture_destroy(&f)
+	snap := snapshot_for(f,1,25)
+	snap.tray.response_present = true
+	snap.tray.providers = []tm.Provider{{key=.Codex,status=.Ok,weekly={present=true,remaining={true,74}}}}
+	sc: Scope
+	a := Attempt{scope=&sc, serial=1}
+	a.host.user = &a
+	sc.attempt = &a
+	sc.s.phase, sc.s.outstanding = .Live,1
+	if !testing.expect_value(t, ds.init_resident(&a.sc,960,720,1),ds.Error.None) { return }
+	defer ds.destroy(&a.sc)
+	if !testing.expect_value(t, apply_content(&a,&snap,context.allocator),ds.Error.None) { return }
+	snap.tray.providers[0].weekly.remaining.value = 1
+	seen := false
+	for label in ds.view(&a.sc).labels { if label.text == "74%" { seen = true } }
+	testing.expect(t, seen)
+	h := attempt_hooks()
+	for action,i in ([2]ds.Toolbar{.Settings,.Refresh}) {
+		x := f64(882+34*i)
+		h.pointer(nil,&a.host,{kind=.Down,x=x,y=34})
+		h.pointer(nil,&a.host,{kind=.Drag,x=500,y=34})
+		h.pointer(nil,&a.host,{kind=.Up,x=x,y=34})
+		testing.expect_value(t,a.mb.toolbar,ds.Toolbar.None)
+		h.pointer(nil,&a.host,{kind=.Down,x=x,y=34})
+		h.pointer(nil,&a.host,{kind=.Move,x=x+1,y=34})
+		h.pointer(nil,&a.host,{kind=.Up,x=x,y=34})
+		view: View
+		drain_panel_keys(&sc,&view)
+		testing.expect_value(t,view.toolbar,action)
+		view = {}
+		drain_panel_keys(&sc,&view)
+		testing.expect_value(t,view.toolbar,ds.Toolbar.None)
+	}
+	h.pointer(nil,&a.host,{kind=.Down,x=882,y=34})
+	testing.expect_value(t,apply_content(&a,&snap,context.allocator),ds.Error.None)
+	h.pointer(nil,&a.host,{kind=.Up,x=882,y=34})
+	testing.expect_value(t,a.mb.toolbar,ds.Toolbar.None)
+}

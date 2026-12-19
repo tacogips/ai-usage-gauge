@@ -14,8 +14,8 @@ The theorems establish the formal obligations of `odin/dashboard_surface/design.
    - Invalid sample rejection: `.Invalid` is rejected from every state without
      resetting live state.
    - Exact alpha values and bounds: accepted plans produce exact `alphaOf s p`
-     within `[82, 100]`; transmitting (`alphaPct < 100`) iff entering or staying
-     in `.Blur` (`82` for Dashboard, `88` for Settings); solid rows produce `100`.
+     within `[44, 100]`; transmitting (`alphaPct < 100`) iff entering or staying
+     in `.Blur` (`44` for Dashboard, `88` for Settings); solid rows produce `100`.
    - Page independence: `Page` affects RGB/alpha selection only, never
      acceptance or `next` state.
    - Idempotence of repetition for any accepted sample.
@@ -97,7 +97,7 @@ def allowed : Sample → Sample → Bool
 
 /-- Exact integer straight-alpha percentage (0..100) for each sample and page. -/
 def alphaOf : Sample → Page → Nat
-  | .Blur,        .Dashboard => 82
+  | .Blur,        .Dashboard => 44
   | .Blur,        .Settings  => 88
   | .Reduced,     _          => 100
   | .Unsupported, _          => 100
@@ -156,7 +156,7 @@ theorem decide_accept_alpha_exact (prev : State) (s : Sample) (p : Page)
 
 theorem decide_alpha_bounds (prev : State) (s : Sample) (p : Page) :
     (decide prev s p).alphaPct ≤ 100 ∧
-    ((decide prev s p).ok = true → 82 ≤ (decide prev s p).alphaPct ∧ (decide prev s p).alphaPct ≤ 100) ∧
+    ((decide prev s p).ok = true → 44 ≤ (decide prev s p).alphaPct ∧ (decide prev s p).alphaPct ≤ 100) ∧
     ((decide prev s p).ok = false → (decide prev s p).alphaPct = 0) := by
   rcases prev with ⟨last⟩
   cases last <;> cases s <;> cases p <;> simp [decide, allowed, alphaOf]
@@ -169,7 +169,7 @@ theorem decide_transmitting_iff (prev : State) (s : Sample) (p : Page) :
 
 theorem decide_blur_alphas (prev : State) (hprev : prev.last = .Invalid ∨ prev.last = .Blur) :
     (decide prev .Blur .Dashboard).ok = true ∧
-    (decide prev .Blur .Dashboard).alphaPct = 82 ∧
+    (decide prev .Blur .Dashboard).alphaPct = 44 ∧
     (decide prev .Blur .Settings).ok = true ∧
     (decide prev .Blur .Settings).alphaPct = 88 := by
   rcases prev with ⟨last⟩

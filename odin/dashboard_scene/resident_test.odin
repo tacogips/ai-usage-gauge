@@ -53,10 +53,10 @@ resident_scene_has_no_root_fill :: proc(t: ^testing.T) {
 	testing.expect_value(t, init(&os, 960, 720, 1, context.allocator), Error.None)
 	defer destroy(&os)
 	testing.expect(t, has_full_fill(&os), "ordinary scene keeps its root fill")
-	// Resident palette: muted text and teal are the darkened resident values.
-	testing.expect_value(t, RESIDENT_MUTED, Color{0.23, 0.27, 0.32, 1})
-	testing.expect_value(t, RESIDENT_TEAL, Color{0.03, 0.43, 0.42, 1})
-	testing.expect_value(t, RESIDENT_SWATCHES[3], Color{0.38, 0.47, 0.06, 1})
+	// Resident palette: muted text and teal are the dark-panel values.
+	testing.expect_value(t, RESIDENT_MUTED, Color{0.80,0.82,0.86,1})
+	testing.expect_value(t, RESIDENT_TEAL, Color{0.25,0.85,0.65,1})
+	testing.expect_value(t, RESIDENT_SWATCHES[3], Color{0.72,0.88,0.33,1})
 }
 
 @(test)
@@ -91,7 +91,7 @@ resident_no_full_fill_all_modes_and_inner_focus_stroke :: proc(t: ^testing.T) {
 	btn_ok := false
 	stroke_ok := false
 	for cmd in view(&rs).commands {
-		if cmd.color == C_BTN_ON {
+		if cmd.kind == .Target && has_inner_focus_stroke(&rs, rect_of(cmd)) {
 			btn_ok = true
 			// Several controls can be selected; exactly the focused one
 			// (Range 1) carries the inner stroke.

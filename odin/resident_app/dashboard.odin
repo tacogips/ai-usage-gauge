@@ -8,6 +8,8 @@ package resident_app
 // driver, publish the tray or free owners.
 
 import "core:mem"
+import "core:math"
+import tray_data "../tray_model"
 import ds "../dashboard_scene"
 import dst "../dashboard_scene/state"
 import dp "../dashboard_paint"
@@ -204,6 +206,7 @@ Mailbox :: struct {
 	quit, changed, closed, fault_reported, quit_reported:           bool,
 	close_reason:                                                   win.Reason,
 	close_appearance:                                               win.Appearance,
+	toolbar: ds.Toolbar,
 	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
 	panel_key_count:  u8,
 	panel_overflow:   bool,
@@ -222,6 +225,8 @@ Attempt :: struct {
 	settings_committed_w, settings_committed_h: f64,
 	settings_dirty: bool,
 	settings_pressed: Panel_Target,
+	tool_pressed: ds.Toolbar,
+	tool_generation: u64,
 	settings_candidate: u32,
 	settings_visible: bool,
 	host:                                    gp.Host,
@@ -534,6 +539,7 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	if a == nil || a.mb.fault {
 		return
 	}
+	a.tool_pressed = .None
 	a.settings_pressed = .None
 	a.settings_visible = false
 	a.settings_candidate = 0
@@ -574,6 +580,29 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 			_ = panel_enqueue_key(&a.mb, Panel_Key{kind = .Pointer, target = target})
 		}
 		return
+	}
+	hit := ds.toolbar_hit(&a.sc, e.x, e.y)
+	if hit != .None || a.tool_pressed != .None {
+		generation := ds.observe(&a.sc).state.generation
+		switch e.kind {
+		case .Down:
+			a.tool_pressed, a.tool_generation = hit, generation
+			return
+		case .Move, .Drag, .Enter, .Leave:
+			if a.tool_pressed != .None {
+				if hit != a.tool_pressed || e.kind == .Leave { a.tool_pressed = .None }
+				return
+			}
+		case .Up:
+			if a.tool_pressed != .None {
+				if a.tool_pressed == hit && a.tool_generation == generation && a.mb.toolbar == .None {
+					a.mb.toolbar = hit
+					a.mb.inputs += 1
+				}
+				a.tool_pressed = .None
+				return
+			}
+		}
 	}
 	k: dst.Pointer_Kind
 	switch e.kind {
@@ -639,6 +668,7 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 @(private = "file")
 h_focus :: proc(w: ^win.Window, user: rawptr, active: bool) {
 	a := attempt_of(user, w)
+	if a != nil && !active { a.tool_pressed = .None }
 	if a == nil || a.mb.fault || panel_active_now(a) {
 		return
 	}
@@ -668,7 +698,26 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 		arena: mem.Dynamic_Arena
 		mem.dynamic_arena_init(&arena, allocator, allocator)
 		defer mem.dynamic_arena_destroy(&arena)
-		return ds.replace_source(&a.sc, s.source, mem.dynamic_arena_allocator(&arena))
+		input := s.source
+		input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
+		                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
+		if s.tray.response_present {
+			for provider in s.tray.providers {
+				if input.subscriptions.count >= len(input.subscriptions.items) { break }
+				percent :: proc(w: tray_data.Window) -> i16 {
+					if !w.present || !w.remaining.present || math.is_nan(w.remaining.value) || math.is_inf(w.remaining.value) { return -1 }
+					return i16(math.round(clamp(w.remaining.value,0,100)))
+				}
+				i := input.subscriptions.count
+				item := ds.Subscription{u8(provider.key),-1,-1,provider.status != .Ok}
+				if provider.status == .Ok || provider.status == .Stale {
+					item.weekly, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
+				}
+				input.subscriptions.items[i] = item
+				input.subscriptions.count += 1
+			}
+		}
+		return ds.replace_source(&a.sc, input, mem.dynamic_arena_allocator(&arena))
 	case .Loading:
 		return ds.set_status(&a.sc, .Loading, s.reason)
 	case .Error:

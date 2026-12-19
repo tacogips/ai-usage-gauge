@@ -33,9 +33,28 @@ Error :: enum u8 {
 	Alloc,
 }
 
+// The budget period is independent of the chart's range and agent filters.
+Subscription :: struct {
+	provider: u8,
+	weekly, five_hour: i16, // remaining percentage or -1 when unavailable
+	stale: bool,
+}
+
+Subscriptions :: struct {
+	count: int,
+	items: [5]Subscription,
+}
+
+Budget :: struct {
+	configured, measured, weekly: bool,
+	spend, limit: uw.Decimal,
+}
+
 // The caller-owned input. Everything is borrowed for the duration of
 // replace_source only.
 Source_Input :: struct {
+	budget: Budget,
+	subscriptions: Subscriptions,
 	table:    uw.DayTable, // exactly 30 UTC days
 	offsets:  []uw.OffsetSegment, // zero-offset segments covering the interval
 	sessions: []uw.SessionRecord,
@@ -58,6 +77,8 @@ View_Data :: struct {
 }
 
 Source_Data :: struct {
+	budget: Budget,
+	subscriptions: Subscriptions,
 	allocator:     mem.Allocator,
 	first_ordinal: i64, // date ordinal of the oldest of the 30 days
 	dates:         [DAYS]uw.Date,
@@ -311,6 +332,19 @@ source_build :: proc(
 	// has overwritten the named result.
 	res: Source_Data
 	res.allocator = allocator
+	res.budget = in_.budget
+	res.subscriptions = in_.subscriptions
+	if res.subscriptions.count < 0 || res.subscriptions.count > len(res.subscriptions.items) { return {}, .Malformed }
+	seen: [5]bool
+	for item in res.subscriptions.items[:res.subscriptions.count] {
+		if item.provider >= 5 || seen[item.provider] || item.weekly < -1 || item.weekly > 100 ||
+		   item.five_hour < -1 || item.five_hour > 100 { return {}, .Malformed }
+		seen[item.provider] = true
+	}
+	if res.budget.configured && (!uw.decimal_valid(res.budget.limit) || res.budget.limit.neg || res.budget.limit.mag == 0) ||
+	   res.budget.measured && (!uw.decimal_valid(res.budget.spend) || res.budget.spend.neg) {
+		return {}, .Malformed
+	}
 	defer if err != .None {
 		source_destroy(&res)
 	}

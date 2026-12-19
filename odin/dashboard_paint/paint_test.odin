@@ -291,11 +291,8 @@ new_capture_painter :: proc(t: ^testing.T, p: ^Painter) -> bool {
 	return testing.expect_value(t, init(p, .Capture, gp.Config{max_quads = 8192, max_labels = 8192}), gp.Error.None)
 }
 
-// Set by check_view: bitmap ink the committed clips exclude in the last checked view.
-last_clipped_pixels: int
-
 // Full independent check of one capture at the scene's current state.
-check_view :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, expect_ink: bool, expect_japanese := false) -> (digest: u64) {
+check_view :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, expect_ink: bool, expect_japanese := false, clipped: ^int = nil) -> (digest: u64) {
 	vp := scene.observe(s).state.vp
 	sc := int(vp.scale)
 	a, err := capture(p, s)
@@ -335,7 +332,7 @@ check_view :: proc(t: ^testing.T, p: ^Painter, s: ^scene.Scene, expect_ink: bool
 	copy(exp.bgra, fills.bgra)
 	ink := expected_ink(t, &exp, v, sc)
 	defer ink_destroy(&ink)
-	last_clipped_pixels = ink.clipped_pixels
+	if clipped != nil { clipped^ = ink.clipped_pixels }
 
 	// Outside any independent label coverage the composite equals the fills-only image.
 	outside := compare(a.data, b.data, a.width, a.height, 0, nil, 0, ink.mask, true)
@@ -591,14 +588,12 @@ test_clip_cuts_ink :: proc(t: ^testing.T) {
 		first, e1 := scene.pick(&s, px, py)
 		testing.expect_value(t, e1, scene.Error.None)
 		testing.expect_value(t, first.target, day)
-		// check_view overwrites this global only after a successful capture; clear it so a stale
-		// value from an earlier view or scale can never satisfy the assertion below.
-		last_clipped_pixels = 0
-		check_view(t, &p, &s, true)
+		clipped: int
+		check_view(t, &p, &s, true, false, &clipped)
 		last, e2 := scene.pick(&s, px, py)
 		testing.expect_value(t, e2, scene.Error.None)
 		testing.expect_value(t, last, first)
-		testing.expectf(t, last_clipped_pixels > 0, "no clipped tick ink at scale %d", scale)
+		testing.expectf(t, clipped > 0, "no clipped tick ink at scale %d", scale)
 	}
 }
 

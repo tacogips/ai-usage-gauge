@@ -51,7 +51,7 @@ and their explicit config, chrome and paint requests alone.
 
 | Surface | Transparent titlebar | Fallback | Sample | Dashboard / settings alpha percent |
 | --- | --- | --- | --- | --- |
-| Blurred | true | None | Blur | 82 / 88 |
+| Blurred | true | None | Blur | 44 / 88 |
 | Opaque | false | Reduced_Transparency | Reduced | 100 / 100 |
 | Opaque | false | Unsupported_Material | Unsupported | 100 / 100 |
 
@@ -65,20 +65,17 @@ selects color only. Repetition is idempotent. A new Attempt starts empty.
 The guard detects inconsistent sequences without polling OS preferences or
 trying to install a material. Normal downgrade is a successful draw.
 
-Dashboard straight RGB is (0.965, 0.969, 0.976), settings (0.07, 0.08, 0.10).
+Dashboard straight RGB is (0.12, 0.13, 0.16), settings (0.07, 0.08, 0.10).
 Keep these values even for fractional alpha. Only Gekko premultiplies.
 Use the same RGB at alpha one for fallback. No global opacity. All submitted
 glyph tints, bars, swatches, controls and indicators have alpha one. Natural
 glyph edge coverage remains intact. Retain opaque local cards and plots.
-For the resident palette darken muted text to (0.23, 0.27, 0.32), teal to
-(0.03, 0.43, 0.42) and check every provider swatch against white, darkening
-low-contrast orange and olive as necessary. Keep indigo and distinct selected
-and unselected colors. Require at least 4.5:1 for text and 3:1 for data bars
-against their immediate fields on both backing extremes. Preserve visible
-focus outlines on selected and unselected buttons (use a light inner stroke
-on dark selection) and a distinct ring on the plot. Check focused, hovered
-and pinned states independently. Do not shrink hits or add intercepting
-decorations. Fixed light content and dark settings are deliberate here.
+Use light text on dark translucent panels with opaque tiles and plots.
+Test text and data bars against their immediate fields on both black and
+white backings. Require at least 4.5:1 for text and 3:1 for data bars.
+Test the inner focus stroke, hover and amber pin independently. The
+44% dashboard clear and 87% panels must both transmit background light.
+Keep the clear fully opaque when the host cannot supply blur.
 Gekko's surface value does not describe system light/dark theme.
 
 ## Integration, failure order and ownership

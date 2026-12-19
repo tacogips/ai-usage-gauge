@@ -37,7 +37,7 @@ module dashboard_surface {
     else false
 
   pure def alphaOf(s: str, p: str): int =
-    if (s == "Blur" and p == "Dashboard") 82
+    if (s == "Blur" and p == "Dashboard") 44
     else if (s == "Blur" and p == "Settings") 88
     else if (s == "Reduced" or s == "Unsupported") 100
     else 0
@@ -105,11 +105,11 @@ module dashboard_surface {
     and st.accepted == permit and st.fault == (drawing and not(permit))
     and st.last == (if (permit) st.sample else st.prior)
     and st.alpha == (if (not(permit)) 0 else if (st.sample != "Blur") 100
-                     else if (st.page == "Dashboard") 82 else 88)
+                     else if (st.page == "Dashboard") 44 else 88)
 
   run blur_run =
     init.then(doStep("Blur", "Dashboard"))
-      .expect(st.accepted and st.alpha == 82 and st.last == "Blur")
+      .expect(st.accepted and st.alpha == 44 and st.last == "Blur")
 
   run downgrade_run =
     init.then(doStep("Blur", "Dashboard")).then(doStep("Reduced", "Settings"))
@@ -141,7 +141,7 @@ module dashboard_surface {
 
   run close_reopen_run =
     init.then(doStep("Reduced", "Dashboard")).then(doClose).then(doReopen("Blur", "Dashboard"))
-      .expect(st.accepted and st.alpha == 82 and st.last == "Blur" and st.op == "Reopen" and st.open)
+      .expect(st.accepted and st.alpha == 44 and st.last == "Blur" and st.op == "Reopen" and st.open)
 
   run closed_idle_run =
     init.then(doStep("Blur", "Dashboard")).then(doClose).then(doStep("Blur", "Dashboard"))

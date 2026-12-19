@@ -28,7 +28,7 @@ Plan :: struct {
 	alpha_pct: u8,
 }
 
-DASHBOARD_RGB :: [3]f32{0.965, 0.969, 0.976}
+DASHBOARD_RGB :: [3]f32{0.12, 0.13, 0.16}
 SETTINGS_RGB :: [3]f32{0.07, 0.08, 0.10}
 
 page_valid :: proc(p: Page) -> bool {
@@ -58,7 +58,7 @@ allowed :: proc(prev, s: Sample) -> bool {
 alpha_of :: proc(s: Sample, p: Page) -> u8 {
 	switch s {
 	case .Blur:
-		return 82 if p == .Dashboard else 88
+		return 44 if p == .Dashboard else 88
 	case .Reduced, .Unsupported:
 		return 100
 	case .Invalid:

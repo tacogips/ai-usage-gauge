@@ -76,7 +76,7 @@ sample_name :: proc(s: S.Sample) -> string {
 directed_checks :: proc() {
 	st := S.State{}
 	p := S.decide(st, .Blur, .Dashboard)
-	expect(p.ok && p.alpha_pct == 82 && p.next.last == .Blur, "first blur")
+	expect(p.ok && p.alpha_pct == 44 && p.next.last == .Blur, "first blur")
 	p = S.decide(p.next, .Reduced, .Settings)
 	expect(p.ok && p.alpha_pct == 100 && p.next.last == .Reduced, "downgrade")
 	p2 := S.decide(p.next, .Blur, .Dashboard)

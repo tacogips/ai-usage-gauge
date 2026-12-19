@@ -33,7 +33,7 @@ the panel is dropped. Stage 4 then requires a newer settled draw
 (`v.draw_sequence > c.base_seq`), a new clear (`clears_now > c.base_clears`,
 `s3_settings_return_redraw`), the restored `.Days30` selection, and the
 dashboard clear itself (`s3_settings_return_clear`: the exact blur clear
-`[0.965, 0.969, 0.976, 0.82]` when the live sample is Blur, alpha 1 on a
+`[0.12, 0.13, 0.16, 0.44]` when the live sample is Blur, alpha 1 on a
 solid latch).
 
 ### S2 alpha, swatch, ring and settings coverage (defect 3)
@@ -135,11 +135,11 @@ newer settled draw, asserts `focus.kind != .None`
 requests the resize. The resize check itself now requires
 `c.focus_before.kind != .None && obs.state.focus == c.focus_before`.
 The same retry also takes the remaining non-blocking strengthenings:
-`s1_blur_page_sticky` asserts the page alpha (82 dashboard / 88
+`s1_blur_page_sticky` asserts the page alpha (44 dashboard / 88
 settings); stage 3 sub 3 waits for `v.draw_sequence > c.base_seq`
 (snapshotted when the settings Tab is sent) before snapshotting
 `settings_base_clears`; the stage 4 and stage 3 sub 0 solid fallbacks
-compare the exact straight clear (`[0.965, 0.969, 0.976, 1]`
+compare the exact straight clear (`[0.12, 0.13, 0.16, 1]`
 dashboard, `[0.07, 0.08, 0.10, 1]` settings via `decide`/`straight`)
 instead of alpha only; and
 `surface_h_draw_invalid_faults_without_publishing` preserves the first

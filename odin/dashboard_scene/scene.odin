@@ -156,6 +156,7 @@ init_with_style :: proc(s: ^Scene, w, h, scale: i64, allocator: mem.Allocator, r
 	}
 	s.allocator = allocator
 	s.resident = resident
+	state.resident = resident
 	s.st = state
 	s.next_id = 1
 	ui.window_init(&s.win, allocator)
@@ -205,6 +206,7 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 		return e
 	}
 	cand := s.st
+	cand.subscriptions = fresh.subscriptions.count
 	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})
 	if res.reject != .None {
 		s.last_reject = res.reject
@@ -385,7 +387,7 @@ on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error
 		over_doc = inside(s, x, y),
 	}
 	if ev.over_doc && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)))
+		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions)
 		if lok {
 			for p in l.plot {
 				px := f64(p.x)

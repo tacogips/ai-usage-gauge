@@ -122,7 +122,7 @@ surface_s1 :: proc(c: ^Surface_Ctx) {
 			if reduced {
 				want_alpha = 100
 			} else if supported {
-				want_alpha = 82
+				want_alpha = 44
 			}
 			plan := dsurf.decide(dsurf.State{}, sample, .Dashboard)
 			ok := plan.ok && plan.alpha_pct == want_alpha
@@ -141,7 +141,7 @@ surface_s1 :: proc(c: ^Surface_Ctx) {
 	surface_check(c, plan2.ok && plan2.next.last == .Reduced, "s1_downgrade_sticky")
 	// Reopen: a fresh state accepts Blur again (no OS preference writes).
 	reopen := dsurf.decide(dsurf.State{}, decode_surface(bd.resolve(req, false, true)), .Dashboard)
-	surface_check(c, reopen.ok && reopen.alpha_pct == 82, "s1_reopen_fresh")
+	surface_check(c, reopen.ok && reopen.alpha_pct == 44, "s1_reopen_fresh")
 	// Unsupported latch: preference changes never upgrade or change cause,
 	// on either page, and refresh leaves the unsupported result unchanged.
 	unsup := bd.resolve(req, false, false)
@@ -164,7 +164,7 @@ surface_s1 :: proc(c: ^Surface_Ctx) {
 	// Resize and page switches while latched in Blur keep the blur row.
 	for page in ([2]dsurf.Page{.Dashboard, .Settings}) {
 		bp := dsurf.decide(st, decode_surface(bd.refresh(blur, false)), page)
-		surface_check(c, bp.ok && bp.next.last == .Blur && bp.alpha_pct == (82 if page == .Dashboard else 88), "s1_blur_page_sticky")
+		surface_check(c, bp.ok && bp.next.last == .Blur && bp.alpha_pct == (44 if page == .Dashboard else 88), "s1_blur_page_sticky")
 	}
 	// Invalid tuples never decode to a submittable sample.
 	surface_check(c, decode_surface(win.Appearance{}) == .Invalid, "s1_zero_invalid")
@@ -364,11 +364,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		ok_a := ga - int(math.round(255 * f64(blur_clear[3]))) >= -1 && ga - int(math.round(255 * f64(blur_clear[3]))) <= 1
 		surface_check(c, ok_gap && ok_a, "s2_gap_premul")
 		fmt.printfln("SURFACE_EVIDENCE s2 gap_rgba=%d,%d,%d,%d", gr, gg, gb, ga)
-		// Opaque interiors and ink: white cards, dark text glyphs, teal bars.
-		surface_check(c, surface_count_color(px, {1, 1, 1}) > 1000, "s2_card_interior")
-		surface_check(c, surface_count_color(px, {0.12, 0.14, 0.19}) > 50, "s2_text_ink")
-		surface_check(c, surface_count_color(px, {0.03, 0.43, 0.42}) > 50, "s2_teal_bars")
-		surface_check(c, surface_count_color(px, {0.31, 0.27, 0.90}) > 50, "s2_indigo_bars")
+		// Opaque interiors and ink: dark cards, light text glyphs, teal bars.
+		surface_check(c, surface_count_color(px, {0.16, 0.17, 0.19}) > 1000, "s2_card_interior")
+		surface_check(c, surface_count_color(px, {0.97, 0.97, 0.99}) > 50, "s2_text_ink")
+		surface_check(c, surface_count_color(px, {0.25, 0.85, 0.65}) > 50, "s2_teal_bars")
+		surface_check(c, surface_count_color(px, {0.57, 0.63, 1}) > 50, "s2_indigo_bars")
 		// Breakdown swatches are checked below in a taller capture
 		// (s2_swatch_ink / s2_swatch_teal_region): at 720pt the second
 		// provider row falls under the fold, and a global indigo count
@@ -383,18 +383,18 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		fmt.printfln("SURFACE_EVIDENCE s2 gap_composites black=%v white=%v", gap_black, gap_white)
 		// Captured samples for every ink/field class (coordinates and
 		// both composites logged by surface_log_sample).
-		text_s, text_ok := surface_log_sample("text", px, {0.12, 0.14, 0.19})
-		muted_s, muted_ok := surface_log_sample("muted", px, {0.23, 0.27, 0.32})
-		teal_s, teal_ok := surface_log_sample("teal_bar", px, {0.03, 0.43, 0.42})
-		indigo_s, indigo_ok := surface_log_sample("indigo_bar", px, {0.31, 0.27, 0.90})
-		plot_s, plot_ok := surface_log_sample("plot", px, {0.92, 0.94, 0.97})
-		btn_s, btn_ok := surface_log_sample("btn", px, {0.88, 0.90, 0.94})
-		btnon_s, btnon_ok := surface_log_sample("btn_on", px, {0.11, 0.29, 0.35})
-		white_s, white_ok := surface_log_sample("card_white", px, {1, 1, 1})
-		samples_ok := text_ok && muted_ok && teal_ok && indigo_ok && plot_ok && btn_ok && btnon_ok && white_ok
+		text_s, text_ok := surface_log_sample("text", px, {0.97, 0.97, 0.99})
+		muted_s, muted_ok := surface_log_sample("muted", px, {0.80, 0.82, 0.86})
+		teal_s, teal_ok := surface_log_sample("teal_bar", px, {0.25, 0.85, 0.65})
+		indigo_s, indigo_ok := surface_log_sample("indigo_bar", px, {0.57, 0.63, 1})
+		plot_s, plot_ok := surface_log_sample("plot", px, {0.14, 0.15, 0.17})
+		btn_s, btn_ok := surface_log_sample("btn", px, {0.17, 0.18, 0.20})
+		btnon_s, btnon_ok := surface_log_sample("btn_on", px, {0.23, 0.32, 0.42})
+		tile_s, tile_ok := surface_log_sample("card", px, {0.16, 0.17, 0.19})
+		samples_ok := text_ok && muted_ok && teal_ok && indigo_ok && plot_ok && btn_ok && btnon_ok && tile_ok
 		// Opaque interiors are backing-invariant in the captured bytes.
 		invariant := samples_ok
-		all_samples := [8]Surface_Sample{text_s, muted_s, teal_s, indigo_s, plot_s, btn_s, btnon_s, white_s}
+		all_samples := [8]Surface_Sample{text_s, muted_s, teal_s, indigo_s, plot_s, btn_s, btnon_s, tile_s}
 		for s in all_samples {
 			ob := surface_composite(s.b, s.g, s.r, s.a, 0)
 			ow := surface_composite(s.b, s.g, s.r, s.a, 255)
@@ -405,37 +405,35 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			return {s.r, s.g, s.b}
 		}
 		// WCAG 2.1 contrast (exponent 2.4) from composited captured
-		// samples: text/muted over both gap composites, button states.
-		text_c := min(
-			surface_contrast_bytes(surface_composite(text_s.b, text_s.g, text_s.r, text_s.a, 0), gap_black),
-			surface_contrast_bytes(surface_composite(text_s.b, text_s.g, text_s.r, text_s.a, 255), gap_white),
-		)
-		muted_c := min(
-			surface_contrast_bytes(surface_composite(muted_s.b, muted_s.g, muted_s.r, muted_s.a, 0), gap_black),
-			surface_contrast_bytes(surface_composite(muted_s.b, muted_s.g, muted_s.r, muted_s.a, 255), gap_white),
-		)
+		// samples: labels are on glass panels, not on the uncovered window margin.
+		pb, pg, pr, pa := surface_pixel(px, 274, 38)
+		panel_black := surface_composite(pb,pg,pr,pa,0)
+		panel_white := surface_composite(pb,pg,pr,pa,255)
+		surface_check(c, pa > ga && pa < 255 && panel_black != panel_white, "s2_panel_transmits")
+		text_c := min(surface_contrast_bytes(raw(text_s), panel_black),surface_contrast_bytes(raw(text_s),panel_white))
+		muted_c := min(surface_contrast_bytes(raw(muted_s),panel_black),surface_contrast_bytes(raw(muted_s),panel_white))
 		btn_text_c := surface_contrast_bytes(raw(text_s), raw(btn_s))
-		sel_text_c := surface_contrast_bytes(raw(white_s), raw(btnon_s))
+		sel_text_c := surface_contrast_bytes(raw(text_s), raw(btnon_s))
 		fmt.printfln("SURFACE_EVIDENCE s2 contrast text=%.2f muted=%.2f btn_text=%.2f sel_text=%.2f", text_c, muted_c, btn_text_c, sel_text_c)
 		surface_check(c, samples_ok && text_c >= 4.5 && muted_c >= 4.5 && btn_text_c >= 4.5 && sel_text_c >= 4.5, "s2_text_contrast")
 		// Data ink vs the captured plot field, and captured swatch rows
-		// (teal/indigo) vs the captured white card.
+		// (teal/indigo) vs the captured dark card.
 		teal_plot_c := surface_contrast_bytes(raw(teal_s), raw(plot_s))
 		indigo_plot_c := surface_contrast_bytes(raw(indigo_s), raw(plot_s))
-		teal_white_c := surface_contrast_bytes(raw(teal_s), raw(white_s))
-		indigo_white_c := surface_contrast_bytes(raw(indigo_s), raw(white_s))
+		teal_white_c := surface_contrast_bytes(raw(teal_s), raw(tile_s))
+		indigo_white_c := surface_contrast_bytes(raw(indigo_s), raw(tile_s))
 		fmt.printfln("SURFACE_EVIDENCE s2 data_contrast teal_plot=%.2f indigo_plot=%.2f teal_white=%.2f indigo_white=%.2f", teal_plot_c, indigo_plot_c, teal_white_c, indigo_white_c)
 		surface_check(c, samples_ok && teal_plot_c >= 3.0 && indigo_plot_c >= 3.0 && teal_white_c >= 3.0 && indigo_white_c >= 3.0, "s2_data_contrast")
 		// Every resident swatch (including the olive, which no row of
 		// this two-provider fixture selects) clears 3:1 on the captured
-		// white card sample.
+		// dark card sample.
 		swatch_min: f64 = 1e9
 		for sw in ds.RESIDENT_SWATCHES {
-			sc := surface_contrast({f64(sw[0]), f64(sw[1]), f64(sw[2])}, {f64(white_s.r) / 255, f64(white_s.g) / 255, f64(white_s.b) / 255})
+			sc := surface_contrast({f64(sw[0]), f64(sw[1]), f64(sw[2])}, {f64(tile_s.r) / 255, f64(tile_s.g) / 255, f64(tile_s.b) / 255})
 			swatch_min = min(swatch_min, sc)
 		}
 		fmt.printfln("SURFACE_EVIDENCE s2 swatch_min_contrast=%.2f", swatch_min)
-		surface_check(c, white_ok && swatch_min >= 3.0, "s2_swatch_contrast")
+		surface_check(c, tile_ok && swatch_min >= 3.0, "s2_swatch_contrast")
 		// Labels-omitted comparison capture (same scene/clear): glyph
 		// ink disappears, the uncovered gap is unchanged.
 		pxn, cne := dp.capture_with_clear_no_labels(&p, &sc, blur_clear)
@@ -453,8 +451,8 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 				}
 			}
 			nb, ng, nr, na := surface_pixel(pxn, 2, 2)
-			text_with := surface_count_color(px, {0.12, 0.14, 0.19})
-			text_without := surface_count_color(pxn, {0.12, 0.14, 0.19})
+			text_with := surface_count_color(px, {0.97, 0.97, 0.99})
+			text_without := surface_count_color(pxn, {0.97, 0.97, 0.99})
 			fmt.printfln("SURFACE_EVIDENCE s2 labels_diff=%d text_with=%d text_without=%d", diff, text_with, text_without)
 			surface_check(c, diff > 100 && text_without < text_with && nb == gb && ng == gg && nr == gr && na == ga, "s2_labels_omitted_diff")
 		}
@@ -476,7 +474,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 	// Breakdown swatches: resize the same scene taller so every provider
 	// row is inside the viewport, then count each swatch color only at or
 	// below the breakdown heading row (layout-derived, scroll offset 0).
-	wout, werr := ds.on_resize(&sc, 960, 900, 1, 960, 900)
+	wout, werr := ds.on_resize(&sc, 960, 1020, 1, 960, 1020)
 	surface_check(c, werr == .None && wout.reject == .None, "s2_resize_tall")
 	// Both fixture providers must be present in the breakdown. At the
 	// default .Days7 range only the day-31 session falls inside the
@@ -488,13 +486,13 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 	obs_sw := ds.observe(&sc)
 	surface_check(c, swd_err == .None && swu_err == .None && obs_sw.state.range == .Days30 && obs_sw.providers >= 2, "s2_swatch_range30")
 	pxw, cew := dp.capture_with_clear(&p, &sc, blur_clear)
-	surface_check(c, cew == .None && surface_capture_ok(pxw, 960, 900), "s2_capture_swatch")
+	surface_check(c, cew == .None && surface_capture_ok(pxw, 960, 1020), "s2_capture_swatch")
 	if cew == .None {
 		defer gp.release(&pxw)
 		obs_w := ds.observe(&sc)
-		lay_w, lay_ok := dst.layout_compute(960, 900, i64(obs_w.providers))
-		teal_region := surface_count_color_region(pxw, {0.03, 0.43, 0.42}, int(lay_w.break_top)) if lay_ok else 0
-		indigo_region := surface_count_color_region(pxw, {0.31, 0.27, 0.90}, int(lay_w.break_top)) if lay_ok else 0
+		lay_w, lay_ok := dst.layout_compute(960, 1020, i64(obs_w.providers), true)
+		teal_region := surface_count_color_region(pxw, {0.25, 0.85, 0.65}, int(lay_w.break_top)) if lay_ok else 0
+		indigo_region := surface_count_color_region(pxw, {0.57, 0.63, 1}, int(lay_w.break_top)) if lay_ok else 0
 		fmt.printfln("SURFACE_EVIDENCE s2 swatch_region break_top=%d teal=%d indigo=%d providers=%d", lay_w.break_top, teal_region, indigo_region, obs_w.providers)
 		surface_check(c, lay_ok && obs_w.providers >= 2 && teal_region > 20, "s2_swatch_teal_region")
 		surface_check(c, lay_ok && indigo_region > 20, "s2_swatch_ink")
@@ -512,7 +510,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			gb2, gg2, gr2v, ga2 := surface_pixel(px2x, 2, 2)
 			ok2 := surface_close_byte(gr2v, blur_clear[0] * blur_clear[3]) && surface_close_byte(gg2, blur_clear[1] * blur_clear[3]) && surface_close_byte(gb2, blur_clear[2] * blur_clear[3]) && surface_alpha_ok(ga2, blur_clear[3])
 			surface_check(c, ok2, "s2_gap_premul_2x")
-			surface_check(c, surface_count_color(px2x, {0.03, 0.43, 0.42}) > 50, "s2_teal_bars_2x")
+			surface_check(c, surface_count_color(px2x, {0.25, 0.85, 0.65}) > 50, "s2_teal_bars_2x")
 			surface_check(c, surface_close3(surface_composite(gb2, gg2, gr2v, ga2, 255), surface_ref_composite(blur_clear, 255), 2), "s2_gap_composite_2x")
 		}
 	}
@@ -526,7 +524,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		rb, rg, rr, ra := surface_pixel(pxr, 2, 2)
 		okr := surface_close_byte(rr, blur_clear[0] * blur_clear[3]) && surface_close_byte(rg, blur_clear[1] * blur_clear[3]) && surface_close_byte(rb, blur_clear[2] * blur_clear[3]) && surface_alpha_ok(ra, blur_clear[3])
 		surface_check(c, okr && surface_close3(surface_composite(rb, rg, rr, ra, 0), surface_ref_composite(blur_clear, 0), 2) && surface_close3(surface_composite(rb, rg, rr, ra, 255), surface_ref_composite(blur_clear, 255), 2), "s2_gap_premul_resized")
-		surface_check(c, surface_count_color(pxr, {1, 1, 1}) > 500, "s2_card_interior_resized")
+		surface_check(c, surface_count_color(pxr, {0.16, 0.17, 0.19}) > 500, "s2_card_interior_resized")
 	}
 	// State rings on the same bound scene (800x600 after the resized
 	// capture): focused+selected range button (outer C_FOCUS ring plus the
@@ -542,7 +540,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		surface_check(c, cef == .None && surface_capture_ok(pxf, 800, 600), "s2_capture_focus")
 		if cef == .None {
 			defer gp.release(&pxf)
-			focus_n := surface_count_color(pxf, {0.15, 0.39, 0.92})
+			focus_n := surface_count_color(pxf, {0.45, 0.72, 1})
 			white_f := surface_count_color(pxf, {1, 1, 1})
 			// Deactivate through the production adapter: focus clears, so
 			// the unfocused capture must lose the focus ring and the
@@ -554,7 +552,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			surface_check(c, ceu == .None && surface_capture_ok(pxu, 800, 600), "s2_capture_unfocused")
 			if ceu == .None {
 				defer gp.release(&pxu)
-				focus_u := surface_count_color(pxu, {0.15, 0.39, 0.92})
+				focus_u := surface_count_color(pxu, {0.45, 0.72, 1})
 				white_u := surface_count_color(pxu, {1, 1, 1})
 				fmt.printfln("SURFACE_EVIDENCE s2 focus_ring focused=%d unfocused=%d white focused=%d unfocused=%d", focus_n, focus_u, white_f, white_u)
 				surface_check(c, focus_n > 10 && focus_u < focus_n, "s2_focus_ring")
@@ -564,11 +562,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			// selected-button field; outer ring vs unselected field.
 			_, act_err := ds.on_active(&sc, true)
 			_ = act_err
-			white_s2, white2_ok := surface_find_sample(pxf, {1, 1, 1})
-			btnon2_s, btnon2_ok := surface_find_sample(pxf, {0.11, 0.29, 0.35})
-			focus_s2, focus2_ok := surface_find_sample(pxf, {0.15, 0.39, 0.92})
-			btn2_s, btn2_ok := surface_find_sample(pxf, {0.88, 0.90, 0.94})
-			inner_c := surface_contrast_bytes({white_s2.r, white_s2.g, white_s2.b}, {btnon2_s.r, btnon2_s.g, btnon2_s.b})
+			tile_s2, white2_ok := surface_find_sample(pxf, {1, 1, 1})
+			btnon2_s, btnon2_ok := surface_find_sample(pxf, {0.23, 0.32, 0.42})
+			focus_s2, focus2_ok := surface_find_sample(pxf, {0.45, 0.72, 1})
+			btn2_s, btn2_ok := surface_find_sample(pxf, {0.17, 0.18, 0.20})
+			inner_c := surface_contrast_bytes({tile_s2.r, tile_s2.g, tile_s2.b}, {btnon2_s.r, btnon2_s.g, btnon2_s.b})
 			outer_c := surface_contrast_bytes({focus_s2.r, focus_s2.g, focus_s2.b}, {btn2_s.r, btn2_s.g, btn2_s.b})
 			fmt.printfln("SURFACE_EVIDENCE s2 focus_contrast inner=%.2f outer=%.2f", inner_c, outer_c)
 			surface_check(c, white2_ok && btnon2_ok && inner_c >= 4.5, "s2_focus_inner_contrast")
@@ -594,9 +592,9 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			surface_check(c, ceh == .None && surface_capture_ok(pxh, 800, 600), "s2_capture_hover")
 			if ceh == .None {
 				defer gp.release(&pxh)
-				hover_n := surface_count_color(pxh, {0.74, 0.40, 0.00})
-				hover_s, hover_ok := surface_find_sample(pxh, {0.74, 0.40, 0.00})
-				plot2_s, plot2_ok := surface_find_sample(pxh, {0.92, 0.94, 0.97})
+				hover_n := surface_count_color(pxh, {1, 0.72, 0.24})
+				hover_s, hover_ok := surface_find_sample(pxh, {1, 0.72, 0.24})
+				plot2_s, plot2_ok := surface_find_sample(pxh, {0.14, 0.15, 0.17})
 				hover_c := surface_contrast_bytes({hover_s.r, hover_s.g, hover_s.b}, {plot2_s.r, plot2_s.g, plot2_s.b})
 				fmt.printfln("SURFACE_EVIDENCE s2 hover_ring n=%d contrast=%.2f", hover_n, hover_c)
 				surface_check(c, hover_n > 5 && hover_ok, "s2_hover_ring")
@@ -610,9 +608,9 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			surface_check(c, cep == .None && surface_capture_ok(pxp, 800, 600), "s2_capture_pin")
 			if cep == .None {
 				defer gp.release(&pxp)
-				pin_n := surface_count_color(pxp, {0.07, 0.09, 0.15})
-				pin_s, pin_ok := surface_find_sample(pxp, {0.07, 0.09, 0.15})
-				plot3_s, plot3_ok := surface_find_sample(pxp, {0.92, 0.94, 0.97})
+				pin_n := surface_count_color(pxp, {0.97, 0.97, 0.99})
+				pin_s, pin_ok := surface_find_sample(pxp, {0.97, 0.97, 0.99})
+				plot3_s, plot3_ok := surface_find_sample(pxp, {0.14, 0.15, 0.17})
 				pin_c := surface_contrast_bytes({pin_s.r, pin_s.g, pin_s.b}, {plot3_s.r, plot3_s.g, plot3_s.b})
 				fmt.printfln("SURFACE_EVIDENCE s2 pin_ring n=%d contrast=%.2f", pin_n, pin_c)
 				surface_check(c, pin_n > 5 && pin_ok, "s2_pin_ring")

@@ -42,7 +42,7 @@ class Evidence(unittest.TestCase):
 
     def test_initial_witness_only(self):
         self.assertTrue(check.initial_violation(BAD))
-        for text in ("", BAD + CLEAN, BAD + BAD, "Failed to bind", BAD.replace("alpha |-> 0", "alpha |-> 82"),
+        for text in ("", BAD + CLEAN, BAD + BAD, "Failed to bind", BAD.replace("alpha |-> 0", "alpha |-> 44"),
                      BAD.replace("Init", "Step"), BAD.replace("q_inv", "other")):
             self.assertFalse(check.initial_violation(text))
 

@@ -48,22 +48,11 @@ SWATCHES := [6]Color {
 	{0.25, 0.45, 0.75, 1},
 }
 
-// Resident palette: checked at >=4.5:1 (text) / >=3:1 (data) against the
-// immediate fields on both backing extremes (WCAG 2.1, exponent 2.4).
-// Muted text and teal are darkened so they pass over the transmitting
-// dashboard clear composited on black; the olive swatch is darkened from
-// 2.77:1 on white; the plot hover ring is darkened to pass on C_PLOT.
-RESIDENT_MUTED :: Color{0.23, 0.27, 0.32, 1}
-RESIDENT_TEAL :: Color{0.03, 0.43, 0.42, 1}
-RESIDENT_HOVER :: Color{0.74, 0.40, 0.00, 1}
-RESIDENT_SWATCHES := [6]Color {
-	{0.03, 0.43, 0.42, 1},
-	{0.31, 0.27, 0.90, 1},
-	{0.85, 0.35, 0.20, 1},
-	{0.38, 0.47, 0.06, 1},
-	{0.70, 0.20, 0.55, 1},
-	{0.25, 0.45, 0.75, 1},
-}
+// Bright ink is composited over dark panels, never over a bare blur.
+RESIDENT_MUTED :: DIM
+RESIDENT_TEAL :: MINT
+RESIDENT_HOVER :: Color{1,0.72,0.24,1}
+RESIDENT_SWATCHES := [6]Color{MINT,LILAC,{1,0.58,0.37,1},{0.72,0.88,0.33,1},{1,0.57,0.84,1},{0.38,0.77,1,1}}
 
 Align :: enum u8 {
 	Left,
@@ -240,12 +229,12 @@ Builder :: struct {
 
 @(private)
 b_muted :: proc(b: ^Builder) -> Color {
-	return RESIDENT_MUTED if b.resident else C_MUTED
+	return DIM if b.resident else C_MUTED
 }
 
 @(private)
 b_teal :: proc(b: ^Builder) -> Color {
-	return RESIDENT_TEAL if b.resident else C_TEAL
+	return MINT if b.resident else C_TEAL
 }
 
 @(private)
@@ -368,6 +357,7 @@ b_ring :: proc(b: ^Builder, r: dst.Rect_I, t: i64, c: Color) {
 
 @(private)
 b_label :: proc(b: ^Builder, raw: string, cell, clip: dst.Rect_I, size: f64, color: Color, align: Align) {
+	color := INK if b.resident && color == C_TEXT else color
 	if b.err != .None || len(raw) == 0 || cell.w <= 0 || cell.h <= 0 {
 		return
 	}
@@ -500,17 +490,24 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 	case .Undersized:
 		compose_undersized(&b)
 	case .Loading:
+		if b.resident { glass_panel(&b, {8,8,b.vp.w-16,128}) }
 		compose_header(&b, false)
 		compose_message(&b, "Loading usage…", b_muted(&b))
 	case .Error:
+		if b.resident { glass_panel(&b, {8,8,b.vp.w-16,128}) }
 		compose_header(&b, false)
 		compose_message(&b, reason, C_TEXT)
 	case .Empty, .Normal:
-		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)))
+		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions)
 		b.l = l
 		b.sy = st.sy
-		compose_header(&b, true)
-		compose_controls(&b)
+		if l.sidebar {
+			compose_sidebar(&b)
+		} else {
+			if b.resident { glass_panel(&b, {8,8,b.vp.w-16,l.content_h-16}) }
+			compose_header(&b, true)
+			compose_controls(&b)
+		}
 		if b.mode == .Empty {
 			compose_empty(&b)
 		} else {
@@ -535,6 +532,7 @@ compose_undersized :: proc(b: ^Builder) {
 	if cell.w <= 0 || cell.h <= 0 {
 		cell = b.vp
 	}
+	if b.resident { glass_panel(b, cell) }
 	b_label(b, "Resize to 320 × 200", cell, b.vp, SIZE_BODY, C_TEXT, .Left)
 }
 
@@ -572,14 +570,14 @@ compose_message :: proc(b: ^Builder, msg: string, c: Color) {
 
 @(private)
 compose_empty :: proc(b: ^Builder) {
-	cell := dst.Rect_I{dst.MARGIN, b.l.cards_top, b.l.cw, 24}
+	cell := dst.Rect_I{b.l.left, b.l.cards_top, b.l.cw, 24}
 	b_label(b, "No usage for these filters", abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
 }
 
 @(private)
 control :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, selected: bool, focused: bool, badge: string, name: string) {
 	r := abs_to_screen(b, slot)
-	b_target(b, r, id, C_BTN_ON if selected else C_BTN)
+	b_target(b, r, id, C_BTN_ON if selected else (BUTTON if b.resident else C_BTN))
 	fg := C_WHITE if selected else C_TEXT
 	if len(badge) > 0 {
 		b_label(b, badge, dst.Rect_I{r.x + 6, r.y + 4, BADGE_W, r.h - 8}, r, SIZE_BODY, fg, .Left)
@@ -634,11 +632,12 @@ token_label :: proc(b: ^Builder, value: u64) -> string {
 
 @(private)
 compose_cards :: proc(b: ^Builder) {
+	if b.l.sidebar { overview(b); return }
 	v := current_view(b)
 	titles := [4]string{"Cost", "Total tokens", "Input / output", "Cache read / creation"}
 	for i in i64(0) ..< dst.CARDS {
 		r := abs_to_screen(b, dst.card_slot(b.l, i))
-		b_fill(b, r, C_CARD)
+		card_fill(b, r)
 		value: string
 		switch i {
 		case 0:
@@ -659,13 +658,13 @@ compose_cards :: proc(b: ^Builder) {
 compose_chart :: proc(b: ^Builder, ci: int) {
 	v := current_view(b)
 	metric := dst.Metric.Cost if ci == 0 else dst.Metric.Tokens
-	color := b_teal(b) if ci == 0 else C_INDIGO
+	color := b_teal(b) if ci == 0 else (LILAC if b.resident else C_INDIGO)
 	n := dst.days_in_range(b.st.range)
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
-	title := dst.Rect_I{dst.MARGIN, b.l.chart_top[ci], b.l.cw, dst.CHART_TITLE_H}
+	title := dst.Rect_I{b.l.left, b.l.chart_top[ci], b.l.cw, dst.CHART_TITLE_H}
 	b_label(b, "Daily cost (USD)" if ci == 0 else "Daily tokens", abs_to_screen(b, title), b.vp, SIZE_BODY, C_TEXT, .Left)
-	b_fill(b, plot, C_PLOT)
+	b_fill(b, plot, PLOT_DARK if b.resident else C_PLOT)
 	b_fill(b, dst.Rect_I{plot.x, plot.y + plot.h, plot.w, 1}, C_GRID)
 
 	// Per-chart peak over the displayed days.
@@ -677,10 +676,10 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		}
 		peak_tok = max(peak_tok, v.days[i].tokens)
 	}
-	gutter := dst.Rect_I{dst.MARGIN, plot.y, dst.GUTTER - 6, 16}
+	gutter := dst.Rect_I{b.l.left, plot.y, dst.GUTTER - 6, 16}
 	peak_label := usd(b, peak_cost) if ci == 0 else token_label(b, peak_tok)
 	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
-	zero := dst.Rect_I{dst.MARGIN, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
+	zero := dst.Rect_I{b.l.left, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
 	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
 
 	hw := dst.history_width(plot_doc.w, n)
@@ -709,10 +708,15 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		if var_len > 0 {
 			ordinal := b.src.first_ordinal + (DAYS - n) + i
 			id := reg_id(b, .Day, metric, ordinal, "")
-			b_target(b, dst.Rect_I{col.x, plot.y + plot.h - var_len, col.w, var_len}, id, color)
+			bar := dst.Rect_I{col.x, plot.y + plot.h - var_len, col.w, var_len}
+			if b.resident && bar.w > 48 {
+				bar.x += (bar.w-48)/2
+				bar.w = 48
+			}
+			b_target(b, bar, id, color)
 		}
 		if b.st.pin == i {
-			b_ring(b, col, 2, C_PIN)
+			b_ring(b, col, 2, Color{0.99, 0.82, 0.45, 1} if b.resident else C_PIN)
 		}
 		if b.st.hover.kind == .Day && b.st.hover.index == i {
 			b_ring(b, dst.Rect_I{col.x + 1, col.y + 1, col.w - 2, col.h - 2}, 2, b_hover(b))
@@ -730,7 +734,13 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		c := dst.col_edge(i + 1, n, hw)
 		date := b.src.dates[DAYS - int(n) + int(i)]
 		tick := fmts(b, "%02d-%02d", date.month, date.day)
+		if b.resident && c-a < 44 {
+			tick = fmts(b, "%02d", date.day)
+			a -= 10
+			c += 10
+		}
 		cell := dst.Rect_I{plot.x - b.st.sx + a, plot.y + plot.h + 2, c - a, 18}
+		if b.resident && (cell.x+cell.w/2 < plot.x+8 || cell.x+cell.w/2 > plot.x+plot.w-8) { continue }
 		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), .Center)
 	}
 }
@@ -743,7 +753,7 @@ compose_detail :: proc(b: ^Builder) {
 	d := v.days[day]
 	date := b.src.dates[DAYS - int(n) + int(day)]
 	r := abs_to_screen(b, b.l.detail)
-	b_fill(b, r, C_CARD)
+	card_fill(b, r)
 	head: string
 	if d.estimated {
 		head = fmts(b, "%04d-%02d-%02d · Estimated", date.year, date.month, date.day)
@@ -767,7 +777,7 @@ compose_detail :: proc(b: ^Builder) {
 @(private)
 compose_breakdown :: proc(b: ^Builder) {
 	v := current_view(b)
-	head := dst.Rect_I{dst.MARGIN, b.l.break_top, b.l.cw, dst.BREAK_HEAD_H}
+	head := dst.Rect_I{b.l.left, b.l.break_top, b.l.cw, dst.BREAK_HEAD_H}
 	b_label(b, "Providers", abs_to_screen(b, head), b.vp, SIZE_BODY, C_TEXT, .Left)
 	peak: uw.Decimal
 	for j in 0 ..< len(v.rows) {
@@ -784,7 +794,7 @@ compose_breakdown :: proc(b: ^Builder) {
 		}
 		rr := abs_to_screen(b, dst.break_row(b.l, k))
 		k += 1
-		b_fill(b, rr, C_CARD)
+		card_fill(b, rr)
 		b_fill(b, dst.Rect_I{rr.x + 4, rr.y + 8, 12, 12}, b_swatch(b, j))
 		badge := fmts(b, "[%d]", j + 1)
 		bx := rr.x + 20

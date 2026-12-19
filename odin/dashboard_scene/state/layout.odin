@@ -36,6 +36,8 @@ Rect_I :: struct {
 }
 
 Layout :: struct {
+	sidebar: bool,
+	left: i64,
 	w, h:           i64,
 	providers:      i64,
 	cw:             i64, // content width
@@ -66,10 +68,11 @@ ceil_div :: proc(a, b: i64) -> i64 {
 	return (a + b - 1) / b
 }
 
-layout_compute :: proc(w, h, providers: i64) -> (l: Layout, ok: bool) {
+layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0) -> (l: Layout, ok: bool) {
 	if !size_ok(w, h) || w > MAX_EXTENT || h > MAX_EXTENT || providers < 0 || providers > MAX_PROVIDERS {
 		return {}, false
 	}
+	l.left = MARGIN
 	l.w = w
 	l.h = h
 	l.providers = providers
@@ -98,10 +101,29 @@ layout_compute :: proc(w, h, providers: i64) -> (l: Layout, ok: bool) {
 	l.break_top = l.detail.y + DETAIL_H + GAP
 	l.rows_top = l.break_top + BREAK_HEAD_H
 	l.content_h = l.rows_top + providers * l.row_h + MARGIN
+	if resident && w >= 740 {
+		l.sidebar = true
+		l.left = 282
+		l.cw = w-l.left-32
+		l.cols, l.card_w = 2, (l.cw-GAP)/2
+		l.range_top, l.prov_top = 108, 206
+		l.cards_top = 128
+		extra := i64(0)
+		if subscriptions > 0 { extra = 62 + 112*i64((min(5,subscriptions)+1)/2) }
+		l.chart_top = {350+extra, 552+extra}
+		for i in 0..<2 {
+			l.plot[i] = {l.left+GUTTER, l.chart_top[i]+CHART_TITLE_H, l.cw-GUTTER, PLOT_H}
+		}
+		l.detail = {l.left, 752+extra, l.cw, DETAIL_H}
+		l.break_top = 860+extra
+		l.rows_top = l.break_top+BREAK_HEAD_H
+		l.content_h = max(l.rows_top+providers*l.row_h+40, l.prov_top+providers*36+48)
+	}
 	return l, true
 }
 
 range_slot :: proc(l: Layout, i: i64) -> Rect_I {
+	if l.sidebar { return {32+i*69, l.range_top, 63, 29} }
 	row := i / l.per_row_range
 	col := i % l.per_row_range
 	return Rect_I{MARGIN + col * (RANGE_W + BTN_GAP), l.range_top + row * (BTN_H + BTN_GAP), RANGE_W, BTN_H}
@@ -109,6 +131,10 @@ range_slot :: proc(l: Layout, i: i64) -> Rect_I {
 
 // Provider slot 0 is All; slot k is catalog entry k (one-based).
 provider_slot :: proc(l: Layout, i: i64) -> Rect_I {
+	if l.sidebar {
+		if i == 0 { return {187, 166, 46, 28} }
+		return {32, l.prov_top+(i-1)*36, 201, 30}
+	}
 	row := i / l.per_row_prov
 	col := i % l.per_row_prov
 	return Rect_I{MARGIN + col * (PROV_W + BTN_GAP), l.prov_top + row * (BTN_H + BTN_GAP), PROV_W, BTN_H}
@@ -117,12 +143,13 @@ provider_slot :: proc(l: Layout, i: i64) -> Rect_I {
 card_slot :: proc(l: Layout, i: i64) -> Rect_I {
 	row := i / l.cols
 	col := i % l.cols
+	if l.sidebar { return {l.left+col*(l.card_w+GAP), l.cards_top+row*92, l.card_w, 80} }
 	return Rect_I{MARGIN + col * (l.card_w + GAP), l.cards_top + row * (CARD_H + GAP), l.card_w, CARD_H}
 }
 
 // Breakdown row k (0-based) in document coordinates.
 break_row :: proc(l: Layout, k: i64) -> Rect_I {
-	return Rect_I{MARGIN, l.rows_top + k * l.row_h, l.cw, l.row_h}
+	return Rect_I{l.left, l.rows_top + k * l.row_h, l.cw, l.row_h}
 }
 
 days_in_range :: proc(r: Range) -> i64 {

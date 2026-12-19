@@ -80,7 +80,7 @@ def oracle_table() -> dict[str, str]:
 
     def alpha(s, p):
         if s == "Blur":
-            return 82 if p == "Dashboard" else 88
+            return 44 if p == "Dashboard" else 88
         return 100 if s in ("Reduced", "Unsupported") else 0
 
     out = {}
@@ -153,7 +153,7 @@ def mutations(scratch_root: Path) -> list[tuple[str, str, str, str]]:
          "case .Reduced:\n\t\treturn s == .Reduced",
          "case .Reduced:\n\t\treturn s == .Reduced || s == .Blur"),
         ("alpha", "odin/dashboard_surface/surface.odin",
-         "return 82 if p == .Dashboard else 88",
+         "return 44 if p == .Dashboard else 88",
          "return 83 if p == .Dashboard else 88"),
         ("occluding-fill", "odin/dashboard_scene/build.odin",
          "if !b.resident {",
@@ -174,7 +174,7 @@ MUTANT_TESTS = {
 
 MUTANT_FAILURE = {
     "latch": "prev=Reduced s=Blur p=Dashboard ok=true want=false",
-    "alpha": "expected plan.alpha_pct to be 82, got 83",
+    "alpha": "expected plan.alpha_pct to be 44, got 83",
     "occluding-fill": "resident scene must not occlude the backdrop gap",
     "ignored-clear": "expected px.data[idx + 2] to be 255, got 18",
 }
@@ -352,7 +352,7 @@ def main() -> int:
                                    "fault": fault, "open": open_, "wasOpen": True}}
                 data = {"states": [
                     row("Invalid", "Invalid", "Init", "Invalid", "Dashboard", False, 0, False, True),
-                    row("Blur", "Invalid", "Step", "Blur", "Dashboard", True, 82, False, True),
+                    row("Blur", "Invalid", "Step", "Blur", "Dashboard", True, 44, False, True),
                     row("Blur", "Blur", "Close", "Invalid", "Dashboard", False, 0, False, False),
                     row("Blur", "Blur", "Step", "Blur", "Dashboard", last_step_accepted, last_step_alpha, False, last_step_open),
                 ]}
@@ -361,7 +361,7 @@ def main() -> int:
                 return data
 
             reopen = synth(False, 0, False)
-            reopen["states"][-1]["st"].update(op="Reopen", prior="Invalid", accepted=True, alpha=82, open=True)
+            reopen["states"][-1]["st"].update(op="Reopen", prior="Invalid", accepted=True, alpha=44, open=True)
             assert reopen["states"][-1]["st"]["op"] == "Reopen", "reopen variant lost its Reopen op"
             variants.append(("synthetic-reopen-good", dump_trace("reopen-good", reopen), 0))
             reopen["states"][-1]["st"]["prior"] = "Blur"
@@ -371,7 +371,7 @@ def main() -> int:
             reopen["states"].pop(2)
             reopen["states"][-1]["st"].update(prior="Invalid", wasOpen=True)
             variants.append(("tamper-live-reopen", dump_trace("live-reopen", reopen), 1))
-            variants.append(("tamper-step-after-close", dump_trace("step-after-close", synth(True, 82, True)), 1))
+            variants.append(("tamper-step-after-close", dump_trace("step-after-close", synth(True, 44, True)), 1))
             variants.append(("synthetic-idle-good", dump_trace("idle-good", synth(False, 0, False)), 0))
             variants.append(("tamper-short", dump_trace("short", synth(False, 0, False)), 1))
             reasons = {
