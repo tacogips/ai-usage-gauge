@@ -642,3 +642,44 @@ g4_barrier_before_delivery_holds_completion :: proc(t: ^testing.T) {
 }
 
 // Failing scratch allocator: reuse Fail_State/fail_alloc from alloc_test.odin.
+
+@(test)
+codex_quota_refresh :: proc(t: ^testing.T) {
+	dir := g1_dir(t,"codex-quota")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/usage.jsonl",dir)
+	g1_write(t,path,fmt.tprintf("%s%s",codex_head(),codex_line(80000)))
+	cfg,err := parse([]string{"--state-dir",dir,"--codex",path},context.allocator)
+	if !testing.expect_value(t,err,Config_Error.None) {return}
+	defer destroy_config(&cfg)
+	w: Worker
+	if !testing.expect(t,init_worker(&w,&cfg,context.allocator)) {return}
+	defer destroy_worker(&w)
+	key := binding_key_for(&cfg,SRC_CODEX_BIT)
+	base := run_job(t,&w,1,SRC_CODEX_BIT,.Daily,key,G1_NOON+60)
+	testing.expect_value(t,base.outcome,Outcome.Ok)
+	testing.expect(t,!base.projection.codex_quota.weekly.present)
+	record :: `{"timestamp":"2024-01-01T12:00:01Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"window_minutes":10080,"used_percent":27.5},"secondary":{"window_minutes":300,"used_percent":100,"resets_in_seconds":90}}}}`
+	g1_write(t,path,record,true)
+	for step in 2..=5 {
+		switch step {
+		case 3: g1_write(t,path,"\n",true)
+		case 5: g1_write(t,path,fmt.tprintf("%s%s",codex_head(),codex_line(80000)))
+		}
+		res := run_job(t,&w,u64(step),SRC_CODEX_BIT,.Daily,key,G1_NOON+60)
+		if step == 2 {
+			testing.expect(t,res.outcome == .Err && res.diagnostic.stage == .Quality && res.diagnostic.code == 2)
+			testing.expect(t,!res.projection.codex_quota.weekly.present && !res.projection.codex_quota.five_hour.present)
+			continue
+		}
+		testing.expect_value(t,res.outcome,Outcome.Ok)
+		testing.expect_value(t,res.projection.spend,base.projection.spend)
+		q := res.projection.codex_quota
+		if step == 3 || step == 4 {
+			testing.expect(t,q.weekly.present && q.weekly.used == 27.5)
+			testing.expect(t,q.five_hour.present && q.five_hour.used == 100 && q.five_hour.reset == G1_NOON+91)
+		} else {
+			testing.expect(t,!q.weekly.present && !q.five_hour.present)
+		}
+	}
+}

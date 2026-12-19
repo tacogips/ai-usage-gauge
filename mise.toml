@@ -93,6 +93,23 @@ description = "Verify dashboard composition, scale changes and native window cle
 depends = ["build:port-raven"]
 run = "python -B scripts/migration/verify.py dashboard_surface --strict"
 
+[tasks."verify:codex-quota"]
+description = "Check local Codex quota observation, cache precedence and replacement"
+depends = ["build:port-raven"]
+run = '''
+set -eu
+d=$(mktemp -d "$(.raven/raven home)/quota.XXXXXXXX")
+p=odin/gauge_app
+.raven/raven lean prove "$p/proofs/Quota.lean"
+.raven/raven quint check "$p/quota.qnt"
+quint test "$p/quota.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
+odin build "$p/quota_replay" -vet -out:"$d/replay"
+"$d/replay" "$d/rotationTest.itf.json" "$d/boundaryTest.itf.json"
+RAVEN_RUNNER="$p/quota_replay" .raven/raven quint test "$p/quota.qnt" safe 100 50 12345
+odin test odin/usage_sources -vet -define:ODIN_TEST_NAMES=usage_sources.codex_quota_fields -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/fields"
+odin test "$p" -vet -define:ODIN_TEST_NAMES=gauge_app.codex_quota_refresh -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/refresh"
+'''
+
 [tasks."verify:dashboard-panels"]
 description = "Prove panel order, replay gestures and exercise dashboard drawing"
 depends = ["build:port-raven"]
@@ -130,6 +147,7 @@ GAUGE_G2=paired "$d/restart"
 [tasks.test]
 depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
 run = [
+  "mise run verify:codex-quota",
   "mise run verify:dashboard-panels",
   "mise run verify:dashboard-surface",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",

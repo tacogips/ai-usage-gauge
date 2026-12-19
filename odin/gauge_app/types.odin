@@ -248,7 +248,10 @@ Cell :: struct {
 
 // One worker result by value. No borrowed scanner/snapshot memory crosses
 // the thread boundary; every field is a fixed-width scalar or fixed array.
+Codex_Quota :: S.Codex_Quota
+
 Projection :: struct {
+	codex_quota: Codex_Quota,
 	now_secs:     i64,
 	now_nanos:    u32,
 	has_spend:    bool,

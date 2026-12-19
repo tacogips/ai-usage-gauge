@@ -21,3 +21,22 @@ test_codex_typed_rows :: proc(t: ^testing.T) {
  duplicate := decode_codex(`{"timestamp":"2025-01-01T00:00:00Z","type":"turn_context","payload":{"model":"a","mo\u0064el":"b"}}`, scratch[:], 64)
  testing.expect(t, duplicate.kind == .Malformed)
 }
+
+@(test)
+codex_quota_fields :: proc(t: ^testing.T) {
+	keys: [2048]u8
+	at := Instant{secs=100}
+	good := decode_quota(`{"rate_limits":{"primary":{"window_minutes":10080,"used_percent":120,"resets_at":160},"secondary":{"window_minutes":300,"used_percent":0,"resets_in_seconds":5}}}`,at,keys[:],64)
+	testing.expect(t,good.weekly.present && good.weekly.used == 100 && good.weekly.reset == 160)
+	testing.expect(t,good.five_hour.present && good.five_hour.used == 0 && good.five_hour.reset == 105)
+	for bad in ([6]string{
+		`{"rate_limits":{"primary":{"window_minutes":300,"used_percent":-1}}}`,
+		`{"rate_limits":{"primary":{"window_minutes":300,"used_percent":"47"}}}`,
+		`{"rate_limits":{"primary":{"window_minutes":60,"used_percent":47}}}`,
+		`{"rate_limits":{"primary":{"window_minutes":300,"used_percent":1e999}}}`,
+		`{"rate_limits":{"primary":{"window_minutes":300,"used_percent":1,"used_percent":2}}}`,
+		`{"rate_limits":{"primary":{"window_minutes":300,"used_percent":1},"secondary":{"window_minutes":300,"used_percent":2}}}`,
+	}) {
+		testing.expect(t,!quota_present(decode_quota(bad,at,keys[:],64)),bad)
+	}
+}

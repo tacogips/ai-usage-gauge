@@ -6,6 +6,7 @@ import "core:math"
 import "core:strings"
 import "core:time"
 import p "core:sys/posix"
+import gauge ".."
 import tm "../../tray_model"
 
 limit_number :: proc(v: json.Value) -> tm.OptF64 {
@@ -34,7 +35,7 @@ limit_stamp :: proc(v: json.Value) -> (i64, bool) {
 
 // Observations are a cache, never estimates derived from token cost. Keep
 // the five slots stable even when a provider has no current observation.
-decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider) -> bool {
+decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider, codex_at: ^i64 = nil) -> bool {
 	doc, err := json.parse(data, .JSON)
 	if err != nil {return false}
 	defer json.destroy_value(doc)
@@ -46,8 +47,9 @@ decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider) -> bool {
 		obj, found := root[name].(json.Object)
 		if !found {continue}
 		at, valid := limit_stamp(obj["observedAt"])
-		if !valid || at > now+60 {continue}
-		item.status = .Stale if now-at > 300 else .Ok
+		if !valid || gauge.quota_pick(now,true,at,false,0) != .Cache {continue}
+		if item.key == .Codex && codex_at != nil {codex_at^ = at}
+		item.status = .Stale if i128(now)-i128(at) > 300 else .Ok
 		windows, _ := obj["windows"].(json.Array)
 		for entry in windows {
 			w, is_obj := entry.(json.Object)
@@ -78,6 +80,7 @@ decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider) -> bool {
 }
 
 load_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
+	b.codex_observed = 0
 	b.snap.tray.response_present = false
 	b.snap.tray.providers = nil
 	// Keep provider slots visible while offline without manufacturing a
@@ -105,9 +108,35 @@ load_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 		if count <= 0 {return}
 		n += int(count)
 	}
-	if decode_limits(buf, now, &b.providers) {
+	if decode_limits(buf, now, &b.providers,&b.codex_observed) {
 		subs^ = {} // resident_app derives these from the accepted response
 		b.snap.tray.providers = b.providers[:]
 		b.snap.tray.response_present = true
+	}
+}
+
+// Prefer one complete observation. Never combine windows from different
+// observation times, or carry a provider over from a reused snapshot bank.
+merge_codex :: proc(b: ^Bank, q: gauge.Codex_Quota, now: i64) {
+	p := &b.providers[int(tm.ProviderKey.Codex)]
+	cached := b.snap.tray.response_present && (p.weekly.present || p.five_hour.present)
+	if gauge.quota_pick(now,cached,b.codex_observed,q.weekly.present || q.five_hour.present,q.at.secs) != .Log {return}
+	if !b.snap.tray.response_present {
+		for &p,i in b.providers {p = {key=tm.ProviderKey(i),status=.Unavailable}}
+		b.snap.source.subscriptions = {}
+		b.snap.tray.providers = b.providers[:]
+		b.snap.tray.response_present = true
+	}
+	p^ = {key=.Codex,status=.Stale if i128(now)-i128(q.at.secs) > 300 else .Ok}
+	b.codex_observed = q.at.secs
+	for w,i in ([2]type_of(q.weekly){q.weekly,q.five_hour}) {
+		if !w.present {continue}
+		slot := &p.weekly if i == 0 else &p.five_hour
+		slot^ = {present=true,used={true,w.used},remaining={true,100-w.used}}
+		if w.has_reset {
+			slot.reset.present = true
+			slot.reset.at.secs = w.reset
+			if w.reset <= now {p.status = .Stale}
+		}
 	}
 }

@@ -173,6 +173,7 @@ file_state :: struct {
 	pending:       string,
 	discarding:    bool,
 	ctx:           owned_codex_context,
+	quota:         Codex_Quota,
 	counts:        Counts,
 	locals:        [dynamic]local_entry,
 	index:         [dynamic]index_slot,
@@ -392,6 +393,7 @@ clone_event :: proc(s: ^Scanner, b: ^bank, src: Event) -> (Event, Error) {
 copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state) -> (file_state, Error) {
 	dst: file_state
 	dst.source = src.source
+	dst.quota = src.quota
 	dst.content_epoch = src.content_epoch
 	dst.has_workspace = src.has_workspace
 	dst.since = src.since
@@ -670,6 +672,7 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 	}
 	// Codex
 	row := decode_codex(line, scratch, depth)
+	keep_latest_quota(&f.quota,row.quota)
 	switch row.kind {
 	case .Unrelated:
 		f.counts.unrelated += 1

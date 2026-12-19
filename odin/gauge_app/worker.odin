@@ -495,6 +495,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	// The snapshot is ordered by UTC day, machine, agent and model.
 	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok}
 	proj := &res.projection
+	proj.codex_quota = S.codex_quota(&w.scanner)
 	proj.now_secs = now_secs
 	proj.now_nanos = now_nanos
 	proj.today_ordinal = today_ord

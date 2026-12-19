@@ -9,6 +9,7 @@ CodexRowKind :: enum { Unrelated, Malformed, Session, Turn, Usage }
 @(private)
 CodexRow :: struct {
  kind: CodexRowKind,
+ quota: Codex_Quota,
  timestamp: Instant,
  session, directory, model, effort: string,
  has_directory, has_effort: bool,
@@ -90,14 +91,15 @@ decode_codex :: proc(line: string, scratch: []u8, depth: int) -> CodexRow {
   row.kind = .Turn
   return row
  }
+ row.quota = decode_quota(payload,row.timestamp,keys,depth)
  info, has_info, info_ok := json_field(payload, "info", keys, depth)
  if !info_ok { return bad }
- if !has_info || info == "null" { return {kind = .Unrelated} }
+ if !has_info || info == "null" { return row }
  if !json_object_valid(info, depth) { return bad }
  last, has_last, last_ok := json_field(info, "last_token_usage", keys, depth)
  total, has_total, total_ok := json_field(info, "total_token_usage", keys, depth)
  if !last_ok || !total_ok { return bad }
- if !has_last || last == "null" || !has_total || total == "null" { return {kind = .Unrelated} }
+ if !has_last || last == "null" || !has_total || total == "null" { return row }
  if !json_object_valid(last, depth) || !json_object_valid(total, depth) { return bad }
  names := [5]string{"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"}
  for name, i in names {

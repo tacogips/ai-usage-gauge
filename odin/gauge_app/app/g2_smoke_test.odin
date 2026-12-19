@@ -87,6 +87,18 @@ g2_line :: proc(id: string, secs: i64, input: u64) -> string {
 	return fmt.tprintf("%s%s%s%s%s%s%s%s%s", head, g2_ts(secs), mid1, id, mid2, id, tail, nums, end)
 }
 
+g2_quota :: proc(g: ^G2_Ctx, initial: bool) {
+	path := fmt.tprintf("%s/codex.jsonl",g.dir)
+	f,err := os.open(path,{.Write,.Create,.Append})
+	if err != nil || f == nil {g.failed_checks += 1; return}
+	defer os.close(f)
+	ts := g2_ts(g.fixed_noon-10 if initial else g.fixed_noon)
+	line,e := strings.concatenate({`{"type":"event_msg","timestamp":"`,ts,`","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"window_minutes":300,"used_percent":36},"secondary":{"window_minutes":10080,"used_percent":12}}}}`,"\n"},context.temp_allocator)
+	if e != nil {g.failed_checks += 1; return}
+	n,we := os.write(f,transmute([]u8)line)
+	if we != nil || n != len(line) {g.failed_checks += 1}
+}
+
 g2_append :: proc(g: ^G2_Ctx, id: string, secs: i64, input: u64) {
 	line := g2_line(id, secs, input)
 	f, err := os.open(g.claude_path, {.Write, .Append, .Create})
@@ -239,6 +251,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	case 2: // only after Ended + Idle release: append while closed
 		if g.ended_seen >= 1 && v.phase == .Idle {
 			if !g.appended {
+				g2_quota(g,false)
 				g2_append(g, "g2-second", g.fixed_noon - 1800, 100_000)
 				g.appended = true
 			}
@@ -269,8 +282,8 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			   tray_tooltip(&obs) == "" && tray_is_3_00(&obs, "Dashboard") &&
 			   g.ring_second != 0 && obs.strip_checksum == g.ring_second &&
 			   g.ring_first != 0 && obs.strip_checksum != g.ring_first {
-				if !ra.test_scene_ring("30%") || !ra.test_scene_ring("61%") || !ra.test_scene_ring("83%") {
-					fmt.println("Missing dashboard rings",ra.test_scene_ring("30%"),ra.test_scene_ring("61%"),ra.test_scene_ring("83%"))
+				if !ra.test_scene_ring("30%") || !ra.test_scene_ring("61%") || !ra.test_scene_ring("64%") {
+					fmt.println("Missing dashboard rings",ra.test_scene_ring("30%"),ra.test_scene_ring("61%"),ra.test_scene_ring("64%"))
 					g.failed_checks += 1
 				}
 				if !ra.test_subscription_layout(g.paired) {g.failed_checks += 1}
@@ -314,11 +327,12 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	// Fixed noon UTC today (design G2), via the worker clock seam.
 	now_s := g2_now_secs()
 	g.fixed_noon = gauge.floor_div(now_s, 86400) * 86400 + 43200
+	g2_quota(&g,true)
 	g2_append(&g, "g2-first", g.fixed_noon - 3600, 100_000)
 	testing.expect(t, g.failed_checks == 0)
 
 	if !restore && !corrupt {
-		limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]}}`},context.temp_allocator)
+		limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon-5),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]}}`},context.temp_allocator)
 		testing.expect(t, alloc_err == nil)
 		f, ferr := os.open(fmt.tprintf("%s/rate-limits.json",state_dir),{.Write,.Create,.Excl})
 		testing.expect(t, ferr == nil)
@@ -328,7 +342,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		testing.expect(t, werr == nil && n == len(limits))
 	}
 
-	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--budget", "10", "--refresh", "1"}, context.allocator)
+	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--codex",fmt.tprintf("%s/codex.jsonl",dir), "--budget", "10", "--refresh", "1"}, context.allocator)
 	testing.expect_value(t, cerr, gauge.Config_Error.None)
 	defer gauge.destroy_config(&cfg)
 

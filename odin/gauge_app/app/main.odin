@@ -30,6 +30,7 @@ Offset_Slice :: ra.Offset_Slice
 #assert(gauge.IDENTITY_MODEL_BYTES == ra.MAX_FIELD_BYTES)
 
 Bank :: struct {
+	codex_observed: i64,
 	snap:     ra.Snapshot,
 	providers: [5]tm.Provider,
 	reason:   [gauge.MAX_REASON_BYTES]u8,
@@ -253,6 +254,7 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	tray.now.nanos = proj.now_nanos
 	tray.now_offset = 0
 	load_limits(c, b, proj.now_secs)
+	merge_codex(b,proj.codex_quota,proj.now_secs)
 	if proj.has_spend {
 		tray.sample.present = true
 		set_decimal(&tray.sample.spend, proj.spend.mag, proj.spend.scale, proj.spend.neg)
