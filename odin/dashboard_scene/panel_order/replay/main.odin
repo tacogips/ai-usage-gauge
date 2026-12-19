@@ -14,6 +14,12 @@ act :: proc(s: ^State, row: q.Row) -> bool {
 	a: po.Action
 	switch op {
 	case "init": s^ = {}; return n == 0
+	case "restart":
+		bytes, saved := po.encode(po.resolve(s.order))
+		if !saved {return false}
+		o, loaded := po.decode(bytes[:])
+		s^ = {order=o}
+		return loaded
 	case "down": a = .Down
 	case "drag": a = .Drag
 	case "up": a = .Up
@@ -44,7 +50,7 @@ main :: proc() {
 	model := q.Model(State){selector="op",matches=matches}
 	model.actions = make(type_of(model.actions))
 	defer delete(model.actions)
-	for op in ([5]string{"init","down","drag","up","cancel"}) {model.actions[op] = act}
+	for op in ([6]string{"init","down","drag","up","cancel","restart"}) {model.actions[op] = act}
 	for file in os.args[1:] {
 		s: State
 		if !q.replay(model,&s,file) {os.exit(1)}

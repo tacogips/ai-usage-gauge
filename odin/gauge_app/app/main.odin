@@ -17,6 +17,7 @@ import "core:os"
 import "core:strings"
 import "core:sys/posix"
 import gauge ".."
+import po "../../dashboard_scene/panel_order"
 import ra "../../resident_app"
 import tm "../../tray_model"
 
@@ -62,6 +63,8 @@ Ctx :: struct {
 	open_requested:  bool,
 	publish_pending: bool,
 	lock_fd:         posix.FD,
+	state_fd:        posix.FD,
+	last_order:      po.Order,
 	has_lock:        bool,
 	allocator:       mem.Allocator,
 	panel_attempt:   u64,
@@ -455,6 +458,7 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
 app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	c := (^Ctx)(user)
 	out: ra.Input
+	sync_order(c,v.panel_order)
 
 	if v.quitting && !c.quit_sent {
 		c.quit_sent = true
@@ -626,7 +630,8 @@ acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
 	dir_c := strings.clone_to_cstring(state_dir, context.temp_allocator)
 	dir_fd := posix.open(dir_c, {.DIRECTORY, .NOFOLLOW})
 	if dir_fd < 0 { return false, false }
-	defer _ = posix.close(dir_fd)
+	keep_dir := false
+	defer if !keep_dir {_ = posix.close(dir_fd)}
 	// Directory must be private and writable: directory-owned, owner-only
 	// (no group/other bits), owner-write. A directory this launch just
 	// created is made 0700; a pre-existing loose directory fails closed.
@@ -672,6 +677,9 @@ acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
 		return false, false
 	}
 	c.lock_fd = fd
+	c.state_fd = dir_fd
+	keep_dir = true
+	c.last_order = read_order(dir_fd)
 	c.has_lock = true
 	return false, true
 }
@@ -682,6 +690,7 @@ free_banks :: proc(c: ^Ctx) {
 
 release_lock :: proc(c: ^Ctx) {
 	if c.has_lock {
+		_ = posix.close(c.state_fd)
 		_ = posix.close(c.lock_fd)
 		c.has_lock = false
 	}
@@ -774,6 +783,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 
 	rep := ra.run(ra.Config{
 		instance = 1,
+		initial_order = ctx.last_order,
 		initial = &ctx.banks[0].snap,
 		next = app_next,
 		action = app_action,

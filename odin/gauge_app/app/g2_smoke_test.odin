@@ -33,6 +33,7 @@ import ra "../../resident_app"
 import tm "../../tray_model"
 
 G2_Ctx :: struct {
+	restore: bool,
 	c:                 ^Ctx,
 	dir:               string,
 	claude_path:       string,
@@ -213,7 +214,14 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 				g.scene_cost_first = cost12
 				g.ring_first = obs.strip_checksum
 				g.saw_live_first = true
-				if !ra.test_drag_subscription() {
+				if g.restore {
+					if !ra.test_subscription_first() {g.failed_checks += 1}
+					g.step = 2
+					out.command = .Close
+					out.attempt = v.attempt
+					return out
+				}
+				if ra.test_subscription_first() || !ra.test_drag_subscription() {
 					fmt.println("Drag failed")
 					g.failed_checks += 1
 				}
@@ -284,7 +292,11 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		fmt.eprintfln("GAUGE_G2_STAGED")
 		return
 	}
-	if mode != "baseline" { return }
+	persist :: #config(PANEL_RESTART_DIR,"")
+	restore := mode == "restore"
+	corrupt := mode == "corrupt"
+	if mode != "baseline" && !restore && !corrupt { return }
+	if (restore || corrupt) && !testing.expect(t, len(persist) > 0) {return}
 
 	td, terr := os.temp_dir(context.temp_allocator)
 	testing.expect(t, terr == nil)
@@ -292,25 +304,29 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	_ = os.remove_all(dir)
 	testing.expect(t, os.make_directory_all(dir) == nil)
 	defer os.remove_all(dir)
-	state_dir := fmt.tprintf("%s/state", dir)
-	testing.expect(t, os.make_directory_all(state_dir) == nil)
-	testing.expect(t, os.chmod(state_dir, {.Read_User, .Write_User, .Execute_User}) == nil)
+	state_dir := persist if len(persist) > 0 else fmt.tprintf("%s/state", dir)
+	if !restore && !corrupt {
+		testing.expect(t, os.make_directory_all(state_dir) == nil)
+		testing.expect(t, os.chmod(state_dir, {.Read_User, .Write_User, .Execute_User}) == nil)
+	}
 	claude_path := fmt.tprintf("%s/a.jsonl", dir)
-	g := G2_Ctx{dir = dir, claude_path = claude_path, started_at = time.now()}
+	g := G2_Ctx{restore = restore, dir = dir, claude_path = claude_path, started_at = time.now()}
 	// Fixed noon UTC today (design G2), via the worker clock seam.
 	now_s := g2_now_secs()
 	g.fixed_noon = gauge.floor_div(now_s, 86400) * 86400 + 43200
 	g2_append(&g, "g2-first", g.fixed_noon - 3600, 100_000)
 	testing.expect(t, g.failed_checks == 0)
 
-	limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]}}`},context.temp_allocator)
-	testing.expect(t, alloc_err == nil)
-	f, ferr := os.open(fmt.tprintf("%s/rate-limits.json",state_dir),{.Write,.Create,.Excl})
-	testing.expect(t, ferr == nil)
-	if ferr != nil {return}
-	n, werr := os.write(f,transmute([]u8)limits)
-	_ = os.close(f)
-	testing.expect(t, werr == nil && n == len(limits))
+	if !restore && !corrupt {
+		limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]}}`},context.temp_allocator)
+		testing.expect(t, alloc_err == nil)
+		f, ferr := os.open(fmt.tprintf("%s/rate-limits.json",state_dir),{.Write,.Create,.Excl})
+		testing.expect(t, ferr == nil)
+		if ferr != nil {return}
+		n, werr := os.write(f,transmute([]u8)limits)
+		_ = os.close(f)
+		testing.expect(t, werr == nil && n == len(limits))
+	}
 
 	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--budget", "10", "--refresh", "1"}, context.allocator)
 	testing.expect_value(t, cerr, gauge.Config_Error.None)
@@ -337,6 +353,11 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	busy, locked := acquire_lock(cfg.state_dir, c)
 	testing.expect(t, locked && !busy)
 	defer release_lock(c)
+	if restore {
+		testing.expect(t, c.last_order[0] == .Subscription)
+	} else {
+		testing.expect(t, c.last_order == {})
+	}
 	c.accepted_idx = 0
 	testing.expect(t, build_snapshot(c, 0, 1))
 	testing.expect(t, gauge.start_worker(&c.worker))
@@ -349,6 +370,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 
 	rep := ra.run(ra.Config{
 		instance = 1,
+		initial_order = c.last_order,
 		initial = &c.banks[0].snap,
 		next = g2_next,
 		action = g2_action,
@@ -357,6 +379,8 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		allocator = context.allocator,
 	})
 
+	saved := read_order(c.state_fd)
+	testing.expect(t, saved[0] == .Subscription && saved[1] == .Overview && saved == c.last_order)
 	testing.expect(t, g.saw_first_ready)
 	testing.expect(t, g.saw_live_first)
 	testing.expect(t, g.saw_live_reopen)
@@ -371,6 +395,6 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	testing.expect(t, rep.opens >= 2 && rep.ended >= 2)
 	testing.expect(t, rep.draws >= 2)
 	testing.expect(t, rep.cleanup_complete)
-	if g.failed_checks != 0 || !g.saw_live_reopen {return}
+	if t.error_count != 0 || g.failed_checks != 0 || !g.saw_live_reopen {return}
 	fmt.eprintfln("GAUGE_G2_OK opens=%d ended=%d events=%d draws=%d draws_idle_delta=%d scene=%d/%d ring=%x/%x severity=%v first=%v/%v turns=%d", rep.opens, rep.ended, g.events, rep.draws, g.draws_idle_delta, g.scene_first, g.scene_reopened, g.ring_first, g.ring_second, rep.severity, rep.first_error.code, rep.first_error.stage, g.turns)
 }

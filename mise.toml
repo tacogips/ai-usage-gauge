@@ -104,7 +104,7 @@ p=odin/dashboard_scene/panel_order
 .raven/raven quint check "$p/order.qnt"
 quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/replay" -vet -out:"$d/replay"
-"$d/replay" "$d/forwardTest.itf.json" "$d/backwardTest.itf.json" "$d/cancelTest.itf.json"
+"$d/replay" "$d/forwardTest.itf.json" "$d/backwardTest.itf.json" "$d/cancelTest.itf.json" "$d/restartTest.itf.json"
 python -B - "$d" <<'PYTHON'
 import json, pathlib, sys
 d = pathlib.Path(sys.argv[1])
@@ -119,6 +119,11 @@ RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/order.qnt" safe 100 50 1234
 odin test odin/dashboard_paint -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=dashboard_paint.visual_interactions -define:VISUAL_PATH="$d" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/pixels"
 odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
 odin test odin/gauge_app/app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits"
+GAUGE_G2=baseline odin test odin/gauge_app/app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:PANEL_RESTART_DIR="$d/state" -keep-executable -out:"$d/restart"
+GAUGE_G2=restore "$d/restart"
+printf '2214' >"$d/state/dashboard-panels-v1"
+GAUGE_G2=corrupt "$d/restart"
+test "$(cat "$d/state/dashboard-panels-v1")" = 2134
 '''
 
 [tasks.test]

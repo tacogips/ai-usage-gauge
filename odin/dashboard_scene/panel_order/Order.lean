@@ -61,3 +61,27 @@ theorem tightest (w h : Int) (hw : 0 ≤ w) (hh : 0 ≤ h) :
   unfold primary
   split <;> first | omega | (split <;> omega)
 end DashboardQuota
+
+namespace DashboardPanels
+def code : Panel → Nat
+  | .overview => 49
+  | .subscription => 50
+  | .charts => 51
+  | .detail => 52
+
+def parseCode : Nat → Option Panel
+  | 49 => some .overview
+  | 50 => some .subscription
+  | 51 => some .charts
+  | 52 => some .detail
+  | _ => none
+
+theorem code_roundtrip (p : Panel) : parseCode (code p) = some p := by
+  cases p <;> rfl
+
+theorem order_roundtrip (xs : List Panel) :
+    (xs.map code).map parseCode = xs.map some := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp [List.map_cons, code_roundtrip, ih]
+end DashboardPanels

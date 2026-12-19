@@ -53,3 +53,35 @@ step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel) -> bool 
 	}
 	return false
 }
+
+// Stable v1 wire IDs. Never deserialize arbitrary bytes into an enum.
+Record :: [4]u8
+
+encode :: proc(o: Order) -> (data: Record, ok: bool) {
+	if !valid(o) {return {},false}
+	for p,i in o {
+		switch p {
+		case .Overview: data[i] = '1'
+		case .Subscription: data[i] = '2'
+		case .Charts: data[i] = '3'
+		case .Detail: data[i] = '4'
+		case .None: return {},false
+		}
+	}
+	return data,true
+}
+
+decode :: proc(data: []u8) -> (o: Order, ok: bool) {
+	if len(data) != len(o) {return {},false}
+	for v,i in data {
+		switch v {
+		case '1': o[i] = .Overview
+		case '2': o[i] = .Subscription
+		case '3': o[i] = .Charts
+		case '4': o[i] = .Detail
+		case: return {},false
+		}
+	}
+	if !valid(o) {return {},false}
+	return o,true
+}

@@ -179,11 +179,14 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	lock_alias, alias_err := strings.concatenate({clean_state, "gauge.lock" if clean_state == "/" else "/gauge.lock"}, a)
 	if alias_err != nil { err = .Allocation; return {}, err }
 	defer delete(lock_alias, a)
+	panel_alias, panel_err := strings.concatenate({clean_state, "dashboard-panels-v1" if clean_state == "/" else "/dashboard-panels-v1"}, a)
+	if panel_err != nil { err = .Allocation; return {}, err }
+	defer delete(panel_alias, a)
 	for idx in 0 ..< len(specs) {
 		for j in idx + 1 ..< len(specs) {
 			if specs[idx].path == specs[j].path { err = .Path; return {}, err }
 		}
-		if specs[idx].path == lock_alias { err = .Path; return {}, err }
+		if specs[idx].path == lock_alias || specs[idx].path == panel_alias { err = .Path; return {}, err }
 		dev, ino, typ, exists, alloc_failed := path_identity(specs[idx].path, a)
 		if alloc_failed { err = .Allocation; return {}, err }
 		if exists {
@@ -209,6 +212,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 		limits_path = default_path
 	}
 	defer if err != .None && limits_path != "" { delete(limits_path, a) }
+	if limits_path == lock_alias || limits_path == panel_alias {err = .Path; return {},err}
 	files, ferr := make([]File_Spec, len(specs), a)
 	if ferr != nil { err = .Allocation; return {}, err }
 	copy(files, specs[:])

@@ -96,3 +96,26 @@ empty_usage_still_shows_quota :: proc(t: ^testing.T) {
 	}
 	testing.expect(t,missing && exhausted && credits)
 }
+
+@(test)
+panel_record_domain :: proc(t: ^testing.T) {
+	accepted := 0
+	for n in 0..<1296 {
+		v := n
+		data: po.Record
+		for &b in data {
+			b = u8('0' + v%6)
+			v /= 6
+		}
+		o,ok := po.decode(data[:])
+		if !ok {continue}
+		accepted += 1
+		out,encoded := po.encode(o)
+		testing.expect(t,encoded && out == data && po.valid(o))
+	}
+	testing.expect_value(t,accepted,24)
+	for text in ([4]string{"","123","12341","123x"}) {
+		_,ok := po.decode(transmute([]u8)text)
+		testing.expect(t,!ok)
+	}
+}

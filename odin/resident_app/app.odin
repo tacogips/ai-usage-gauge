@@ -66,6 +66,7 @@ became_terminal :: proc(sc: ^Scope, before: pol.Fault) -> bool {
 @(private = "file")
 view_of :: proc(sc: ^Scope) -> View {
 	v := View {
+		panel_order       = sc.panel_order,
 		phase             = sc.s.phase,
 		attempt           = sc.s.serial,
 		accepted_revision = sc.s.accepted,
@@ -698,6 +699,7 @@ run :: proc(cfg: Config) -> (rep: Report) {
 		}
 	}
 	sc.cfg = cfg
+	if po.valid(cfg.initial_order) {sc.panel_order = cfg.initial_order}
 	sc.allocator = cfg.allocator
 	host, herr := new(th.Host, cfg.allocator)
 	if herr != nil || host == nil {

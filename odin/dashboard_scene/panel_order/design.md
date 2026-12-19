@@ -16,7 +16,14 @@ This first step covers vertical moves in the wide resident layout.
 The original side-by-side drop targets and folder panel need separate work.
 
 The resident scope retains the committed order between dashboard attempts.
-No file is written, so quitting the resident process resets it.
+After a successful drop the next ordinary turn writes dashboard-panels-v1
+relative to the locked private state directory. Its four ASCII digits are
+the stable IDs 1 (overview), 2 (subscriptions), 3 (charts) and 4 (detail).
+A successful rename commits a complete permutation. A missing, truncated,
+duplicated or unknown record selects the default. A failed write leaves
+the prior file in place and the current in-memory order usable. Restarting
+forgets pointer capture and never restores an in-progress preview.
+The previous application's dashboard-layout.json remains untouched.
 
 ## Regression checks
 
@@ -32,9 +39,10 @@ provider rings at fixed locations before and after the drop, including
 a 2x capture. These images use synthetic data. The tolerance is three
 percentage points to accommodate rasterization.
 
-The separate live G2 test in `mise run verify:gauge-app` starts with
+The live G2 test in `mise run verify:gauge-app` starts with
 a temporary rate-limits.json and usage log. It checks ring commands,
 dispatches through the resident pointer hooks, waits for another frame,
 closes the window, refreshes while closed and checks the reopened order
-and updated budget. It does not exercise OS mouse delivery, desktop
+and updated budget. The panels task also starts a second process against
+the same state directory and verifies the first rendered layout. It does not exercise OS mouse delivery, desktop
 compositing or provider network access.

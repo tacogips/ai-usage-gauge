@@ -5,6 +5,7 @@ package resident_app
 // ownership.md for ownership and failure precedence.
 
 import "core:mem"
+import po "../dashboard_scene/panel_order"
 import pol "policy"
 import dst "../dashboard_scene/state"
 import ds "../dashboard_scene"
@@ -109,6 +110,7 @@ Settings_Panel :: struct {
 
 // By-value observation handed to `next` at every ordinary turn.
 View :: struct {
+	panel_order: po.Order,
 	phase:                                                   Phase,
 	attempt, accepted_revision, applied_revision, draw_sequence: u64,
 	pending_open, quitting, gpu_valid:                       bool,
@@ -176,6 +178,7 @@ Input :: struct {
 }
 
 Config :: struct {
+	initial_order: po.Order,
 	instance:  u64,
 	initial:   ^Snapshot,
 	next:      proc(view: View, user: rawptr) -> Input,

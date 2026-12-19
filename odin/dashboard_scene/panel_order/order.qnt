@@ -27,7 +27,7 @@ module order {
     }
   }
   action step = {
-    nondet k = Set("down","drag","up","cancel").oneOf()
+    nondet k = Set("down","drag","up","cancel","restart").oneOf()
     nondet i = 0.to(4).oneOf()
     send(k,i)
   }
@@ -39,4 +39,7 @@ module order {
     .expect(panels == [4,1,2,3] and safe)
   run cancelTest = init.then(send("down",2)).then(send("drag",1)).then(send("cancel",0)).then(send("up",1))
     .expect(panels == [1,2,3,4] and safe)
+  run restartTest = init.then(send("down",2)).then(send("drag",1)).then(send("up",1))
+    .then(send("down",3)).then(send("drag",2)).then(send("restart",0)).then(send("up",2))
+    .expect(panels == [2,1,3,4] and held == 0 and not(moved) and safe)
 }
