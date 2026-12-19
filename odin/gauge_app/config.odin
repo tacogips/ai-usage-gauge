@@ -77,6 +77,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 
 	state_dir: string
 	seen_state := false
+	launch_mode: Launch_Mode
 	seen_budget := false
 	seen_refresh := false
 	has_budget := false
@@ -105,6 +106,17 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 		arg := args[i]
 		if !add_bytes(&total, arg) { err = .Usage; return {}, err }
 		switch arg {
+		case "--ui":
+			i += 1
+			if launch_mode != .Menu_Only || i >= len(args) || !add_bytes(&total, args[i]) {
+				err = .Usage
+				return {}, err
+			}
+			switch args[i] {
+			case "dashboard": launch_mode = .Dashboard
+			case "settings": launch_mode = .Settings
+			case: err = .Usage; return {}, err
+			}
 		case "--state-dir":
 			if seen_state { err = .Usage; return {}, err }
 			seen_state = true
@@ -186,6 +198,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	if ferr != nil { err = .Allocation; return {}, err }
 	copy(files, specs[:])
 	cfg = Config{
+		launch_mode = launch_mode,
 		state_dir = clean_state,
 		files = files,
 		has_budget = has_budget,

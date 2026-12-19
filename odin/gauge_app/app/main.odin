@@ -6,7 +6,7 @@ package main
 // and one worker thread, and cleans up in order on every exit path.
 //
 //   gauge --state-dir D --claude F.jsonl [--codex F] [--agy CONV F]
-//         [--budget 10] [--refresh 60]
+//         [--budget 10] [--refresh 60] [--ui dashboard|settings]
 //
 // Exit codes: 0 clean quit, 1 terminal runtime/cleanup failure,
 // 2 syntax/config, 3 duplicate launch (lock busy).
@@ -498,6 +498,15 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	}
 
 	if !c.start_sent && !v.quitting {
+		// The first attached poll consumes the optional launch route. Keep a
+		// committed menu action or pending native open ahead of startup.
+		if !c.want_quit && !c.open_requested && !v.pending_open && v.phase == .Idle {
+			switch c.cfg.launch_mode {
+			case .Menu_Only:
+			case .Dashboard: c.open_requested = true
+			case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
+			}
+		}
 		c.start_sent = true
 		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
 	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
@@ -507,7 +516,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	if c.want_quit && !v.quitting {
 		out.command = .Quit
 		c.want_quit = false
-	} else if c.open_requested {
+	} else if c.open_requested && !v.quitting {
 		c.open_requested = false
 		out.command = .Open
 		out.attempt = v.attempt

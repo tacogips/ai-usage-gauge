@@ -48,7 +48,10 @@ File_Spec :: struct {
 	conversation: string, // owned clone; Antigravity only, else ""
 }
 
+Launch_Mode :: enum u8 { Menu_Only, Dashboard, Settings }
+
 Config :: struct {
+	launch_mode:   Launch_Mode,
 	state_dir:     string, // owned clone
 	files:         []File_Spec, // owned
 	has_budget:    bool,

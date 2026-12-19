@@ -496,3 +496,18 @@ ready_bank_owns_identity_after_worker_reuse :: proc(t: ^testing.T) {
 	testing.expect(t, !fill_ready(c, &c.banks[1], p))
 	testing.expect(t, c.banks[1].sessions == nil && rows[0].model == "Model")
 }
+
+@(test)
+startup_route_once :: proc(t: ^testing.T) {
+	for mode in gauge.Launch_Mode {
+		c := make_ctx(t)
+		defer free_ctx(c)
+		defer free_banks(c)
+		c.cfg.launch_mode = mode
+		first := app_next(ra.View{phase = .Idle}, c)
+		testing.expect(t, (first.command == .Open) == (mode != .Menu_Only))
+		testing.expect(t, first.panel.active == (mode == .Settings))
+		next := app_next(ra.View{phase = .Idle}, c)
+		testing.expect(t, next.command != .Open)
+	}
+}

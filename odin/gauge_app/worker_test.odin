@@ -204,3 +204,29 @@ full_key_capacity_and_interning :: proc(t: ^testing.T) {
 	testing.expect(t, overflow == 2 && reversed == 6 && oversized == 1)
 	testing.expect(t, p.cell_count == MAX_CELLS && p.used == 65_547)
 }
+
+@(test)
+parse_startup_routes :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "routes")
+	defer os.remove_all(dir)
+	source := fmt.tprintf("%s/demo.jsonl", dir)
+	g1_write(t, source, "")
+	args := []string{"--state-dir", dir, "--claude", source, "--ui", "dashboard", "--ui", "settings"}
+	for n in 4 ..= 8 {
+		cfg, err := parse(args[:n], context.allocator)
+		defer destroy_config(&cfg)
+		if n == 4 || n == 6 {
+			testing.expect(t, err == .None)
+			testing.expect(t, cfg.launch_mode == (.Menu_Only if n == 4 else .Dashboard))
+		} else {
+			testing.expect(t, err == .Usage)
+		}
+	}
+	args[5] = "settings"
+	cfg, err := parse(args[:6], context.allocator)
+	defer destroy_config(&cfg)
+	testing.expect(t, err == .None && cfg.launch_mode == .Settings)
+	args[5] = "Settings"
+	_, invalid := parse(args[:6], context.allocator)
+	testing.expect(t, invalid == .Usage)
+}
