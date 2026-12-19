@@ -224,6 +224,7 @@ def main() -> int:
 
     # 3. Lean proofs and the executable oracle.
     run.stage("lean-prove", [str(RAVEN / "raven"), "lean", "prove", str(PKG / "proofs" / "Verified.lean")], env=lenv)
+    run.stage("lean-compact", [str(RAVEN / "raven"), "lean", "prove", str(PKG / "proofs" / "Compact.lean")], env=lenv)
     oracle_src = run.dir / "Oracle.lean"
     oracle_src.write_text((PKG / "proofs" / "Verified.lean").read_text() + "\n" + (PKG / "proofs" / "Main.lean.in").read_text())
     _, vectors = run.stage("lean-oracle-vectors", [lean, "--run", str(oracle_src)], env=lenv, must_match=r"count\|")

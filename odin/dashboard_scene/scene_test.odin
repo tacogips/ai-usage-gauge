@@ -799,3 +799,21 @@ test_busy_guard_and_teardown :: proc(t: ^testing.T) {
 	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.Closed)
 	testing.expect_value(t, len(view(&s).commands), 0)
 }
+
+@(test)
+test_compact_overview_preserves_exact_source :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	f := fixture_make(fixture_row(day_instant(31, 8, 0), "A", "0", 164754, 0, 0, 0, false, "m1", {}))
+	defer fixture_destroy(&f)
+	for scale in 1 ..= 2 {
+		s: Scene
+		testing.expect_value(t, init(&s, 1024, 760, i64(scale)), Error.None)
+		defer destroy(&s)
+		testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+		total, ok := query_view(&s, .Days7, 0)
+		testing.expect(t, ok)
+		testing.expect_value(t, total.total.tokens, u64(165000))
+		testing.expect(t, has_label(view(&s), "165.0K"))
+		testing.expect(t, has_label(view(&s), "164.9K / 29"))
+	}
+}

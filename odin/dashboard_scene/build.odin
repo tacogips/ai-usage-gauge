@@ -622,6 +622,16 @@ current_view :: proc(b: ^Builder) -> ^View_Data {
 	return &b.src.views[view_index(P, b.st.range, b.st.provider)]
 }
 
+// Only overview labels are rounded. Preserve exact values for detail and breakdown.
+@(private)
+token_label :: proc(b: ^Builder, value: u64) -> string {
+	n := dst.compact_tokens(value)
+	if n.suffix == "" {
+		return fmts(b, "%d", n.whole)
+	}
+	return fmts(b, "%d.%d%s", n.whole, n.fraction, n.suffix)
+}
+
 @(private)
 compose_cards :: proc(b: ^Builder) {
 	v := current_view(b)
@@ -634,11 +644,11 @@ compose_cards :: proc(b: ^Builder) {
 		case 0:
 			value = usd(b, v.total.t.cost)
 		case 1:
-			value = fmts(b, "%d", v.total.tokens)
+			value = token_label(b, v.total.tokens)
 		case 2:
-			value = fmts(b, "%d / %d", v.total.t.input, v.total.t.output)
+			value = fmts(b, "%s / %s", token_label(b, v.total.t.input), token_label(b, v.total.t.output))
 		case:
-			value = fmts(b, "%d / %d", v.total.t.read, v.total.t.creation)
+			value = fmts(b, "%s / %s", token_label(b, v.total.t.read), token_label(b, v.total.t.creation))
 		}
 		b_label(b, titles[i], dst.Rect_I{r.x + 10, r.y + 8, r.w - 20, 16}, r, SIZE_SMALL, b_muted(b), .Left)
 		b_label(b, value, dst.Rect_I{r.x + 10, r.y + 28, r.w - 20, 28}, r, SIZE_VALUE, C_TEXT, .Left)
@@ -668,7 +678,7 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		peak_tok = max(peak_tok, v.days[i].tokens)
 	}
 	gutter := dst.Rect_I{dst.MARGIN, plot.y, dst.GUTTER - 6, 16}
-	peak_label := usd(b, peak_cost) if ci == 0 else fmts(b, "%d", peak_tok)
+	peak_label := usd(b, peak_cost) if ci == 0 else token_label(b, peak_tok)
 	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
 	zero := dst.Rect_I{dst.MARGIN, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
 	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
