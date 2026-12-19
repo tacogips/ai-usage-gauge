@@ -482,8 +482,25 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs) -> bool {
 	return ok
 }
 
+// Reopening a regular trace is safe before any state has been applied.
+// Keep signal retries bounded. All other read errors still fail the replay.
+read_trace :: proc(path: string, read := read_trace_once) -> ([]u8, os.Error) {
+	for attempt in 0 ..< 4 {
+		data, err := read(path)
+		when ODIN_OS == .Darwin {
+			if attempt < 3 && err == os.Platform_Error.EINTR { continue }
+		}
+		return data, err
+	}
+	unreachable()
+}
+
+read_trace_once :: proc(path: string) -> ([]u8, os.Error) {
+	return os.read_entire_file(path, context.allocator)
+}
+
 replay_file :: proc(path: string, m: ^tm.Model, scratch: []u8) -> bool {
-	bytes, err := os.read_entire_file(path, context.allocator)
+	bytes, err := read_trace(path)
 	if err != nil {
 		fmt.eprintln(path, err)
 		return false

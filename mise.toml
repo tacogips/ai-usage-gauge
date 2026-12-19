@@ -58,7 +58,11 @@ run = "python -B tests/settings_gesture.py"
 [tasks."verify:resident-app"]
 description = "Check menu and dashboard integration, window lifecycle, proof replay and native recovery"
 depends = ["verify:ui-boundary", "verify:settings-gesture"]
-run = ["python -B tests/test_resident_mirror.py", "python -B odin/resident_app/check.py"]
+run = [
+  "odin test odin/tray_model/replay -custom-attribute:raven_checked,raven_wrap -out:.raven/tray-replay-test",
+  "python -B tests/test_resident_mirror.py",
+  "python -B odin/resident_app/check.py",
+]
 
 [tasks."verify:usage-sources"]
 description = "Check scanner proofs, replay, file faults and mutation controls"
