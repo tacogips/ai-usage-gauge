@@ -69,12 +69,12 @@ Dashboard straight RGB is (0.12, 0.13, 0.16), settings (0.07, 0.08, 0.10).
 Keep these values even for fractional alpha. Only Gekko premultiplies.
 Use the same RGB at alpha one for fallback. No global opacity. All submitted
 glyph tints, bars, swatches, controls and indicators have alpha one. Natural
-glyph edge coverage remains intact. Retain opaque local cards and plots.
-Use light text on dark translucent panels with opaque tiles and plots.
+glyph edge coverage remains intact.
+Use light text on dark translucent panels. Draw card fills at 32% and plot fills at 40% over the panel.
 Test text and data bars against their immediate fields on both black and
 white backings. Require at least 4.5:1 for text and 3:1 for data bars.
 Test the inner focus stroke, hover and amber pin independently. The
-44% dashboard clear and 87% panels must both transmit background light.
+44% dashboard clear and 48% panels must both transmit background light.
 Keep the clear fully opaque when the host cannot supply blur.
 Gekko's surface value does not describe system light/dark theme.
 

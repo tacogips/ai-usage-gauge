@@ -244,6 +244,34 @@ Surface_Sample :: struct {
 	r, g, b, a: int,
 }
 
+// BGRA capture stores premultiplied channels. Sample broad interiors so
+// isolated antialiasing pixels cannot stand in for a translucent panel.
+surface_field :: proc(px: gp.Pixels, card: bool) -> (Surface_Sample, int) {
+	want := [4]int{21,24,29,205} if card else [4]int{13,15,20,211}
+	sample: Surface_Sample
+	count := 0
+	// Restrict samples to overview tiles or the chart below them. Rounded
+	// toolbar edges can otherwise approximate a tile's premultiplied color.
+	top := 128 if card else 330
+	bottom := min(px.height,300) if card else px.height
+	for y in top..<bottom {
+		for x in 280..<px.width {
+			b,g,r,a := surface_pixel(px,x,y)
+			if math.abs(a-want[3]) > 2 || math.abs(r-want[0]) > 2 ||
+			   math.abs(g-want[1]) > 2 || math.abs(b-want[2]) > 2 { continue }
+			if count == 0 { sample = {x,y,r,g,b,a} }
+			count += 1
+		}
+	}
+	return sample,count
+}
+
+// White is the highest-luminance backing and gives the lowest contrast
+// for every light foreground used on these dark fields.
+bright_field :: proc(s: Surface_Sample) -> [3]int {
+	return surface_composite(s.b,s.g,s.r,s.a,255)
+}
+
 // Nearest opaque captured sample to a nominal RGB color (glyph cores and
 // fill interiors are exact; antialiased edges lose to the closest core).
 surface_find_sample :: proc(px: gp.Pixels, rgb: [3]f32) -> (Surface_Sample, bool) {
@@ -274,12 +302,16 @@ surface_find_sample :: proc(px: gp.Pixels, rgb: [3]f32) -> (Surface_Sample, bool
 
 surface_log_sample :: proc(name: string, px: gp.Pixels, rgb: [3]f32) -> (Surface_Sample, bool) {
 	s, ok := surface_find_sample(px, rgb)
+	surface_log_composites(name,s,ok)
+	return s, ok
+}
+
+surface_log_composites :: proc(name: string, s: Surface_Sample, ok: bool) {
 	ob, ow := surface_composite(s.b, s.g, s.r, s.a, 0), surface_composite(s.b, s.g, s.r, s.a, 255)
 	fmt.printfln(
 		"SURFACE_EVIDENCE s2 sample=%s found=%v x=%d y=%d rgba=%d,%d,%d,%d over_black=%v over_white=%v",
 		name, ok, s.x, s.y, s.r, s.g, s.b, s.a, ob, ow,
 	)
-	return s, ok
 }
 
 surface_contrast_bytes :: proc(a, b: [3]int) -> f64 {
@@ -364,8 +396,9 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		ok_a := ga - int(math.round(255 * f64(blur_clear[3]))) >= -1 && ga - int(math.round(255 * f64(blur_clear[3]))) <= 1
 		surface_check(c, ok_gap && ok_a, "s2_gap_premul")
 		fmt.printfln("SURFACE_EVIDENCE s2 gap_rgba=%d,%d,%d,%d", gr, gg, gb, ga)
-		// Opaque interiors and ink: dark cards, light text glyphs, teal bars.
-		surface_check(c, surface_count_color(px, {0.16, 0.17, 0.19}) > 1000, "s2_card_interior")
+		// Glass interiors and opaque foreground ink.
+		tile_s,tile_count := surface_field(px,true)
+		surface_check(c, tile_count > 1000, "s2_card_interior")
 		surface_check(c, surface_count_color(px, {0.97, 0.97, 0.99}) > 50, "s2_text_ink")
 		surface_check(c, surface_count_color(px, {0.25, 0.85, 0.65}) > 50, "s2_teal_bars")
 		surface_check(c, surface_count_color(px, {0.57, 0.63, 1}) > 50, "s2_indigo_bars")
@@ -387,14 +420,17 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		muted_s, muted_ok := surface_log_sample("muted", px, {0.80, 0.82, 0.86})
 		teal_s, teal_ok := surface_log_sample("teal_bar", px, {0.25, 0.85, 0.65})
 		indigo_s, indigo_ok := surface_log_sample("indigo_bar", px, {0.57, 0.63, 1})
-		plot_s, plot_ok := surface_log_sample("plot", px, {0.14, 0.15, 0.17})
+		plot_s,plot_count := surface_field(px,false)
 		btn_s, btn_ok := surface_log_sample("btn", px, {0.17, 0.18, 0.20})
 		btnon_s, btnon_ok := surface_log_sample("btn_on", px, {0.23, 0.32, 0.42})
-		tile_s, tile_ok := surface_log_sample("card", px, {0.16, 0.17, 0.19})
+		tile_ok,plot_ok := tile_count > 1000,plot_count > 1000
+		surface_log_composites("card",tile_s,tile_ok)
+		surface_log_composites("plot",plot_s,plot_ok)
+		fmt.printfln("SURFACE_EVIDENCE s2 card_alpha=%d plot_alpha=%d card_pixels=%d plot_pixels=%d",tile_s.a,plot_s.a,tile_count,plot_count)
 		samples_ok := text_ok && muted_ok && teal_ok && indigo_ok && plot_ok && btn_ok && btnon_ok && tile_ok
 		// Opaque interiors are backing-invariant in the captured bytes.
 		invariant := samples_ok
-		all_samples := [8]Surface_Sample{text_s, muted_s, teal_s, indigo_s, plot_s, btn_s, btnon_s, tile_s}
+		all_samples := [6]Surface_Sample{text_s, muted_s, teal_s, indigo_s, btn_s, btnon_s}
 		for s in all_samples {
 			ob := surface_composite(s.b, s.g, s.r, s.a, 0)
 			ow := surface_composite(s.b, s.g, s.r, s.a, 255)
@@ -409,7 +445,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		pb, pg, pr, pa := surface_pixel(px, 274, 38)
 		panel_black := surface_composite(pb,pg,pr,pa,0)
 		panel_white := surface_composite(pb,pg,pr,pa,255)
-		surface_check(c, pa > ga && pa < 255 && panel_black != panel_white, "s2_panel_transmits")
+		surface_check(c, pa > ga && pa <= 185 && panel_black != panel_white, "s2_panel_transmits")
 		text_c := min(surface_contrast_bytes(raw(text_s), panel_black),surface_contrast_bytes(raw(text_s),panel_white))
 		muted_c := min(surface_contrast_bytes(raw(muted_s),panel_black),surface_contrast_bytes(raw(muted_s),panel_white))
 		btn_text_c := surface_contrast_bytes(raw(text_s), raw(btn_s))
@@ -418,18 +454,19 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		surface_check(c, samples_ok && text_c >= 4.5 && muted_c >= 4.5 && btn_text_c >= 4.5 && sel_text_c >= 4.5, "s2_text_contrast")
 		// Data ink vs the captured plot field, and captured swatch rows
 		// (teal/indigo) vs the captured dark card.
-		teal_plot_c := surface_contrast_bytes(raw(teal_s), raw(plot_s))
-		indigo_plot_c := surface_contrast_bytes(raw(indigo_s), raw(plot_s))
-		teal_white_c := surface_contrast_bytes(raw(teal_s), raw(tile_s))
-		indigo_white_c := surface_contrast_bytes(raw(indigo_s), raw(tile_s))
+		teal_plot_c := surface_contrast_bytes(raw(teal_s), bright_field(plot_s))
+		indigo_plot_c := surface_contrast_bytes(raw(indigo_s), bright_field(plot_s))
+		teal_white_c := surface_contrast_bytes(raw(teal_s), bright_field(tile_s))
+		indigo_white_c := surface_contrast_bytes(raw(indigo_s), bright_field(tile_s))
 		fmt.printfln("SURFACE_EVIDENCE s2 data_contrast teal_plot=%.2f indigo_plot=%.2f teal_white=%.2f indigo_white=%.2f", teal_plot_c, indigo_plot_c, teal_white_c, indigo_white_c)
 		surface_check(c, samples_ok && teal_plot_c >= 3.0 && indigo_plot_c >= 3.0 && teal_white_c >= 3.0 && indigo_white_c >= 3.0, "s2_data_contrast")
 		// Every resident swatch (including the olive, which no row of
 		// this two-provider fixture selects) clears 3:1 on the captured
 		// dark card sample.
 		swatch_min: f64 = 1e9
+		bright_tile := bright_field(tile_s)
 		for sw in ds.RESIDENT_SWATCHES {
-			sc := surface_contrast({f64(sw[0]), f64(sw[1]), f64(sw[2])}, {f64(tile_s.r) / 255, f64(tile_s.g) / 255, f64(tile_s.b) / 255})
+			sc := surface_contrast({f64(sw[0]), f64(sw[1]), f64(sw[2])}, {f64(bright_tile[0]) / 255, f64(bright_tile[1]) / 255, f64(bright_tile[2]) / 255})
 			swatch_min = min(swatch_min, sc)
 		}
 		fmt.printfln("SURFACE_EVIDENCE s2 swatch_min_contrast=%.2f", swatch_min)
@@ -524,7 +561,8 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		rb, rg, rr, ra := surface_pixel(pxr, 2, 2)
 		okr := surface_close_byte(rr, blur_clear[0] * blur_clear[3]) && surface_close_byte(rg, blur_clear[1] * blur_clear[3]) && surface_close_byte(rb, blur_clear[2] * blur_clear[3]) && surface_alpha_ok(ra, blur_clear[3])
 		surface_check(c, okr && surface_close3(surface_composite(rb, rg, rr, ra, 0), surface_ref_composite(blur_clear, 0), 2) && surface_close3(surface_composite(rb, rg, rr, ra, 255), surface_ref_composite(blur_clear, 255), 2), "s2_gap_premul_resized")
-		surface_check(c, surface_count_color(pxr, {0.16, 0.17, 0.19}) > 500, "s2_card_interior_resized")
+		_,resized_tiles := surface_field(pxr,true)
+		surface_check(c, resized_tiles > 500, "s2_card_interior_resized")
 	}
 	// State rings on the same bound scene (800x600 after the resized
 	// capture): focused+selected range button (outer C_FOCUS ring plus the
@@ -594,11 +632,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 				defer gp.release(&pxh)
 				hover_n := surface_count_color(pxh, {1, 0.72, 0.24})
 				hover_s, hover_ok := surface_find_sample(pxh, {1, 0.72, 0.24})
-				plot2_s, plot2_ok := surface_find_sample(pxh, {0.14, 0.15, 0.17})
-				hover_c := surface_contrast_bytes({hover_s.r, hover_s.g, hover_s.b}, {plot2_s.r, plot2_s.g, plot2_s.b})
+				plot2_s, plot2_count := surface_field(pxh,false)
+				hover_c := surface_contrast_bytes({hover_s.r, hover_s.g, hover_s.b}, bright_field(plot2_s))
 				fmt.printfln("SURFACE_EVIDENCE s2 hover_ring n=%d contrast=%.2f", hover_n, hover_c)
 				surface_check(c, hover_n > 5 && hover_ok, "s2_hover_ring")
-				surface_check(c, plot2_ok && hover_c >= 3.0, "s2_hover_contrast")
+				surface_check(c, plot2_count > 500 && hover_c >= 3.0, "s2_hover_contrast")
 			}
 			_, derr2 := ds.on_pointer(&sc, .Down, day_x, day_y)
 			_, uerr2 := ds.on_pointer(&sc, .Up, day_x, day_y)
@@ -610,11 +648,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 				defer gp.release(&pxp)
 				pin_n := surface_count_color(pxp, {0.97, 0.97, 0.99})
 				pin_s, pin_ok := surface_find_sample(pxp, {0.97, 0.97, 0.99})
-				plot3_s, plot3_ok := surface_find_sample(pxp, {0.14, 0.15, 0.17})
-				pin_c := surface_contrast_bytes({pin_s.r, pin_s.g, pin_s.b}, {plot3_s.r, plot3_s.g, plot3_s.b})
+				plot3_s, plot3_count := surface_field(pxp,false)
+				pin_c := surface_contrast_bytes({pin_s.r, pin_s.g, pin_s.b}, bright_field(plot3_s))
 				fmt.printfln("SURFACE_EVIDENCE s2 pin_ring n=%d contrast=%.2f", pin_n, pin_c)
 				surface_check(c, pin_n > 5 && pin_ok, "s2_pin_ring")
-				surface_check(c, plot3_ok && pin_c >= 3.0, "s2_pin_contrast")
+				surface_check(c, plot3_count > 500 && pin_c >= 3.0, "s2_pin_contrast")
 			}
 		}
 	}

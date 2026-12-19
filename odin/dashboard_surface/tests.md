@@ -18,8 +18,10 @@ after every check succeeds.
   - gap premultiply + alpha byte (±1 of `round(255·alpha)`) at 1x, 2x and
     after resize; dual-backing (black/white) composition of captured bytes
     vs the straight reference; blur separates, solid fallback identical;
-  - opaque invariant ink (text, muted, teal/indigo bars, plot, buttons,
-    cards) with WCAG contrast from captured samples on both backings;
+  - opaque foreground ink (text, muted, teal/indigo bars, buttons)
+    over transmitting panel, card and plot fields. Check premultiplied
+    card and plot interiors over broad regions. Measure light ink against
+    the brighter white composite, which gives the lower contrast bound.
   - labels-omitted comparison capture (glyph ink present only with labels);
   - breakdown swatches counted inside the layout-derived breakdown region
     in a 960×900 capture (teal and indigo separately), after selecting

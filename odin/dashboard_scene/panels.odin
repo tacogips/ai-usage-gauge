@@ -8,10 +8,10 @@ INK :: Color{0.97,0.97,0.99,1}
 DIM :: Color{0.80,0.82,0.86,1}
 MINT :: Color{0.25,0.85,0.65,1}
 LILAC :: Color{0.57,0.63,1,1}
-GLASS :: Color{0.20,0.21,0.24,0.87}
-TILE :: Color{0.16,0.17,0.19,1}
+GLASS :: Color{0.025,0.035,0.055,0.48}
+TILE :: Color{0.18,0.19,0.22,0.32}
 BUTTON :: Color{0.17,0.18,0.20,1}
-PLOT_DARK :: Color{0.14,0.15,0.17,1}
+PLOT_DARK :: Color{0.07,0.08,0.10,0.40}
 
 rounded :: proc(b: ^Builder, r: dst.Rect_I, radius: int, c: Color) {
 	if r.w <= 0 || r.h <= 0 || r.y >= b.vp.h || r.y+r.h <= 0 { return }

@@ -11,6 +11,14 @@ The two columns below show the Odin resident scene before and after the layout c
 | Click Month | ![Month before](before-month.png) | ![Month](month.png) |
 | Click Codex after Month | | ![Codex](codex.png) |
 
+## Translucency
+
+The dashboard clear has 44% opacity. The panel fill has 48% opacity,
+so about 29% of the backing remains visible through the combined layers.
+Cards transmit about 20% and the chart field transmits about 17%.
+Text, controls and data bars retain full opacity. The macOS Reduce
+Transparency setting keeps the entire window opaque.
+
 ## Grouping
 
 Click the grouping control to cycle through agents, models and machines. Switching dimensions retains the date range and clears the previous selection. The click routing test runs separately from these captures.
