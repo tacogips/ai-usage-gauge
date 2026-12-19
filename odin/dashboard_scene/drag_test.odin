@@ -209,10 +209,13 @@ resident_chart_right_hit :: proc(t: ^testing.T) {
 		for metric in ([2]dst.Metric{.Cost,.Tokens}) {
 			x,y,found := find_target_point(&s,{.Day,5,metric})
 			if !testing.expect(t,found && x >= 683 && x < 928 && y > 110 && y < 445) {return}
+			_,_ = on_pointer(&s,.Move,x,y)
+			testing.expect_value(t,observe(&s).state.hover,dst.Target{.Day,5,metric})
 			_,_ = on_pointer(&s,.Down,x,y)
+			testing.expect(t,observe(&s).state.chart.held && observe(&s).state.hover.kind == .None)
 			_,_ = on_pointer(&s,.Up,x,y)
 			_,_ = on_pointer(&s,.Leave,0,0)
-			testing.expect_value(t,observe(&s).state.pin,i64(5))
+			testing.expect(t,!observe(&s).state.chart.held && observe(&s).state.pin == -1)
 			_,_ = on_pointer(&s,.Down,x,y)
 			_,_ = on_pointer(&s,.Up,x,y)
 			testing.expect_value(t,observe(&s).state.pin,i64(-1))

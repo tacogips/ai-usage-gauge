@@ -238,11 +238,6 @@ b_teal :: proc(b: ^Builder) -> Color {
 }
 
 @(private)
-b_hover :: proc(b: ^Builder) -> Color {
-	return RESIDENT_HOVER if b.resident else C_HOVER
-}
-
-@(private)
 b_swatch :: proc(b: ^Builder, j: int) -> Color {
 	if b.resident {
 		return RESIDENT_SWATCHES[j % len(RESIDENT_SWATCHES)]
@@ -684,7 +679,7 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	zero := dst.Rect_I{plot.x-dst.GUTTER, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
 	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
 
-	hw := dst.history_width(plot_doc.w, n)
+	hw := dst.history_width(plot_doc.w, n, b.resident)
 	step := max(i64(1), (56 + (hw / n) - 1) / (hw / n))
 	tick_clip := dst.Rect_I{plot.x, plot.y + plot.h, plot.w, dst.CHART_TICK_H}
 	b_push(b, plot)
@@ -720,8 +715,8 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		if b.st.pin == i {
 			b_ring(b, col, 2, Color{0.99, 0.82, 0.45, 1} if b.resident else C_PIN)
 		}
-		if b.st.hover.kind == .Day && b.st.hover.index == i {
-			b_ring(b, dst.Rect_I{col.x + 1, col.y + 1, col.w - 2, col.h - 2}, 2, b_hover(b))
+		if !b.resident && b.st.hover.kind == .Day && b.st.hover.index == i {
+			b_ring(b, dst.Rect_I{col.x + 1, col.y + 1, col.w - 2, col.h - 2}, 2, C_HOVER)
 		}
 		if b.st.focus.kind == .Day && b.st.cursor == i {
 			b_ring(b, dst.Rect_I{col.x + 2, col.y + 2, col.w - 4, col.h - 4}, 2, C_FOCUS)

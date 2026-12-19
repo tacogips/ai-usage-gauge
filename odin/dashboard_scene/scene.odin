@@ -37,6 +37,7 @@ Scene :: struct {
 
 // What one input transaction did.
 Outcome :: struct {
+	period: i64,
 	changed: bool,
 	quit:    bool,
 	reject:  dst.Reject, // reducer refusal (nothing changed)
@@ -287,6 +288,7 @@ dispatch :: proc(s: ^Scene, ev: dst.Event) -> (out: Outcome, err: Error) {
 		return Outcome{reject = res.reject}, .None
 	}
 	out.quit = res.quit
+	out.period = res.period
 	if cand == s.st {
 		return out, .None
 	}
@@ -379,6 +381,23 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 	return dst.panel_hit(l,i64(x),i64(y)+s.st.sy,down,s.st.drag.source)
 }
 
+@(private)
+over_plot :: proc(s: ^Scene,x,y: f64) -> bool {
+	if inside(s,x,y) && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
+		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order)
+		if lok {
+			for p in l.plot {
+				px := f64(p.x)
+				py := f64(p.y - s.st.sy)
+				if x >= px && x < px + f64(p.w) && y >= py && y < py + f64(p.h) {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Error) {
 	t: dst.Target
 	if kind != .Leave {
@@ -395,10 +414,16 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 	if s != nil && (kind == .Down || s.st.drag.source != .None) {
 		panel,side = panel_at(s,x,y,kind == .Down)
 	}
-	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t, panel = panel, side = side})
+	ev := dst.Event{kind=.Pointer,pk=kind,target=t,panel=panel,side=side}
+	if s != nil && s.resident && kind != .Leave {
+		if abs(x) > 1e8 {return Outcome{reject=.Invalid},.None}
+		ev.qx = i64(x*256)
+		ev.over_plot = kind == .Down && over_plot(s,x,y)
+	}
+	return dispatch(s,ev)
 }
 
-on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error) {
+on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool, shift := false) -> (Outcome, Error) {
 	if s == nil || !s.initialized {
 		return {}, .Closed
 	}
@@ -415,17 +440,10 @@ on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool) -> (Outcome, Error
 		qy       = qy,
 		over_doc = inside(s, x, y),
 	}
-	if ev.over_doc && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order)
-		if lok {
-			for p in l.plot {
-				px := f64(p.x)
-				py := f64(p.y - s.st.sy)
-				if x >= px && x < px + f64(p.w) && y >= py && y < py + f64(p.h) {
-					ev.over_plot = true
-				}
-			}
-		}
+	ev.over_plot = over_plot(s,x,y)
+	ev.shift = shift
+	if s.resident && ev.over_plot && !precise {
+		ev.qx,ev.qy = i64(dx*40*256),i64(dy*40*256)
 	}
 	return dispatch(s, ev)
 }

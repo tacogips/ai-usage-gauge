@@ -151,6 +151,7 @@ depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "veri
 run = [
   "mise run verify:codex-quota",
   "mise run verify:dashboard-panels",
+  "mise run verify:chart-pan",
   "mise run verify:dashboard-surface",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
@@ -275,4 +276,20 @@ d=$(mktemp -d "$root/backdrop-probe.XXXXXXXX")
 export TMPDIR="$d" TMP="$d" TEMP="$d"
 swiftc -module-cache-path "$root/swift-modules" tests/dashboard_backdrop.swift -o "$d/probe"
 "$d/probe" "$@"
+'''
+
+[tasks."verify:chart-pan"]
+description = "Prove dashboard chart input rules and replay pan gestures through Odin"
+depends = ["build:port-raven"]
+run = '''
+set -eu
+d=$(mktemp -d "$(.raven/raven home)/chart-pan.XXXXXXXX")
+p=odin/dashboard_scene/chart_pan
+.raven/raven lean prove "$p/Chart.lean"
+.raven/raven quint check "$p/pan.qnt"
+quint test "$p/pan.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
+odin build "$p/replay" -vet -out:"$d/replay"
+"$d/replay" "$d/clickTest.itf.json" "$d/wheelTest.itf.json" "$d/leftTest.itf.json" "$d/rightTest.itf.json" "$d/captureTest.itf.json"
+RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/pan.qnt" safe 100 60 12345
+odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
 '''

@@ -635,7 +635,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 		return
 	}
 	hit := ds.toolbar_hit(&a.sc, e.x, e.y)
-	if hit != .None || a.tool_pressed != .None {
+	if !ds.observe(&a.sc).state.chart.held && (hit != .None || a.tool_pressed != .None) {
 		generation := ds.observe(&a.sc).state.generation
 		switch e.kind {
 		case .Down:
@@ -685,7 +685,7 @@ h_scroll :: proc(w: ^win.Window, user: rawptr, e: win.Scroll) {
 	if a == nil || a.mb.fault || panel_active_now(a) {
 		return
 	}
-	out, err := ds.on_wheel(&a.sc, e.x, e.y, e.dx, e.dy, e.precise)
+	out, err := ds.on_wheel(&a.sc, e.x, e.y, e.dx, e.dy, e.precise, .Shift in e.modifiers)
 	hook_outcome(a, out, err, .Input)
 }
 

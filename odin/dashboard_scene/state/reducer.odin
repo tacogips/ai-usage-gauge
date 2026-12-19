@@ -1,6 +1,7 @@
 package dashboard_state
 
 import po "../panel_order"
+import cp "../chart_pan"
 
 // Production reducer for the usage overview. The scene resolves pointer
 // coordinates to a semantic Target (via ui.window_pick) and this reducer owns
@@ -62,6 +63,8 @@ Viewport :: struct {
 }
 
 State :: struct {
+	chart: cp.State,
+	away_from_end: bool,
 	order: po.Order,
 	drag: po.Gesture,
 	resident: bool,
@@ -142,6 +145,7 @@ Event :: struct {
 	qx, qy:    i64, // Wheel, 1/256 pt
 	over_doc:  bool,
 	over_plot: bool,
+	shift: bool,
 	key:       Key_Action, // Key
 	status:    Status, // Status
 }
@@ -155,6 +159,7 @@ Reject :: enum u8 {
 }
 
 Result :: struct {
+	period: i64,
 	reject: Reject,
 	quit:   bool,
 }
@@ -341,7 +346,7 @@ target_well_formed :: proc(src: Source, t: Target) -> bool {
 @(private)
 clamp_offsets :: proc(n: ^State, src: Source) {
 	mx, my := max_offsets(n^, src)
-	n.sx = clamp(n.sx, 0, mx)
+	n.sx = mx if n.resident && !n.away_from_end else clamp(n.sx, 0, mx)
 	n.sy = clamp(n.sy, 0, my)
 }
 
@@ -360,6 +365,7 @@ defaults :: proc(n: ^State, src: Source) {
 	n.sx = 0
 	mx, _ := max_offsets(n^, src)
 	n.sx = mx
+	n.away_from_end = false
 }
 
 @(private)
@@ -405,7 +411,7 @@ reveal :: proc(n: ^State, src: Source) {
 	if n.focus.kind == .Day && mx > 0 {
 		cn := days(n^)
 		pw := l.plot[0].w
-		hw := history_width(pw, cn)
+		hw := history_width(pw, cn, n.resident)
 		a := col_edge(n.cursor, cn, hw)
 		b := col_edge(n.cursor + 1, cn, hw)
 		nx := n.sx
@@ -417,6 +423,7 @@ reveal :: proc(n: ^State, src: Source) {
 		nx = clamp(nx, 0, mx)
 		if nx != n.sx {
 			n.sx = nx
+			if n.resident {n.away_from_end = nx+1 < mx}
 			n.rx = 0
 		}
 	}
@@ -448,6 +455,7 @@ select_filter :: proc(n: ^State, src: Source, kind: Target_Kind, index: i64) {
 		n.sx = 0
 		mx, _ := max_offsets(n^, src)
 		n.sx = mx
+		n.away_from_end = false
 		reveal(n, src)
 	}
 }
@@ -460,6 +468,15 @@ toggle_pin :: proc(n: ^State, index: i64) {
 @(private)
 hover_of :: proc(t: Target) -> Target {
 	return t if t.kind == .Day else Target{}
+}
+
+@(private)
+chart_step :: proc(n: ^State, mx: i64, action: cp.Action, x: i64, y: i64 = 0, shift := false) -> i64 {
+	pos := n.sx*256+n.rx
+	next,period := cp.step(&n.chart,pos,mx*256,action,x,y,shift)
+	n.away_from_end = mx*256-next > 256
+	n.sx,n.rx = next/256,next%256
+	return period
 }
 
 @(private)
@@ -486,6 +503,7 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			n.rx, n.ry = 0, 0
 			mx, _ := max_offsets(n^, src)
 			n.sx = mx
+			n.away_from_end = false
 		} else {
 			if changed {
 				n.rx, n.ry = 0, 0
@@ -522,6 +540,23 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 		// Only panel headers accept an activating click. AppKit can deliver
 		// it before the focus callback. Other controls still require focus.
 		if n.resident && n.status == .Ready {
+			if n.chart.held {
+				switch ev.pk {
+				case .Drag:
+					mx, _ := max_offsets(n^,src)
+					r.period = chart_step(n,mx,.Drag,ev.qx)
+					return
+				case .Leave,.Enter: return // the grab survives crossing the plot edge
+				case .Up,.Move,.Down:
+					n.chart = {}
+					if ev.pk == .Up {return}
+				}
+			}
+			if ev.pk == .Down && ev.over_plot && history_on(n^,src) {
+				n.drag,n.press,n.hover = {},{},{}
+				_,_ = cp.step(&n.chart,0,0,.Down,ev.qx)
+				return
+			}
 			if ev.pk == .Down && ev.panel != .None {
 				n.hover, n.press = {}, {}
 				po.step(&n.order, &n.drag, .Down, ev.panel)
@@ -582,7 +617,17 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			r.reject = .Ignored
 			return
 		}
-		if plot {
+		if n.resident {
+			if n.chart.held {return}
+			if plot && mx > 0 {
+				prev := n.sx*256+n.rx
+				_ = chart_step(n,mx,.Wheel,ev.qx,ev.qy,ev.shift)
+				if n.sx*256+n.rx != prev {
+					n.hover,n.press = {},{}
+					return
+				}
+			}
+		} else if plot {
 			n.sx, n.rx = scroll_axis(n.sx, n.rx, ev.qx, mx)
 		}
 		if doc {
@@ -720,6 +765,7 @@ dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 			return Result{reject = .Exhausted}
 		}
 		if ev.kind != .Wheel && !(ev.kind == .Activate && ev.flag) {n.drag = {}}
+		if ev.kind != .Pointer || ev.pk != .Drag {n.chart = {}}
 		n.generation = s.generation + 1
 		n.hover = {}
 		n.press = {}

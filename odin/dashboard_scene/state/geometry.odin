@@ -44,8 +44,8 @@ column_span :: proc(i, n, w: i64) -> (x0, x1: i64, ok: bool) {
 	return x0, x1, true
 }
 
-history_width :: proc(plot_w, n: i64) -> i64 {
-	return max(plot_w, MIN_DAY_W * n)
+history_width :: proc(plot_w, n: i64, resident := false) -> i64 {
+	return max(plot_w, (26 if resident else MIN_DAY_W) * n)
 }
 
 @(private)

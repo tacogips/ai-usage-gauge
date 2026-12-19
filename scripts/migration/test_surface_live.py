@@ -21,11 +21,11 @@ GOOD = BANNER + LABELS + CHECKS + ended(1, 10) + ended(2, 2) + RESULT + PROOF + 
 NEW_GATES = {
     "s1_unsupported_sticky", "s1_reduced_page_sticky", "s1_blur_page_sticky",
     "s2_swatch_teal_region", "s2_swatch_ink", "s2_focus_ring",
-    "s2_focus_inner_stroke", "s2_hover_ring", "s2_pin_ring",
+    "s2_focus_inner_stroke", "s2_hover_unchanged", "s2_click_unchanged",
     "s2_settings_solid_fallback", "s2_settings_gap_2x",
     "s3_range_default", "s3_mouse_range", "s3_nav_focus",
     "s2_swatch_range30", "s3_focus_inactive", "s3_focus_active",
-    "s2_capture_focus", "s2_capture_hover", "s2_capture_pin",
+    "s2_capture_focus", "s2_capture_hover", "s2_capture_click",
     "s3_settings_clear_blur", "s3_settings_return_redraw",
     "s3_settings_return_clear", "s3_settings_return_range",
     "s3_resize_refocus_send", "s3_resize_focus_established",

@@ -214,6 +214,17 @@ surface_pixel :: proc(px: gp.Pixels, x, y: int) -> (b, g, r, a: int) {
 	return int(px.data[idx]), int(px.data[idx + 1]), int(px.data[idx + 2]), int(px.data[idx + 3])
 }
 
+same_plot :: proc(a,b: gp.Pixels, plot: dst.Rect_I) -> bool {
+	if !surface_capture_ok(a,800,600) || !surface_capture_ok(b,800,600) {return false}
+	x0,x1 := max(0,int(plot.x)),min(800,int(plot.x+plot.w))
+	y0,y1 := max(0,int(plot.y)),min(600,int(plot.y+plot.h))
+	if x1-x0 < 100 || y1-y0 < 50 {return false}
+	for y in y0..<y1 {
+		if string(a.data[y*a.stride+4*x0:y*a.stride+4*x1]) != string(b.data[y*b.stride+4*x0:y*b.stride+4*x1]) {return false}
+	}
+	return true
+}
+
 surface_capture_ok :: proc(px: gp.Pixels, w, h: int) -> bool {
 	return px.format == .BGRA8_Unorm && px.width == w && px.height == h &&
 		px.stride >= px.width * 4 && len(px.data) >= px.height * px.stride
@@ -564,11 +575,8 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		_,resized_tiles := surface_field(pxr,true)
 		surface_check(c, resized_tiles > 500, "s2_card_interior_resized")
 	}
-	// State rings on the same bound scene (800x600 after the resized
-	// capture): focused+selected range button (outer C_FOCUS ring plus the
-	// resident light inner stroke), plot hover (RESIDENT_HOVER), and the
-	// pinned day column (C_PIN). Each is pixel-counted in its own capture
-	// and contrasted against its captured immediate field.
+	// Keyboard focus retains its outline. Hover and primary clicks must
+	// leave chart pixels identical to the pre-gesture capture.
 	{
 		_, derr := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Down, target = dst.Target{.Range, 2, .Cost}})
 		_, uerr := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Up, target = dst.Target{.Range, 2, .Cost}})
@@ -610,7 +618,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			surface_check(c, white2_ok && btnon2_ok && inner_c >= 4.5, "s2_focus_inner_contrast")
 			surface_check(c, focus2_ok && btn2_ok && outer_c >= 3.0, "s2_focus_outer_contrast")
 		}
-		// Hover then pin on a nonzero day bar (30-day range after the
+		// Hover then click on a nonzero day bar (30-day range after the
 		// focused range click above).
 		// At 800 pt the Overview stacks four cards. Scroll through
 		// the production input path before picking the chart below it.
@@ -627,37 +635,35 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		}
 		surface_check(c, day_idx >= 0, "s2_ring_day_point")
 		if day_idx >= 0 {
-			_, herr := ds.on_pointer(&sc, .Move, day_x, day_y)
-			obs_h := ds.observe(&sc)
-			surface_check(c, herr == .None && obs_h.state.hover.kind == .Day && obs_h.state.hover.index == day_idx, "s2_hover_state")
-			pxh, ceh := dp.capture_with_clear(&p, &sc, blur_clear)
-			surface_check(c, ceh == .None && surface_capture_ok(pxh, 800, 600), "s2_capture_hover")
-			if ceh == .None {
-				defer gp.release(&pxh)
-				hover_n := surface_count_color(pxh, {1, 0.72, 0.24})
-				hover_s, hover_ok := surface_find_sample(pxh, {1, 0.72, 0.24})
-				plot2_s, plot2_count := surface_field(pxh,false)
-				hover_c := surface_contrast_bytes({hover_s.r, hover_s.g, hover_s.b}, bright_field(plot2_s))
-				fmt.printfln("SURFACE_EVIDENCE s2 hover_ring n=%d contrast=%.2f", hover_n, hover_c)
-				surface_check(c, hover_n > 5 && hover_ok, "s2_hover_ring")
-				surface_check(c, plot2_count > 500 && hover_c >= 3.0, "s2_hover_contrast")
-			}
-			_, derr2 := ds.on_pointer(&sc, .Down, day_x, day_y)
-			_, uerr2 := ds.on_pointer(&sc, .Up, day_x, day_y)
-			obs_p := ds.observe(&sc)
-			surface_check(c, derr2 == .None && uerr2 == .None && obs_p.state.pin == day_idx, "s2_pin_state")
-			pxp, cep := dp.capture_with_clear(&p, &sc, blur_clear)
-			surface_check(c, cep == .None && surface_capture_ok(pxp, 800, 600), "s2_capture_pin")
-			if cep == .None {
-				defer gp.release(&pxp)
-				pin_n := surface_count_color(pxp, {0.97, 0.97, 0.99})
-				pin_s, pin_ok := surface_find_sample(pxp, {0.97, 0.97, 0.99})
-				plot3_s, plot3_count := surface_field(pxp,false)
-				pin_c := surface_contrast_bytes({pin_s.r, pin_s.g, pin_s.b}, bright_field(plot3_s))
-				fmt.printfln("SURFACE_EVIDENCE s2 pin_ring n=%d contrast=%.2f", pin_n, pin_c)
-				surface_check(c, pin_n > 5 && pin_ok, "s2_pin_ring")
-				surface_check(c, plot3_count > 500 && pin_c >= 3.0, "s2_pin_contrast")
-			}
+			base := ds.observe(&sc)
+			lay,valid := dst.layout_compute(800,600,i64(base.providers),true,base.state.subscriptions,base.state.order)
+			before,be := dp.capture_with_clear(&p,&sc,blur_clear)
+			if be == .None {defer gp.release(&before)
+				plot := lay.plot[0]
+				plot.y -= base.state.sy
+				surface_check(c,valid && surface_capture_ok(before,800,600),"s2_plot_baseline")
+				_,herr := ds.on_pointer(&sc,.Move,day_x,day_y)
+				hover := ds.observe(&sc)
+				surface_check(c,herr == .None && hover.state.hover.kind == .Day && hover.detail_day == day_idx,"s2_hover_state")
+				pxh,ceh := dp.capture_with_clear(&p,&sc,blur_clear)
+				surface_check(c,ceh == .None && surface_capture_ok(pxh,800,600),"s2_capture_hover")
+				if ceh == .None {
+					defer gp.release(&pxh)
+					surface_check(c,same_plot(before,pxh,plot),"s2_hover_unchanged")
+				}
+				_,de := ds.on_pointer(&sc,.Down,day_x,day_y)
+				held := ds.observe(&sc).state
+				_,ue := ds.on_pointer(&sc,.Up,day_x,day_y)
+				click := ds.observe(&sc).state
+				surface_check(c,de == .None && ue == .None && held.chart.held && held.hover.kind == .None &&
+					!click.chart.held && click.pin == -1 && click.sx == base.state.sx && click.focus == base.state.focus,"s2_click_released")
+				pxc,cec := dp.capture_with_clear(&p,&sc,blur_clear)
+				surface_check(c,cec == .None && surface_capture_ok(pxc,800,600),"s2_capture_click")
+				if cec == .None {
+					defer gp.release(&pxc)
+					surface_check(c,same_plot(before,pxc,plot),"s2_click_unchanged")
+				}
+			} else {surface_check(c,false,"s2_plot_baseline")}
 		}
 	}
 	// Settings scene: empty committed window + production labels over the
@@ -935,7 +941,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				}
 			case 7:
 				// Click a nonzero chart bar at the resized geometry and
-				// verify the pin updates on a settled redraw. The bar
+				// verify the click leaves no pin on a settled redraw. The bar
 				// scan spans the live selection (Days30 after the range
 				// click), not a hardcoded week.
 				if !c.day_clicked {
@@ -969,7 +975,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 					c.base_seq = v.draw_sequence
 				} else if surface_settled_newer(c, v) {
 					if obs, ook := test_scene_observe(); ook {
-						surface_check(c, obs.state.pin == c.day_index, "s3_day_pin")
+						surface_check(c, obs.state.pin == c.pin_before && !obs.state.chart.held && obs.state.hover.kind == .None, "s3_click_released")
 					}
 					c.stage = 2
 					c.sub = 0

@@ -251,7 +251,7 @@ days_in_range :: proc(r: Range) -> i64 {
 }
 
 max_scroll_x :: proc(l: Layout, n: i64) -> i64 {
-	return history_width(l.plot[0].w, n) - l.plot[0].w
+	return history_width(l.plot[0].w, n, l.sidebar) - l.plot[0].w
 }
 
 max_scroll_y :: proc(l: Layout) -> i64 {
