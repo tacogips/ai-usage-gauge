@@ -100,3 +100,19 @@ after every check succeeds.
 - `odin/dashboard_surface/check.py`, `mise run verify:resident-app`,
   `mise run test`: not run to completion here (`.raven` is a symlink
   outside the sandbox writable roots); edited Python compiles cleanly.
+
+### macOS compositor regression
+
+With a visible Odin dashboard at least 740 × 450 points, use
+`mise run manual:dashboard-backdrop PID` after building Raven. Supply the
+running Gauge process ID. This opt-in Swift test needs screen capture access
+and an active desktop with Reduce Transparency off. It brings the app forward
+and briefly places a red and then a blue test window immediately behind it.
+It samples only a 4 × 4 point patch in the gutter between filters and panels.
+The temporary images are removed after sampling.
+
+Both sRGB channel deltas must reach 80 of 255. On the development Mac the
+stock material yielded 30 and 29, and the tint-corrected material yielded
+157 and 125. This tests the composited desktop, which a Metal texture
+readback or an isolated window capture cannot measure. If another window
+obscures the patch, rerun on an unobstructed desktop.

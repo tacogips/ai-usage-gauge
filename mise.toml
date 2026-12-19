@@ -265,3 +265,14 @@ run = "python -B scripts/gauge_bundle.py"
 [tasks."verify:gauge-bundle"]
 description = "Verify native bundle contents, launch arguments and build failure handling"
 run = "python -B tests/gauge_bundle.py"
+
+[tasks."manual:dashboard-backdrop"]
+description = "Measure actual macOS compositing behind a visible Odin dashboard (pass its PID)"
+run = '''
+set -eu
+root=$(.raven/raven home)
+d=$(mktemp -d "$root/backdrop-probe.XXXXXXXX")
+export TMPDIR="$d" TMP="$d" TEMP="$d"
+swiftc -module-cache-path "$root/swift-modules" tests/dashboard_backdrop.swift -o "$d/probe"
+"$d/probe" "$@"
+'''
