@@ -48,8 +48,12 @@ module pan {
   val safe = (pageDelta==0 or (op=="wheel" and pageDelta==y)) and pos >= 0 and pos <= limit and edge > -20480 and edge < 20480
     and (held or (last == 0 and edge == 0)) and (period == 0 or (held and op=="drag" and edge==0))
 
-  run clickTest = init.then(send("down",120,0,false)).then(send("up",120,0,false))
-    .expect(not(held) and pos==limit and period==0)
+  run clickTest = init.then(send("down",120,0,false))
+    .expect(held and last==120 and pos==limit and period==0)
+    .then(send("drag",120,0,false)).expect(held and pos==limit and period==0 and edge==0)
+    .then(send("up",120,0,false))
+    .expect(not(held) and last==0 and edge==0 and pos==limit and period==0)
+    .then(send("wheel",0,2560,true)).expect(pos==23040 and pageDelta==0 and not(held))
   run wheelTest = init.then(send("wheel",0,2560,false)).expect(pos==limit and pageDelta==2560)
     .then(send("wheel",0,2560,true)).expect(pos==23040)
     .then(send("wheel",512,-2560,true)).expect(pos==22528 and pageDelta==0)

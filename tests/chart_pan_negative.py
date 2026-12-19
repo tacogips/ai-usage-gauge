@@ -5,12 +5,15 @@ import subprocess
 import sys
 
 
-def check(root, case, key, expected, wrong):
+def check(root, case, key, expected, wrong, action=None):
     original = root / f"{case}Test.itf.json"
     subprocess.run([root / "replay", original], check=True, capture_output=True)
     trace = json.loads(original.read_text())
     states = trace["states"]
-    step = next(i for i in reversed(range(1, len(states))) if states[i][key] == expected)
+    step = next(
+        i for i in reversed(range(1, len(states)))
+        if states[i][key] == expected and (action is None or states[i]["op"] == action)
+    )
     row = states[step]
     row[key] = wrong
     path = root / f"{case}-negative.itf.json"
@@ -24,7 +27,10 @@ def check(root, case, key, expected, wrong):
 
 if __name__ == "__main__":
     directory = Path(sys.argv[1])
-    check(directory, "click", "held", False, True)
+    check(directory, "click", "held", True, False, "down")
+    check(directory, "click", "held", False, True, "up")
+    check(directory, "click", "last", {"#bigint": "120"}, {"#bigint": "121"})
+    check(directory, "click", "pos", {"#bigint": "23040"}, {"#bigint": "25600"})
     check(directory, "capture", "held", False, True)
     check(directory, "wheel", "pos", {"#bigint": "22528"}, {"#bigint": "22529"})
     check(directory, "wheel", "pageDelta", {"#bigint": "2560"}, {"#bigint": "0"})

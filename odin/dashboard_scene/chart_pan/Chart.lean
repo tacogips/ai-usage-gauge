@@ -58,4 +58,46 @@ theorem right_boundary (m dx dy : Int) (hm : 0 ≤ m) (h : dx ≤ 0) :
   have h0 : move m m dx = m := by unfold move; omega
   simp [h0, pageDelta]
 
+-- None represents released capture. A capture stores the last pointer
+-- coordinate and accumulated overscroll, both cleared on release.
+structure Pan where
+  pos : Int
+  capture : Option (Int × Int)
+  period : Int
+
+def press (s : Pan) (x : Int) : Pan := ⟨s.pos, some (x, 0), 0⟩
+def release (s : Pan) : Pan := ⟨s.pos, none, 0⟩
+
+def pointerDrag (s : Pan) (m x : Int) : Pan :=
+  match s.capture with
+  | none => release s
+  | some (prior, a) =>
+    let raw := edge s.pos m (prior - x) a
+    let dir : Int := if raw ≤ -20480 then -1 else if 20480 ≤ raw then 1 else 0
+    ⟨drag s.pos m prior x, some (x, if dir = 0 then raw else 0), dir⟩
+
+def scroll (s : Pan) (m dx dy : Int) (shift : Bool) : Pan × Int :=
+  let p := if s.capture.isSome then s.pos else move s.pos m (wheel dx dy shift)
+  (⟨p, s.capture, 0⟩, pageDelta s.pos p dy)
+
+theorem click_release (s : Pan) (x : Int) :
+    release (press s x) = ⟨s.pos, none, 0⟩ := rfl
+
+theorem click_with_stationary_drag (s : Pan) (m x : Int)
+    (lo : 0 ≤ s.pos) (hi : s.pos ≤ m) :
+    pointerDrag (press s x) m x = press s x := by
+  simp [pointerDrag, press, stationary_click s.pos m x lo hi, edge]
+
+theorem released_drag_ignored (s : Pan) (m x : Int) :
+    pointerDrag (release s) m x = release s := rfl
+
+theorem wheel_during_capture (s : Pan) (m dx dy prior a : Int) (sh : Bool)
+    (h : s.capture = some (prior, a)) :
+    scroll s m dx dy sh = (⟨s.pos, some (prior, a), 0⟩, dy) := by
+  simp [scroll, h, pageDelta]
+
+theorem wheel_after_release (s : Pan) (m dx dy : Int) (sh : Bool) :
+    let p := move s.pos m (wheel dx dy sh)
+    scroll (release s) m dx dy sh = (⟨p, none, 0⟩, pageDelta s.pos p dy) := rfl
+
 end Chart
