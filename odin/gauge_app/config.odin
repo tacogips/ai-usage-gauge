@@ -75,7 +75,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	a := allocator
 	if a.procedure == nil { a = context.allocator }
 
-	state_dir: string
+	state_dir, limits: string
 	seen_state := false
 	launch_mode: Launch_Mode
 	seen_budget := false
@@ -124,6 +124,10 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			if i >= len(args) { err = .Usage; return {}, err }
 			if !add_bytes(&total, args[i]) { err = .Usage; return {}, err }
 			state_dir = args[i]
+		case "--rate-limits":
+			i += 1
+			if limits != "" || i >= len(args) || !add_bytes(&total, args[i]) || args[i] == "" { err = .Usage; return {}, err }
+			limits = args[i]
 		case "--budget":
 			if seen_budget { err = .Usage; return {}, err }
 			seen_budget = true
@@ -194,12 +198,24 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 		}
 	}
 
+	limits_path: string
+	if limits != "" {
+		limits_path, ok = clean_abs_path(limits, a)
+		if !ok { err = .Path; return {}, err }
+	} else {
+		suffix := "rate-limits.json" if clean_state == "/" else "/rate-limits.json"
+		default_path, alloc_err := strings.concatenate({clean_state, suffix}, a)
+		if alloc_err != nil { err = .Allocation; return {}, err }
+		limits_path = default_path
+	}
+	defer if err != .None && limits_path != "" { delete(limits_path, a) }
 	files, ferr := make([]File_Spec, len(specs), a)
 	if ferr != nil { err = .Allocation; return {}, err }
 	copy(files, specs[:])
 	cfg = Config{
 		launch_mode = launch_mode,
 		state_dir = clean_state,
+		rate_limits = limits_path,
 		files = files,
 		has_budget = has_budget,
 		budget_cents = budget_cents,
@@ -228,6 +244,7 @@ destroy_config :: proc(cfg: ^Config) {
 	if cfg == nil { return }
 	a := cfg.allocator
 	if a.procedure == nil { a = context.allocator }
+	if cfg.rate_limits != "" { delete(cfg.rate_limits, a) }
 	if cfg.state_dir != "" { delete(cfg.state_dir, a) }
 	for f in cfg.files {
 		if f.path != "" { delete(f.path, a) }

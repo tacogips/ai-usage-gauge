@@ -6,7 +6,7 @@ package main
 // and one worker thread, and cleans up in order on every exit path.
 //
 //   gauge --state-dir D --claude F.jsonl [--codex F] [--agy CONV F]
-//         [--budget 10] [--refresh 60] [--ui dashboard|settings]
+//         [--rate-limits FILE] [--budget 10] [--refresh 60] [--ui dashboard|settings]
 //
 // Exit codes: 0 clean quit, 1 terminal runtime/cleanup failure,
 // 2 syntax/config, 3 duplicate launch (lock busy).
@@ -30,6 +30,7 @@ Offset_Slice :: ra.Offset_Slice
 
 Bank :: struct {
 	snap:     ra.Snapshot,
+	providers: [5]tm.Provider,
 	reason:   [gauge.MAX_REASON_BYTES]u8,
 	days:     Day_Slice,
 	sessions: Session_Slice,
@@ -248,6 +249,7 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	tray.now.secs = proj.now_secs
 	tray.now.nanos = proj.now_nanos
 	tray.now_offset = 0
+	load_limits(c, b, proj.now_secs)
 	if proj.has_spend {
 		tray.sample.present = true
 		set_decimal(&tray.sample.spend, proj.spend.mag, proj.spend.scale, proj.spend.neg)
