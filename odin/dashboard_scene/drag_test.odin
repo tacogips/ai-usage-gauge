@@ -34,6 +34,22 @@ resident_panel_drag :: proc(t: ^testing.T) {
 		testing.expect_value(t,e,Error.None)
 		testing.expect_value(t,o.reject,dst.Reject.None)
 	}
+	// Actual focus loss and a changed viewport must still cancel capture.
+	for resize in ([2]bool{false,true}) {
+		pointer(t,&s,.Down,350)
+		pointer(t,&s,.Drag,100)
+		testing.expect(t,observe(&s).state.drag.dragged)
+		if resize {
+			_,_ = on_resize(&s,961,720,1,961,720)
+			_,_ = on_resize(&s,960,720,1,960,720)
+		} else {
+			_,_ = on_active(&s,false)
+			_,_ = on_active(&s,true)
+		}
+		testing.expect_value(t,observe(&s).state.drag,po.Gesture{})
+		pointer(t,&s,.Up,100)
+		testing.expect_value(t,po.resolve(observe(&s).state.order).items,po.DEFAULT)
+	}
 	before := observe(&s).state.generation
 	pointer(t,&s,.Down,350)
 	pointer(t,&s,.Drag,100)

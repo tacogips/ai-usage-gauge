@@ -51,9 +51,23 @@ percentage points to accommodate rasterization.
 
 The live G2 test in `mise run verify:gauge-app` starts with
 a temporary rate-limits.json and usage log. It checks ring commands,
-dispatches through the resident pointer hooks, waits for another frame,
+sends synthetic mouse events through the NSView responder and resident pointer hooks, waits for another frame,
 closes the window, refreshes while closed and checks the reopened order
 and updated budget. The panels task also starts a second process against
 the same state directory and verifies the first rendered layout. Two more processes check recovery from a
 duplicate entry, a right-side drop and restoration of the resulting pair. It does not exercise OS mouse delivery, desktop
 compositing or provider network access.
+
+## Coordinate replay
+
+The panel task runs surface.qnt at 960 × 720 logical points with 2x backing.
+The trace starts in Subscription Usage, repeats an active notification,
+drags into Overview, repeats the viewport metrics and releases. The visual
+test passes the coordinates into the production scene, checks capture and
+all six ring labels at every step, then checks Metal pixels before and
+after the move. G2 checks all six ring geometries again on reopen.
+
+The original reducer lost capture at the repeated activation in step 2.
+A focus loss or a real resize still cancels the gesture. Lean checks the
+fixture's hit regions and six distinct in-bounds centers. These checks do
+not establish foreground event delivery or correctness of live quotas.

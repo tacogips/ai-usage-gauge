@@ -702,7 +702,11 @@ dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 	n := s^
 	if ev.kind == .Wheel {
 		po.step(&n.order,&n.drag,.Scroll,.None)
-	} else if ev.kind != .Pointer {n.drag = {}}
+	} else if ev.kind != .Pointer && ev.kind != .Activate && ev.kind != .Resize {
+		n.drag = {}
+	}
+	// The view-key check below cancels capture on real activation or
+	// viewport changes. Duplicate AppKit notifications preserve the grab.
 	r := apply(&n, src, ev)
 	if r.reject != .None {
 		return r

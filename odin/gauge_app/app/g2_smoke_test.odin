@@ -218,8 +218,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			// genuine never-match (Pass-3 B3 additions).
 			if ok && present && tokens == 100_000 && cok && cost12 == 1_500_000_000_000 &&
 			   tray_tooltip(&obs) == "" && tray_is_1_50(&obs, "Dashboard") {
-				if !ra.test_scene_ring("15%") || !ra.test_scene_ring("61%") || !ra.test_scene_ring("83%") {
-					fmt.println("Missing dashboard rings",ra.test_scene_ring("15%"),ra.test_scene_ring("61%"),ra.test_scene_ring("83%"))
+				if !g2_rings("15%","83%") {
 					g.failed_checks += 1
 				}
 				g.scene_first = tokens
@@ -243,7 +242,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 	case 5:
 		if v.phase == .Live && v.draw_sequence > g.draws_at_close && applied && g2_gpu_settled(v) {
-				if !ra.test_subscription_layout(g.paired) || !ra.test_scene_ring("61%") {g.failed_checks += 1}
+				if !ra.test_subscription_layout(g.paired) || !g2_rings("15%","83%") {g.failed_checks += 1}
 				g.step = 2
 				out.command = .Close
 				out.attempt = v.attempt
@@ -282,8 +281,7 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			   tray_tooltip(&obs) == "" && tray_is_3_00(&obs, "Dashboard") &&
 			   g.ring_second != 0 && obs.strip_checksum == g.ring_second &&
 			   g.ring_first != 0 && obs.strip_checksum != g.ring_first {
-				if !ra.test_scene_ring("30%") || !ra.test_scene_ring("61%") || !ra.test_scene_ring("64%") {
-					fmt.println("Missing dashboard rings",ra.test_scene_ring("30%"),ra.test_scene_ring("61%"),ra.test_scene_ring("64%"))
+				if !g2_rings("30%","64%") {
 					g.failed_checks += 1
 				}
 				if !ra.test_subscription_layout(g.paired) {g.failed_checks += 1}
@@ -332,7 +330,10 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	testing.expect(t, g.failed_checks == 0)
 
 	if !restore && !corrupt {
-		limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon-5),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]}}`},context.temp_allocator)
+		limits, alloc_err := strings.concatenate({`{"claude":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":61}]},"codex":{"observedAt":"`,g2_ts(g.fixed_noon-5),`","windows":[{"kind":"weekly","remainingPercent":94},{"kind":"fiveHour","remainingPercent":83}]},`,
+			`"gemini":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"fiveHour","remainingPercent":59}]},`,
+			`"kiro":{"observedAt":"`,g2_ts(g.fixed_noon),`","credits":{"enabled":true,"usedPercent":75}},`,
+			`"muse":{"observedAt":"`,g2_ts(g.fixed_noon),`","windows":[{"kind":"weekly","remainingPercent":75}]}}`},context.temp_allocator)
 		testing.expect(t, alloc_err == nil)
 		f, ferr := os.open(fmt.tprintf("%s/rate-limits.json",state_dir),{.Write,.Create,.Excl})
 		testing.expect(t, ferr == nil)
@@ -416,4 +417,14 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	testing.expect(t, rep.cleanup_complete)
 	if t.error_count != 0 || g.failed_checks != 0 || !g.saw_live_reopen {return}
 	fmt.eprintfln("GAUGE_G2_OK opens=%d ended=%d events=%d draws=%d draws_idle_delta=%d scene=%d/%d ring=%x/%x severity=%v first=%v/%v turns=%d", rep.opens, rep.ended, g.events, rep.draws, g.draws_idle_delta, g.scene_first, g.scene_reopened, g.ring_first, g.ring_second, rep.severity, rep.first_error.code, rep.first_error.stage, g.turns)
+}
+
+g2_rings :: proc(budget,codex: string) -> bool {
+	for label in ([6]string{budget,"61%",codex,"59%","25%","75%"}) {
+		if !ra.test_scene_ring(label) {
+			fmt.println("Missing dashboard ring",label)
+			return false
+		}
+	}
+	return true
 }

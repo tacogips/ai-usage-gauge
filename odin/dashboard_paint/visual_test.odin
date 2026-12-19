@@ -3,6 +3,8 @@
 package dashboard_paint
 
 import "core:fmt"
+import "core:encoding/json"
+import q "../../vendor/raven/quint-odin"
 import "core:image"
 import "core:image/png"
 import "core:testing"
@@ -147,9 +149,18 @@ visual_interactions :: proc(t: ^testing.T) {
 		data.subscriptions.items = {{0,61,-1,false},{1,80,47,false},{2,59,-1,false},{3,25,-1,false},{4,75,90,false}}
 		if !testing.expect_value(t,scene.replace_source(&full,data),scene.Error.None) {return}
 		visual_save(t,&full_painter,&full,fmt.tprintf("%s/five.png",dir),check_rings=true,five=true)
-		for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
-			_,err := scene.on_pointer(&full,k,920,354 if i == 0 else 94)
-			if !testing.expect_value(t,err,scene.Error.None) {return}
+		trace :: #config(SURFACE_ITF, "")
+		when trace != "" {
+			model := q.Model(scene.Scene){selector="op",matches=surface_matches}
+			model.actions = make(type_of(model.actions))
+			defer delete(model.actions)
+			for op in ([6]string{"init","down","drag","focus","metrics","up"}) {model.actions[op] = surface_input}
+			if !testing.expect(t,q.replay(model,&full,trace)) {return}
+		} else {
+			for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
+				_,err := scene.on_pointer(&full,k,920,354 if i == 0 else 94)
+				if !testing.expect_value(t,err,scene.Error.None) {return}
+			}
 		}
 		visual_save(t,&full_painter,&full,fmt.tprintf("%s/five-moved.png",dir),check_rings=true,five=true,moved=true)
 	}
@@ -185,4 +196,48 @@ visual_interactions :: proc(t: ^testing.T) {
 		if !testing.expect_value(t,drag_err,scene.Error.None) {return}
 	}
 	visual_save(t,&p,&s,fmt.tprintf("%s/compact-moved.png",dir),true,true)
+}
+
+// Exercise the production picker, reducer and display list using only
+// coordinates from Quint. Never inject the expected panel or drop zone.
+surface_input :: proc(s: ^scene.Scene, row: q.Row) -> bool {
+	op,_ := row["op"].(string)
+	x,xok := q.integer(row["x"])
+	y,yok := q.integer(row["y"])
+	if !xok || !yok {return false}
+	e: scene.Error
+	switch op {
+	case "init": return true
+	case "focus": _,e = scene.on_active(s,true)
+	case "metrics": _,e = scene.on_resize(s,960,720,2,1920,1440)
+	case "down": _,e = scene.on_pointer(s,.Down,f64(x),f64(y))
+	case "drag": _,e = scene.on_pointer(s,.Drag,f64(x),f64(y))
+	case "up": _,e = scene.on_pointer(s,.Up,f64(x),f64(y))
+	case: return false
+	}
+	return e == .None
+}
+
+surface_matches :: proc(s: ^scene.Scene, row: q.Row) -> bool {
+	held,h := row["captured"].(bool)
+	moving,m := row["dragging"].(bool)
+	first,f := row["first"].(bool)
+	rings,r := row["rings"].(json.Array)
+	g := scene.observe(s).state.drag
+	if !h || !m || !f || !r || len(rings) != 6 || g.dragged != moving ||
+	   (g.source == .Subscription) != held || (!held && g.source != .None) {return false}
+	for v,i in rings {
+		pct,ok := q.integer(v)
+		if !ok {return false}
+		x := 647 if i%2 == 0 else 318
+		y := (176 if first else 432) + 112*((i-1)/2)
+		if i == 0 {y = 566 if first else 168}
+		name := fmt.tprintf("%d%%",pct)
+		found := 0
+		for l in scene.view(s).labels {
+			if l.cell.h == 24 && l.cell.x+22 == i64(x) && l.cell.y+12 == i64(y) && l.text == name {found += 1}
+		}
+		if found != 1 {return false}
+	}
+	return true
 }

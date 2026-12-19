@@ -150,3 +150,25 @@ theorem scroll_fixture :
   unfold afterZone
   omega
 end DashboardPanels
+
+namespace DashboardPanels
+-- Resident fixture at 960 x 720. The header is 42 points high.
+theorem header_to_before (x down up : Nat)
+    (hx : 266 ≤ x ∧ x < 944) (hd : 330 ≤ down ∧ down < 372)
+    (hu : 74 ≤ up ∧ up < 127) :
+    x - 266 < 678 ∧ down - 330 < 42 ∧
+    100 * (up - 74) < 22 * 240 ∧
+    release (.moving .subscription) (some .overview) = some (.subscription, .overview) := by
+  exact ⟨by omega, by omega, by omega, accepted _ _ (by decide)⟩
+
+-- Budget plus the five provider annuli, including the third provider row.
+def centers (moved : Bool) : List (Nat × Nat) :=
+  let y := if moved then 176 else 432
+  [(647,if moved then 566 else 168),(318,y),(647,y),(318,y+112),(647,y+112),(318,y+224)]
+
+theorem all_rings_fit (moved : Bool) :
+    (centers moved).length = 6 ∧ (centers moved).Nodup ∧
+    (centers moved).all (fun c => decide (24 ≤ c.1 ∧ c.1 + 24 ≤ 960 ∧
+      24 ≤ c.2 ∧ c.2 + 24 ≤ 720)) = true := by
+  cases moved <;> decide
+end DashboardPanels
