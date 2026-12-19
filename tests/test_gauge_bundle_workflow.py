@@ -13,6 +13,11 @@ class GaugeBundleWorkflow(unittest.TestCase):
             with self.subTest(task=name):
                 self.assertTrue('[tasks."' + name + '"]' in config, 'missing required ' + name + ' entry point')
 
+    def test_task_implementation_scripts_exist(self):
+        for path in ('scripts/gauge_bundle.py', 'tests/gauge_bundle.py'):
+            with self.subTest(path=path):
+                self.assertTrue((ROOT / path).is_file(), 'missing required ' + path)
+
 
 if __name__ == '__main__':
     unittest.main()

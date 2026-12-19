@@ -1,6 +1,10 @@
 """Metadata for the local Odin developer bundle."""
 
 
+import hashlib
+import os
+
+
 def bundle_plist(checkout, namespace_stat, app_stat):
     """Return metadata bound to the checkout and the published directory inode."""
     return {
@@ -16,7 +20,7 @@ def bundle_plist(checkout, namespace_stat, app_stat):
         "NSHighResolutionCapable": True,
         "RavenBundleProvenance": {
             "SchemaVersion": 1,
-            "Checkout": str(checkout),
+            "CheckoutSHA256": hashlib.sha256(os.fsencode(checkout)).hexdigest(),
             "NamespaceDevice": namespace_stat.st_dev,
             "NamespaceInode": namespace_stat.st_ino,
             "AppDevice": app_stat.st_dev,

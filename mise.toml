@@ -194,3 +194,11 @@ $r lean prove "$d/Checked.lean"
 [tasks."test:usage-boundaries"]
 depends = ["builds:prepare"]
 run = "odin test tests/usage_boundaries -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/usage-boundaries"
+
+[tasks."build:gauge-bundle"]
+description = "Build the native macOS developer app in this checkout's Raven directory"
+run = "python -B scripts/gauge_bundle.py"
+
+[tasks."verify:gauge-bundle"]
+description = "Verify native bundle contents, launch arguments and build failure handling"
+run = "python -B tests/gauge_bundle.py"
