@@ -1043,20 +1043,19 @@ strip_layout_dedup_and_glyph_alpha :: proc(t: ^testing.T) {
 	testing.expect_value(t, w, 122)
 	// Items are drawn in chart order whatever the input order: Budget's "--"
 	// sits at 6..30 and Claude 5h's "45%" at 86..122 (frozen layout).
-	ink_dash, ink_pct := false, false
+	ink_dash, ink_pct, edge_pct := false, false, false
 	for y in 0 ..< STRIP_H {
 		for x in 6 ..< 30 {
 			a := alpha_at(r.out2[:], w, x, y)
-			testing.expect(t, a == 0 || a == 255)
-			ink_dash ||= a != 0
+			ink_dash ||= a == 255
 		}
 		for x in 86 ..< 122 {
 			a := alpha_at(r.out2[:], w, x, y)
-			testing.expect(t, a == 0 || a == 255)
-			ink_pct ||= a != 0
+			ink_pct ||= a == 255
+			edge_pct ||= x >= 110 && a > 0 && a < 255
 		}
 	}
-	testing.expect(t, ink_dash && ink_pct)
+	testing.expect(t, ink_dash && ink_pct && edge_pct)
 	// RGB of the 2x strip is black everywhere.
 	for i in 0 ..< w * STRIP_H {
 		testing.expect(t, r.out2[i * 4] == 0 && r.out2[i * 4 + 1] == 0 && r.out2[i * 4 + 2] == 0)
@@ -1077,12 +1076,11 @@ fractional_budget_label_draws_decimal_point :: proc(t: ^testing.T) {
 	key.items[0] = label_item(0, false, "12.5%", 0.125, true)
 	w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
 	testing.expect_value(t, w, 66)
-	// The '.' glyph starts at x = 6 + 2*12 = 30; rows 5 and 6, columns 1 and 2.
-	testing.expect_value(t, alpha_at(r.out2[:], w, 32, 20), u8(255))
-	testing.expect_value(t, alpha_at(r.out2[:], w, 35, 23), u8(255))
-	testing.expect_value(t, alpha_at(r.out2[:], w, 30, 20), u8(0))
+	// Decimal point in the third cell, aligned with the baseline.
+	testing.expect_value(t, alpha_at(r.out2[:], w, 35, 24), u8(255))
+	testing.expect_value(t, alpha_at(r.out2[:], w, 34, 24), u8(255))
+	testing.expect_value(t, alpha_at(r.out2[:], w, 30, 24), u8(0))
 	testing.expect_value(t, alpha_at(r.out2[:], w, 36, 20), u8(0))
-	testing.expect_value(t, alpha_at(r.out2[:], w, 32, 18), u8(0))
 }
 
 @(test)
@@ -1279,5 +1277,32 @@ bar_colour_threshold_neighbours_on_both_sides :: proc(t: ^testing.T) {
 		above := bar_color(edge + edge * 1e-15)
 		testing.expectf(t, below != above, "edge %v", edge)
 		testing.expectf(t, bar_color(edge - edge * 1e-15) == below, "edge %v", edge)
+	}
+}
+
+@(test)
+all_ratio_glyphs_have_smooth_edges :: proc(t: ^testing.T) {
+	for ch in "0123456789%-." {
+		pixels: [12 * STRIP_H * 4]u8
+		small: [6 * (STRIP_H / 2) * 4]u8
+		draw_glyph(pixels[:], 12, 0, u8(ch))
+		downsample2x(pixels[:], 12, STRIP_H, small[:])
+		for buf in ([2][]u8{pixels[:], small[:]}) {
+			partial, solid := 0, 0
+			for i := 3; i < len(buf); i += 4 {
+				if buf[i] > 0 && buf[i] < 255 {partial += 1}
+				if buf[i] >= 160 {solid += 1}
+			}
+			testing.expectf(t, partial >= 2 && solid > 0, "coverage %c at %d bytes", ch, len(buf))
+		}
+		if ch == '%' {
+			// Counters in both bowls, and a continuous diagonal between them.
+			testing.expect(t, alpha_at(pixels[:], 12, 3, 13) == 0)
+			testing.expect(t, alpha_at(pixels[:], 12, 8, 22) == 0)
+			for y in 13 ..= 22 {
+				x := 6 - (y - 17) * 2 / 3
+				testing.expect(t, alpha_at(pixels[:], 12, x, y) > 0 || alpha_at(pixels[:], 12, x-1, y) > 0)
+			}
+		}
 	}
 }

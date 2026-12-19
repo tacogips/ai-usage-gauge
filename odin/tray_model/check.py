@@ -94,7 +94,7 @@ MUTATIONS = [
     ("percent-round-away", "numeric.odin", "r := math.round(x)", "r := math.floor(x + 0.5)", 1, False),
     ("title-half-even", "numeric.odin", "if twice > p || (twice == p && q & 1 == 1) {", "if twice >= p {", 1, False),
     ("hours-drop-minutes", "timefmt.odin", "u64((secs % 3600) / 60)", "0", 1, False),
-    ("glyph-corrupt", "pixels.odin", "return [7]u8{0, 0, 0, 0, 0, 12, 12}", "return [7]u8{0, 0, 0, 0, 0, 12, 0}", 1, False),
+    ("glyph-corrupt", "pixels.odin", "case '.': index = 12", "case '.': index = 11", 1, False),
     ("downsample-channel", "pixels.odin", "out[c] = u8((sum + s / 2) / s)", "out[c] = u8((sum + s / 2) / s) ~ 1", 1, False),
 ]
 # Production defects that only the Lean differential oracle may catch: the
@@ -443,6 +443,7 @@ def main() -> int:
 
     # ---- generated tables and vectors (read-only: nothing is rewritten) ----
     run.stage("masks-check", [sys.executable, "-B", str(PKG / "tools" / "gen_masks.py"), "--check"])
+    run.stage("ratio-check", [sys.executable, "-B", str(PKG / "tools" / "gen_ratio.py"), "--check"])
     run.stage("bar-reference", [sys.executable, "-B", "tests/tray_reference/bars.py"],
               must_match=r"bar-100\.rgba maximum interior and edge deltas")
     run.stage("oracle-check", [sys.executable, "-B", str(PKG / "tools" / "oracle_vectors.py"), "--check"])

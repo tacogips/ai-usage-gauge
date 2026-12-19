@@ -288,48 +288,21 @@ budget_mask :: proc(it: StripItem, out: []u8) {
 }
 
 @(private)
-GLYPHS := [12][7]u8 {
-	{14, 17, 19, 21, 25, 17, 14}, // 0
-	{4, 12, 4, 4, 4, 4, 14}, // 1
-	{14, 17, 1, 2, 4, 8, 31}, // 2
-	{30, 1, 1, 14, 1, 1, 30}, // 3
-	{2, 6, 10, 18, 31, 2, 2}, // 4
-	{31, 16, 16, 30, 1, 1, 30}, // 5
-	{14, 16, 16, 30, 17, 17, 14}, // 6
-	{31, 1, 2, 4, 8, 8, 8}, // 7
-	{14, 17, 17, 14, 17, 17, 14}, // 8
-	{14, 17, 17, 15, 1, 1, 14}, // 9
-	{17, 2, 4, 8, 17, 0, 0}, // %
-	{0, 0, 0, 31, 0, 0, 0}, // -
-}
-
-@(private)
-glyph_rows :: proc(ch: u8) -> [7]u8 {
-	switch ch {
-	case '0' ..= '9':
-		return GLYPHS[ch - '0']
-	case '%':
-		return GLYPHS[10]
-	case '-':
-		return GLYPHS[11]
-	case '.':
-		return [7]u8{0, 0, 0, 0, 0, 12, 12}
-	}
-	return [7]u8{}
-}
-
-@(private)
 draw_glyph :: proc(rgba: []u8, width, x: int, ch: u8) {
-	rows := glyph_rows(ch)
-	for row, y in rows {
-		for col in 0 ..< 5 {
-			if row & (1 << u8(4 - col)) != 0 {
-				for dy in 0 ..< 2 {
-					for dx in 0 ..< 2 {
-						rgba[((10 + y * 2 + dy) * width + x + col * 2 + dx) * 4 + 3] = 255
-					}
-				}
-			}
+	index: int
+	switch ch {
+	case '0' ..= '9': index = int(ch - '0')
+	case '%': index = 10
+	case '-': index = 11
+	case '.': index = 12
+	case: return
+	}
+	// Coverage is baked at 16x16 samples per Retina pixel. The same
+	// 12-pixel advance keeps status item widths stable across refreshes.
+	for y in 0 ..< 18 {
+		base := ((9 + y) * width + x) * 4 + 3
+		for col in 0 ..< 12 {
+			rgba[base + col * 4] = RATIO_ALPHA[index][y][col]
 		}
 	}
 }
