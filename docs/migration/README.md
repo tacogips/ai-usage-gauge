@@ -6,6 +6,9 @@ lifetime. Synthetic events can exercise these boundaries. A user still needs
 a distributable app that discovers and prices real records, refreshes on its
 own, and explains missing or stale values.
 
+See the [macOS comparison](macos-comparison.md) for observed dashboard totals,
+settings behavior and the remaining menu, icon and application checks.
+
 ## Evidence and decisions
 
 The earlier reference fd49d63 predates the vendor login work. Use
