@@ -362,6 +362,23 @@ pick :: proc(s: ^Scene, x, y: f64) -> (Pick_Result, Error) {
 	return r, .None
 }
 
+// AppKit asks about the activating click before dispatching mouseDown.
+// Share the scroll-adjusted header hit test without mutating focus.
+panel_header_at :: proc(s: ^Scene, x,y: f64) -> bool {
+	panel,_ := panel_at(s,x,y,true)
+	return panel != .None
+}
+
+@(private)
+panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
+	if s == nil || !s.initialized || !s.resident || s.st.status != .Ready || !inside(s,x,y) {return .None,.Before}
+	mode := dst.mode_of(s.st,source_info(&s.src))
+	if mode != .Normal && mode != .Empty {return .None,.Before}
+	l,ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty)
+	if !ok || !l.sidebar {return .None,.Before}
+	return dst.panel_hit(l,i64(x),i64(y)+s.st.sy,down,s.st.drag.source)
+}
+
 on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Error) {
 	t: dst.Target
 	if kind != .Leave {
@@ -374,14 +391,9 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 		}
 		t = r.target
 	}
-	panel := po.Panel.None
-	side := po.Side.Before
-	if s != nil && s.initialized && s.resident && s.st.status == .Ready && inside(s,x,y) &&
-	   (kind == .Down || s.st.drag.source != .None) {
-		l, ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,dst.mode_of(s.st,source_info(&s.src)) == .Empty)
-		if ok && l.sidebar {
-			panel,side = dst.panel_hit(l,i64(x),i64(y)+s.st.sy,kind == .Down,s.st.drag.source)
-		}
+	panel,side := po.Panel.None,po.Side.Before
+	if s != nil && (kind == .Down || s.st.drag.source != .None) {
+		panel,side = panel_at(s,x,y,kind == .Down)
 	}
 	return dispatch(s, dst.Event{kind = .Pointer, pk = kind, target = t, panel = panel, side = side})
 }

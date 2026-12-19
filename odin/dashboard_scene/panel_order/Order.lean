@@ -193,3 +193,26 @@ theorem header_protected (y : Nat) (h : y < 60) :
 theorem gap_no_grab (top gap y : Nat) : insertion top gap y true = none := by
   simp [insertion]
 end DashboardPanels
+
+namespace DashboardPanels
+-- An activating click on a header may precede the focus notification.
+-- Gaining focus cannot discard it. Resigning focus cancels even mid-drag.
+def onFocus (g : Gesture) (active : Bool) : Gesture :=
+  if active then g else .idle
+
+def beginDrag (g : Gesture) : Gesture :=
+  match g with
+  | .held p => .moving p
+  | other => other
+
+theorem activation_order (g : Gesture) (active : Bool) :
+    beginDrag (onFocus g active) = onFocus (beginDrag g) active := by
+  cases active <;> rfl
+
+theorem first_drag (p q : Panel) (h : p ≠ q) :
+    release (beginDrag (onFocus (.held p) true)) (some q) = some (p,q) :=
+  accepted p q h
+
+theorem blur_cancels (g : Gesture) (d : Option Panel) :
+    release (onFocus g false) d = none := cancelled_no_move d
+end DashboardPanels

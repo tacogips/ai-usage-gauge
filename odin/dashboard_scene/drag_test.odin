@@ -23,6 +23,13 @@ resident_panel_drag :: proc(t: ^testing.T) {
 	input := fixture_input(f)
 	input.subscriptions = {count=2,items={0={0,61,-1,false},1={1,80,47,false}}}
 	testing.expect_value(t, replace_source(&s,input), Error.None)
+	_, blur := on_active(&s,false)
+	testing.expect_value(t,blur,Error.None)
+	for y in ([2]f64{330,371.9}) {testing.expect(t,panel_header_at(&s,450,y))}
+	for point in ([6][2]f64{{450,329},{450,372},{450,418},{880,34},{70,174},{265,350}}) {
+		testing.expect(t,!panel_header_at(&s,point.x,point.y))
+	}
+	testing.expect(t,!observe(&s).state.active && observe(&s).state.drag.source == .None)
 	_, activation := on_active(&s,true)
 	testing.expect_value(t, activation, Error.None)
 	testing.expect(t, label_y(&s,"Overview") == 84)

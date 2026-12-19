@@ -29,14 +29,14 @@ when ODIN_TEST {
 	test_scope: ^Scope
 
 	test_drag_subscription :: proc(paired: bool) -> bool {
-		if !test_send_focus(true) {return false}
+		if test_scope == nil || test_scope.attempt == nil {return false}
 		a := test_scope.attempt
-		// Exercise the NSView responder and Gekko coordinate conversion too.
+		// Route through NSWindow. Do not manufacture focus or call the view directly.
 		x,y := f64(450), f64(67) // gutter above the first panel
 		if paired {x,y = 800,200}
-		if !win.send_synthetic_mouse(a.win, .Down, 450, 350) {return false}
-		if !win.send_synthetic_mouse(a.win, .Drag, x, y) {return false}
-		if !win.send_synthetic_mouse(a.win, .Up, x, y) {return false}
+		if !win.send_synthetic_mouse(a.win, .Down, 450, 350, through_window = true) {return false}
+		if !win.send_synthetic_mouse(a.win, .Drag, x, y, through_window = true) {return false}
+		if !win.send_synthetic_mouse(a.win, .Up, x, y, through_window = true) {return false}
 		return !a.mb.fault && test_subscription_layout(paired)
 	}
 
@@ -613,6 +613,12 @@ settings_submitted :: proc(a: ^Attempt) -> bool {
 }
 
 @(private = "file")
+h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
+	a := attempt_of(user,w)
+	return a != nil && !a.mb.fault && !panel_active_now(a) && ds.panel_header_at(&a.sc,x,y)
+}
+
+@(private = "file")
 h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault { return }
@@ -731,6 +737,7 @@ h_focus :: proc(w: ^win.Window, user: rawptr, active: bool) {
 attempt_hooks :: proc() -> win.Hooks {
 	h := gp.hooks()
 	h.resize = h_resize
+	h.first_mouse = h_first_mouse
 	h.pointer = h_pointer
 	h.scroll = h_scroll
 	h.key = h_key

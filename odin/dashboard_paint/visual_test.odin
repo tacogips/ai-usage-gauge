@@ -166,7 +166,7 @@ visual_interactions :: proc(t: ^testing.T) {
 			model := q.Model(scene.Scene){selector="op",matches=surface_matches}
 			model.actions = make(type_of(model.actions))
 			defer delete(model.actions)
-			for op in ([6]string{"init","down","drag","focus","metrics","up"}) {model.actions[op] = surface_input}
+			for op in ([7]string{"init","down","drag","blur","focus","metrics","up"}) {model.actions[op] = surface_input}
 			if !testing.expect(t,q.replay(model,&full,trace)) {return}
 		} else {
 			for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
@@ -220,6 +220,7 @@ surface_input :: proc(s: ^scene.Scene, row: q.Row) -> bool {
 	e: scene.Error
 	switch op {
 	case "init": return true
+	case "blur": _,e = scene.on_active(s,false)
 	case "focus": _,e = scene.on_active(s,true)
 	case "metrics": _,e = scene.on_resize(s,960,720,2,1920,1440)
 	case "down": _,e = scene.on_pointer(s,.Down,f64(x),f64(y))
@@ -231,6 +232,8 @@ surface_input :: proc(s: ^scene.Scene, row: q.Row) -> bool {
 }
 
 surface_matches :: proc(s: ^scene.Scene, row: q.Row) -> bool {
+	active,a := row["active"].(bool)
+	if !a || active != scene.observe(s).state.active {return false}
 	held,h := row["captured"].(bool)
 	moving,m := row["dragging"].(bool)
 	first,f := row["first"].(bool)

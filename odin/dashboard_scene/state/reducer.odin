@@ -495,6 +495,7 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 	case .Activate:
 		n.active = ev.flag
 		if !ev.flag {
+			n.drag = {}
 			n.focus = {}
 			n.rx, n.ry = 0, 0
 		}
@@ -518,7 +519,9 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			r.reject = .Invalid
 			return
 		}
-		if n.resident && n.active && n.status == .Ready {
+		// Only panel headers accept an activating click. AppKit can deliver
+		// it before the focus callback. Other controls still require focus.
+		if n.resident && n.status == .Ready {
 			if ev.pk == .Down && ev.panel != .None {
 				n.hover, n.press = {}, {}
 				po.step(&n.order, &n.drag, .Down, ev.panel)
@@ -705,7 +708,7 @@ dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 	} else if ev.kind != .Pointer && ev.kind != .Activate && ev.kind != .Resize {
 		n.drag = {}
 	}
-	// The view-key check below cancels capture on real activation or
+	// The view-key check below cancels capture on focus loss or
 	// viewport changes. Duplicate AppKit notifications preserve the grab.
 	r := apply(&n, src, ev)
 	if r.reject != .None {
@@ -716,7 +719,7 @@ dispatch :: proc(s: ^State, src: Source, ev: Event) -> Result {
 		if s.generation == max(u64) {
 			return Result{reject = .Exhausted}
 		}
-		if ev.kind != .Wheel {n.drag = {}}
+		if ev.kind != .Wheel && !(ev.kind == .Activate && ev.flag) {n.drag = {}}
 		n.generation = s.generation + 1
 		n.hover = {}
 		n.press = {}
