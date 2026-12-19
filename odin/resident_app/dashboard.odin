@@ -226,6 +226,7 @@ Attempt :: struct {
 	settings_dirty: bool,
 	settings_pressed: Panel_Target,
 	tool_pressed: ds.Toolbar,
+	grouping: ds.Grouping,
 	tool_generation: u64,
 	settings_candidate: u32,
 	settings_visible: bool,
@@ -692,6 +693,23 @@ attempt_hooks :: proc() -> win.Hooks {
 
 // Applies the accepted snapshot to the attempt's one scene.
 @(private = "package")
+drain_group :: proc(a: ^Attempt) {
+	if a.mb.toolbar != .Group { return }
+	a.mb.toolbar = .None
+	sc := a.scope
+	if sc.s.phase != .Live || sc.s.quitting || a.mb.fault || a.mb.closed || a.mb.quit ||
+	   panel_active_now(a) || !sc.have_accepted || sc.accepted.content != .Ready ||
+	   a.tool_generation != ds.observe(&a.sc).state.generation { return }
+	previous := a.grouping
+	a.grouping = ds.Grouping((int(previous)+1)%3)
+	if apply_content(a,&sc.accepted,sc.allocator) != .None {
+		a.grouping = previous
+		return
+	}
+	a.mb.changed = true
+}
+
+@(private = "package")
 apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error {
 	switch s.content {
 	case .Ready:
@@ -699,6 +717,7 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 		mem.dynamic_arena_init(&arena, allocator, allocator)
 		defer mem.dynamic_arena_destroy(&arena)
 		input := s.source
+		input.grouping = a.grouping
 		input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
 		                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
 		if s.tray.response_present {

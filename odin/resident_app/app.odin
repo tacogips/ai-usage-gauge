@@ -151,6 +151,7 @@ drain_hooks :: proc(sc: ^Scope) {
 	if a == nil || sc.s.outstanding != a.serial {
 		return
 	}
+	drain_group(a)
 	mb := &a.mb
 	fault := mb.fault && !mb.fault_reported
 	quit := mb.quit && !mb.quit_reported
@@ -374,6 +375,7 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 		v.panel_overflow = mb.panel_overflow
 	}
 	if sc.s.phase == .Live && !sc.s.quitting && !mb.closed && !mb.fault && !panel_active_now(a) {
+		drain_group(a)
 		v.toolbar = mb.toolbar
 	}
 	mb.toolbar = .None

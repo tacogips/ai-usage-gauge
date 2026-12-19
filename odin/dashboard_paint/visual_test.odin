@@ -46,6 +46,8 @@ visual_interactions :: proc(t: ^testing.T) {
 	f := fixture_make(false, true)
 	defer fixture_destroy(&f)
 	f.sessions[5].timestamp.secs = f.days[29].start.secs + 7200
+	f.sessions[1].model = "model-y"
+	f.sessions[4].machine = "studio"
 	input := input_of(f)
 	input.budget = {configured=true, measured=true, spend={mag=25,scale=1}, limit={mag=10}}
 	if !testing.expect_value(t, scene.replace_source(&s, input), scene.Error.None) { return }
@@ -66,6 +68,21 @@ visual_interactions :: proc(t: ^testing.T) {
 		if i == 2 { testing.expect(t, state.provider == 2) }
 		visual_save(t, &p, &s, fmt.tprintf("%s/action-%d.png", dir, i))
 	}
+	for dimension,i in ([2]scene.Grouping{.Models,.Machines}) {
+		input.grouping = dimension
+		if !testing.expect_value(t,scene.replace_source(&s,input),scene.Error.None) { return }
+		if !testing.expect(t,scene.observe(&s).state.range == .Days30) { return }
+		x,y,ok := scene.find_target_point(&s,{.Provider,2,.Cost})
+		if !testing.expect(t,ok) { return }
+		for kind in ([2]dst.Pointer_Kind{.Down,.Up}) {
+			_,err := scene.on_pointer(&s,kind,x,y)
+			if !testing.expect_value(t,err,scene.Error.None) { return }
+		}
+		if !testing.expect(t,scene.observe(&s).state.provider == 2) { return }
+		visual_save(t,&p,&s,fmt.tprintf("%s/%s.png",dir,"model" if i == 0 else "machine"))
+	}
+	input.grouping = .Agents
+	if !testing.expect_value(t,scene.replace_source(&s,input),scene.Error.None) { return }
 	input.subscriptions = {count=4, items={0={0,61,-1,false},1={1,80,47,false},2={2,59,-1,false},3={4,100,25,false}}}
 	if !testing.expect_value(t, scene.replace_source(&s, input), scene.Error.None) { return }
 	visual_save(t, &p, &s, fmt.tprintf("%s/subscriptions.png", dir))

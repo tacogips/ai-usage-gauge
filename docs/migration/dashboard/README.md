@@ -11,6 +11,14 @@ The two columns below show the Odin resident scene before and after the layout c
 | Click Month | ![Month before](before-month.png) | ![Month](month.png) |
 | Click Codex after Month | | ![Codex](codex.png) |
 
+## Grouping
+
+Click the grouping control to cycle through agents, models and machines. Switching dimensions retains the date range and clears the previous selection. The click routing test runs separately from these captures.
+
+| Select model-y | Select studio |
+|---|---|
+| ![Model](model.png) | ![Machine](machine.png) |
+
 ## Subscription snapshot
 
 Replacing the source resets the range to Week. Four synthetic providers exercise remaining weekly and five-hour values and missing windows. This capture does not exercise network retrieval. [Retina resolution](subscriptions-2x.png)
@@ -44,4 +52,4 @@ done
 echo "$out"
 ```
 
-Remaining differences include model and machine filters, twelve-hour and yesterday ranges, verified session totals, reset dates, rearranging cards and the settings layout. Week and Month currently mean rolling seven and thirty UTC days.
+Remaining differences include simultaneous filtering across dimensions, twelve-hour and yesterday ranges, verified session totals, reset dates, rearranging cards and the settings layout. Week and Month currently mean rolling seven and thirty UTC days.

@@ -208,6 +208,13 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	cand := s.st
 	cand.subscriptions = fresh.subscriptions.count
 	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})
+	// A dimension change replaces the catalog, but keeps the date range.
+	if res.reject == .None && s.st.status == .Ready && s.src.grouping != fresh.grouping && cand.range != s.st.range {
+		for kind in ([2]dst.Pointer_Kind{.Down,.Up}) {
+			res = dst.dispatch(&cand,source_info(&fresh),dst.Event{kind=.Pointer,pk=kind,target={.Range,i64(s.st.range),.Cost}})
+			if res.reject != .None { break }
+		}
+	}
 	if res.reject != .None {
 		s.last_reject = res.reject
 		source_destroy(&fresh)

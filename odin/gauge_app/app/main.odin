@@ -500,7 +500,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 
 	if !c.panel.active && !c.want_quit && !v.quitting {
 		switch v.toolbar {
-		case .None:
+		case .None, .Group:
 		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
 		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh})
 		}

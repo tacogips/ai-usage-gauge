@@ -47,4 +47,13 @@ toolbar_release_and_subscription_snapshot :: proc(t: ^testing.T) {
 	testing.expect_value(t,apply_content(&a,&snap,context.allocator),ds.Error.None)
 	h.pointer(nil,&a.host,{kind=.Up,x=882,y=34})
 	testing.expect_value(t,a.mb.toolbar,ds.Toolbar.None)
+	sc.accepted,sc.have_accepted,sc.allocator = snap,true,context.allocator
+	for name in ([3]string{"m1","local","Agents"}) {
+		h.pointer(nil,&a.host,{kind=.Down,x=74,y=177})
+		h.pointer(nil,&a.host,{kind=.Up,x=74,y=177})
+		drain_group(&a)
+		found := false
+		for label in ds.view(&a.sc).labels { if label.text == name { found = true } }
+		testing.expectf(t,found,"expected grouping label %s",name)
+	}
 }

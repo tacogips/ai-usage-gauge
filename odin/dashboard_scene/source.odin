@@ -33,7 +33,18 @@ Error :: enum u8 {
 	Alloc,
 }
 
-// The budget period is independent of the chart's range and agent filters.
+Grouping :: enum u8 {Agents, Models, Machines}
+
+@(private)
+group_key :: proc(p: uw.SeriesPoint, grouping: Grouping) -> string {
+	switch grouping {
+	case .Agents: return p.agent
+	case .Models: return p.model
+	case .Machines: return p.machine
+	}
+	return ""
+}
+
 Subscription :: struct {
 	provider: u8,
 	weekly, five_hour: i16, // remaining percentage or -1 when unavailable
@@ -45,6 +56,7 @@ Subscriptions :: struct {
 	items: [5]Subscription,
 }
 
+// The budget period is independent of the chart filters.
 Budget :: struct {
 	configured, measured, weekly: bool,
 	spend, limit: uw.Decimal,
@@ -53,6 +65,7 @@ Budget :: struct {
 // The caller-owned input. Everything is borrowed for the duration of
 // replace_source only.
 Source_Input :: struct {
+	grouping: Grouping,
 	budget: Budget,
 	subscriptions: Subscriptions,
 	table:    uw.DayTable, // exactly 30 UTC days
@@ -77,6 +90,7 @@ View_Data :: struct {
 }
 
 Source_Data :: struct {
+	grouping: Grouping,
 	budget: Budget,
 	subscriptions: Subscriptions,
 	allocator:     mem.Allocator,
@@ -305,11 +319,11 @@ source_build :: proc(
 	}
 	defer uw.series_destroy(&series)
 
-	// Catalog: unique agents of the returned points, byte-sorted.
+	// Catalog: unique dimension keys of the returned points, byte-sorted.
 	keys := make([dynamic]string, 0, len(series.points), scratch)
 	defer delete(keys)
 	for p in series.points {
-		if _, aerr := append(&keys, p.agent); aerr != nil {
+		if _, aerr := append(&keys, group_key(p,in_.grouping)); aerr != nil {
 			return {}, .Alloc
 		}
 	}
@@ -332,6 +346,7 @@ source_build :: proc(
 	// has overwritten the named result.
 	res: Source_Data
 	res.allocator = allocator
+	res.grouping = in_.grouping
 	res.budget = in_.budget
 	res.subscriptions = in_.subscriptions
 	if res.subscriptions.count < 0 || res.subscriptions.count > len(res.subscriptions.items) { return {}, .Malformed }
@@ -358,6 +373,7 @@ source_build :: proc(
 	}
 	res.catalog = cat
 	for k, i in unique {
+		if !single_line_ok(k) { return {}, .Malformed }
 		c, ok := uw.clone_string(k, allocator)
 		if !ok {
 			return {}, .Alloc
@@ -377,7 +393,7 @@ source_build :: proc(
 		if d < 0 || d >= DAYS {
 			return {}, .Calendar
 		}
-		j, found := catalog_index(res.catalog, p.agent)
+		j, found := catalog_index(res.catalog, group_key(p,in_.grouping))
 		if !found {
 			return {}, .Inconsistent
 		}

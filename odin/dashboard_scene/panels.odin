@@ -84,9 +84,12 @@ compose_sidebar :: proc(b: ^Builder) {
 		sidebar_button(b,dst.range_slot(l,i),id,label,i64(b.st.range)==i,b.st.focus==dst.Focus{.Range,i})
 	}
 	b_fill(b,abs_to_screen(b,{32,152,201,1}),{1,1,1,0.12})
-	panel_text(b,"Agents",{32,166,140,28},13,DIM)
+	group := toolbar_slot(l.w,.Group)
+	rounded(b,abs_to_screen(b,group),5,BUTTON)
+	panel_text(b,group_title(b),{group.x+10,group.y,104,28},13,INK)
+	panel_text(b,"↻",{group.x+114,group.y,24,28},15,DIM,.Center)
 	sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0,b.st.focus==dst.Focus{.Provider,0})
-	filter := "All agents"
+	names_all := [3]string{"All agents","All models","All machines"}; filter := names_all[int(b.src.grouping)]
 	for key, j in b.src.catalog {
 		i := i64(j)+1
 		if b.st.provider == i { filter = key }
@@ -243,4 +246,8 @@ usage_color :: proc(remaining: i16) -> Color {
 	if remaining < 25 { return RESIDENT_HOVER }
 	if remaining < 70 { return {0.64,0.87,0.23,1} }
 	return {0.21,0.83,0.45,1}
+}
+
+group_title :: proc(b: ^Builder) -> string {
+	titles := [3]string{"Agents","Models","Machines"}; return titles[int(b.src.grouping)]
 }

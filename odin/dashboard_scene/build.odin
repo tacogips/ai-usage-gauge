@@ -778,7 +778,7 @@ compose_detail :: proc(b: ^Builder) {
 compose_breakdown :: proc(b: ^Builder) {
 	v := current_view(b)
 	head := dst.Rect_I{b.l.left, b.l.break_top, b.l.cw, dst.BREAK_HEAD_H}
-	b_label(b, "Providers", abs_to_screen(b, head), b.vp, SIZE_BODY, C_TEXT, .Left)
+	b_label(b, group_title(b) if b.resident else "Providers", abs_to_screen(b, head), b.vp, SIZE_BODY, C_TEXT, .Left)
 	peak: uw.Decimal
 	for j in 0 ..< len(v.rows) {
 		if v.rows[j].present && uw.decimal_cmp(v.rows[j].t.cost, peak) > 0 {
