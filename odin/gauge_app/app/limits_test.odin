@@ -10,6 +10,14 @@ import tm "../../tray_model"
 limits_snapshot :: proc(t: ^testing.T) {
 	raw :: `{"codex":{"observedAt":"2026-12-19T08:12:00.123Z","windows":[{"kind":"weekly","remainingPercent":0},{"kind":"fiveHour","usedPercent":27.5}]},"kiro":{"observedAt":"2026-12-19T08:12:00Z","credits":{"enabled":true,"usedPercent":28,"used":245}},"muse":{"observedAt":"2026-12-19T08:01:00Z","windows":[{"kind":"weekly","remainingPercent":98.5}]}}`
 	now,_ := time.rfc3339_to_time_utc("2026-12-19T08:13:00Z")
+	bank: Bank
+	c := make_ctx(t)
+	defer free_ctx(c)
+	load_limits(c,&bank,0)
+	testing.expect(t, !bank.snap.tray.response_present && bank.snap.source.subscriptions.count == 5)
+	for item,i in bank.snap.source.subscriptions.items {
+		testing.expect(t, item.provider == u8(i) && item.weekly_or_credit == -1 && item.five_hour == -1)
+	}
 	out: [5]tm.Provider
 	testing.expect(t, decode_limits(transmute([]u8)string(raw),time.time_to_unix(now),&out))
 	testing.expect(t, out[1].key == .Codex && out[1].status == .Ok)

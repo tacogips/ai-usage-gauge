@@ -70,3 +70,29 @@ quota_domain :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+empty_usage_still_shows_quota :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	if !testing.expect_value(t,init_resident(&s,960,720,1,context.allocator),Error.None) {return}
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	input := fixture_input(f)
+	input.sessions = nil
+	input.budget = {}
+	input.subscriptions = {count=2,items={0={0,-1,0,false},1={3,72,-1,false}}}
+	if !testing.expect_value(t,replace_source(&s,input),Error.None) {return}
+	testing.expect_value(t,observe(&s).mode,dst.Mode.Empty)
+	testing.expect(t,label_y(&s,"No usage for these filters") > 0)
+	testing.expect(t,label_y(&s,"Credits") > 0)
+	missing, exhausted, credits := false,false,false
+	for l in view(&s).labels {
+		if l.cell.h != 24 {continue}
+		if l.text == "—" && l.cell.y < 300 {missing = true}
+		if l.text == "0%" && l.cell.y > 330 {exhausted = true}
+		if l.text == "72%" && l.cell.y > 330 {credits = true}
+	}
+	testing.expect(t,missing && exhausted && credits)
+}

@@ -80,6 +80,13 @@ decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider) -> bool {
 load_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 	b.snap.tray.response_present = false
 	b.snap.tray.providers = nil
+	// Keep provider slots visible while offline without manufacturing a
+	// successful tray response or presenting missing data as zero.
+	subs := &b.snap.source.subscriptions
+	subs.count = len(b.providers)
+	for i in 0..<subs.count {
+		subs.items[i] = {u8(i),-1,-1,true}
+	}
 	file := c.cfg.rate_limits
 	if file == "" {return}
 	name := strings.clone_to_cstring(file, c.allocator)
@@ -99,6 +106,7 @@ load_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 		n += int(count)
 	}
 	if decode_limits(buf, now, &b.providers) {
+		subs^ = {} // resident_app derives these from the accepted response
 		b.snap.tray.providers = b.providers[:]
 		b.snap.tray.response_present = true
 	}
