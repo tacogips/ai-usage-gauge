@@ -32,6 +32,7 @@ import os
 import re
 import secrets
 import signal
+import socket
 import shutil
 import subprocess
 import sys
@@ -702,8 +703,12 @@ def main() -> int:
                                     "--init", "nearInit", "--step", "guidedStep", "--max-samples", "100", "--max-steps", "40",
                                     "--n-traces", "5", "--seed", "7",
                                     f"--out-itf={traces}/near/near_{{seq}}.itf.json"], cwd=qwork["near"], env=qenv)
+    # Concurrent worktrees must not share Apalache's default port.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
     run.stage("quint-tlc-near", ["quint", "verify", str(model), "--main", "resident_near", "--backend", "tlc", "--init", "nearInit",
-                                 "--step", "tlcStep", "--invariant", "safe", "--max-steps", "12"], cwd=qwork["tlc"], env=qenv, timeout=3000,
+                                 "--server-endpoint", endpoint, "--step", "tlcStep", "--invariant", "safe", "--max-steps", "12"], cwd=qwork["tlc"], env=qenv, timeout=3000,
                                  match=r"(?s)Model checking completed\. No error has been found\..*?\n[1-9][0-9,]* states generated, [1-9][0-9,]* distinct states found, 0 states left on queue\.\s+The depth of the complete state graph search is (?:1[2-9]|[2-9][0-9]|[1-9][0-9]{2,})\..*?\[ok\] No violation found")
     directed = sorted((traces / "directed").glob("*.itf.json"))
     needed = {"lifecycleTest", "staleRejectTest", "coalesceTest", "delayedDrainTest", "failedPreparationTest",
