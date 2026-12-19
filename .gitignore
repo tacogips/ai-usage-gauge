@@ -21,3 +21,5 @@ __pycache__/
 /.riela/*
 !/.riela/workflows/
 /odin/tray_model/verification.local.txt
+
+/ODIN-HANDOFF-*.md
