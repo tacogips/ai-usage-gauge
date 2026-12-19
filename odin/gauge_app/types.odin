@@ -250,7 +250,11 @@ Cell :: struct {
 // the thread boundary; every field is a fixed-width scalar or fixed array.
 Codex_Quota :: S.Codex_Quota
 
+// Keep seven guard days and the 30-day projection within the snapshot calendar.
+MAX_HISTORY :: 36600-37
+
 Projection :: struct {
+	history_days: i64,
 	codex_quota: Codex_Quota,
 	now_secs:     i64,
 	now_nanos:    u32,
@@ -262,10 +266,11 @@ Projection :: struct {
 	cell_count:   int,
 	today_ordinal: i64,
 	sel_start:    SW.Instant, // 30-day window start (UTC midnight)
-	sel_end:      SW.Instant, // exclusive: tomorrow midnight
+	sel_end:      SW.Instant, // exclusive midnight after the selected last day
 }
 
 Job :: struct {
+	history_days: i64,
 	id:           u64,
 	epoch:        u64, // settings epoch
 	enabled_mask: u32,

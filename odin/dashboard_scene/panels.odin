@@ -78,7 +78,14 @@ compose_sidebar :: proc(b: ^Builder) {
 	glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
 	panel_text(b,"Filters",{32,25,198,32},16,INK)
 	b_fill(b,abs_to_screen(b,{32,66,201,1}),{1,1,1,0.12})
-	panel_text(b,"Date Range",{32,77,201,24},13,DIM)
+	panel_text(b,"Date Range",{32,77,102,24},13,DIM)
+	for action,j in ([3]Toolbar{.Previous,.Next,.Latest}) {
+		slot := toolbar_slot(l.w,action)
+		enabled := j==0 || b.src.history_days > 0
+		icons := [3]string{"‹","›","»"}
+		rounded(b,abs_to_screen(b,slot),5,BUTTON)
+		panel_text(b,icons[j],slot,18,INK if enabled else Color{0.48,0.50,0.54,1},.Center)
+	}
 	names := [3]string{"Today","Week","Month"}
 	for label, j in names {
 		i := i64(j)
@@ -103,7 +110,10 @@ compose_sidebar :: proc(b: ^Builder) {
 	first := b.src.dates[DAYS-int(dst.days_in_range(b.st.range))]
 	last := b.src.dates[DAYS-1]
 	summary := fmts(b,"%s  ·  %02d/%02d – %02d/%02d UTC  ·  %s",names[int(b.st.range)],first.month,first.day,last.month,last.day,filter)
-	if b.st.range == .Today { summary = fmts(b,"Today  ·  %02d/%02d UTC  ·  %s",last.month,last.day,filter) }
+	if b.src.history_days > 0 {
+		summary = fmts(b,"%04d/%02d/%02d – %04d/%02d/%02d UTC  ·  %s",first.year,first.month,first.day,last.year,last.month,last.day,filter)
+	} else if b.st.range == .Today { summary = fmts(b,"Today  ·  %02d/%02d UTC  ·  %s",last.month,last.day,filter) }
+	if compact && b.src.history_days > 0 {panel_text(b,fmts(b,"%02d/%02d–%02d/%02d",first.month,first.day,last.month,last.day),{94,25,l.w-190,30},11,DIM)}
 	if !compact {panel_text(b,summary,{l.left,14,l.cw-74,46},13,DIM)}
 	for action in ([2]Toolbar{.Settings,.Refresh}) {
 		slot := toolbar_slot(l.w,action)

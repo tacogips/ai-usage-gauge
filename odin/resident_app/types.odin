@@ -116,6 +116,7 @@ View :: struct {
 	pending_open, quitting, gpu_valid:                       bool,
 	gpu:                                                     win.Gpu_Snapshot,
 	toolbar: ds.Toolbar,
+	period_days: i64,
 	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
 	panel_key_count:  u8,
 	panel_overflow:   bool,

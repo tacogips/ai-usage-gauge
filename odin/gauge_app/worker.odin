@@ -272,7 +272,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		lim := snap.default_limits()
 		lim.max_machines = 1
 		lim.max_reports = 128
-		lim.max_days = 37
+		lim.max_days = MAX_HISTORY+37
 		lim.max_offset_segments = 1
 		if e := snap.init(&w.owner, lim, w.allocator); e != .None {
 			S.destroy(&w.scanner); w.scanner_ready = false
@@ -290,36 +290,40 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
 
-	// 37-day UTC calendar: [today-29, today+8) covers the 30-day selected
-	// window, daily active, and every UTC weekly active interval.
+	// The selected 30 days can precede the current budget cycle. Both
+	// must have real UTC boundaries, without shifting the clock or tray.
+	if job.history_days < 0 || job.history_days > MAX_HISTORY {
+		return fail_result(job,.Clock,2,"Date out of range; retry")
+	}
 	today_ord := SW.floor_div_i64(now_secs, SW.SECONDS_PER_DAY)
 	// Checked ordinal*SECONDS_PER_DAY (N4): reject dates whose day-start
 	// seconds would overflow i64 before any multiplication.
-	if today_ord > max(i64) / SW.SECONDS_PER_DAY - 400 || today_ord < min(i64) / SW.SECONDS_PER_DAY + 400 {
+	if today_ord > max(i64) / SW.SECONDS_PER_DAY - 400 || today_ord < min(i64) / SW.SECONDS_PER_DAY + 400 + job.history_days {
 		return fail_result(job, .Clock, 2, "Date out of range; retry")
 	}
-	first_ord := today_ord - 29
+	last_ord := today_ord-job.history_days
+	first_ord := last_ord - 29
 	if first_ord < i64(min(i32)) * 366 - 100000 { return fail_result(job, .Clock, 2, "Date out of range; retry") }
-	days37, d37_err := make([]SW.DayBoundary, 37, scratch)
-	if d37_err != nil || days37 == nil {
+	calendar, calendar_err := make([]SW.DayBoundary, 37+int(job.history_days), scratch)
+	if calendar_err != nil || calendar == nil {
 		return fail_result(job, .Allocation, 5, "Out of memory; retry")
 	}
-	for i in 0 ..< 37 {
+	for i in 0 ..< len(calendar) {
 		ord := first_ord + i64(i)
-		days37[i] = SW.DayBoundary{
+		calendar[i] = SW.DayBoundary{
 			date = SW.date_from_ordinal(ord),
 			start = SW.Instant{secs = ord * SW.SECONDS_PER_DAY},
 			end = SW.Instant{secs = (ord + 1) * SW.SECONDS_PER_DAY},
 		}
-		if !SW.date_valid(days37[i].date) {
+		if !SW.date_valid(calendar[i].date) {
 			return fail_result(job, .Clock, 3, "Date out of range; retry")
 		}
 	}
-	cal_start := days37[0].start
-	cal_end := days37[36].end
+	cal_start := calendar[0].start
+	cal_end := calendar[len(calendar)-1].end
 	offs := []SW.OffsetSegment{{start = cal_start, end = cal_end, offset_seconds = 0}}
 	sel_start := SW.Instant{secs = first_ord * SW.SECONDS_PER_DAY}
-	sel_end := SW.Instant{secs = (today_ord + 1) * SW.SECONDS_PER_DAY}
+	sel_end := SW.Instant{secs = (last_ord + 1) * SW.SECONDS_PER_DAY}
 
 	// Per-pass file identity (B6): the scanner follows symlinks
 	// (posix.stat), so re-validate every enabled input each pass:
@@ -417,7 +421,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		sel_start = sel_start,
 		sel_end = sel_end,
 		zone_id = ZONE_UTC,
-		days = days37,
+		days = calendar,
 		offsets = offs,
 		rates = snap.RateBook{revision = RATE_REVISION},
 		disposition = .Current,
@@ -466,10 +470,9 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	}
 
 	// Quality gates: never draw partial/unpriced spend as exact.
-	// Unpriced counted once over the selected window: the active cycle
-	// (today, or the current UTC week starting <=6 days ago) is always
-	// inside the 30-day selected window, so adding both double-counts.
-	unpriced := view.selected.totals.unpriced
+	// Intervals can overlap. Never add their counts or present unpriced
+	// usage from either interval as an exact total.
+	unpriced := max(view.selected.totals.unpriced,view.active.totals.unpriced)
 	if !view.selected.has_totals || !view.active.has_totals {
 		d := Diagnostic{stage = .Quality, code = 1, unpriced = unpriced, malformed = malformed}
 		set_reason_counts(&d, "Usage totals unavailable; retry", unpriced, malformed)
@@ -499,6 +502,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	proj.now_secs = now_secs
 	proj.now_nanos = now_nanos
 	proj.today_ordinal = today_ord
+	proj.history_days = job.history_days
 	proj.sel_start = sel_start
 	proj.sel_end = sel_end
 	proj.has_spend = view.active.totals.has_cost
@@ -509,7 +513,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 		}
 		ord := SW.date_ordinal(row.date)
-		if ord < first_ord || ord >= today_ord + 1 { continue } // future guard days excluded
+		if ord < first_ord || ord >= last_ord + 1 { continue } // future guard days excluded
 		idx, err := group_index(proj, ord, {row.machine, row.agent, row.model})
 		if err != 0 {
 			return fail_result(job, .Projection, err, "Invalid daily identity, order or group limit")
@@ -542,7 +546,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	if perr := check_conservation(proj, view.selected.totals, first_ord, today_ord); perr.stage != .None {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = perr}
 	}
-	if job.cycle == .Daily {
+	if job.cycle == .Daily && job.history_days == 0 {
 		if perr := check_today_active(proj, view.active.totals, today_ord); perr.stage != .None {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = perr}
 		}

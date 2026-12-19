@@ -47,6 +47,7 @@ bank_free :: proc(b: ^Bank, a: mem.Allocator) {
 }
 
 Ctx :: struct {
+	history_days: i64,
 	cfg:             gauge.Config,
 	configured_mask: u32,
 	state:           gauge.State,
@@ -124,7 +125,9 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 	}
 	if eff.dispatch {
 		gauge.clear_stop(&c.worker)
-		if !gauge.dispatch(&c.worker, eff.dispatch_job) {
+		job := eff.dispatch_job
+		job.history_days = c.history_days
+		if !gauge.dispatch(&c.worker, job) {
 			// Slot busy is a coordinator bug; fail closed via quit.
 			c.want_quit = true
 		}
@@ -310,6 +313,7 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	}
 	b.days = days
 	b.offsets = offs
+	b.snap.source.history_days = proj.history_days
 	b.snap.source.table.days = days
 	b.snap.source.offsets = offs
 	b.snap.source.end.secs = proj.sel_end.secs
@@ -507,8 +511,17 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	c.pending_n = 0
 
 	if !c.panel.active && !c.want_quit && !v.quitting {
+		lag := c.history_days
+		if v.toolbar == .Latest {lag = 0}
+		if v.period_days >= -30 && v.period_days <= 30 {
+			lag = max(0,lag-v.period_days)
+		}
+		if lag != c.history_days && lag <= gauge.MAX_HISTORY {
+			c.history_days = lag
+			_ = do_step(c,gauge.Event{kind=.Refresh})
+		}
 		switch v.toolbar {
-		case .None, .Group:
+		case .None, .Group, .Previous, .Next, .Latest:
 		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
 		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh})
 		}
@@ -528,6 +541,10 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	// Worker completion: poll only, never wait.
 	if gauge.completion_ready(&c.worker) {
 		if res, got := gauge.take_completion(&c.worker); got {
+			// A newer period request may be waiting in the single worker slot.
+			if res.outcome == .Ok && res.projection.history_days != c.history_days && c.state.pending {
+				res.outcome = .Canceled
+			}
 			_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
 		}
 	}

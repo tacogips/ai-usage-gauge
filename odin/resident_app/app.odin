@@ -386,8 +386,10 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 	if sc.s.phase == .Live && !sc.s.quitting && !mb.closed && !mb.fault && !panel_active_now(a) {
 		drain_group(a)
 		v.toolbar = mb.toolbar
+		v.period_days = mb.period_days
 	}
 	mb.toolbar = .None
+	mb.period_days = 0
 	mb.panel_keys = {}
 	mb.panel_key_count = 0
 	mb.panel_overflow = false

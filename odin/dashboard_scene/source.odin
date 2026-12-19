@@ -65,6 +65,7 @@ Budget :: struct {
 // The caller-owned input. Everything is borrowed for the duration of
 // replace_source only.
 Source_Input :: struct {
+	history_days: i64,
 	grouping: Grouping,
 	budget: Budget,
 	subscriptions: Subscriptions,
@@ -90,6 +91,7 @@ View_Data :: struct {
 }
 
 Source_Data :: struct {
+	history_days: i64,
 	grouping: Grouping,
 	budget: Budget,
 	subscriptions: Subscriptions,
@@ -346,6 +348,7 @@ source_build :: proc(
 	// has overwritten the named result.
 	res: Source_Data
 	res.allocator = allocator
+	res.history_days = in_.history_days
 	res.grouping = in_.grouping
 	res.budget = in_.budget
 	res.subscriptions = in_.subscriptions

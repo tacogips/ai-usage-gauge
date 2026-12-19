@@ -13,6 +13,11 @@ chart_resident_input :: proc(t: ^testing.T) {
 	f := fixture_make()
 	defer fixture_destroy(&f)
 	testing.expect_value(t,replace_source(&s,fixture_input(f)),Error.None)
+	_,_ = on_wheel(&s,400,300,0,-120,true)
+	testing.expect_value(t,s.st.sy,i64(120))
+	testing.expect_value(t,replace_source(&s,fixture_input(f)),Error.None)
+	testing.expect_value(t,s.st.sy,i64(120))
+	_,_ = on_wheel(&s,400,300,0,120,true)
 	for k in ([2]dst.Pointer_Kind{.Down,.Up}) {
 		_,e := dispatch(&s,{kind=.Pointer,pk=k,target={.Range,2,.Cost}})
 		testing.expect_value(t,e,Error.None)

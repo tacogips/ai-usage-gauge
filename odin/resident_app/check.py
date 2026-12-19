@@ -86,7 +86,7 @@ APP_DIRS = {
 # Verified transitive dependency directories (design-review.md note 2).
 TRANSITIVE_DIRS = {
     "vendor/gekko/window/backdrop", "vendor/gekko/window/retirement",
-    "odin/dashboard_scene/state", "odin/usage_windows", "vendor/gekko/bridge", "vendor/gekko/gpu",
+    "odin/dashboard_scene/state", "odin/dashboard_scene/chart_pan", "odin/usage_windows", "vendor/gekko/bridge", "vendor/gekko/gpu",
     "vendor/gekko/metal", "vendor/gekko/status_item/state", "vendor/gekko/text", "vendor/gekko/ui",
     "vendor/gekko/window/backdrop",
 }

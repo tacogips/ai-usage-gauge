@@ -211,10 +211,28 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	cand.subscriptions = fresh.subscriptions.count
 	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})
 	// A dimension change replaces the catalog, but keeps the date range.
-	if res.reject == .None && s.st.status == .Ready && s.src.grouping != fresh.grouping && cand.range != s.st.range {
+	keep := s.st.status == .Ready && (s.src.grouping != fresh.grouping || s.resident)
+	if res.reject == .None && keep && cand.range != s.st.range {
 		for kind in ([2]dst.Pointer_Kind{.Down,.Up}) {
 			res = dst.dispatch(&cand,source_info(&fresh),dst.Event{kind=.Pointer,pk=kind,target={.Range,i64(s.st.range),.Cost}})
 			if res.reject != .None { break }
+		}
+	}
+	if res.reject == .None && keep && s.resident {
+		if s.src.grouping == fresh.grouping && s.st.provider > 0 && s.st.provider <= i64(len(s.src.catalog)) {
+			key := s.src.catalog[s.st.provider-1]
+			if idx,found := catalog_index(fresh.catalog,key); found {
+				cand.provider = i64(idx+1)
+			}
+		}
+		mx,my := dst.max_offsets(cand,source_info(&fresh))
+		cand.sy = min(my,s.st.sy)
+		cand.focus = {}
+		cand.sx,cand.away_from_end = mx,false
+		if fresh.history_days < s.src.history_days {
+			cand.sx,cand.away_from_end = 0,true
+		} else if fresh.history_days == s.src.history_days && s.st.away_from_end {
+			cand.sx,cand.away_from_end = min(mx,s.st.sx),true
 		}
 	}
 	if res.reject != .None {
@@ -382,20 +400,31 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 }
 
 @(private)
-over_plot :: proc(s: ^Scene,x,y: f64) -> bool {
+plot_day :: proc(s: ^Scene,x,y: f64) -> dst.Target {
 	if inside(s,x,y) && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
 		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order)
 		if lok {
-			for p in l.plot {
+			for p,metric in l.plot {
 				px := f64(p.x)
 				py := f64(p.y - s.st.sy)
 				if x >= px && x < px + f64(p.w) && y >= py && y < py + f64(p.h) {
-					return true
+					// Like the GPUI column picker, include the empty space above a bar.
+					n := dst.days(s.st)
+					width := dst.history_width(p.w,n,s.resident)
+					local := i64(x-px)+s.st.sx
+					for i in i64(0)..<n {
+						if local < dst.col_edge(i+1,n,width) {return {.Day,i,dst.Metric(metric)}}
+					}
 				}
 			}
 		}
 	}
-	return false
+	return {}
+}
+
+@(private)
+over_plot :: proc(s: ^Scene,x,y: f64) -> bool {
+	return plot_day(s,x,y).kind == .Day
 }
 
 on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Error) {
@@ -418,7 +447,13 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 	if s != nil && s.resident && kind != .Leave {
 		if abs(x) > 1e8 {return Outcome{reject=.Invalid},.None}
 		ev.qx = i64(x*256)
-		ev.over_plot = kind == .Down && over_plot(s,x,y)
+		if kind == .Move || kind == .Enter || kind == .Down {
+			day := plot_day(s,x,y)
+			if day.kind == .Day {
+				ev.over_plot = true
+				ev.target = day
+			}
+		}
 	}
 	return dispatch(s,ev)
 }

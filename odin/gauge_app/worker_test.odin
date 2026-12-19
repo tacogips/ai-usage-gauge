@@ -230,3 +230,35 @@ parse_startup_routes :: proc(t: ^testing.T) {
 	_, invalid := parse(args[:6], context.allocator)
 	testing.expect(t, invalid == .Usage)
 }
+
+@(test)
+historical_chart_preserves_live_spend :: proc(t: ^testing.T) {
+	dir := g1_dir(t,"historical")
+	defer os.remove_all(dir)
+	path := fmt.tprintf("%s/a.jsonl",dir)
+	state := fmt.tprintf("%s/state",dir)
+	testing.expect(t,os.make_directory_all(state) == nil)
+	g1_write(t,path,claude_line("current",100_000))
+	g1_write(t,path,`{"type":"assistant","timestamp":"2023-12-02T12:00:00Z","sessionId":"old","requestId":"old","message":{"role":"assistant","id":"old","model":"claude-opus-4","usage":{"input_tokens":3000,"output_tokens":0}}}`+"\n",true)
+	cfg,err := parse([]string{"--state-dir",state,"--claude",path},context.allocator)
+	if !testing.expect_value(t,err,Config_Error.None) {return}
+	defer destroy_config(&cfg)
+	w: Worker
+	if !testing.expect(t,init_worker(&w,&cfg,context.allocator)) {return}
+	defer destroy_worker(&w)
+	w.fixed_now,w.fixed_secs = true,G1_NOON+3600
+	job := Job{epoch=1,enabled_mask=SRC_CLAUDE_BIT,cycle=.Daily,binding_key=binding_key_for(&cfg,SRC_CLAUDE_BIT)}
+	for lag,i in ([3]i64{0,30,0}) {
+		mem.arena_free_all(&w.arena)
+		job.id,job.history_days = u64(i+1),lag
+		res := refresh(&w,job,worker_stop(&w),mem.arena_allocator(&w.arena))
+		if !testing.expectf(t,res.outcome == .Ok,"lag %v error %v",lag,res.diagnostic) {return}
+		p := &res.projection
+		if !testing.expect_value(t,p.cell_count,1) {return}
+		testing.expect_value(t,p.cells[0].input,u64(3000 if lag==30 else 100000))
+		testing.expect_value(t,p.cells[0].date_ordinal,p.today_ordinal-lag)
+		testing.expect_value(t,p.sel_end.secs-p.sel_start.secs,i64(30*86400))
+		want,_ := SW.decimal_make(150 * 10_000_000_000,12,false)
+		testing.expect(t,p.has_spend && SW.decimal_cmp(p.spend,want)==0)
+	}
+}

@@ -660,7 +660,14 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
 	title := dst.Rect_I{plot_doc.x-dst.GUTTER, b.l.chart_top[ci], plot_doc.w+dst.GUTTER, dst.CHART_TITLE_H}
-	b_label(b, "Daily cost (USD)" if ci == 0 else "Daily tokens", abs_to_screen(b, title), b.vp, SIZE_BODY, C_TEXT, .Left)
+	heading := "Daily cost (USD)" if ci == 0 else "Daily tokens"
+	if b.resident && b.st.hover.kind == .Day && b.st.hover.metric == metric {
+		i := int(b.st.hover.index)
+		date := b.src.dates[DAYS-int(n)+i]
+		value := usd(b,v.days[i].t.cost) if ci == 0 else token_label(b,v.days[i].tokens)
+		heading = fmts(b,"%02d/%02d  ·  %s",date.month,date.day,value)
+	}
+	b_label(b,heading,abs_to_screen(b,title),b.vp,SIZE_BODY,C_TEXT,.Left)
 	b_fill(b, plot, PLOT_DARK if b.resident else C_PLOT)
 	b_fill(b, dst.Rect_I{plot.x, plot.y + plot.h, plot.w, 1}, C_GRID)
 

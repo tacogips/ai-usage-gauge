@@ -253,6 +253,7 @@ Mailbox :: struct {
 	close_reason:                                                   win.Reason,
 	close_appearance:                                               win.Appearance,
 	toolbar: ds.Toolbar,
+	period_days: i64,
 	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
 	panel_key_count:  u8,
 	panel_overflow:   bool,
@@ -649,7 +650,12 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 		case .Up:
 			if a.tool_pressed != .None {
 				if a.tool_pressed == hit && a.tool_generation == generation && a.mb.toolbar == .None {
-					a.mb.toolbar = hit
+					switch hit {
+					case .Previous,.Next:
+						days := dst.days(ds.observe(&a.sc).state)
+						a.mb.period_days = -days if hit == .Previous else days
+					case .None,.Settings,.Refresh,.Group,.Latest: a.mb.toolbar = hit
+					}
 					a.mb.inputs += 1
 				}
 				a.tool_pressed = .None
@@ -672,7 +678,13 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	case .Up:
 		k = .Up
 	}
+	before := ds.observe(&a.sc).state.range
 	out, err := ds.on_pointer(&a.sc, k, e.x, e.y)
+	if err == .None && out.reject == .None {
+		st := ds.observe(&a.sc).state
+		if out.period != 0 {a.mb.period_days = out.period*dst.days(st)}
+		if st.range != before {a.mb.toolbar = .Latest}
+	}
 	if k == .Up && err == .None && out.reject == .None {
 		a.scope.panel_order = ds.observe(&a.sc).state.order
 	}
