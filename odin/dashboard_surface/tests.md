@@ -119,3 +119,10 @@ stock material yielded 30 and 29, and the tint-corrected material yielded
 157 and 125. This tests the composited desktop, which a Metal texture
 readback or an isolated window capture cannot measure. If another window
 obscures the patch, rerun on an unobstructed desktop.
+
+On 2026-12-19 the two-patch probe at 6a2ad36 passed on the unlocked
+macOS desktop with Gekko 748a57f. The upper patch changed from red to
+blue and the lower patch from blue to red. Both had a red-channel delta
+of 157 and a blue-channel delta of 125 after normalizing the direction
+of the swap. These measurements cover the dashboard gutter, not the
+more opaque chart, cards or settings panel.
