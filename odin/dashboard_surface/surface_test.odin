@@ -23,7 +23,7 @@ oracle_allowed :: proc(prev, s: Sample) -> bool {
 
 oracle_alpha :: proc(s: Sample, p: Page) -> u8 {
 	if s == .Blur {
-		return 44 if p == .Dashboard else 88
+		return 44
 	}
 	if s == .Reduced || s == .Unsupported {
 		return 100
@@ -68,7 +68,7 @@ straight_guards_and_values :: proc(t: ^testing.T) {
 	blur_dash := decide(State{.Invalid}, .Blur, .Dashboard)
 	testing.expect_value(t, straight(blur_dash), [4]f32{0.12, 0.13, 0.16, 0.44})
 	blur_set := decide(State{.Blur}, .Blur, .Settings)
-	testing.expect_value(t, straight(blur_set), [4]f32{0.07, 0.08, 0.10, 0.88})
+	testing.expect_value(t, straight(blur_set), [4]f32{0.12, 0.13, 0.16, 0.44})
 	solid := decide(State{.Blur}, .Reduced, .Dashboard)
 	testing.expect_value(t, straight(solid), [4]f32{0.12, 0.13, 0.16, 1})
 	rejected := decide(State{.Reduced}, .Blur, .Dashboard)
@@ -95,7 +95,7 @@ sticky_solid_and_fresh_reset :: proc(t: ^testing.T) {
 	}
 	// Fresh open reset permits Blur again, and repetition is idempotent.
 	fresh := decide(State{}, .Blur, .Settings)
-	testing.expect(t, fresh.ok && fresh.alpha_pct == 88, "fresh attempt accepts blur")
+	testing.expect(t, fresh.ok && fresh.alpha_pct == 44, "fresh attempt accepts blur")
 	again := decide(fresh.next, .Blur, .Dashboard)
 	testing.expect(t, again.ok && again.next == fresh.next && again.alpha_pct == 44, "blur repetition idempotent")
 }

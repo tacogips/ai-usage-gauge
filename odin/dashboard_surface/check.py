@@ -80,7 +80,7 @@ def oracle_table() -> dict[str, str]:
 
     def alpha(s, p):
         if s == "Blur":
-            return 44 if p == "Dashboard" else 88
+            return 44
         return 100 if s in ("Reduced", "Unsupported") else 0
 
     out = {}
@@ -153,8 +153,8 @@ def mutations(scratch_root: Path) -> list[tuple[str, str, str, str]]:
          "case .Reduced:\n\t\treturn s == .Reduced",
          "case .Reduced:\n\t\treturn s == .Reduced || s == .Blur"),
         ("alpha", "odin/dashboard_surface/surface.odin",
-         "return 44 if p == .Dashboard else 88",
-         "return 83 if p == .Dashboard else 88"),
+         "return 44",
+         "return 83"),
         ("occluding-fill", "odin/dashboard_scene/build.odin",
          "if !b.resident {",
          "if true {"),

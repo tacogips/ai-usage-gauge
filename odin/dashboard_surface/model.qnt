@@ -38,7 +38,7 @@ module dashboard_surface {
 
   pure def alphaOf(s: str, p: str): int =
     if (s == "Blur" and p == "Dashboard") 44
-    else if (s == "Blur" and p == "Settings") 88
+    else if (s == "Blur" and p == "Settings") 44
     else if (s == "Reduced" or s == "Unsupported") 100
     else 0
 
@@ -105,7 +105,8 @@ module dashboard_surface {
     and st.accepted == permit and st.fault == (drawing and not(permit))
     and st.last == (if (permit) st.sample else st.prior)
     and st.alpha == (if (not(permit)) 0 else if (st.sample != "Blur") 100
-                     else if (st.page == "Dashboard") 44 else 88)
+                     else 44)
+    and alphaOf(st.sample, "Dashboard") == alphaOf(st.sample, "Settings")
 
   run blur_run =
     init.then(doStep("Blur", "Dashboard"))
@@ -133,11 +134,11 @@ module dashboard_surface {
 
   run resize_run =
     init.then(doStep("Blur", "Dashboard")).then(doResize("Blur", "Settings"))
-      .expect(st.accepted and st.alpha == 88 and st.last == "Blur" and st.op == "Resize")
+      .expect(st.accepted and st.alpha == 44 and st.last == "Blur" and st.op == "Resize")
 
   run panel_run =
     init.then(doStep("Blur", "Dashboard")).then(doPanel("Blur"))
-      .expect(st.accepted and st.alpha == 88 and st.page == "Settings" and st.op == "Panel")
+      .expect(st.accepted and st.alpha == 44 and st.page == "Settings" and st.op == "Panel")
 
   run close_reopen_run =
     init.then(doStep("Reduced", "Dashboard")).then(doClose).then(doReopen("Blur", "Dashboard"))

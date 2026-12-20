@@ -51,7 +51,7 @@ and their explicit config, chrome and paint requests alone.
 
 | Surface | Transparent titlebar | Fallback | Sample | Dashboard / settings alpha percent |
 | --- | --- | --- | --- | --- |
-| Blurred | false | None | Blur | 44 / 88 |
+| Blurred | false | None | Blur | 44 / 44 |
 | Opaque | false | Reduced_Transparency | Reduced | 100 / 100 |
 | Opaque | false | Unsupported_Material | Unsupported | 100 / 100 |
 
@@ -74,7 +74,7 @@ Use light text on dark translucent panels. Draw card fills at 32% and plot fills
 Test text and data bars against their immediate fields on both black and
 white backings. Require at least 4.5:1 for text and 3:1 for data bars.
 Test the inner focus stroke, hover and amber pin independently. The
-44% dashboard clear and 48% panels must both transmit background light.
+Shared 44% Dashboard and Settings clear and 48% panels must both transmit background light.
 Keep the clear fully opaque when the host cannot supply blur.
 Gekko's surface value does not describe system light/dark theme.
 

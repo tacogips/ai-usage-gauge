@@ -5,15 +5,6 @@ import dst "state"
 import po "panel_order"
 import ui "../../vendor/gekko/ui"
 
-INK :: Color{0.97,0.97,0.99,1}
-DIM :: Color{0.80,0.82,0.86,1}
-MINT :: Color{0.25,0.85,0.65,1}
-LILAC :: Color{0.57,0.63,1,1}
-GLASS :: Color{0.025,0.035,0.055,0.48}
-TILE :: Color{0.18,0.19,0.22,0.32}
-BUTTON :: Color{0.17,0.18,0.20,1}
-PLOT_DARK :: Color{0.07,0.08,0.10,0.40}
-
 rounded :: proc(b: ^Builder, r: dst.Rect_I, radius: int, c: Color) {
 	if r.w <= 0 || r.h <= 0 || r.y >= b.vp.h || r.y+r.h <= 0 { return }
 	sc := int(b.st.vp.scale)
@@ -39,11 +30,11 @@ rounded :: proc(b: ^Builder, r: dst.Rect_I, radius: int, c: Color) {
 }
 
 glass_panel :: proc(b: ^Builder, r: dst.Rect_I) {
-	rounded(b, abs_to_screen(b,r), 11, GLASS)
+	rounded(b, abs_to_screen(b,r), PANEL_RADIUS, GLASS)
 }
 
 card_fill :: proc(b: ^Builder, r: dst.Rect_I) {
-	if b.resident { rounded(b,r,7,TILE) } else { b_fill(b,r,C_CARD) }
+	if b.resident { rounded(b,r,CARD_RADIUS,TILE) } else { b_fill(b,r,C_CARD) }
 }
 
 panel_text :: proc(b: ^Builder, s: string, r: dst.Rect_I, size: f64, c: Color, align := Align.Left) {
@@ -54,10 +45,10 @@ sidebar_button :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, name: string, s
 	r := abs_to_screen(b,slot)
 	if r.y+r.h <= 0 || r.y >= b.vp.h { return }
 	if selected {
-		rounded(b,r,6,{0.36,0.67,1,1})
-		rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},5,{0.23,0.32,0.42,1})
+		rounded(b,r,BUTTON_RADIUS+1,SELECT_BORDER)
+		rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},BUTTON_RADIUS,SELECT_FILL)
 	} else {
-		rounded(b,r,5,BUTTON)
+		rounded(b,r,BUTTON_RADIUS,BUTTON)
 	}
 	b_target(b,r,id,{})
 	if swatch >= 0 {
@@ -67,7 +58,7 @@ sidebar_button :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, name: string, s
 		b_label(b,name,r,r,12,INK if selected else DIM,.Center)
 	}
 	if focused {
-		b_ring(b,r,2,{0.45,0.72,1,1})
+		b_ring(b,r,2,FOCUS_RING)
 		b_ring(b,{r.x+2,r.y+2,r.w-4,r.h-4},2,C_WHITE)
 	}
 }
@@ -77,13 +68,13 @@ compose_sidebar :: proc(b: ^Builder) {
 	compact := l.w < 740
 	glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
 	panel_text(b,"Filters",{32,25,198,32},16,INK)
-	b_fill(b,abs_to_screen(b,{32,66,201,1}),{1,1,1,0.12})
+	b_fill(b,abs_to_screen(b,{32,66,201,1}),DIVIDER)
 	panel_text(b,"Date Range",{32,77,102,24},13,DIM)
 	for action,j in ([3]Toolbar{.Previous,.Next,.Latest}) {
 		slot := toolbar_slot(l.w,action)
 		enabled := j==0 || b.src.history_days > 0
 		icons := [3]string{"‹","›","»"}
-		rounded(b,abs_to_screen(b,slot),5,BUTTON)
+		rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
 		panel_text(b,icons[j],slot,18,INK if enabled else Color{0.48,0.50,0.54,1},.Center)
 	}
 	names := [3]string{"Today","Week","Month"}
@@ -92,9 +83,9 @@ compose_sidebar :: proc(b: ^Builder) {
 		id := reg_id(b,.Range,.Cost,i,"")
 		sidebar_button(b,dst.range_slot(l,i),id,label,i64(b.st.range)==i,b.st.focus==dst.Focus{.Range,i})
 	}
-	b_fill(b,abs_to_screen(b,{32,152,201,1}),{1,1,1,0.12})
+	b_fill(b,abs_to_screen(b,{32,152,201,1}),DIVIDER)
 	group := toolbar_slot(l.w,.Group)
-	rounded(b,abs_to_screen(b,group),5,BUTTON)
+	rounded(b,abs_to_screen(b,group),BUTTON_RADIUS,BUTTON)
 	panel_text(b,group_title(b),{group.x+10,group.y,104,28},13,INK)
 	panel_text(b,"↻",{group.x+114,group.y,24,28},15,DIM,.Center)
 	sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0,b.st.focus==dst.Focus{.Provider,0})
@@ -117,7 +108,7 @@ compose_sidebar :: proc(b: ^Builder) {
 	if !compact {panel_text(b,summary,{l.left,14,l.cw-74,46},13,DIM)}
 	for action in ([2]Toolbar{.Settings,.Refresh}) {
 		slot := toolbar_slot(l.w,action)
-		rounded(b,abs_to_screen(b,slot),5,BUTTON)
+		rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
 		panel_text(b,"⚙" if action == .Settings else "↻",slot,18,INK,.Center)
 	}
 	glass_panel(b,l.sections[.Overview])
@@ -231,7 +222,7 @@ subscription_panel :: proc(b: ^Builder) {
 	names := [5]string{"Claude Code","Codex","Gemini","Kiro","Muse"}
 	for item,i in b.src.subscriptions.items[:b.src.subscriptions.count] {
 		slot := dst.Rect_I{section.x+16+i64(i)%l.sub_cols*(l.sub_width+dst.GAP),top+44+i64(i)/l.sub_cols*112,l.sub_width,100}
-		rounded(b,abs_to_screen(b,slot),7,TILE)
+		rounded(b,abs_to_screen(b,slot),CARD_RADIUS,TILE)
 		name := names[item.provider]
 		if item.stale { name = fmts(b,"%s  ·  Not current",name) }
 		panel_text(b,name,{slot.x+12,slot.y+7,slot.w-24,20},13,INK)

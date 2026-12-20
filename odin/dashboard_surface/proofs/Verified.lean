@@ -15,7 +15,7 @@ The theorems establish the formal obligations of `odin/dashboard_surface/design.
      resetting live state.
    - Exact alpha values and bounds: accepted plans produce exact `alphaOf s p`
      within `[44, 100]`; transmitting (`alphaPct < 100`) iff entering or staying
-     in `.Blur` (`44` for Dashboard, `88` for Settings); solid rows produce `100`.
+     in `.Blur` (`44` for Dashboard, `44` for Settings); solid rows produce `100`.
    - Page independence: `Page` affects RGB/alpha selection only, never
      acceptance or `next` state.
    - Idempotence of repetition for any accepted sample.
@@ -98,7 +98,7 @@ def allowed : Sample → Sample → Bool
 /-- Exact integer straight-alpha percentage (0..100) for each sample and page. -/
 def alphaOf : Sample → Page → Nat
   | .Blur,        .Dashboard => 44
-  | .Blur,        .Settings  => 88
+  | .Blur,        .Settings  => 44
   | .Reduced,     _          => 100
   | .Unsupported, _          => 100
   | .Invalid,     _          => 0
@@ -167,11 +167,16 @@ theorem decide_transmitting_iff (prev : State) (s : Sample) (p : Page) :
   rcases prev with ⟨last⟩
   cases last <;> cases s <;> cases p <;> simp [decide, allowed, alphaOf]
 
+theorem page_preserves_alpha (prev : State) (s : Sample) :
+    (decide prev s .Dashboard).alphaPct = (decide prev s .Settings).alphaPct := by
+  cases prev with
+  | mk last => cases last <;> cases s <;> decide
+
 theorem decide_blur_alphas (prev : State) (hprev : prev.last = .Invalid ∨ prev.last = .Blur) :
     (decide prev .Blur .Dashboard).ok = true ∧
     (decide prev .Blur .Dashboard).alphaPct = 44 ∧
     (decide prev .Blur .Settings).ok = true ∧
-    (decide prev .Blur .Settings).alphaPct = 88 := by
+    (decide prev .Blur .Settings).alphaPct = 44 := by
   rcases prev with ⟨last⟩
   rcases hprev with rfl | rfl <;> simp [decide, allowed, alphaOf]
 

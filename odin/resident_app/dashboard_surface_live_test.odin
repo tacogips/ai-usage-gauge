@@ -164,7 +164,7 @@ surface_s1 :: proc(c: ^Surface_Ctx) {
 	// Resize and page switches while latched in Blur keep the blur row.
 	for page in ([2]dsurf.Page{.Dashboard, .Settings}) {
 		bp := dsurf.decide(st, decode_surface(bd.refresh(blur, false)), page)
-		surface_check(c, bp.ok && bp.next.last == .Blur && bp.alpha_pct == (44 if page == .Dashboard else 88), "s1_blur_page_sticky")
+		surface_check(c, bp.ok && bp.next.last == .Blur && bp.alpha_pct == 44, "s1_blur_page_sticky")
 	}
 	// Invalid tuples never decode to a submittable sample.
 	surface_check(c, decode_surface(win.Appearance{}) == .Invalid, "s1_zero_invalid")
@@ -666,25 +666,20 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			} else {surface_check(c,false,"s2_plot_baseline")}
 		}
 	}
-	// Settings scene: empty committed window + production labels over the
-	// transmitting settings clear, captured through public gp.capture.
-	swin: ui.Window
-	ui.window_init(&swin, context.allocator)
-	defer ui.window_close(&swin)
-	svp := ui.Rect{left = 0, top = 0, width = 960, height = 720}
-	surface_check(c, ui.begin_frame(&swin, svp) == .None, "s2_settings_begin")
-	_, ferr := ui.commit_frame(&swin)
-	surface_check(c, ferr == .None, "s2_settings_empty_commit")
+	// Render the same settings panel and controls as the resident window.
+	settings := Attempt{settings_win_ready = true, panel = surface_panel(true, .Budget)}
+	ui.window_init(&settings.settings_win, context.allocator)
+	defer ui.window_close(&settings.settings_win)
+	surface_check(c, commit_settings_scene(&settings, 960, 720), "s2_settings_commit")
+	settings_ink := [3]f32{0.97, 0.97, 0.99}
 	sp: gp.Painter
 	se := gp.init(&sp, gp.Config{max_quads = MAX_QUADS, max_labels = PANEL_MAX_LABELS}, context.allocator)
 	surface_check(c, se == .None, "s2_settings_painter")
 	if se == .None {
 		defer gp.destroy(&sp)
-		buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
-		panel := surface_panel(true, .Budget)
-		labels, n := settings_labels(&panel, 960, 720, &buf)
+		labels, n := settings_labels(&settings.panel, 960, 720, &settings.panel_label_text)
 		set_clear := dsurf.straight(dsurf.decide(dsurf.State{}, .Blur, .Settings))
-		spx, sce := gp.capture(&sp, gp.Scene{scene = &swin, generation = 1, width = 960, height = 720, scale = 1, clear = set_clear, labels = labels[:n]})
+		spx, sce := gp.capture(&sp, gp.Scene{scene = &settings.settings_win, generation = 1, width = 960, height = 720, scale = 1, clear = set_clear, labels = labels[:n]})
 		surface_check(c, sce == .None && surface_capture_ok(spx, 960, 720), "s2_capture_settings")
 		if sce == .None {
 			defer gp.release(&spx)
@@ -692,18 +687,21 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			ok_gap := surface_close_byte(gr, set_clear[0] * set_clear[3]) && surface_close_byte(gg, set_clear[1] * set_clear[3]) && surface_close_byte(gb, set_clear[2] * set_clear[3])
 			expected_a := int(math.round(255 * f64(set_clear[3])))
 			surface_check(c, ok_gap && ga >= expected_a - 1 && ga <= expected_a + 1, "s2_settings_gap")
-			surface_check(c, surface_count_color(spx, {0.92, 0.94, 0.97}) > 20, "s2_settings_ink")
+			surface_check(c, surface_count_color(spx, settings_ink) > 20, "s2_settings_ink")
 			fmt.printfln("SURFACE_EVIDENCE s2 settings_gap_rgba=%d,%d,%d,%d", gr, gg, gb, ga)
-			// Captured settings gap composites over both backings and
-			// captured settings-label contrast over both composites.
+			// The outer gap remains transparent over both backings.
 			sgb := surface_composite(gb, gg, gr, ga, 0)
 			sgw := surface_composite(gb, gg, gr, ga, 255)
 			surface_check(c, surface_close3(sgb, surface_ref_composite(set_clear, 0), 2) && surface_close3(sgw, surface_ref_composite(set_clear, 255), 2), "s2_settings_gap_composite")
 			surface_check(c, math.abs(sgb[0] - sgw[0]) > 5, "s2_settings_gap_separates")
-			label_s, label_ok := surface_log_sample("settings_label", spx, {0.92, 0.94, 0.97})
+			// Sample the glass next to the title. The outer gap is not the
+			// background behind the glyphs.
+			sb, sg, sr, sa := surface_pixel(spx, 360, 23)
+			surface_check(c, surface_alpha_ok(sa, 0.48 + 0.52 * set_clear[3]), "s2_settings_glass")
+			label_s, label_ok := surface_log_sample("settings_label", spx, settings_ink)
 			set_c := min(
-				surface_contrast_bytes(surface_composite(label_s.b, label_s.g, label_s.r, label_s.a, 0), sgb),
-				surface_contrast_bytes(surface_composite(label_s.b, label_s.g, label_s.r, label_s.a, 255), sgw),
+				surface_contrast_bytes(surface_composite(label_s.b, label_s.g, label_s.r, label_s.a, 0), surface_composite(sb, sg, sr, sa, 0)),
+				surface_contrast_bytes(surface_composite(label_s.b, label_s.g, label_s.r, label_s.a, 255), surface_composite(sb, sg, sr, sa, 255)),
 			)
 			fmt.printfln("SURFACE_EVIDENCE s2 settings_contrast=%.2f", set_c)
 			surface_check(c, label_ok && set_c >= 4.5, "s2_settings_contrast")
@@ -711,7 +709,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		// Solid-fallback settings capture: the Reduced latch submits the
 		// opaque settings clear, backing-independent at alpha 1.
 		solid_set := dsurf.straight(dsurf.decide(dsurf.State{}, .Reduced, .Settings))
-		spx2, sce2 := gp.capture(&sp, gp.Scene{scene = &swin, generation = 2, width = 960, height = 720, scale = 1, clear = solid_set, labels = labels[:n]})
+		spx2, sce2 := gp.capture(&sp, gp.Scene{scene = &settings.settings_win, generation = 2, width = 960, height = 720, scale = 1, clear = solid_set, labels = labels[:n]})
 		surface_check(c, sce2 == .None && surface_capture_ok(spx2, 960, 720), "s2_capture_settings_solid")
 		if sce2 == .None {
 			defer gp.release(&spx2)
@@ -723,14 +721,15 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		}
 		// 2x settings capture on the same painter/scene: pixel dimensions
 		// double, gap premultiply and alpha follow the straight clear.
-		spx3, sce3 := gp.capture(&sp, gp.Scene{scene = &swin, generation = 3, width = 960, height = 720, scale = 2, clear = set_clear, labels = labels[:n]})
+		surface_check(c, commit_settings_scene(&settings, 960, 720, 2), "s2_settings_commit_2x")
+		spx3, sce3 := gp.capture(&sp, gp.Scene{scene = &settings.settings_win, generation = 3, width = 960, height = 720, scale = 2, clear = set_clear, labels = labels[:n]})
 		surface_check(c, sce3 == .None && surface_capture_ok(spx3, 1920, 1440), "s2_capture_settings_2x")
 		if sce3 == .None {
 			defer gp.release(&spx3)
 			hb, hg, hr, ha := surface_pixel(spx3, 2, 2)
 			hok := surface_close_byte(hr, set_clear[0] * set_clear[3]) && surface_close_byte(hg, set_clear[1] * set_clear[3]) && surface_close_byte(hb, set_clear[2] * set_clear[3]) && surface_alpha_ok(ha, set_clear[3])
 			surface_check(c, hok, "s2_settings_gap_2x")
-			surface_check(c, surface_count_color(spx3, {0.92, 0.94, 0.97}) > 20, "s2_settings_ink_2x")
+			surface_check(c, surface_count_color(spx3, settings_ink) > 20, "s2_settings_ink_2x")
 			surface_check(c, surface_close3(surface_composite(hb, hg, hr, ha, 255), surface_ref_composite(set_clear, 255), 2), "s2_settings_gap_composite_2x")
 		}
 	}

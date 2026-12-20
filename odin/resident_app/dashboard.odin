@@ -293,7 +293,7 @@ Attempt :: struct {
 	settings_gen:                            u64,
 	settings_win:                            ui.Window,
 	settings_win_ready:                      bool,
-	settings_committed_w, settings_committed_h: f64,
+	settings_committed_w, settings_committed_h, settings_committed_scale: f64,
 	settings_dirty: bool,
 	settings_pressed: Panel_Target,
 	usage_pressed: u8,
@@ -494,18 +494,18 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 
 // The settings painter owns the control backgrounds and text.
 @(private = "package")
-commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
+commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64, scale: f64 = 1) -> bool {
 	if !a.settings_win_ready { return false }
 	vp := ui.Rect{left = 0, top = 0, width = f32(width), height = f32(height)}
 	if ui.begin_frame(&a.settings_win, vp) != .None { return false }
-	if !settings_chrome(a,width,height) {
+	if !settings_chrome(a,width,height,int(clamp(scale,1,2))) {
 		ui.abort_frame(&a.settings_win)
 		return false
 	}
 	_, err := ui.commit_frame(&a.settings_win)
 	if err != .None { return false }
 	a.settings_dirty = false
-	a.settings_committed_w, a.settings_committed_h = width, height
+	a.settings_committed_w, a.settings_committed_h, a.settings_committed_scale = width, height, scale
 	return true
 }
 
@@ -514,8 +514,8 @@ draw_settings_page :: proc(a: ^Attempt, frame: win.Frame, clear: [4]f32) -> gp.E
 	if a.settings_gen == max(u64) { return .Capacity }
 	if !a.settings_win_ready { return .Bad_Input }
 	// Recommit when the viewport moved (resize while panel active).
-	if a.settings_dirty || frame.metrics.width != a.settings_committed_w || frame.metrics.height != a.settings_committed_h {
-		if !commit_settings_scene(a, frame.metrics.width, frame.metrics.height) { return .Bad_Input }
+	if a.settings_dirty || frame.metrics.width != a.settings_committed_w || frame.metrics.height != a.settings_committed_h || frame.metrics.scale != a.settings_committed_scale {
+		if !commit_settings_scene(a, frame.metrics.width, frame.metrics.height, frame.metrics.scale) { return .Bad_Input }
 	}
 	labels, n := settings_labels(&a.panel, frame.metrics.width, frame.metrics.height, &a.panel_label_text)
 	a.settings_gen += 1

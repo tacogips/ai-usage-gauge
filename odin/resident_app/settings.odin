@@ -6,6 +6,7 @@ package resident_app
 // bounded attempt key mailbox, and label construction for the separate
 // attempt-owned settings painter. See gauge_app/design.md.
 
+import ds "../dashboard_scene"
 import gp "gekko:scene_paint"
 import win "gekko:window"
 import ui "gekko:ui"
@@ -149,7 +150,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	labels: [PANEL_MAX_LABELS]gp.Label
 	n := 0
 	if width < 300 || height < 300 {
-		labels[0] = {text="Enlarge window for settings",baseline={12,26},size_pt=12,tint=INK,clip={0,0,f32(width),f32(height)}}
+		labels[0] = {text="Enlarge window for settings",baseline={12,26},size_pt=12,tint=ds.INK,clip={0,0,f32(width),f32(height)}}
 		return labels,1
 	}
 	l := settings_layout(width,height)
@@ -158,28 +159,28 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		out[n^] = {text=text, baseline={f64(r.left)+dx,f64(r.top+r.height/2)+size*0.34},size_pt=size,tint=color,clip=r}
 		n^ += 1
 	}
-	add(labels[:],&n,"Settings",{l.x,8,l.w-110,34},21,INK,0)
-	add(labels[:],&n,"‹  Dashboard",panel_bounds(.Back,width,height),13,INK,12)
-	add(labels[:],&n,"Budget & sources",settings_tab(width,height,false),13,INK,12)
-	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),13,INK,12)
+	add(labels[:],&n,"Settings",{l.x,8,l.w-110,34},16,ds.INK,0)
+	add(labels[:],&n,"‹  Dashboard",panel_bounds(.Back,width,height),13,ds.INK,12)
+	add(labels[:],&n,"Budget & sources",settings_tab(width,height,false),12,ds.DIM if p.usage_open else ds.INK,12)
+	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),12,ds.INK if p.usage_open else ds.DIM,12)
 	if p.usage_open {
 		hint := "Menu shows details on click. Value includes the icon and % or balance. Saves automatically." if width >= 600 else "Changes save automatically."
 		if height >= 390 {
 			if p.feedback_len > 0 {hint = panel_text(p.feedback[:],p.feedback_len)}
-			add(labels[:],&n,copy_label_text(&buf[n],{hint}),{l.x,87,l.w,20},12,MUTED,0)
+			add(labels[:],&n,copy_label_text(&buf[n],{hint}),{l.x,87,l.w,20},12,ds.DIM,0)
 		}
 		headings := [3]string{"Menu","Icon","Value"}
 		if width >= 570 {headings = {"Expanded menu","Menu bar icon","Icon + value"}}
 		for title,i in headings {
 			r := usage_bounds(u8(i+2),width,height)
-			add(labels[:],&n,title,{r.left,r.top-22,r.width,21},12,MUTED,6)
+			add(labels[:],&n,title,{r.left,r.top-22,r.width,21},12,ds.DIM,6)
 		}
 		names := [len(USAGE_ROWS)]string{"Claude 5h","Claude weekly","Claude credit","Codex 5h","Codex weekly","Codex credit","Gemini 5h","Gemini weekly","Muse 5h","Muse weekly","Kiro credit"}
 		for id in u8(2)..=u8(USAGE_NONE) {
 			r := usage_bounds(id,width,height)
 			if (id-2)%3 == 0 {
 				name := "Menu usage" if id == USAGE_ALL else names[(id-2)/3]
-				add(labels[:],&n,name,{l.x,r.top,124,r.height},13,INK,0)
+				add(labels[:],&n,name,{l.x,r.top,124,r.height},13,ds.INK,0)
 			}
 			title := "✓  On" if usage_on(p,id) else "Off"
 			if width >= 570 && id < USAGE_ALL {
@@ -190,12 +191,12 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			}
 			if id == USAGE_ALL {title = "Show all" if width >= 570 else "All"}
 			if id == USAGE_NONE {title = "Hide all" if width >= 570 else "None"}
-			add(labels[:],&n,title,r,12,INK)
+			add(labels[:],&n,title,r,12,ds.INK if usage_on(p,id) else ds.DIM)
 		}
 		return labels,n
 	}
-	add(labels[:],&n,"Budget & refresh",{l.x,l.top-24,l.w,23},14,INK,0)
-	add(labels[:],&n,"Data sources",{l.x,l.top+3*l.pitch+l.gap-22,l.w,21},14,INK,0)
+	add(labels[:],&n,"Budget & refresh",{l.x,l.top-24,l.w,23},14,ds.INK,0)
+	add(labels[:],&n,"Data sources",{l.x,l.top+3*l.pitch+l.gap-22,l.w,21},14,ds.INK,0)
 	for target in Panel_Target {
 		if target == .None || target == .Back || target == .Cancel_Refresh && !p.in_flight {continue}
 		r := panel_bounds(target,width,height)
@@ -228,16 +229,16 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			box := ui.Rect{l.x+14,r.top,r.left-l.x-20,r.height}
 			if hint != "" && width >= 570 && l.pitch >= 44 {
 				box.top -= 9
-				add(labels[:],&n,hint,{box.left,box.top+18,box.width,box.height},11,MUTED,0)
+				add(labels[:],&n,hint,{box.left,box.top+18,box.width,box.height},11,ds.DIM,0)
 			}
-			add(labels[:],&n,title,box,13,INK,0)
+			add(labels[:],&n,title,box,13,ds.INK,0)
 		}
-		add(labels[:],&n,copy_label_text(&buf[n],{value}),r,13,INK if panel_enabled(p,target) else MUTED,10)
+		add(labels[:],&n,copy_label_text(&buf[n],{value}),r,13,ds.INK if panel_enabled(p,target) else ds.DIM,10)
 	}
 	msg := "Apply updates this session. Discard returns to the dashboard."
 	if width < 510 {msg = "Apply updates this session."}
 	if p.feedback_len > 0 {msg = panel_text(p.feedback[:],p.feedback_len)}
 	if p.error_len > 0 {msg = panel_text(p.error[:],p.error_len)}
-	if l.foot-l.top-6*l.pitch-l.gap >= 26 {add(labels[:],&n,copy_label_text(&buf[n],{msg}),{l.x,l.foot-27,l.w,24},12,ui.Color{1,0.58,0.46,1} if p.error_len > 0 else MUTED,0)}
+	if l.foot-l.top-6*l.pitch-l.gap >= 26 {add(labels[:],&n,copy_label_text(&buf[n],{msg}),{l.x,l.foot-27,l.w,24},12,ui.Color{1,0.58,0.46,1} if p.error_len > 0 else ds.DIM,0)}
 	return labels,n
 }

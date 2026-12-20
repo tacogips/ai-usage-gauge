@@ -81,8 +81,8 @@ directed_checks :: proc() {
 	expect(p.ok && p.alpha_pct == 100 && p.next.last == .Reduced, "downgrade")
 	p2 := S.decide(p.next, .Blur, .Dashboard)
 	expect(!p2.ok && p2.alpha_pct == 0 && p2.next.last == .Reduced, "latched reduced")
-	expect(S.straight(p) == [4]f32{0.07, 0.08, 0.10, 1}, "solid settings straight")
-	expect(S.straight(S.decide(S.State{}, .Blur, .Settings)) == [4]f32{0.07, 0.08, 0.10, 0.88}, "blur settings straight")
+	expect(S.straight(p) == [4]f32{0.12, 0.13, 0.16, 1}, "solid settings straight")
+	expect(S.straight(S.decide(S.State{}, .Blur, .Settings)) == [4]f32{0.12, 0.13, 0.16, 0.44}, "blur settings straight")
 	expect(S.straight(p2) == [4]f32{}, "rejected straight is zero")
 	// Idle exclusion: a Step while closed is a no-op record, never a draw.
 	ia, ifault, ialpha, ilast, inext, iopen := step_expected(S.State{.Blur}, false, "Step", "Blur", "Dashboard", "directed", 0)

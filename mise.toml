@@ -269,6 +269,7 @@ description = "Verify native bundle contents, launch arguments and build failure
 run = "python -B tests/gauge_bundle.py"
 
 [tasks."manual:dashboard-backdrop"]
+depends = ["build:port-raven"]
 description = "Measure actual macOS compositing behind a visible Odin dashboard (pass its PID)"
 run = '''
 set -eu
@@ -305,7 +306,7 @@ d=$(mktemp -d "$(.raven/raven home)/menu-usage.XXXXXXXX")
 .raven/raven quint check odin/gauge_app/usage.qnt
 quint test odin/gauge_app/usage.qnt --backend rust --match independenceTest
 quint run odin/gauge_app/usage.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345
-odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_NAMES=resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
+odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_NAMES=resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
 for mode in none speed; do
   odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_NAMES=main.usage_preferences,main.vendor_usage_pixels,main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/usage"
 done

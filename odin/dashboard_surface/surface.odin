@@ -29,7 +29,6 @@ Plan :: struct {
 }
 
 DASHBOARD_RGB :: [3]f32{0.12, 0.13, 0.16}
-SETTINGS_RGB :: [3]f32{0.07, 0.08, 0.10}
 
 page_valid :: proc(p: Page) -> bool {
 	return p == .Dashboard || p == .Settings
@@ -55,10 +54,10 @@ allowed :: proc(prev, s: Sample) -> bool {
 }
 
 @(private)
-alpha_of :: proc(s: Sample, p: Page) -> u8 {
+alpha_of :: proc(s: Sample) -> u8 {
 	switch s {
 	case .Blur:
-		return 44 if p == .Dashboard else 88
+		return 44
 	case .Reduced, .Unsupported:
 		return 100
 	case .Invalid:
@@ -80,7 +79,7 @@ decide :: proc(previous: State, sample: Sample, page: Page) -> Plan {
 		ok = true,
 		next = State{last = sample},
 		page = page,
-		alpha_pct = alpha_of(sample, page),
+		alpha_pct = alpha_of(sample),
 	}
 }
 
@@ -90,6 +89,6 @@ straight :: proc(plan: Plan) -> [4]f32 {
 	if !plan.ok || !page_valid(plan.page) || plan.alpha_pct > 100 {
 		return {}
 	}
-	rgb := DASHBOARD_RGB if plan.page == .Dashboard else SETTINGS_RGB
+	rgb := DASHBOARD_RGB
 	return {rgb[0], rgb[1], rgb[2], f32(plan.alpha_pct) / 100}
 }

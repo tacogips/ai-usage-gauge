@@ -2,6 +2,7 @@
 #+build darwin
 package resident_app
 
+import ds "../dashboard_scene"
 import ui "gekko:ui"
 
 // Layout and hit testing share logical point rectangles at every scale.
@@ -45,63 +46,72 @@ panel_bounds :: proc(target: Panel_Target, width,height:f64) -> ui.Rect {
 	return {}
 }
 
-settings_box :: proc(w: ^ui.Window,r:ui.Rect,radius:int,color:ui.Color) -> bool {
+// Match the dashboard's fractional corner coverage. Bound the most
+// expensive case (all menu switches selected) even on scaled displays.
+settings_box :: proc(w: ^ui.Window, r: ui.Rect, radius: int, color: ui.Color, sc: int) -> bool {
 	if r.width <= 0 || r.height <= 0 {return true}
 	k := min(radius,int(r.height/2),int(r.width/2))
 	if r.height > 2*f32(k) && ui.add_decoration(w,{r.left,r.top+f32(k),r.width,r.height-2*f32(k)},.Overlay,color) != .None {return false}
-	for i in 0..<k {
-		row,ok := ui.corner_row(k,i)
+	u := 1/f32(sc)
+	for i in 0..<k*sc {
+		row,ok := ui.corner_row(k*sc,i)
 		if !ok {return false}
-		x := f32(row.inset)+1-row.edge
-		for y in ([2]f32{r.top+f32(i),r.top+r.height-1-f32(i)}) {
-			if ui.add_decoration(w,{r.left+x,y,r.width-2*x,1},.Overlay,color) != .None {return false}
+		d := f32(row.inset)*u
+		edge := color
+		edge[3] *= row.edge
+		for y in ([2]f32{r.top+f32(i)*u,r.top+r.height-f32(i+1)*u}) {
+			if r.width > 2*(d+u) && ui.add_decoration(w,{r.left+d+u,y,r.width-2*(d+u),u},.Overlay,color) != .None {return false}
+			for x in ([2]f32{r.left+d,r.left+r.width-d-u}) {
+				if ui.add_decoration(w,{x,y,u,u},.Overlay,edge) != .None {return false}
+			}
 		}
 	}
 	return true
 }
 
-FIELD :: ui.Color{0.095,0.105,0.13,1}
-ACTIVE :: ui.Color{0.04,0.40,0.37,1}
-QUIET :: ui.Color{0.22,0.24,0.28,1}
-CARD :: ui.Color{0.185,0.195,0.22,1}
-INK :: ui.Color{0.92,0.94,0.97,1}
-MUTED :: ui.Color{0.69,0.72,0.78,1}
+settings_button :: proc(w: ^ui.Window, r: ui.Rect, selected: bool, sc: int) -> bool {
+	if !selected {return settings_box(w,r,ds.BUTTON_RADIUS,ds.BUTTON,sc)}
+	return settings_box(w,r,ds.BUTTON_RADIUS+1,ds.SELECT_BORDER,sc) &&
+	       settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,ds.SELECT_FILL,sc)
+}
 
-settings_chrome :: proc(a:^Attempt,width,height:f64) -> bool {
+settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 	w := &a.settings_win
 	p := &a.panel
 	l := settings_layout(width,height)
 	if width < 300 || height < 300 {return true}
+	bottom := l.foot+34
+	if p.usage_open {
+		last := usage_bounds(USAGE_NONE,width,height)
+		bottom = last.top+last.height if last.height > 0 else f32(height)
+	}
+	if !settings_box(w,{l.x-12,2,l.w+24,min(bottom+10,f32(height)-2)},ds.PANEL_RADIUS,ds.GLASS,sc) {return false}
 	for menu in ([2]bool{false,true}) {
-		if !settings_box(w,settings_tab(width,height,menu),7,ACTIVE if p.usage_open == menu else QUIET) {return false}
+		if !settings_button(w,settings_tab(width,height,menu),p.usage_open == menu,sc) {return false}
 	}
 	if p.usage_open {
 		for id in u8(2)..=u8(USAGE_NONE) {
 			r := usage_bounds(id,width,height)
-			if !settings_box(w,r,5,ACTIVE if usage_on(p,id) else QUIET) {return false}
+			if !settings_button(w,r,usage_on(p,id),sc) {return false}
 		}
 	} else {
 		for i in 0..<2 {
 			y := l.top + f32(i)*(3*l.pitch+l.gap)
-			if !settings_box(w,{l.x,y,l.w,3*l.pitch},9,CARD) {return false}
+			if !settings_box(w,{l.x,y,l.w,3*l.pitch},ds.CARD_RADIUS,ds.TILE,sc) {return false}
 			for j in 1..<3 {
-				if !settings_box(w,{l.x+14,y+f32(j)*l.pitch,l.w-28,1},0,QUIET) {return false}
+				if !settings_box(w,{l.x+14,y+f32(j)*l.pitch,l.w-28,1},0,ds.DIVIDER,sc) {return false}
 			}
 		}
 	}
 	for target in Panel_Target {
-		if target == .None || p.usage_open && target != .Back || target == .Cancel_Refresh && !p.in_flight {continue}
+		if target == .None || p.usage_open && target != .Back || !panel_enabled(p,target) {continue}
+		if target == .Cancel_Refresh && !p.in_flight {continue}
 		r := panel_bounds(target,width,height)
-		enabled := panel_enabled(p,target)
-		if !enabled {continue}
-		color := QUIET
-		if target == .Budget || target == .Interval {color = FIELD}
-		if target == .Apply {color = ACTIVE}
-		if target >= .Claude && target <= .Agy && p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0 {color = ACTIVE}
 		if p.focus == panel_focus(target) && !p.usage_open {
-			if !settings_box(w,{r.left-1,r.top-1,r.width+2,r.height+2},7,{0.35,0.87,0.82,1}) {return false}
+			if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 		}
-		if !settings_box(w,r,6,color) {return false}
+		selected := target == .Apply || target >= .Claude && target <= .Agy && p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0
+		if !settings_button(w,r,selected,sc) {return false}
 	}
 	return true
 }
