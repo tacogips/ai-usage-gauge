@@ -96,9 +96,10 @@ run = "python -B scripts/migration/verify.py dashboard_surface --strict"
 [tasks."verify:codex-quota"]
 description = "Check local Codex quota observation, cache precedence and replacement"
 depends = ["build:port-raven"]
+shell = ".raven/raven builds run -- sh -e -c"
 run = '''
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/quota.XXXXXXXX")
+d="$RAVEN_RUN_DIR"
 p=odin/gauge_app
 .raven/raven lean prove "$p/proofs/Quota.lean"
 .raven/raven quint check "$p/quota.qnt"
@@ -209,11 +210,11 @@ run = "python cli/build_paths.py --migrate"
 [tasks."build:cli"]
 depends = ["builds:prepare"]
 description = "Build bin/raven and its alias links from cli/ (clean-checkout bootstrap)"
-sources = ["cli/*.odin", "cli/build_paths.py"]
+sources = ["vendor/raven/cli/*.odin", "vendor/raven/ir/args/*.odin", "vendor/raven/cli/run_dir.py", "vendor/raven/cli/raven-builds.md", "cli/build_paths.py"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
-  "odin build cli -out:cli/raven-boot",
-  "cli/raven-boot install bin",
+  "odin build cli -out:.raven/raven-boot",
+  ".raven/raven-boot install bin",
 ]
 
 [tasks."build:ir"]
@@ -238,9 +239,10 @@ tar -xf .raven/port-reference/source.tar -C .raven/port-reference
 [tasks."verify:usage-scalar"]
 description = "Check the extracted usage window decisions against the pinned Raven toolchain"
 depends = ["build:port-raven"]
+shell = ".raven/raven builds run -- sh -e -c"
 run = '''
 set -eu
-d=$(mktemp -d .raven/core-check.XXXXXXXX)
+d="$RAVEN_RUN_DIR"
 
 p=odin/usage_windows/scalar.odin
 r=.raven/raven
@@ -283,9 +285,10 @@ swiftc -module-cache-path "$root/swift-modules" tests/dashboard_backdrop.swift -
 [tasks."verify:chart-pan"]
 description = "Prove dashboard chart input rules and replay pan gestures through Odin"
 depends = ["build:port-raven"]
+shell = ".raven/raven builds run -- sh -e -c"
 run = '''
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/chart-pan.XXXXXXXX")
+d="$RAVEN_RUN_DIR"
 p=odin/dashboard_scene/chart_pan
 .raven/raven lean prove "$p/Chart.lean"
 .raven/raven quint check "$p/pan.qnt"
