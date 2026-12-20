@@ -13,7 +13,7 @@ POOL_BYTES :: 32768
 @(private)
 BANK_STR_BYTES :: 16896
 @(private)
-BAR_COUNT :: 9
+BAR_COUNT :: CHART_COUNT - 1
 @(private)
 BAR1_BYTES :: BAR_W / 2 * BAR_H / 2 * 4
 @(private)
@@ -166,6 +166,8 @@ CHARTS := [CHART_COUNT]ChartSpec {
 	{"pie_kiro_credit", "ratio_kiro_credit", "Kiro Credit", 1 << 9},
 	{"pie_muse_5h", "ratio_muse_5h", "Muse 5h", 1 << 10},
 	{"pie_muse_weekly", "ratio_muse_weekly", "Muse Weekly", 1 << 11},
+	{"pie_claude_credit", "ratio_claude_credit", "Claude Credit", 1 << 12},
+	{"pie_codex_credit", "ratio_codex_credit", "Codex Credit", 1 << 13},
 }
 
 @(private)
@@ -180,16 +182,16 @@ VendorSpec :: struct {
 	key, header: string,
 	provider:    ProviderKey,
 	nrows:       int,
-	rows:        [2]RowSpec,
+	rows:        [3]RowSpec,
 }
 
 @(private)
 VENDORS := [5]VendorSpec {
-	{"claude", "Claude Code", .Claude, 2, {{"weekly", "/W", 2, 0}, {"5h", "/5h", 1, 1}}},
-	{"codex", "Codex", .Codex, 2, {{"weekly", "/W", 4, 0}, {"5h", "/5h", 3, 1}}},
-	{"gemini", "Gemini", .Gemini, 2, {{"weekly", "/W", 6, 0}, {"5h", "/5h", 5, 1}}},
-	{"muse", "Muse", .Muse, 2, {{"weekly", "/W", 9, 0}, {"5h", "/5h", 8, 1}}},
-	{"kiro", "Kiro", .Kiro, 1, {{"credit", "Credit", 7, 2}, {}}},
+	{"claude", "Claude Code", .Claude, 3, {{"weekly", "/W", 2, 0}, {"5h", "/5h", 1, 1}, {"credit","Credit",10,2}}},
+	{"codex", "Codex", .Codex, 3, {{"weekly", "/W", 4, 0}, {"5h", "/5h", 3, 1}, {"credit","Credit",11,2}}},
+	{"gemini", "Gemini", .Gemini, 2, {{"weekly", "/W", 6, 0}, {"5h", "/5h", 5, 1}, {}}},
+	{"muse", "Muse", .Muse, 2, {{"weekly", "/W", 9, 0}, {"5h", "/5h", 8, 1}, {}}},
+	{"kiro", "Kiro", .Kiro, 1, {{"credit", "Credit", 7, 2}, {}, {}}},
 }
 
 // ---------------------------------------------------------------- pool
@@ -234,6 +236,18 @@ pool_i64 :: proc(p: ^Pool, v: i64) {
 		pool_u128(p, u128(-i128(v)))
 	} else {
 		pool_u128(p, u128(v))
+	}
+}
+
+@(private)
+put_balance :: proc(p: ^Pool, value: f64) {
+	if value < 0 || value >= 1e15 {pool_f64(p,value); return}
+	cents := u64(value*100+0.5)
+	pool_u128(p,u128(cents/100))
+	if cents%100 != 0 {
+		pool_bytes(p,".")
+		if cents%100 < 10 {pool_bytes(p,"0")}
+		pool_u128(p,u128(cents%100))
 	}
 }
 
@@ -445,6 +459,8 @@ chart_fraction :: proc(inp: ^Input, chart: int) -> (f: f64, ok: bool) {
 		pk, which = .Muse, 0
 	case 9:
 		pk, which = .Muse, 1
+	case 10: pk, which = .Claude, 2
+	case 11: pk, which = .Codex, 2
 	case:
 		return 0, false
 	}
@@ -539,6 +555,15 @@ build_key :: proc(inp: ^Input) -> StripKey {
 		if has {
 			it.has_frac = true
 			it.frac = transmute(u64)f
+		}
+		if text && !has && (i == 7 || i == 10 || i == 11) {
+			_, provider := provider_art(u8(i))
+			pr, found := find_provider(inp, ProviderKey(provider))
+			if found && pr.credits.present && pr.credits.enabled && norm_opt(pr.credits.balance).present {
+				p := Pool{buf = it.label[:21], ok = true}
+				put_balance(&p, pr.credits.balance.value)
+				if p.ok {it.has_label = true; it.label_len = u8(p.n)}
+			}
 		}
 		if text && has {
 			p := Pool{buf = it.label[:], ok = true}
@@ -790,7 +815,7 @@ render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
 						rem = OptF64{true, clamp_f64(100.0 - used.value, 0, 100)}
 						put_aligned_percent(&b.p, rem)
 					} else if bal.present {
-						pool_f64(&b.p, bal.value)
+						put_balance(&b.p, bal.value)
 					} else {
 						put_aligned_percent(&b.p, OptF64{})
 					}
@@ -804,6 +829,8 @@ render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
 			gi := add_entry(&b, gid, gl, .Gauge, false, false, Meta{comp = .Vendor, rem_present = rem.present, rem_bits = transmute(u64)rem.value})
 			set_bar(&b, gi, bar, rem.present, rem.value)
 			bar += 1
+			// Extra credit rows are compact. Their controls live in Settings.
+			if row.chart >= 10 {continue}
 			mark = b.p.n
 			put_reset(&b.p, reset, inp.now, inp.now_offset)
 			rl := pool_str(&b.p, mark)
@@ -838,11 +865,11 @@ render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
 			checked_pies += 1
 		}
 	}
-	for c, i in CHARTS {
+	for c, i in CHARTS[:10] {
 		on := inp.pie_mask & c.bit != 0
 		add_entry(&b, c.pie, c.label, .Check, !(on && checked_pies <= 1), on, Meta{comp = .Controls, act = .Pie, arg = u8(i), intent = Intent{kind = .SetPieMask, mask = inp.pie_mask ~ c.bit}})
 	}
-	for c, i in CHARTS {
+	for c, i in CHARTS[:10] {
 		mark = b.p.n
 		pool_bytes(&b.p, c.label)
 		pool_bytes(&b.p, " %")

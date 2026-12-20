@@ -161,9 +161,9 @@ theorem item_width_bound (icon : Nat) (hi : icon ≤ 36) (len : Nat) (hl : len �
     icon + 6 + 12 * len ≤ 294 := by
   omega
 
-/-- Ten items of at most 294 columns plus nine 14 column gaps fit 3066. -/
-theorem strip_width_bound (n s : Nat) (h1 : 1 ≤ n) (h2 : n ≤ 10) (hs : s ≤ n * 294) :
-    s + (n - 1) * 14 ≤ 3066 := by
+/-- Twelve items of at most 294 columns plus eleven 14 column gaps fit 3682. -/
+theorem strip_width_bound (n s : Nat) (h1 : 1 ≤ n) (h2 : n ≤ 12) (hs : s ≤ n * 294) :
+    s + (n - 1) * 14 ≤ 3682 := by
   omega
 
 /-! ### 2x2 RGBA8 reduction bounds -/
@@ -579,8 +579,8 @@ theorem strip1_last_byte (w1 y x : Nat) (hy : y < 18) (hx : x < w1) :
   have h : y * w1 ≤ 17 * w1 := Nat.mul_le_mul_right w1 (by omega)
   omega
 
-theorem strip_buffers_fit_fixed_arrays (w : Nat) (h : w ≤ 3066) :
-    w * 36 * 4 ≤ 3066 * 36 * 4 ∧ w * 36 ≤ 3066 * 36 := by
+theorem strip_buffers_fit_fixed_arrays (w : Nat) (h : w ≤ 3682) :
+    w * 36 * 4 ≤ 3682 * 36 * 4 ∧ w * 36 ≤ 3682 * 36 := by
   omega
 
 /-! ### 2x2 reduction as executable decisions -/

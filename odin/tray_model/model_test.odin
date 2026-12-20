@@ -57,7 +57,7 @@ lifecycle_errors :: proc(t: ^testing.T) {
 	testing.expect_value(t, ve, Error.None)
 	testing.expect_value(t, v.generation, u64(1))
 	testing.expect_value(t, v.title, "$2")
-	testing.expect_value(t, len(v.entries), 61) // approval row absent
+	testing.expect_value(t, len(v.entries), 63) // approval row absent
 	// Equal projection keeps the generation.
 	err, changes = update(f.m, &inp, f.scratch)
 	testing.expect_value(t, err, Error.None)
@@ -179,7 +179,7 @@ invalid_inputs_are_rejected_without_effect :: proc(t: ^testing.T) {
 	testing.expect_value(t, err, Error.InvalidInput)
 	testing.expect_value(t, ch, Changes{})
 	bad = base_input()
-	bad.pie_mask = 1 << 12
+	bad.pie_mask = 1 << 14
 	err, _ = update(f.m, &bad, f.scratch)
 	testing.expect_value(t, err, Error.InvalidInput)
 	bad = base_input()

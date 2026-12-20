@@ -115,6 +115,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			switch args[i] {
 			case "dashboard": launch_mode = .Dashboard
 			case "settings": launch_mode = .Settings
+			case "menu-settings": launch_mode = .Menu_Settings
 			case: err = .Usage; return {}, err
 			}
 		case "--state-dir":

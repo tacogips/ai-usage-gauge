@@ -93,20 +93,9 @@ copy_label_text :: proc(dst: ^[PANEL_MAX_TEXT]u8, parts: []string) -> string {
 	return string(dst[:n])
 }
 
-// A target and its label share one half-open rectangle in logical points.
-// The source shortcuts keep the keyboard's single Sources tab stop.
-@(private = "package")
-panel_bounds :: proc(target: Panel_Target, width, height: f64) -> ui.Rect {
-	if target == .None || !(width > 40 && height > 0) { return {} }
-	i := int(target) - 1
-	pitch := clamp((height - 168) / 10, 24, 40)
-	top := 76 + f64(i)*pitch + (8.0 if i >= 3 else 0.0) + (8.0 if i >= 6 else 0.0)
-	return {left = 20, top = f32(top), width = f32(min(width-40, 520)),
-		height = f32(max(0.0, min(height-top, pitch-4)))}
-}
-
 @(private = "package")
 panel_enabled :: proc(p: ^Settings_Panel, target: Panel_Target) -> bool {
+	if target == .Cancel_Refresh {return p.in_flight}
 	if target >= .Claude && target <= .Agy {
 		return p.configured_mask & (u32(1) << uint(int(target)-int(Panel_Target.Claude))) != 0
 	}
@@ -117,7 +106,7 @@ panel_enabled :: proc(p: ^Settings_Panel, target: Panel_Target) -> bool {
 panel_target :: proc(p: ^Settings_Panel, w, h, x, y: f64) -> Panel_Target {
 	if !p.active || !(x >= 0 && x < w && y >= 0 && y < h) { return .None }
 	for target in Panel_Target {
-		if !panel_enabled(p, target) { continue }
+		if !panel_enabled(p, target) || p.usage_open && target != .Back { continue }
 		r := panel_bounds(target, w, h)
 		if r.height < 18 || r.width <= 0 { continue }
 		if x >= f64(r.left) && x < f64(r.left)+f64(r.width) &&
@@ -157,59 +146,98 @@ panel_focus :: proc(target: Panel_Target) -> Panel_Focus {
 
 @(private = "package")
 settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8) -> ([PANEL_MAX_LABELS]gp.Label, int) {
-	if p.usage_open {return usage_labels(p,width,height)}
 	labels: [PANEL_MAX_LABELS]gp.Label
 	n := 0
-	tint := ui.Color{0.92, 0.94, 0.97, 1}
-	clip := ui.Rect{width = f32(width), height = f32(height)}
-	labels[n] = {text = "Settings", baseline = {20, 36}, size_pt = 20, tint = tint, clip = clip}
-	n += 1
-	labels[n] = {text = "Click or Tab to select. Use digits to edit and Space to toggle.", baseline = {20, 60}, size_pt = 12, tint = tint, clip = clip}
-	n += 1
-	if r := usage_bounds(USAGE_TAB,width,height); r.width > 0 {
-		labels[n] = {text="Menu bar usage", baseline={f64(r.left)+8,30},size_pt=13,tint=tint,clip=r}
-		n += 1
+	if width < 300 || height < 300 {
+		labels[0] = {text="Enlarge window for settings",baseline={12,26},size_pt=12,tint=INK,clip={0,0,f32(width),f32(height)}}
+		return labels,1
 	}
-	bottom := 60.0
+	l := settings_layout(width,height)
+	add :: proc(out: []gp.Label,n:^int,text:string,r:ui.Rect,size:f64,color:ui.Color,dx:f64=8) {
+		if r.height < 14 || r.width <= 0 || text == "" {return}
+		out[n^] = {text=text, baseline={f64(r.left)+dx,f64(r.top+r.height/2)+size*0.34},size_pt=size,tint=color,clip=r}
+		n^ += 1
+	}
+	add(labels[:],&n,"Settings",{l.x,8,l.w-110,34},21,INK,0)
+	add(labels[:],&n,"‹  Dashboard",panel_bounds(.Back,width,height),13,INK,12)
+	add(labels[:],&n,"Budget & sources",settings_tab(width,height,false),13,INK,12)
+	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),13,INK,12)
+	if p.usage_open {
+		hint := "Menu shows details on click. Value includes the icon and % or balance. Saves automatically." if width >= 600 else "Changes save automatically."
+		if height >= 390 {
+			if p.feedback_len > 0 {hint = panel_text(p.feedback[:],p.feedback_len)}
+			add(labels[:],&n,copy_label_text(&buf[n],{hint}),{l.x,87,l.w,20},12,MUTED,0)
+		}
+		headings := [3]string{"Menu","Icon","Value"}
+		if width >= 570 {headings = {"Expanded menu","Menu bar icon","Icon + value"}}
+		for title,i in headings {
+			r := usage_bounds(u8(i+2),width,height)
+			add(labels[:],&n,title,{r.left,r.top-22,r.width,21},12,MUTED,6)
+		}
+		names := [len(USAGE_ROWS)]string{"Claude 5h","Claude weekly","Claude credit","Codex 5h","Codex weekly","Codex credit","Gemini 5h","Gemini weekly","Muse 5h","Muse weekly","Kiro credit"}
+		for id in u8(2)..=u8(USAGE_NONE) {
+			r := usage_bounds(id,width,height)
+			if (id-2)%3 == 0 {
+				name := "Menu usage" if id == USAGE_ALL else names[(id-2)/3]
+				add(labels[:],&n,name,{l.x,r.top,124,r.height},13,INK,0)
+			}
+			title := "✓  On" if usage_on(p,id) else "Off"
+			if width >= 570 && id < USAGE_ALL {
+				col,_,_ := usage_cell(id)
+				names_on := [3]string{"✓  Visible","✓  Icon","✓  Icon + value"}
+				if usage_on(p,id) {title = names_on[col]}
+				if col == 1 && usage_on(p,id+1) && !usage_on(p,id) {title = "Included with value"}
+			}
+			if id == USAGE_ALL {title = "Show all" if width >= 570 else "All"}
+			if id == USAGE_NONE {title = "Hide all" if width >= 570 else "None"}
+			add(labels[:],&n,title,r,12,INK)
+		}
+		return labels,n
+	}
+	add(labels[:],&n,"Budget & refresh",{l.x,l.top-24,l.w,23},14,INK,0)
+	add(labels[:],&n,"Data sources",{l.x,l.top+3*l.pitch+l.gap-22,l.w,21},14,INK,0)
 	for target in Panel_Target {
-		if target == .None { continue }
-		r := panel_bounds(target, width, height)
-		if r.height < 18 || r.width <= 0 { continue }
-		title, value := "", ""
+		if target == .None || target == .Back || target == .Cancel_Refresh && !p.in_flight {continue}
+		r := panel_bounds(target,width,height)
+		title,value,hint := "","",""
 		switch target {
-		case .None: continue
+		case .None,.Back: continue
 		case .Budget:
-			title = "Budget (USD)    "
-			value = "No budget" if p.budget_blank || p.budget_len == 0 else panel_text(p.budget_text[:], p.budget_len)
+			title,hint = "Budget (USD)","Leave blank to disable the budget."
+			value = "No budget" if p.budget_blank || p.budget_len == 0 else panel_text(p.budget_text[:],p.budget_len)
 		case .Interval:
-			title = "Refresh interval (seconds)    "
-			value = panel_text(p.interval_text[:], p.interval_len)
+			title,hint = "Refresh (sec)","Enter 1 to 3,600 seconds."
+			value = panel_text(p.interval_text[:],p.interval_len)
 		case .Cycle:
-			title = "Budget cycle    "
-			value = "Weekly" if p.cycle_weekly else "Daily"
-		case .Claude, .Codex, .Agy:
-			names := [3]string{"1   Claude", "2   Codex", "3   Antigravity"}
+			title,hint = "Reset cycle","Click to switch between daily and weekly."
+			value = "Weekly   ⇄" if p.cycle_weekly else "Daily   ⇄"
+		case .Claude,.Codex,.Agy:
+			names := [3]string{"Claude","Codex","Antigravity"}
 			index := int(target)-int(Panel_Target.Claude)
 			title = names[index]
-			value = "    On" if p.enabled_mask & (u32(1) << uint(index)) != 0 else "    Off"
-			if !panel_enabled(p, target) { value = "    Not configured" }
-		case .Apply: title = "Apply changes"
-		case .Cancel_Edit: title = "Cancel edit"
-		case .Cancel_Refresh: title = "Cancel refresh"
-		case .Back: title = "Back to dashboard    Esc"
+			value = "✓  Enabled" if p.enabled_mask & (u32(1)<<uint(index)) != 0 else "Disabled"
+			if !panel_enabled(p,target) {
+				value = "Not configured"
+				hint = "No input file supplied at launch."
+			}
+		case .Apply: value = "Apply"
+		case .Cancel_Edit: value = "Discard"
+		case .Cancel_Refresh: value = "Stop refresh"
 		}
-		y := f64(r.top) + f64(r.height)/2 + 5
-		label := copy_label_text(&buf[n], {title, value})
-		color := tint if panel_enabled(p, target) else ui.Color{0.63, 0.68, 0.76, 1}
-		labels[n] = {text = label, baseline = {f64(r.left)+14, y}, size_pt = 14, tint = color, clip = r}
-		n += 1
-		bottom = y
+		if title != "" {
+			box := ui.Rect{l.x+14,r.top,r.left-l.x-20,r.height}
+			if hint != "" && width >= 570 && l.pitch >= 44 {
+				box.top -= 9
+				add(labels[:],&n,hint,{box.left,box.top+18,box.width,box.height},11,MUTED,0)
+			}
+			add(labels[:],&n,title,box,13,INK,0)
+		}
+		add(labels[:],&n,copy_label_text(&buf[n],{value}),r,13,INK if panel_enabled(p,target) else MUTED,10)
 	}
-	for message in ([3]string{ "Refreshing..." if p.in_flight else "", panel_text(p.error[:], p.error_len), panel_text(p.feedback[:], p.feedback_len) }) {
-		if len(message) == 0 { continue }
-		bottom += 26
-		labels[n] = {text = copy_label_text(&buf[n], {message}), baseline = {20, bottom}, size_pt = 12, tint = tint, clip = clip}
-		n += 1
-	}
-	return labels, n
+	msg := "Apply updates this session. Discard returns to the dashboard."
+	if width < 510 {msg = "Apply updates this session."}
+	if p.feedback_len > 0 {msg = panel_text(p.feedback[:],p.feedback_len)}
+	if p.error_len > 0 {msg = panel_text(p.error[:],p.error_len)}
+	if l.foot-l.top-6*l.pitch-l.gap >= 26 {add(labels[:],&n,copy_label_text(&buf[n],{msg}),{l.x,l.foot-27,l.w,24},12,ui.Color{1,0.58,0.46,1} if p.error_len > 0 else MUTED,0)}
+	return labels,n
 }

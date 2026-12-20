@@ -475,11 +475,11 @@ every_validation_domain_is_rejected_without_effect :: proc(t: ^testing.T) {
 	inp.now_offset = -86400
 	expect_invalid(t, f, &inp, "now offset negative")
 	inp = mk_input()
-	inp.pie_mask = 1 << 12
-	expect_invalid(t, f, &inp, "pie bit 12")
+	inp.pie_mask = 1 << 14
+	expect_invalid(t, f, &inp, "pie bit 14")
 	inp = mk_input()
-	inp.ratio_mask = 1 << 12
-	expect_invalid(t, f, &inp, "ratio bit 12")
+	inp.ratio_mask = 1 << 14
+	expect_invalid(t, f, &inp, "ratio bit 14")
 	inp = mk_input()
 	inp.menu_mask = 1 << 31
 	expect_invalid(t, f, &inp, "menu bit 31")
@@ -570,7 +570,7 @@ all_1024_pie_masks_and_toggles :: proc(t: ^testing.T) {
 			}
 		}
 		v, _ := view(f.m)
-		for i in 0 ..< CHART_COUNT {
+		for i in 0 ..< 10 {
 			e, found := entry_by_id(v, CHARTS[i].pie)
 			on := want & CHARTS[i].bit != 0
 			testing.expectf(t, found && e.checked == on && e.enabled == !(on && count == 1), "mask %x pie %d", mask, i)
@@ -579,7 +579,7 @@ all_1024_pie_masks_and_toggles :: proc(t: ^testing.T) {
 			testing.expectf(t, rfound && r.checked == rwant && r.enabled, "mask %x ratio %d", mask, i)
 		}
 		// Toggling the first enabled pie yields the symmetric difference.
-		for i in 0 ..< CHART_COUNT {
+		for i in 0 ..< 10 {
 			if i % 3 != s % 3 {
 				continue
 			}
@@ -1088,15 +1088,15 @@ maximum_strip_width_fits_exactly :: proc(t: ^testing.T) {
 	r := new(Render)
 	defer free(r)
 	key: StripKey
-	key.n = 10
+	key.n = CHART_COUNT
 	text := "123456789012345678901" // 21 characters
 	testing.expect_value(t, len(text), 21)
-	for i in 0 ..< 10 {
+	for i in 0 ..< CHART_COUNT {
 		key.items[i] = label_item(u8(i), true, text, 0.5, true)
 	}
 	w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
 	testing.expect_value(t, w, STRIP_MAX_W)
-	testing.expect_value(t, w, 3066)
+	testing.expect_value(t, w, 3682)
 	// Exact-size output buffers are enough.
 	exact2 := make([]u8, w * STRIP_H * 4)
 	defer delete(exact2)

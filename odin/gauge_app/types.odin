@@ -19,7 +19,7 @@ GUARD_DAYS :: 7
 
 BUDGET_BIT :: u32(1)
 CHART_LEGACY_MASK :: u32(1 << 3 | 1 << 6)
-VENDOR_MENU_MASK :: u32(0xfff) &~ (CHART_LEGACY_MASK | BUDGET_BIT)
+VENDOR_MENU_MASK :: u32(0x3fff) &~ (CHART_LEGACY_MASK | BUDGET_BIT)
 
 SRC_CLAUDE_BIT :: u32(1 << 0)
 SRC_CODEX_BIT :: u32(1 << 1)
@@ -49,7 +49,7 @@ File_Spec :: struct {
 	conversation: string, // owned clone; Antigravity only, else ""
 }
 
-Launch_Mode :: enum u8 { Menu_Only, Dashboard, Settings }
+Launch_Mode :: enum u8 { Menu_Only, Dashboard, Settings, Menu_Settings }
 
 Config :: struct {
 	launch_mode:   Launch_Mode,

@@ -11,7 +11,7 @@ ART_N :: 36
 @(private)
 STRIP_H :: 36
 @(private)
-STRIP_MAX_W :: 3066
+STRIP_MAX_W :: 3682
 @(private)
 BAR_W :: 220
 @(private)
@@ -310,9 +310,9 @@ draw_glyph :: proc(rgba: []u8, width, x: int, ch: u8) {
 @(private)
 provider_art :: proc(chart: u8) -> (art: Art, provider: i8) {
 	switch chart {
-	case 1, 2:
+	case 1, 2, 10:
 		return .Claude, i8(ProviderKey.Claude)
-	case 3, 4:
+	case 3, 4, 11:
 		return .Codex, i8(ProviderKey.Codex)
 	case 5, 6:
 		return .Gemini, i8(ProviderKey.Gemini)

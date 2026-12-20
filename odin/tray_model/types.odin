@@ -137,10 +137,10 @@ Input :: struct {
 
 // Bits of the chart masks. Bits 3 and 6 are legacy credit charts that are
 // stripped on input.
-CHART_COUNT :: 10
-CHART_BITS := [CHART_COUNT]u8{0, 1, 2, 4, 5, 7, 8, 9, 10, 11}
+CHART_COUNT :: 12
+CHART_BITS := [CHART_COUNT]u8{0, 1, 2, 4, 5, 7, 8, 9, 10, 11, 12, 13}
 CHART_LEGACY_MASK :: u32(1 << 3 | 1 << 6)
-CHART_VALID_MASK :: u32(0xFFF)
+CHART_VALID_MASK :: u32(0x3FFF)
 CHART_ELIGIBLE_MASK :: CHART_VALID_MASK &~ CHART_LEGACY_MASK
 BUDGET_BIT :: u32(1)
 

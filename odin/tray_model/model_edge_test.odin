@@ -494,3 +494,37 @@ credit_chart_disabled_is_absent :: proc(t: ^testing.T) {
 	fraction, enabled_present := chart_fraction(&inp, 7)
 	testing.expect(t, enabled_present && fraction == 0.68)
 }
+
+@(test)
+credit_rows_and_status_values_are_independent :: proc(t: ^testing.T) {
+	f := efix_make(77)
+	defer efix_free(f)
+	inp := einput()
+	inp.response_present = true
+	provs := [2]Provider{
+		{key=.Claude,credits={present=true,enabled=true,used={true,35}}},
+		{key=.Codex,credits={present=true,enabled=true,balance={true,12.75}}},
+	}
+	inp.providers = provs[:]
+	inp.approval_required = true
+	update_ok(t,f,&inp)
+	full,_ := view(f.m)
+	testing.expect_value(t,len(full.entries),64)
+	testing.expect_value(t,elabel(t,f,"vendor_gauge_codex_credit"),"12.75 Credit")
+	inp.menu_mask = 1<<12
+	inp.ratio_mask = 1<<13
+	inp.pie_mask = 1<<13
+	update_ok(t,f,&inp)
+	v,_ := view(f.m)
+	_,has_codex := eentry(v,"vendor_gauge_codex_credit")
+	_,has_claude := eentry(v,"vendor_gauge_claude_credit")
+	testing.expect(t,has_claude && !has_codex)
+	key := &f.m.slots[f.m.slot].key
+	testing.expect(t,key.n == 1 && key.items[0].chart == 11 && !key.items[0].has_frac)
+	testing.expect_value(t,string(key.items[0].label[:key.items[0].label_len]),"12.75")
+	inp.menu_mask = 0
+	update_ok(t,f,&inp)
+	next,_ := view(f.m)
+	_,visible := eentry(next,"vendor_gauge_claude_credit")
+	testing.expect(t,!visible && next.strip.w2 == v.strip.w2)
+}

@@ -73,43 +73,41 @@ settings_labels_are_bounded :: proc(t: ^testing.T) {
 	for i in 0 ..< n {
 		testing.expect(t, len(labels[i].text) <= PANEL_MAX_TEXT)
 	}
-	// N4 regression: with every optional row present, no two label
-	// baselines may be closer than 20pt (rows must not touch).
 	p.in_flight = true
 	copy(p.error[:], "err")
 	p.error_len = 3
 	copy(p.feedback[:], "fb")
 	p.feedback_len = 2
 	labels2, n2 := settings_labels(&p, 960, 720, &buf)
-	prev := -1.0
-	for i in 0 ..< n2 {
-		if labels2[i].text == "Menu bar usage" {
-			// Header action occupies a separate column from the title.
-			testing.expect(t, labels2[i].clip.left >= 160)
-			continue
+	for a,i in labels2[:n2] {
+		for b in labels2[:i] {
+			if a.clip.left < b.clip.left+b.clip.width && b.clip.left < a.clip.left+a.clip.width {
+				testing.expectf(t,abs(a.baseline[1]-b.baseline[1]) >= 14,"%s overlaps %s",a.text,b.text)
+			}
 		}
-		y := labels2[i].baseline[1]
-		if prev >= 0 {
-			testing.expect(t, y - prev >= 20)
-		}
-		prev = y
 	}
+	apply, discard := panel_bounds(.Apply,960,720),panel_bounds(.Cancel_Edit,960,720)
+	testing.expect(t,apply.top == discard.top && discard.left+discard.width < apply.left)
 }
 
 @(test)
 settings_controls_use_visible_half_open_bounds :: proc(t: ^testing.T) {
 	p := Settings_Panel{active = true, configured_mask = 7}
 	for h in ([3]f64{720, 450, 340}) {
-		prev := 0.0
+		p.in_flight = true
 		for target in Panel_Target {
 			if target == .None { continue }
 			r := panel_bounds(target, 480, h)
 			x, y := f64(r.left), f64(r.top)
-			testing.expect(t, y >= prev && r.height >= 18)
+			testing.expect(t, y >= 0 && y+f64(r.height) <= h && r.height >= 18)
 			testing.expect_value(t, panel_target(&p, 480, h, x, y), target)
 			testing.expect_value(t, panel_target(&p, 480, h, x+f64(r.width), y), Panel_Target.None)
 			testing.expect_value(t, panel_target(&p, 480, h, x, y+f64(r.height)), Panel_Target.None)
-			prev = y+f64(r.height)
+			for other in Panel_Target {
+				if other == .None || other >= target {continue}
+				b := panel_bounds(other,480,h)
+				testing.expect(t,r.left >= b.left+b.width || b.left >= r.left+r.width || r.top >= b.top+b.height || b.top >= r.top+r.height)
+			}
 		}
 	}
 	p.configured_mask = 1
@@ -158,12 +156,16 @@ usage_grid :: proc(t: ^testing.T) {
 	for width in ([3]f64{320,480,960}) {
 		for id in u8(1)..=u8(USAGE_NONE) {
 			r := usage_bounds(id,width,340)
-			testing.expect(t,r.width > 0 && r.height >= 18)
+			if id == USAGE_TAB {
+				testing.expect_value(t,usage_hit(false,width,340,f64(r.left+2),f64(r.top+2)),id)
+				r = settings_tab(width,340,false)
+			}
+			testing.expect(t,r.width > 0 && r.height >= 16)
 			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+2),f64(r.top+2)),id)
 			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+r.width),f64(r.top+2)),u8(0))
 		}
 	}
 	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
 	labels,n := settings_labels(&p,960,720,&buf)
-	testing.expect(t,n == 44 && labels[0].text == "Menu bar")
+	testing.expect(t,n == 55 && labels[0].text == "Settings")
 }

@@ -15,8 +15,9 @@ usage_masks :: proc(s: gauge.Settings) -> ra.Usage_Masks {
 }
 
 toggle_usage :: proc(c: ^Ctx,id: u8) {
-	if id == ra.USAGE_TAB {c.usage_open = !c.usage_open; return}
+	if id == ra.USAGE_TAB {gauge.panel_set_feedback(&c.panel,""); c.usage_open = !c.usage_open; return}
 	if !c.usage_open {return}
+	gauge.panel_set_feedback(&c.panel,"")
 	s := c.state.settings
 	patch: gauge.Patch
 	if id == ra.USAGE_ALL || id == ra.USAGE_NONE {

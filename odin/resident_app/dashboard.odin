@@ -498,36 +498,9 @@ commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
 	if !a.settings_win_ready { return false }
 	vp := ui.Rect{left = 0, top = 0, width = f32(width), height = f32(height)}
 	if ui.begin_frame(&a.settings_win, vp) != .None { return false }
-	for id in u8(1)..=u8(USAGE_NONE) {
-		if !a.panel.usage_open && id != USAGE_TAB {break}
-		r := usage_bounds(id,width,height)
-		if r.width <= 0 {continue}
-		color := ui.Color{0.16,0.18,0.22,1}
-		if id == USAGE_TAB || usage_on(&a.panel,id) {color = {0.04,0.36,0.36,1}}
-		if ui.add_decoration(&a.settings_win,r,.Overlay,color) != .None {
-			ui.abort_frame(&a.settings_win)
-			return false
-		}
-	}
-	for target in Panel_Target {
-		if a.panel.usage_open {break}
-		if target == .None { continue }
-		r := panel_bounds(target, width, height)
-		if r.height < 18 || r.width <= 0 { continue }
-		color := ui.Color{0.16, 0.18, 0.22, 1}
-		if target == .Apply { color = {0.04, 0.36, 0.36, 1} }
-		if !panel_enabled(&a.panel, target) { color = {0.11, 0.12, 0.14, 1} }
-		if ui.add_decoration(&a.settings_win, r, .Overlay, color) != .None {
-			ui.abort_frame(&a.settings_win)
-			return false
-		}
-		if a.panel.focus == panel_focus(target) && panel_enabled(&a.panel, target) {
-			r.width = min(r.width, 4)
-			if ui.add_decoration(&a.settings_win, r, .Overlay, {0.33, 0.88, 0.84, 1}) != .None {
-				ui.abort_frame(&a.settings_win)
-				return false
-			}
-		}
+	if !settings_chrome(a,width,height) {
+		ui.abort_frame(&a.settings_win)
+		return false
 	}
 	_, err := ui.commit_frame(&a.settings_win)
 	if err != .None { return false }
@@ -668,7 +641,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 			return
 		}
 		id := usage_hit(a.panel.usage_open,a.settings_committed_w,a.settings_committed_h,e.x,e.y)
-		if id != 0 || a.usage_pressed != 0 || a.panel.usage_open {
+		if id != 0 || a.usage_pressed != 0 {
 			a.settings_pressed = .None
 			switch e.kind {
 			case .Down: a.usage_pressed = id

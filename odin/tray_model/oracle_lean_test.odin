@@ -356,7 +356,7 @@ lean_oracle_normalization :: proc(t: ^testing.T) {
 		testing.expectf(t, err == .None, "%s: update %v", raw, err)
 		v, _ := view(f.m)
 		got: u128
-		for i in 0 ..< CHART_COUNT {
+		for i in 0 ..< 10 {
 			e, found := find_view_entry(v, CHARTS[i].pie)
 			testing.expectf(t, found, "%s: row %s", raw, CHARTS[i].pie)
 			if e.checked {

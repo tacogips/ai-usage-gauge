@@ -108,7 +108,7 @@ geometry :: proc(role: p.Image_Role, w1, h1, w2, h2: u32) -> bool {
 }
 
 geometry_cases :: proc(o: ^Oracle, role: p.Image_Role, tag: string) {
-	widths := [?]u32{0, 1, 2, 109, 110, 111, 1532, 1533, 1534}
+	widths := [?]u32{0, 1, 2, 109, 110, 111, 1840, 1841, 1842}
 	heights := [?]u32{17, 18, 19}
 	for w1 in widths {
 		for h1 in heights {

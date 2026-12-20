@@ -58,7 +58,7 @@ theorem row_capacity : 5 + 10 + 18 + 7 + 20 + 2 = 62 ∧ 62 ≤ 64 ∧ 64 ≤ 12
 /-! ### Paired media geometry -/
 
 def stripOk (w1 h1 w2 h2 : Nat) : Prop :=
-  1 ≤ w1 ∧ w1 ≤ 1533 ∧ h1 = 18 ∧ w2 = 2 * w1 ∧ h2 = 2 * h1
+  1 ≤ w1 ∧ w1 ≤ 1841 ∧ h1 = 18 ∧ w2 = 2 * w1 ∧ h2 = 2 * h1
 
 def gaugeOk (w1 h1 w2 h2 : Nat) : Prop :=
   w1 = 110 ∧ h1 = 18 ∧ w2 = 2 * w1 ∧ h2 = 2 * h1
@@ -68,7 +68,7 @@ def packedLen (w h : Nat) : Nat := stride w * h
 
 /-- Gekko's physical ceilings 4096 × 512 follow without widening acceptance. -/
 theorem strip_fits_gekko (w1 h1 w2 h2 : Nat) (h : stripOk w1 h1 w2 h2) :
-    w2 ≤ 4096 ∧ h2 ≤ 512 ∧ w2 ≤ 3066 ∧ h2 = 36 := by
+    w2 ≤ 4096 ∧ h2 ≤ 512 ∧ w2 ≤ 3682 ∧ h2 = 36 := by
   unfold stripOk at h
   omega
 
@@ -78,7 +78,7 @@ theorem gauge_fits_gekko (w1 h1 w2 h2 : Nat) (h : gaugeOk w1 h1 w2 h2) :
   omega
 
 theorem strip_cost_bound (w1 h1 w2 h2 : Nat) (h : stripOk w1 h1 w2 h2) :
-    packedLen w1 h1 + packedLen w2 h2 ≤ 551880 := by
+    packedLen w1 h1 + packedLen w2 h2 ≤ 662760 := by
   unfold stripOk at h
   obtain ⟨a, b, c, d, e⟩ := h
   unfold packedLen stride
@@ -93,7 +93,7 @@ theorem gauge_cost (w1 h1 w2 h2 : Nat) (h : gaugeOk w1 h1 w2 h2) :
   decide
 
 /-- Total packed cost with nine gauges stays inside Gekko's 16 MiB budget. -/
-theorem total_cost_bound : 551880 + 9 * 39600 = 908280 ∧ 908280 ≤ 16777216 := by
+theorem total_cost_bound : 662760 + 11 * 39600 = 1098360 ∧ 1098360 ≤ 16777216 := by
   decide
 
 /-- Every row of an active image ends inside its buffer. -/
@@ -120,7 +120,7 @@ theorem bars_cost_eq (l : List Unit) : barsCost l = 39600 * l.length := by
     rw [ih]
     omega
 
-theorem bars_cost_bound (l : List Unit) (h : l.length ≤ 9) : barsCost l ≤ 356400 := by
+theorem bars_cost_bound (l : List Unit) (h : l.length ≤ 11) : barsCost l ≤ 435600 := by
   rw [bars_cost_eq]
   omega
 

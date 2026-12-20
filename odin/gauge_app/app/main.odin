@@ -6,7 +6,7 @@ package main
 // and one worker thread, and cleans up in order on every exit path.
 //
 //   gauge --state-dir D --claude F.jsonl [--codex F] [--agy CONV F]
-//         [--rate-limits FILE] [--budget 10] [--refresh 60] [--ui dashboard|settings]
+//         [--rate-limits FILE] [--budget 10] [--refresh 60] [--ui dashboard|settings|menu-settings]
 //
 // Exit codes: 0 clean quit, 1 terminal runtime/cleanup failure,
 // 2 syntax/config, 3 duplicate launch (lock busy).
@@ -420,6 +420,7 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
 	}
 	if c.usage_open {
 		if key.kind == .Escape {c.usage_open = false}
+		if key.kind == .Pointer && key.target == .Back {c.panel.active = false; c.usage_open = false; clear_ctx_feedback(c)}
 		return
 	}
 	gp: gauge.Panel_Key
@@ -463,6 +464,7 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
 		} else {
 			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
 		}
+		gauge.panel_set_feedback(&c.panel,"Applied to this session.")
 		// Apply patches all fields including refresh interval; interval-only
 		// changes are display-level above but must still rearm the deadline.
 		if patch.refresh_set {
@@ -572,6 +574,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			case .Menu_Only:
 			case .Dashboard: c.open_requested = true
 			case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
+			case .Menu_Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}); c.usage_open = true
 			}
 		}
 		c.start_sent = true

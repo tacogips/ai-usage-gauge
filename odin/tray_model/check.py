@@ -111,7 +111,7 @@ ORACLE_MUTATIONS = [
 ]
 # A proved boundary is falsified: the proof must stop checking.
 LEAN_CONTROLS = [
-    ("lean-strip-bound", "s + (n - 1) * 14 ≤ 3066", "s + (n - 1) * 14 ≤ 3065"),
+    ("lean-strip-bound", "s + (n - 1) * 14 ≤ 3682", "s + (n - 1) * 14 ≤ 3681"),
     ("lean-alpha-bound", "a0 + a1 + a2 + a3 ≤ 1020 ∧", "a0 + a1 + a2 + a3 ≤ 1019 ∧"),
 ]
 

@@ -326,6 +326,6 @@ mapping_maximal_fixture :: proc(t: ^testing.T) {
 		return
 	}
 	check_mapping(t, v)
-	testing.expect(t, v.strip.w1 >= 1 && v.strip.w2 == 2 * v.strip.w1 && v.strip.w2 <= 3066)
+	testing.expect(t, v.strip.w1 >= 1 && v.strip.w2 == 2 * v.strip.w1 && v.strip.w2 <= 3682)
 	testing.expect(t, len(v.tooltip) <= p.MAX_TOOLTIP)
 }

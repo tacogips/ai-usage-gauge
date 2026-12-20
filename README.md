@@ -176,3 +176,25 @@ runtime. Rebuild after moving the checkout. The proof covers the Lean function.
 The host, compiler, FFI and memory management remain trusted.
 
 Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both.
+
+## macOS menu bar settings
+
+Open Settings and choose Menu bar, or launch the developer bundle with
+`--ui menu-settings`. Each row is a provider and a reporting interval or
+credit account. Choose Expanded menu for a row in the dropdown. Choose
+Menu bar icon for an icon, or Icon + value for an icon with a number.
+The latter includes the icon even if the icon-only preference is off.
+Show all and Hide all only affect the dropdown. These choices are saved
+in the locked state directory. Budget and source edits use Apply and last
+for the current session.
+
+Use `--rate-limits FILE` for provider observations. Claude and Codex
+support five-hour, weekly and credit rows. Gemini and Muse support
+five-hour and weekly rows. Kiro supports credit. The icon shows usage
+when a percentage is available. The menu shows remaining percentage.
+A balance-only credit account displays a number without a percent sign.
+A missing or disabled account does not imply zero usage.
+
+Run `mise run verify:menu-usage` for interaction, persistence, Lean and
+Quint checks. Set GAUGE_RATES to a local observation file and run
+`mise run manual:observed-usage` to check the available snapshots.

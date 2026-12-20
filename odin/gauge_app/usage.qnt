@@ -11,11 +11,11 @@ module usage {
     }
   }
   action step = {
-    nondet r = 0.to(8).oneOf()
+    nondet r = 0.to(10).oneOf()
     nondet c = 0.to(2).oneOf()
     toggle(r,c)
   }
-  val safe = selected.subseteq(2.to(28))
-  run independenceTest = init.then(toggle(0,0)).then(toggle(0,1)).then(toggle(8,2))
-    .then(toggle(0,0)).expect(selected == Set(3,28))
+  val safe = selected.subseteq(2.to(34))
+  run independenceTest = init.then(toggle(0,0)).then(toggle(0,1)).then(toggle(10,2))
+    .then(toggle(0,0)).expect(selected == Set(3,34))
 }

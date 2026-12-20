@@ -506,7 +506,8 @@ startup_route_once :: proc(t: ^testing.T) {
 		c.cfg.launch_mode = mode
 		first := app_next(ra.View{phase = .Idle}, c)
 		testing.expect(t, (first.command == .Open) == (mode != .Menu_Only))
-		testing.expect(t, first.panel.active == (mode == .Settings))
+		testing.expect(t, first.panel.active == (mode == .Settings || mode == .Menu_Settings))
+		testing.expect(t,first.panel.usage_open == (mode == .Menu_Settings))
 		next := app_next(ra.View{phase = .Idle}, c)
 		testing.expect(t, next.command != .Open)
 	}

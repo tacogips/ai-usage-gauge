@@ -88,7 +88,7 @@ Panel_Key :: struct {
 }
 
 PANEL_MAX_KEYS :: 8
-PANEL_MAX_LABELS :: 48
+PANEL_MAX_LABELS :: 64
 PANEL_MAX_TEXT :: 160
 
 Settings_Panel :: struct {

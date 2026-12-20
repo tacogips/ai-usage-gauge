@@ -73,7 +73,18 @@ decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider, codex_at: ^i64
 		}
 		if credits, has := obj["credits"].(json.Object); has {
 			enabled, _ := credits["enabled"].(bool)
-			item.credits = {present = true, enabled = enabled, used = limit_number(credits["usedPercent"]), balance = limit_number(credits["balance"])}
+			used := limit_number(credits["usedPercent"])
+			spent,cap := limit_number(credits["used"]),limit_number(credits["limit"])
+			if !used.present && spent.present && cap.present && cap.value > 0 {
+				used = {true,100*(spent.value/cap.value)}
+			}
+			if used.value > 100 {used = {}}
+			item.credits = {present = true, enabled = enabled, used = used, balance = limit_number(credits["balance"])}
+			if reset,parsed := limit_stamp(credits["resetsAt"]); parsed {
+				item.credits.reset.present = true
+				item.credits.reset.at.secs = reset
+				if reset <= now && enabled {item.status = .Stale}
+			}
 		}
 	}
 	return true
@@ -127,7 +138,11 @@ merge_codex :: proc(b: ^Bank, q: gauge.Codex_Quota, now: i64) {
 		b.snap.tray.providers = b.providers[:]
 		b.snap.tray.response_present = true
 	}
-	p^ = {key=.Codex,status=.Stale if i128(now)-i128(q.at.secs) > 300 else .Ok}
+	// The log supplies subscription windows only. Preserve the independent
+	// cache balance and its stale warning when replacing those windows.
+	credits := p.credits
+	stale := i128(now)-i128(q.at.secs) > 300 || credits.enabled && p.status == .Stale
+	p^ = {key=.Codex,credits=credits,status=.Stale if stale else .Ok}
 	b.codex_observed = q.at.secs
 	for w,i in ([2]type_of(q.weekly){q.weekly,q.five_hour}) {
 		if !w.present {continue}

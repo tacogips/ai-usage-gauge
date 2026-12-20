@@ -31,16 +31,27 @@ check_observations :: proc(t: ^testing.T) {
 	defer delete(scratch)
 	testing.expect_value(t,tm.init(m,1),tm.Error.None)
 	checked := 0
-	for chart,index in ([9]int{0,0,1,1,2,2,3,4,4}) {
+	for chart,index in ([11]int{0,0,1,1,2,2,3,4,4,0,1}) {
 		item := &b.providers[chart]
 		used := &item.weekly.used
 		switch index {
 		case 0,2,4,7: used = &item.five_hour.used
-		case 6:
+		case 6,9,10:
 			if !item.credits.enabled {continue}
 			used = &item.credits.used
 		}
-		if !used.present {continue}
+		if !used.present {
+			if (index == 6 || index >= 9) && item.credits.balance.present {
+				mask := u32(1)<<tm.CHART_BITS[1+index]
+				inp := tm.Input{now={secs=now},cycle={kind=.Daily},default_refresh=60,
+					response_present=true,providers=b.providers[:],pie_mask=mask,ratio_mask=mask}
+				e,_ := tm.update(m,&inp,scratch)
+				v,ve := tm.view(m)
+				if !testing.expect(t,e == .None && ve == .None && v.strip.w2 > 36 && v.strip.w1*2 == v.strip.w2) {return}
+				checked += 1
+			}
+			continue
+		}
 		old := used.value
 		inp := tm.Input{now={secs=now},cycle={kind=.Daily},default_refresh=60,
 			response_present=true,providers=b.providers[:],pie_mask=u32(1)<<tm.CHART_BITS[1+index]}
@@ -64,5 +75,5 @@ check_observations :: proc(t: ^testing.T) {
 		checked += 1
 	}
 	testing.expect(t,checked > 0)
-	fmt.println("Verified observed usage at 1x and 2x for",checked,"of 9 windows")
+	fmt.println("Verified observed usage at 1x and 2x for",checked,"of 11 windows")
 }
