@@ -255,30 +255,35 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	cfg := w.cfg
 	now_secs, now_nanos := now_utc(w)
 
-	// Binding change: fresh scanner + owner, new binding epoch, cutoff reset.
-	if !w.has_binding || w.binding_key != job.binding_key {
-		if w.scanner_ready { S.destroy(&w.scanner); w.scanner_ready = false }
-		if w.owner_ready { snap.destroy(&w.owner); w.owner_ready = false }
-		next_epoch := w.binding_epoch + 1
-		if next_epoch == 0 { return fail_result(job, .Allocation, 1, "Binding epoch exhausted; restart the app") }
-		w.binding_epoch = next_epoch
-		w.binding_key = job.binding_key
-		w.has_binding = true
-		w.has_cutoff = false
-		if e := S.init(&w.scanner, S.default_limits(), w.allocator); e != .None {
+	// Stage a new binding before releasing the currently committed pair.
+	key := binding_key_for(cfg, job.enabled_mask)
+	if !w.has_binding || w.binding_key != key {
+		next_epoch, ok := checked_succ(w.binding_epoch)
+		if !ok { return fail_result(job, .Allocation, 1, "Binding epoch exhausted; restart the app") }
+		scanner: S.Scanner
+		if e := S.init(&scanner, S.default_limits(), w.allocator); e != .None {
 			return fail_result(job, .Allocation, 2, "Scanner init failed; retry")
 		}
-		w.scanner_ready = true
+		owner: snap.Owner
 		lim := snap.default_limits()
 		lim.max_machines = 1
 		lim.max_reports = 128
 		lim.max_days = MAX_HISTORY+37
 		lim.max_offset_segments = 1
-		if e := snap.init(&w.owner, lim, w.allocator); e != .None {
-			S.destroy(&w.scanner); w.scanner_ready = false
+		if e := snap.init(&owner, lim, w.allocator); e != .None {
+			S.destroy(&scanner)
 			return fail_result(job, .Allocation, 3, "Snapshot init failed; retry")
 		}
+		if w.scanner_ready { S.destroy(&w.scanner) }
+		if w.owner_ready { snap.destroy(&w.owner) }
+		w.scanner = scanner
+		w.owner = owner
+		w.scanner_ready = true
 		w.owner_ready = true
+		w.binding_epoch = next_epoch
+		w.binding_key = key
+		w.has_binding = true
+		w.has_cutoff = false
 	}
 
 	// Clock rollback guard (per binding_epoch): never regress the cutoff.

@@ -1331,4 +1331,65 @@ theorem g2_vector_opus4_budget_arithmetic :
     (100 * spend2) / capPico = 30 := by
   decide
 
+-- Abstract committed worker binding; the event hint does not determine selection.
+structure WorkerBinding where
+  selection : Option Nat
+  ready : Bool
+  epoch : Nat
+  cutoff : Option Nat
+  deriving DecidableEq
+
+def bindWorker (s : WorkerBinding) (effective _hint limit : Nat) (initOk : Bool) : WorkerBinding :=
+  if s.selection = some effective then s
+  else if s.epoch >= limit || !initOk then s
+  else ⟨some effective, true, s.epoch + 1, none⟩
+
+theorem binding_failure_preserves (s : WorkerBinding) (effective hint limit : Nat)
+    (h : s.selection ≠ some effective) :
+    bindWorker s effective hint limit false = s := by
+  simp [bindWorker, h]
+
+theorem binding_exhaustion_preserves (s : WorkerBinding) (effective hint limit : Nat)
+    (h : s.selection ≠ some effective) (exhausted : s.epoch ≥ limit) :
+    bindWorker s effective hint limit true = s := by
+  simp [bindWorker, h, exhausted]
+
+theorem binding_change_advances (s : WorkerBinding) (effective hint limit : Nat)
+    (h : s.selection ≠ some effective) (room : s.epoch < limit) :
+    bindWorker s effective hint limit true = ⟨some effective, true, s.epoch + 1, none⟩ := by
+  simp [bindWorker, h, Nat.not_le_of_gt room]
+
+theorem binding_reuse_preserves (s : WorkerBinding) (effective hint limit : Nat)
+    (h : s.selection = some effective) : bindWorker s effective hint limit true = s := by
+  simp [bindWorker, h]
+
+
+-- An idle query edit dispatches the post-edit mask; the event key is a hint.
+structure BindingDispatch where
+  mask : Nat
+  hint : Nat
+
+def dispatchEdit (editedMask eventHint : Nat) : BindingDispatch :=
+  ⟨editedMask, eventHint⟩
+
+def applyDispatch (s : WorkerBinding) (d : BindingDispatch) (limit : Nat)
+    (initOk : Bool) : WorkerBinding :=
+  bindWorker s d.mask d.hint limit initOk
+
+def cutoffAllowed (s : WorkerBinding) (now : Nat) : Bool :=
+  match s.cutoff with
+  | none => true
+  | some previous => now >= previous
+
+theorem edit_dispatch_reuse_keeps_cutoff (s : WorkerBinding) (mask hint limit now : Nat)
+    (same : s.selection = some mask) :
+    applyDispatch s (dispatchEdit mask hint) limit true = s ∧
+    cutoffAllowed (applyDispatch s (dispatchEdit mask hint) limit true) now = cutoffAllowed s now := by
+  simp [applyDispatch, dispatchEdit, bindWorker, same]
+
+theorem edit_dispatch_change_clears_cutoff (s : WorkerBinding) (mask hint limit : Nat)
+    (different : s.selection ≠ some mask) (room : s.epoch < limit) :
+    applyDispatch s (dispatchEdit mask hint) limit true = ⟨some mask, true, s.epoch + 1, none⟩ := by
+  simp [applyDispatch, dispatchEdit, bindWorker, different, Nat.not_le_of_gt room]
+
 end GaugeApp

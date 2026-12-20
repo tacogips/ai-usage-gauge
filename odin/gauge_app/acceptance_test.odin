@@ -683,3 +683,59 @@ codex_quota_refresh :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+idle_edit_dispatch_rebinds_from_mask :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "idle-rebind")
+	defer os.remove_all(dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	cp := fmt.tprintf("%s/claude.jsonl", dir)
+	dp := fmt.tprintf("%s/codex.jsonl", dir)
+	g1_write(t, cp, claude_line("r1", 100_000))
+	g1_write(t, dp, fmt.tprintf("%s%s", codex_head(), codex_line(80_000)))
+	cfg, err := parse([]string{"--state-dir", state_dir, "--claude", cp, "--codex", dp, "--budget", "10"}, context.allocator)
+	testing.expect_value(t, err, Config_Error.None)
+	defer destroy_config(&cfg)
+	w: Worker
+	testing.expect(t, init_worker(&w, &cfg, context.allocator))
+	defer destroy_worker(&w)
+	w.fixed_now = true
+	w.fixed_secs = G1_NOON + 3600
+	mask := SRC_CLAUDE_BIT | SRC_CODEX_BIT
+	settings := test_settings()
+	settings.enabled_mask = mask
+	s := init_state(settings)
+	key := binding_key_for(&cfg, mask)
+	e: Effects
+	s, e = step(s, Event{kind = .Start, binding_key = key})
+	r := refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 1)
+	first_chunk := raw_data(w.scanner.chunk)
+	s, _ = step(s, Event{kind = .Complete, result = r, binding_key = key})
+	s, e = step(s, Event{kind = .Edit_Query, configured = mask, binding_key = key, patch = Patch{enabled_set = true, enabled_mask = SRC_CLAUDE_BIT}})
+	testing.expect(t, e.dispatch && e.dispatch_job.binding_key == key)
+	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 2 && w.binding_key == binding_key_for(&cfg, SRC_CLAUDE_BIT))
+	testing.expect(t, raw_data(w.scanner.chunk) != first_chunk && w.scanner.generation == 1 && w.owner.next_serial == 2)
+	rebound_chunk := raw_data(w.scanner.chunk)
+	want, _ := SW.decimal_make(1_500_000_000_000, 12, false)
+	if r.outcome == .Ok { testing.expect_value(t, SW.decimal_cmp(r.projection.spend, want), 0) }
+	s, _ = step(s, Event{kind = .Complete, result = r, binding_key = w.binding_key})
+	s, e = step(s, Event{kind = .Refresh, binding_key = w.binding_key})
+	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 2)
+	testing.expect(t, raw_data(w.scanner.chunk) == rebound_chunk && w.scanner.generation == 2 && w.owner.next_serial == 3)
+	mem.arena_free_all(&w.arena)
+	if r.outcome == .Ok {
+		testing.expect(t, valid_projection(&r.projection) && r.projection.cell_count > 0 && r.projection.used > 0)
+		testing.expect_value(t, SW.decimal_cmp(r.projection.spend, want), 0)
+	}
+	s, _ = step(s, Event{kind = .Complete, result = r, binding_key = w.binding_key})
+	s, e = step(s, Event{kind = .Edit_Query, configured = mask, binding_key = w.binding_key, patch = Patch{enabled_set = true, enabled_mask = SRC_CLAUDE_BIT}})
+	testing.expect(t, e.dispatch)
+	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 2)
+	testing.expect(t, raw_data(w.scanner.chunk) == rebound_chunk && w.scanner.generation == 3 && w.owner.next_serial == 4)
+	if r.outcome == .Ok { testing.expect_value(t, SW.decimal_cmp(r.projection.spend, want), 0) }
+}
