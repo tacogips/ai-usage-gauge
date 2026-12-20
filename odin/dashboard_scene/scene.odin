@@ -212,12 +212,16 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})
 	// A dimension change replaces the catalog, but keeps the date range.
 	keep := s.st.status == .Ready && (s.src.grouping != fresh.grouping || s.resident)
-	if res.reject == .None && keep && cand.range != s.st.range {
-		for kind in ([2]dst.Pointer_Kind{.Down,.Up}) {
-			res = dst.dispatch(&cand,source_info(&fresh),dst.Event{kind=.Pointer,pk=kind,target={.Range,i64(s.st.range),.Cost}})
-			if res.reject != .None { break }
+	if res.reject == .None && keep {
+		cand.range = s.st.range
+		cand.cursor = dst.days_in_range(cand.range) - 1
+		if !s.resident {
+			cand.sx, _ = dst.max_offsets(cand, source_info(&fresh))
+			cand.sy = 0
+			cand.away_from_end = false
 		}
 	}
+
 	if res.reject == .None && keep && s.resident {
 		if s.src.grouping == fresh.grouping && s.st.provider > 0 && s.st.provider <= i64(len(s.src.catalog)) {
 			key := s.src.catalog[s.st.provider-1]

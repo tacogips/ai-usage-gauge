@@ -244,6 +244,9 @@ def main() -> int:
     (tdir / "directed").mkdir()
     run.stage("quint-directed", ["quint", "test", q, "--main", MAIN, "--backend", "rust", "--match", ".*Run",
                                  f"--out-itf={tdir}/directed/{{test}}.itf.json"], must_match=r"[1-9]\d* passing")
+    # Keep the partial-control witness separate from the legacy Run selection.
+    run.stage("quint-partial-control", ["quint", "test", q, "--main", MAIN, "--backend", "rust", "--match", "^partialControl$",
+                                       f"--out-itf={tdir}/directed/{{test}}.itf.json"], must_match=r"[1-9]\d* passing")
     for seed in (20261215, 7, 424242):
         run.stage(f"quint-random-{seed}", ["quint", "run", q, "--main", MAIN, "--backend", "rust", "--invariant", "safe",
                                            "--max-samples", "100", "--max-steps", "40", "--n-traces", "5", "--seed", str(seed),
@@ -274,8 +277,8 @@ def main() -> int:
     directed = [t for t in traces if "directed" in t.parts]
     random_ = [t for t in traces if t.name.startswith("random")]
     wit = [t for t in traces if t.name.startswith("witness_")]
-    if len(directed) < 11:
-        problems.append(f"only {len(directed)} directed ITF traces (want at least 11)")
+    if len(directed) < 12:
+        problems.append(f"only {len(directed)} directed ITF traces (want at least 12)")
     if len(random_) != 15:
         problems.append(f"expected 15 random ITF traces, got {len(random_)}")
     if len(wit) < len(witnesses):

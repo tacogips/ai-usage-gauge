@@ -6,10 +6,12 @@ package dashboard_scene
 // public scene API (pointer coordinates found from committed Target commands,
 // keys as macOS codes), then the scene's state and independent observations
 // are compared with the model, and every committed target must pick itself.
-// Without the define the test passes vacuously, and check.py audits that the
-// scene replay actually ran by requiring the printed coverage line.
+// The embedded partial-control witness always runs; check.py also audits the
+// scene replay by requiring the printed coverage line.
 
 import "core:fmt"
+import "core:math"
+import "core:os"
 import "core:strings"
 import "core:testing"
 import dec "replay/decode"
@@ -18,6 +20,20 @@ import qo "../../vendor/raven/quint-odin"
 import ui "../../vendor/gekko/ui"
 
 TRACES :: #config(DASHBOARD_TRACES, "")
+PARTIAL_TRACE :: #load("partial_control.itf.json", string)
+
+// The replay fixture has two providers. Classify invalid operands independently
+// of the rendered command list, so missing controls cannot become raw events.
+@(private = "file")
+replay_malformed :: proc(t: dst.Target) -> bool {
+	switch t.kind {
+	case .None: return t.index != 0 || t.metric != .Cost
+	case .Range: return t.index < 0 || t.index >= 3 || t.metric != .Cost
+	case .Provider: return t.index < 0 || t.index > 2 || t.metric != .Cost
+	case .Day: return t.index < 0 || t.index >= 30
+	}
+	return true
+}
 
 @(private = "file")
 key_code :: proc(a: dst.Key_Action) -> (code: u16, mods: dst.Mods) {
@@ -64,7 +80,8 @@ apply_step :: proc(s: ^Scene, f: Fixture, st: dec.Step) -> (out: Outcome, err: E
 		if status == .Ready {
 			// not a status the scene can show: must be a clean rejection
 			e := set_status(s, .Ready)
-			return Outcome{reject = .Invalid}, .None if e == .Rejected else e, true
+			if e == .Rejected { return Outcome{reject = s.last_reject}, e, true }
+			return {}, e, true
 		}
 		err = set_status(s, status, "Usage unavailable")
 		out = Outcome{changed = err == .None}
@@ -73,9 +90,12 @@ apply_step :: proc(s: ^Scene, f: Fixture, st: dec.Step) -> (out: Outcome, err: E
 		out = Outcome{changed = err == .None}
 	case "pointer":
 		ev, _ := dec.event_of(st)
-		x, y, ok := find_target_point(s, st.target)
-		if st.pk == "Leave" || !ok {
-			out, err = dispatch(s, ev) // malformed or unpickable operand: raw reducer path
+		x, y, _ := replay_point(s, st.target)
+		if replay_malformed(st.target) {
+			out, err = dispatch(s, ev)
+		} else if st.pk == "Leave" || st.target.kind == .None {
+			pk, _ := dec.pointer_kind(st.pk)
+			out, err = on_pointer(s, pk, -1, -1)
 		} else {
 			pk, _ := dec.pointer_kind(st.pk)
 			out, err = on_pointer(s, pk, x, y)
@@ -102,13 +122,22 @@ apply_step :: proc(s: ^Scene, f: Fixture, st: dec.Step) -> (out: Outcome, err: E
 
 @(test)
 replay_scene_traces :: proc(t: ^testing.T) {
-	if TRACES == "" {
-		return
-	}
 	total, steps := 0, 0
-	for path in strings.split(TRACES, ",", context.temp_allocator) {
+	paths := make([dynamic]string, context.temp_allocator)
+	append(&paths, "embedded partial control")
+	if TRACES != "" {
+		for path in strings.split(TRACES, ",", context.temp_allocator) { append(&paths, path) }
+	}
+	for path, trace_index in paths {
 		tr: qo.Trace
-		derr, oerr := qo.read_trace(&tr, path, context.allocator)
+		derr: qo.Decode_Error
+		oerr: os.Error
+		if trace_index == 0 {
+			derr = qo.parse_trace(&tr, transmute([]byte)PARTIAL_TRACE, context.allocator)
+		} else {
+			derr, oerr = qo.read_trace(&tr, path, context.allocator)
+		}
+		partial_calls := 0
 		testing.expectf(t, oerr == nil && derr == nil, "%s: read failed %v %v", path, oerr, derr)
 		if oerr != nil || derr != nil {
 			return
@@ -152,7 +181,41 @@ replay_scene_traces :: proc(t: ^testing.T) {
 					testing.expectf(t, false, "%s step %d: no init", path, i)
 					return
 				}
+				if st.op == "pointer" && st.pk != "Leave" && st.target.kind != .None && !replay_malformed(st.target) {
+					_, _, found := replay_point(&s, st.target)
+					if !found {
+						testing.expectf(t, false, "%s step %d: visible target %v has no probe", path, i, st.target)
+						return
+					}
+				}
+				partial := trace_index == 0 && st.op == "pointer" && (st.pk == "Down" || st.pk == "Up") && st.target == dst.Target{.Range, 1, .Cost}
+				if partial {
+					found_partial := false
+					for c in ui.window_commands(&s.win) {
+						if c.kind != .Target || target_of_id(&s, c.id) != st.target || c.clip.empty { continue }
+						b, valid := ui.rect_bounds(c.rect)
+						if !valid { continue }
+						x0, y0 := max(b.x0, c.clip.b.x0, 0), max(b.y0, c.clip.b.y0, 0)
+						x1, y1 := min(b.x1, c.clip.b.x1, f32(s.st.vp.w)), min(b.y1, c.clip.b.y1, f32(s.st.vp.h))
+						found_partial = x1 > x0 && y1 > y0 && (x1-x0)*(y1-y0) < (b.x1-b.x0)*(b.y1-b.y0)
+					}
+					if !found_partial || s.st.sy != 96 {
+						testing.expectf(t, false, "%s step %d: Week is not partially visible at sy=96", path, i)
+						return
+					}
+				}
 				out, err, _ := apply_step(&s, f, st)
+				if partial {
+					if err != .None || out.reject != .None {
+						testing.expectf(t, false, "%s step %d: partial pointer failed: %v %v", path, i, err, out.reject)
+						return
+					}
+					partial_calls += 1
+				}
+				if st.op == "status" && st.status == "Ready" && err != .Rejected {
+					testing.expectf(t, false, "%s step %d: Ready status returned %v, expected Rejected", path, i, err)
+					return
+				}
 				rejected := out.reject != .None || err == .Rejected
 				if err != .None && err != .Rejected {
 					testing.expectf(t, false, "%s step %d: scene error %v", path, i, err)
@@ -162,11 +225,15 @@ replay_scene_traces :: proc(t: ^testing.T) {
 					testing.expectf(t, false, "%s step %d (%s): accepted mismatch, scene reject=%v err=%v model reject=%q", path, i, st.op, out.reject, err, st.reject)
 					return
 				}
+				if rejected && dec.reject_name(out.reject) != st.reject {
+					testing.expectf(t, false, "%s step %d: rejection got %q want %q", path, i, dec.reject_name(out.reject), st.reject)
+					return
+				}
 				if out.quit != st.quit {
 					testing.expectf(t, false, "%s step %d: quit got %v want %v", path, i, out.quit, st.quit)
 					return
 				}
-				steps += 1
+				if trace_index != 0 { steps += 1 }
 			}
 			ob := observe(&s)
 			if d := dec.diff_state(ob.state, st.state); d != "" {
@@ -188,17 +255,28 @@ replay_scene_traces :: proc(t: ^testing.T) {
 					continue
 				}
 				tg := target_of_id(&s, c.id)
-				x, y, ok := find_target_point(&s, tg)
-				if !ok {
-					continue
+				if tg.kind == .None {
+					testing.expectf(t, false, "%s step %d: unresolved target ID %v", path, i, c.id)
+					return
 				}
+				if c.clip.empty { continue }
+				b, valid := ui.rect_bounds(c.rect)
+				if !valid { continue }
+				x0, y0 := max(b.x0, c.clip.b.x0, 0), max(b.y0, c.clip.b.y0, 0)
+				x1, y1 := min(b.x1, c.clip.b.x1, f32(s.st.vp.w)), min(b.y1, c.clip.b.y1, f32(s.st.vp.h))
+				if !(x1 > x0 && y1 > y0) { continue }
+				x, y := math.floor(f64(x0 + x1) / 2), math.floor(f64(y0 + y1) / 2)
 				r, e := pick(&s, x, y)
-				if e != .None || (r.target != tg && tg.kind != .None) {
+				if e != .None || r.kind != .Target || r.id != c.id || r.target != tg {
 					testing.expectf(t, false, "%s step %d: target %v does not pick itself at (%v,%v): %v", path, i, tg, x, y, r.target)
 					return
 				}
 			}
-			total += 1
+			if trace_index != 0 { total += 1 }
+		}
+		if trace_index == 0 && partial_calls != 2 {
+			testing.expectf(t, false, "%s: expected two partial pointer calls, got %d", path, partial_calls)
+			return
 		}
 	}
 	fmt.printfln("replay-scene ok states=%d steps=%d", total, steps)

@@ -138,6 +138,7 @@ grep -q 'step 3 action up expected' "$d/rejection.log"
 RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/order.qnt" safe 100 50 12345
 odin test odin/dashboard_paint -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=dashboard_paint.visual_interactions -define:SURFACE_ITF="$d/surfaceTest.itf.json" -define:VISUAL_PATH="$d" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/pixels"
 odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
+python -B odin/dashboard_scene/check.py
 odin test odin/gauge_app/app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits"
 GAUGE_G2=baseline odin test odin/gauge_app/app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:PANEL_RESTART_DIR="$d/state" -keep-executable -out:"$d/restart"
 GAUGE_G2=restore "$d/restart"

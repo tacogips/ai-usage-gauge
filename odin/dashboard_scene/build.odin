@@ -291,6 +291,28 @@ fmts :: proc(b: ^Builder, format: string, args: ..any) -> string {
 }
 
 @(private)
+join_temp :: proc(b: ^Builder, prefix, value: string) -> string {
+	if b.err != .None { return "" }
+	// The prefix must not make an otherwise admissible provider exceed the
+	// text API limit. Keep the catalog key intact and cut only this display
+	// input, at a UTF-8 boundary; normal fitting supplies the ellipsis.
+	limit := gtext.MAX_TEXT_BYTES - len(prefix)
+	display_value := value
+	if len(value) > limit {
+		for limit > 0 && (value[limit] & 0xc0) == 0x80 { limit -= 1 }
+		display_value = value[:limit]
+	}
+	s, err := strings.concatenate({prefix, display_value}, b.a)
+	if err != nil { b_fail(b, .Alloc); return "" }
+	if _, aerr := append(&b.temps, s); aerr != nil {
+		delete(s, b.a)
+		b_fail(b, .Alloc)
+		return ""
+	}
+	return s
+}
+
+@(private)
 usd :: proc(b: ^Builder, d: uw.Decimal) -> string {
 	if b.err != .None {
 		return ""

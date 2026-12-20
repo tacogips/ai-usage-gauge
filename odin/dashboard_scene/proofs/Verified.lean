@@ -211,6 +211,18 @@ theorem scrollAxis_idempotent_at_limit (mx : Int) (h : 0 ≤ mx) :
     (scrollAxis 0 0 0 mx).1 = 0 ∧ (scrollAxis mx 0 0 mx).1 = mx := by
   constructor <;> simp [scrollAxis, trunc256] <;> omega
 
+/-- Restoring an offset clamps it to the new axis; the endpoint anchors
+    remain valid for left and newest restoration. -/
+theorem restoration_bounds (old mx : Int) (h : 0 ≤ mx) :
+    0 ≤ (scrollAxis old 0 0 mx).1 ∧
+    (scrollAxis old 0 0 mx).1 ≤ mx ∧
+    (scrollAxis 0 0 0 mx).1 = 0 ∧
+    (scrollAxis mx 0 0 mx).1 = mx := by
+  exact ⟨(scrollAxis_bounds old 0 0 mx h).1,
+    (scrollAxis_bounds old 0 0 mx h).2,
+    (scrollAxis_idempotent_at_limit mx h).1,
+    (scrollAxis_idempotent_at_limit mx h).2⟩
+
 /-! ### Day cursor -/
 
 def cursorLeft (c : Nat) : Nat := c - 1

@@ -631,6 +631,17 @@ module dashboard_scene {
     .then(a_active(true))
     .expect(st.active)
 
+  run partialControl = init_at(1, 1).then(a_source)
+    .then(a_wheel(0, 0 - 8192, true, false))
+    .then(a_wheel(0, 0 - 8192, true, false))
+    .then(a_wheel(0, 0 - 8192, true, false))
+    .expect(st.sy == 96)
+    .then(a_pointer("Down", rng(1))).then(a_pointer("Up", rng(1)))
+    .then(a_pointer("Leave", rng(1)))
+    .then(a_pointer("Move", { k: "None", i: 0, m: 0 }))
+    .then(a_status("Ready"))
+    .expect(ev.reject == "Invalid")
+
   run wheelClampRun = init_at(1, 1).then(a_source)
     .then(a_wheel(0, 0 - 8192, true, false))
     .expect(st.sy == 32)

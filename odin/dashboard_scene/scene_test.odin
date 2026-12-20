@@ -10,6 +10,21 @@ import uw "../usage_windows"
 import text "../../vendor/gekko/text"
 import ui "../../vendor/gekko/ui"
 
+// Compute the visible midpoint without consulting the picker under test.
+replay_point :: proc(s: ^Scene, t: dst.Target) -> (x, y: f64, ok: bool) {
+	for c in ui.window_commands(&s.win) {
+		if c.kind != .Target || target_of_id(s, c.id) != t || c.clip.empty { continue }
+		b, valid := ui.rect_bounds(c.rect)
+		if !valid { continue }
+		x0, y0 := max(b.x0, c.clip.b.x0, 0), max(b.y0, c.clip.b.y0, 0)
+		x1, y1 := min(b.x1, c.clip.b.x1, f32(s.st.vp.w)), min(b.y1, c.clip.b.y1, f32(s.st.vp.h))
+		if x1 > x0 && y1 > y0 {
+			return math.floor(f64(x0 + x1) / 2), math.floor(f64(y0 + y1) / 2), true
+		}
+	}
+	return 0, 0, false
+}
+
 // ---------------------------------------------------------------- fixtures
 
 Fixture :: struct {
@@ -254,14 +269,33 @@ test_admission_rejections :: proc(t: ^testing.T) {
 	before := observe(&s)
 	cmds := len(view(&s).commands)
 	labels := len(view(&s).labels)
+	committed_commands := make([]ui.Command, cmds, context.temp_allocator)
+	copy(committed_commands, view(&s).commands)
+	committed_targets := make([]dst.Target, cmds, context.temp_allocator)
+	for cmd, i in committed_commands {
+		if cmd.kind == .Target { committed_targets[i] = target_of_id(&s, cmd.id) }
+	}
+	committed_labels := make([]string, labels, context.temp_allocator)
+	for label, i in view(&s).labels {
+		committed_labels[i] = strings.clone(label.text, context.temp_allocator)
+	}
 
-	expect_reject :: proc(t: ^testing.T, s: ^Scene, extra: uw.SessionRecord, want: Error, before: Observation, cmds, labels: int) {
+	expect_reject :: proc(t: ^testing.T, s: ^Scene, extra: uw.SessionRecord, want: Error, before: Observation, cmds, labels: int, commands: []ui.Command, texts: []string, targets: []dst.Target) {
 		g := fixture_make(extra)
 		defer fixture_destroy(&g)
 		testing.expect_value(t, replace_source(s, fixture_input(g)), want)
 		testing.expect_value(t, observe(s), before)
 		testing.expect_value(t, len(view(s).commands), cmds)
 		testing.expect_value(t, len(view(s).labels), labels)
+		if len(view(s).commands) == len(commands) {
+			for cmd, i in view(s).commands {
+				testing.expect_value(t, cmd, commands[i])
+				if cmd.kind == .Target { testing.expect_value(t, target_of_id(s, cmd.id), targets[i]) }
+			}
+		}
+		if len(view(s).labels) == len(texts) {
+			for label, i in view(s).labels { testing.expect_value(t, label.text, texts[i]) }
+		}
 	}
 	mar31 := day_instant(31, 1, 0)
 	// A = 1000 on March 2, + 1e-28 on March 30, B = 1 - 1e-28: the days sum to
@@ -278,19 +312,23 @@ test_admission_rejections :: proc(t: ^testing.T) {
 	}
 	neg := fixture_row(mar31, "A", "1", 0, 0, 0, 0, false, "m", {})
 	neg.cost, _ = uw.decimal_parse("-0.01")
-	expect_reject(t, &s, neg, .Negative_Cost, before, cmds, labels)
-	expect_reject(t, &s, fixture_row(mar31, "", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels)
-	expect_reject(t, &s, fixture_row(mar31, "A\nB", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels)
-	expect_reject(t, &s, fixture_row(mar31, "A B", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels)
-	expect_reject(t, &s, fixture_row(mar31, "A\x7fB", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels)
+	expect_reject(t, &s, neg, .Negative_Cost, before, cmds, labels, committed_commands, committed_labels, committed_targets)
+	expect_reject(t, &s, fixture_row(mar31, "", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels, committed_commands, committed_labels, committed_targets)
+	expect_reject(t, &s, fixture_row(mar31, "A\nB", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels, committed_commands, committed_labels, committed_targets)
+	expect_reject(t, &s, fixture_row(mar31, "A B", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels, committed_commands, committed_labels, committed_targets)
+	expect_reject(t, &s, fixture_row(mar31, "A\x7fB", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels, committed_commands, committed_labels, committed_targets)
+	// Admission accepts this key, but the visible sidebar cannot shape it.
+	too_long, _ := strings.repeat("x", text.MAX_TEXT_BYTES + 1, context.allocator)
+	defer delete(too_long)
+	expect_reject(t, &s, fixture_row(mar31, too_long, "1", 0, 0, 0, 0, false, "m", {}), .Text, before, cmds, labels, committed_commands, committed_labels, committed_targets)
 	bad_utf8 := [?]u8{'A', 0xff, 'B'}
-	expect_reject(t, &s, fixture_row(mar31, string(bad_utf8[:]), "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels)
+	expect_reject(t, &s, fixture_row(mar31, string(bad_utf8[:]), "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels, committed_commands, committed_labels, committed_targets)
 	// A malformed key outside the interval is rejected as well.
-	expect_reject(t, &s, fixture_row(uw.Instant{secs = 0}, "", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels)
+	expect_reject(t, &s, fixture_row(uw.Instant{secs = 0}, "", "1", 0, 0, 0, 0, false, "m", {}), .Malformed, before, cmds, labels, committed_commands, committed_labels, committed_targets)
 	// Component sum overflow, also on an excluded sentinel.
-	expect_reject(t, &s, fixture_row(mar31, "A", "1", max(u64), 1, 0, 0, false, "m", {}), .Token_Overflow, before, cmds, labels)
+	expect_reject(t, &s, fixture_row(mar31, "A", "1", max(u64), 1, 0, 0, false, "m", {}), .Token_Overflow, before, cmds, labels, committed_commands, committed_labels, committed_targets)
 	sentinel := fixture_row(uw.Instant{secs = 0}, "Z", "1", max(u64), 1, 0, 0, false, "m", {})
-	expect_reject(t, &s, sentinel, .Token_Overflow, before, cmds, labels)
+	expect_reject(t, &s, sentinel, .Token_Overflow, before, cmds, labels, committed_commands, committed_labels, committed_targets)
 	// Same-group token overflow.
 	{
 		g := fixture_make(
@@ -643,6 +681,45 @@ test_loading_error_undersized_and_recovery :: proc(t: ^testing.T) {
 }
 
 @(test)
+resident_selects_long_unicode_provider :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	part, _ := strings.repeat("日", 170, context.temp_allocator)
+	key_bytes := make([]u8, 1 + len(part))
+	key_bytes[0] = 'a'
+	copy(key_bytes[1:], transmute([]u8)part)
+	key := string(key_bytes)
+	f := fixture_only(fixture_row(day_instant(31, 1, 0), key, "1", 1, 1, 1, 1, false, "m", {}))
+	defer fixture_destroy(&f)
+	s: Scene
+	if !testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None) { return }
+	defer destroy(&s)
+	if !testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None) { return }
+	for &b in key_bytes { b = 'x' }
+	delete(key_bytes)
+	f.sessions[0] = {}
+	free_all(context.temp_allocator)
+	// Reconstruct the expected value after releasing the caller's storage.
+	expected_part, _ := strings.repeat("日", 170, context.temp_allocator)
+	expected, _ := strings.concatenate({"a", expected_part}, context.temp_allocator)
+	testing.expect_value(t, catalog(&s)[0], expected)
+	x, y, ok := replay_point(&s, dst.Target{.Provider, 1, .Cost})
+	if !testing.expect(t, ok) { return }
+	for k in ([2]dst.Pointer_Kind{.Down, .Up}) {
+		_, e := on_pointer(&s, k, x, y)
+		if !testing.expect_value(t, e, Error.None) { return }
+	}
+	testing.expect_value(t, observe(&s).state.provider, i64(1))
+	matched_banner := false
+	for label in view(&s).labels {
+		if strings.has_prefix(label.text, "Week  ·  03/25 – 03/31 UTC  ·  a日") && strings.has_suffix(label.text, ELLIPSIS) {
+			matched_banner = true
+		}
+	}
+	testing.expect(t, matched_banner)
+	check_labels(t, &s)
+}
+
+@(test)
 test_long_and_unicode_names :: proc(t: ^testing.T) {
 	defer free_all(context.temp_allocator)
 	cat2 :: proc(a, b: string) -> string {
@@ -685,6 +762,8 @@ Fail_Alloc :: struct {
 	count:   int,
 	fail_at: int,
 	failed:  bool,
+	stage_window: ^ui.Window,
+	stage_failed: bool,
 }
 
 fail_alloc_proc :: proc(
@@ -702,6 +781,13 @@ fail_alloc_proc :: proc(
 	#partial switch mode {
 	case .Alloc, .Alloc_Non_Zeroed, .Resize, .Resize_Non_Zeroed:
 		f.count += 1
+		if f.stage_window != nil && f.stage_window.building {
+			commands := &f.stage_window.buffers[1-f.stage_window.committed].commands
+			if cap(commands^) > 0 && old_memory == raw_data(commands^[:]) {
+				f.stage_failed = true
+				return nil, .Out_Of_Memory
+			}
+		}
 		if f.fail_at > 0 && f.count == f.fail_at {
 			f.failed = true
 			return nil, .Out_Of_Memory
@@ -728,8 +814,18 @@ test_allocation_failure_sweep :: proc(t: ^testing.T) {
 		testing.expect_value(t, init(&s, 1024, 760, 1, alloc), Error.None)
 		testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
 		before := observe(&s)
+		px, py, found := replay_point(&s, dst.Target{.Range, 2, .Cost})
+		if !testing.expect(t, found) { destroy(&s); return }
+		before_pick, pick_err := pick(&s, px, py)
+		testing.expect_value(t, pick_err, Error.None)
 		cmds := len(view(&s).commands)
 		labels := len(view(&s).labels)
+		committed_commands := make([]ui.Command, cmds, context.temp_allocator)
+		copy(committed_commands, view(&s).commands)
+		committed_labels := make([]string, labels, context.temp_allocator)
+		for label, i in view(&s).labels {
+			committed_labels[i] = strings.clone(label.text, context.temp_allocator)
+		}
 		// Fail the k-th allocation of one more replacement.
 		fa.fail_at = fa.count + k
 		e := replace_source(&s, fixture_input(f))
@@ -741,8 +837,21 @@ test_allocation_failure_sweep :: proc(t: ^testing.T) {
 		}
 		testing.expect(t, fa.failed)
 		testing.expect_value(t, observe(&s), before)
+		after_pick, after_pick_err := pick(&s, px, py)
+		testing.expect_value(t, after_pick_err, Error.None)
+		testing.expect_value(t, after_pick, before_pick)
 		testing.expect_value(t, len(view(&s).commands), cmds)
 		testing.expect_value(t, len(view(&s).labels), labels)
+		if len(view(&s).commands) == cmds {
+			for cmd, i in view(&s).commands {
+				testing.expect_value(t, cmd, committed_commands[i])
+			}
+		}
+		if len(view(&s).labels) == labels {
+			for label, i in view(&s).labels {
+				testing.expect_value(t, label.text, committed_labels[i])
+			}
+		}
 		// Recovery after the failure: the retry succeeds and the scene stays consistent.
 		fa.fail_at = 0
 		testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
@@ -750,6 +859,55 @@ test_allocation_failure_sweep :: proc(t: ^testing.T) {
 		destroy(&s)
 	}
 	testing.expect(t, completed, "sweep did not reach an allocation-failure-free run")
+}
+
+@(test)
+test_replacement_staging_append_failure :: proc(t: ^testing.T) {
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	names := [?]string{"new-01", "new-02", "new-03", "new-04", "new-05", "new-06", "new-07", "new-08", "new-09", "new-10", "new-11", "new-12", "new-13", "new-14", "new-15", "new-16", "new-17", "new-18", "new-19", "new-20"}
+	rows: [len(names)]uw.SessionRecord
+	for name, i in names {
+		rows[i] = fixture_row(day_instant(31, 1, i64(i)), name, "1", 1, 1, 1, 1, false, "m", {})
+	}
+	g := fixture_make(..rows[:])
+	defer fixture_destroy(&g)
+	fa := Fail_Alloc{backing = context.allocator}
+	alloc := mem.Allocator{procedure = fail_alloc_proc, data = &fa}
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 1024, 760, 1, alloc), Error.None)
+	defer destroy(&s)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	before := observe(&s)
+	mark, id_mark := len(s.reg), s.next_id
+	commands := make([]ui.Command, len(view(&s).commands), context.temp_allocator)
+	copy(commands, view(&s).commands)
+	labels := make([]string, len(view(&s).labels), context.temp_allocator)
+	for label, i in view(&s).labels { labels[i] = strings.clone(label.text, context.temp_allocator) }
+	px, py, found := replay_point(&s, dst.Target{.Range, 2, .Cost})
+	testing.expect(t, found)
+	picked, _ := pick(&s, px, py)
+	fa.stage_window = &s.win
+	e := replace_source(&s, fixture_input(g))
+	fa.stage_window = nil
+	testing.expect(t, fa.stage_failed, "replacement must grow staging commands")
+	testing.expect_value(t, e, Error.Frame)
+	testing.expect_value(t, observe(&s), before)
+	testing.expect_value(t, len(s.reg), mark)
+	testing.expect_value(t, s.next_id, id_mark)
+	testing.expect_value(t, len(s.win.buffers[1-s.win.committed].commands), 0)
+	after_pick, _ := pick(&s, px, py)
+	testing.expect_value(t, after_pick, picked)
+	testing.expect_value(t, len(view(&s).commands), len(commands))
+	if len(view(&s).commands) == len(commands) {
+		for cmd, i in view(&s).commands { testing.expect_value(t, cmd, commands[i]) }
+	}
+	testing.expect_value(t, len(view(&s).labels), len(labels))
+	if len(view(&s).labels) == len(labels) {
+		for label, i in view(&s).labels { testing.expect_value(t, label.text, labels[i]) }
+	}
+	testing.expect_value(t, replace_source(&s, fixture_input(g)), Error.None)
+	testing.expect(t, len(s.reg) > mark)
 }
 
 @(test)
@@ -847,4 +1005,109 @@ bar_hover_preserves_paint :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+@(test)
+ordinary_regroup_retains_range :: proc(t: ^testing.T) {
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	for active in ([2]bool{true, false}) {
+		s: Scene
+		if !testing.expect_value(t, init(&s, 1024, 760, 1, context.allocator), Error.None) { return }
+		defer destroy(&s)
+		if !testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None) { return }
+		x, y, ok := replay_point(&s, dst.Target{.Range, 2, .Cost})
+		if !testing.expect(t, ok) { return }
+		_, e1 := on_pointer(&s, .Down, x, y)
+		_, e2 := on_pointer(&s, .Up, x, y)
+		testing.expect_value(t, e1, Error.None)
+		testing.expect_value(t, e2, Error.None)
+		testing.expect_value(t, observe(&s).state.range, dst.Range.Days30)
+		if !active { _, _ = on_active(&s, false) }
+		before := observe(&s)
+		input := fixture_input(f)
+		input.grouping = .Models
+		testing.expect_value(t, replace_source(&s, input), Error.None)
+		after := observe(&s)
+		testing.expect_value(t, after.state.range, dst.Range.Days30)
+		testing.expect_value(t, after.state.cursor, i64(29))
+		testing.expect_value(t, after.state.generation, before.state.generation + 1)
+		testing.expect_value(t, after.state.focus, dst.Focus{})
+		testing.expect_value(t, after.state.hover, dst.Target{})
+		testing.expect(t, !after.state.press.valid)
+		testing.expect_value(t, after.detail_day, i64(29))
+		testing.expect_value(t, after.state.sx, after.max_sx)
+		testing.expect_value(t, after.state.sy, i64(0))
+		month, found := query_view(&s, .Days30, 0)
+		if testing.expect(t, found) {
+			testing.expect_value(t, usd_text(month.total.t.cost), "3.5551")
+			testing.expect_value(t, month.total.tokens, u64(266))
+		}
+		testing.expect_value(t, s.src.dates[0], f.days[0].date)
+		testing.expect_value(t, s.src.dates[29], f.days[29].date)
+		testing.expect_value(t, s.src.grouping, Grouping.Models)
+		frame := view(&s)
+		for label in ([5]string{"2026-03-02 – 2026-03-31 UTC", "$3.5551", "266", "m1", "m3"}) {
+			testing.expectf(t, has_label(frame, label), "missing regrouped frame label %q", label)
+		}
+		_, _, range_visible := find_target_point(&s, dst.Target{.Range, 2, .Cost})
+		_, _, model_visible := find_target_point(&s, dst.Target{.Provider, 1, .Cost})
+		testing.expect(t, range_visible && model_visible)
+	}
+}
+
+@(test)
+resident_provider_allocation_failure :: proc(t: ^testing.T) {
+	completed := false
+	failures := 0
+	for k in 1 ..< 4000 {
+	defer free_all(context.temp_allocator)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	fa := Fail_Alloc{backing = context.allocator}
+	alloc := mem.Allocator{procedure = fail_alloc_proc, data = &fa}
+	s: Scene
+	if !testing.expect_value(t, init_resident(&s, 1024, 760, 1, alloc), Error.None) { return }
+	if !testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None) { return }
+	x, y, ok := replay_point(&s, dst.Target{.Provider, 1, .Cost})
+	if !testing.expect(t, ok) { return }
+	_, e := on_pointer(&s, .Down, x, y)
+	if !testing.expect_value(t, e, Error.None) { return }
+	before := observe(&s)
+	before_pick, _ := pick(&s, x, y)
+	commands := make([]ui.Command, len(view(&s).commands), context.temp_allocator)
+	copy(commands, view(&s).commands)
+	labels := make([]string, len(view(&s).labels), context.temp_allocator)
+	for label, i in view(&s).labels {
+		labels[i] = strings.clone(label.text, context.temp_allocator)
+	}
+	fa.fail_at = fa.count + k
+	out, err := on_pointer(&s, .Up, x, y)
+	if err == .None {
+		testing.expect(t, !fa.failed)
+		completed = true
+		destroy(&s)
+		break
+	}
+	failures += 1
+	testing.expect(t, fa.failed)
+	testing.expect_value(t, err, Error.Alloc)
+	testing.expect_value(t, out, Outcome{})
+	testing.expect_value(t, observe(&s), before)
+	after_pick, _ := pick(&s, x, y)
+	testing.expect_value(t, after_pick, before_pick)
+	if testing.expect_value(t, len(view(&s).commands), len(commands)) {
+		for cmd, i in view(&s).commands { testing.expect_value(t, cmd, commands[i]) }
+	}
+	if testing.expect_value(t, len(view(&s).labels), len(labels)) {
+		for label, i in view(&s).labels { testing.expect_value(t, label.text, labels[i]) }
+	}
+	fa.fail_at = 0
+	_, retry := on_pointer(&s, .Up, x, y)
+	testing.expect_value(t, retry, Error.None)
+	testing.expect_value(t, observe(&s).state.provider, i64(1))
+	destroy(&s)
+	}
+	testing.expect(t, completed)
+	testing.expect(t, failures > 1)
 }
