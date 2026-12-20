@@ -397,7 +397,7 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 
 @(private = "package")
 panel_changed :: proc(a, b: Settings_Panel) -> bool {
-	if a.active != b.active || a.focus != b.focus || a.budget_len != b.budget_len ||
+	if a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.budget_len != b.budget_len ||
 	   a.budget_blank != b.budget_blank || a.interval_len != b.interval_len ||
 	   a.cycle_weekly != b.cycle_weekly || a.enabled_mask != b.enabled_mask ||
 	   a.in_flight != b.in_flight || a.error_len != b.error_len || a.feedback_len != b.feedback_len {
@@ -425,7 +425,8 @@ do_next :: proc(sc: ^Scope) {
 		if a := sc.attempt; a != nil {
 			was := panel_changed(a.panel, in_.panel) || !a.panel_present
 			if was { a.settings_dirty = true }
-			if !a.panel_present || a.panel.active != in_.panel.active {
+			if !a.panel_present || a.panel.active != in_.panel.active || a.panel.usage_open != in_.panel.usage_open {
+				a.usage_pressed = 0
 				a.tool_pressed = .None
 				a.settings_pressed = .None
 				a.settings_visible = false

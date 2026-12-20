@@ -83,6 +83,11 @@ settings_labels_are_bounded :: proc(t: ^testing.T) {
 	labels2, n2 := settings_labels(&p, 960, 720, &buf)
 	prev := -1.0
 	for i in 0 ..< n2 {
+		if labels2[i].text == "Menu bar usage" {
+			// Header action occupies a separate column from the title.
+			testing.expect(t, labels2[i].clip.left >= 160)
+			continue
+		}
 		y := labels2[i].baseline[1]
 		if prev >= 0 {
 			testing.expect(t, y - prev >= 20)
@@ -145,4 +150,20 @@ settings_gesture_vectors :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, count == 726)
+}
+
+@(test)
+usage_grid :: proc(t: ^testing.T) {
+	p := Settings_Panel{active=true,usage_open=true}
+	for width in ([3]f64{320,480,960}) {
+		for id in u8(1)..=u8(USAGE_NONE) {
+			r := usage_bounds(id,width,340)
+			testing.expect(t,r.width > 0 && r.height >= 18)
+			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+2),f64(r.top+2)),id)
+			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+r.width),f64(r.top+2)),u8(0))
+		}
+	}
+	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
+	labels,n := settings_labels(&p,960,720,&buf)
+	testing.expect(t,n == 44 && labels[0].text == "Menu bar")
 }

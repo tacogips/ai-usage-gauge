@@ -19,6 +19,7 @@ GUARD_DAYS :: 7
 
 BUDGET_BIT :: u32(1)
 CHART_LEGACY_MASK :: u32(1 << 3 | 1 << 6)
+VENDOR_MENU_MASK :: u32(0xfff) &~ (CHART_LEGACY_MASK | BUDGET_BIT)
 
 SRC_CLAUDE_BIT :: u32(1 << 0)
 SRC_CODEX_BIT :: u32(1 << 1)
@@ -80,6 +81,7 @@ Settings :: struct {
 	budget_cents: u64, // valid only when has_budget; 1..=99_999_999
 	cycle:        Cycle_Kind,
 	refresh_secs: u32, // 1..=3600
+	menu_mask:    u32,
 	pie_mask:     u32, // normalized: nonempty, legacy stripped
 	ratio_mask:   u32, // legacy stripped, empty preserved
 	show_cost:    bool,
@@ -92,6 +94,7 @@ default_settings :: proc(configured_mask: u32) -> Settings {
 	return Settings{
 		cycle = .Daily,
 		refresh_secs = 60,
+		menu_mask = VENDOR_MENU_MASK,
 		pie_mask = BUDGET_BIT,
 		ratio_mask = BUDGET_BIT,
 		show_cost = true,

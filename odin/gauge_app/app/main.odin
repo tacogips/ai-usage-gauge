@@ -66,6 +66,7 @@ Ctx :: struct {
 	publish_pending: bool,
 	lock_fd:         posix.FD,
 	state_fd:        posix.FD,
+	usage_open: bool,
 	last_order:      po.Order,
 	has_lock:        bool,
 	allocator:       mem.Allocator,
@@ -149,7 +150,12 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 		clear_ctx_feedback(c)
 	}
 	st, eff := gauge.step(c.state, ev)
+	usage_changed := usage_masks(st.settings) != usage_masks(c.state.settings) || st.settings.cost_only != c.state.settings.cost_only
 	c.state = st
+	if usage_changed && c.has_lock && !save_usage(c.state_fd,st.settings) {
+		gauge.panel_set_feedback(&c.panel,"Could not save menu bar settings")
+		fmt.eprintln("gauge: could not save menu bar settings")
+	}
 	execute_effects(c, eff)
 	// A completion that actually publishes (Ready/Error) is also
 	// lifecycle progress: the transient warning must not wedge the
@@ -174,7 +180,7 @@ build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
 	tray.pie_mask = s.settings.pie_mask
 	tray.ratio_mask = s.settings.ratio_mask
-	tray.menu_mask = tm.CHART_ELIGIBLE_MASK &~ tm.BUDGET_BIT
+	tray.menu_mask = s.settings.menu_mask
 	tray.show_cost = s.settings.show_cost
 	tray.cost_only = s.settings.cost_only
 	tray.default_refresh = s.settings.refresh_secs
@@ -362,6 +368,7 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 		gauge.rearm_deadline(s, now_mono_secs())
 		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case .OpenSettings:
+		c.usage_open = false
 		gauge.panel_open(&c.panel, s.settings)
 		if c.feedback_len > 0 { gauge.panel_set_feedback(&c.panel, ctx_feedback(c)) }
 		c.open_requested = true
@@ -407,6 +414,14 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 }
 
 apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
+	if key.kind == .Pointer && key.usage_id != 0 {
+		if c.panel.active {toggle_usage(c,key.usage_id)}
+		return
+	}
+	if c.usage_open {
+		if key.kind == .Escape {c.usage_open = false}
+		return
+	}
 	gp: gauge.Panel_Key
 	gp.digit = key.digit
 	gp.shift = key.shift
@@ -618,6 +633,8 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	c.panel.in_flight = c.state.busy
 	out.panel_present = true
 	out.panel = panel_to_resident(&c.panel, c.state.busy, c.configured_mask)
+	out.panel.usage_open = c.panel.active && c.usage_open
+	out.panel.usage = usage_masks(c.state.settings)
 	return out
 }
 
@@ -789,6 +806,8 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 		fmt.eprintfln("gauge: cannot lock the state directory")
 		return 1
 	}
+
+	read_usage(ctx.state_fd,&ctx.state.settings)
 
 	// Initial snapshot: revision 1 Loading in bank 0.
 	ctx.accepted_idx = 0

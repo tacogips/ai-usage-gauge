@@ -157,6 +157,7 @@ panel_focus :: proc(target: Panel_Target) -> Panel_Focus {
 
 @(private = "package")
 settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8) -> ([PANEL_MAX_LABELS]gp.Label, int) {
+	if p.usage_open {return usage_labels(p,width,height)}
 	labels: [PANEL_MAX_LABELS]gp.Label
 	n := 0
 	tint := ui.Color{0.92, 0.94, 0.97, 1}
@@ -165,6 +166,10 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	n += 1
 	labels[n] = {text = "Click or Tab to select. Use digits to edit and Space to toggle.", baseline = {20, 60}, size_pt = 12, tint = tint, clip = clip}
 	n += 1
+	if r := usage_bounds(USAGE_TAB,width,height); r.width > 0 {
+		labels[n] = {text="Menu bar usage", baseline={f64(r.left)+8,30},size_pt=13,tint=tint,clip=r}
+		n += 1
+	}
 	bottom := 60.0
 	for target in Panel_Target {
 		if target == .None { continue }

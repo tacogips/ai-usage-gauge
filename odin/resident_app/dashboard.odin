@@ -296,6 +296,7 @@ Attempt :: struct {
 	settings_committed_w, settings_committed_h: f64,
 	settings_dirty: bool,
 	settings_pressed: Panel_Target,
+	usage_pressed: u8,
 	tool_pressed: ds.Toolbar,
 	grouping: ds.Grouping,
 	tool_generation: u64,
@@ -497,7 +498,19 @@ commit_settings_scene :: proc(a: ^Attempt, width: f64, height: f64) -> bool {
 	if !a.settings_win_ready { return false }
 	vp := ui.Rect{left = 0, top = 0, width = f32(width), height = f32(height)}
 	if ui.begin_frame(&a.settings_win, vp) != .None { return false }
+	for id in u8(1)..=u8(USAGE_NONE) {
+		if !a.panel.usage_open && id != USAGE_TAB {break}
+		r := usage_bounds(id,width,height)
+		if r.width <= 0 {continue}
+		color := ui.Color{0.16,0.18,0.22,1}
+		if id == USAGE_TAB || usage_on(&a.panel,id) {color = {0.04,0.36,0.36,1}}
+		if ui.add_decoration(&a.settings_win,r,.Overlay,color) != .None {
+			ui.abort_frame(&a.settings_win)
+			return false
+		}
+	}
 	for target in Panel_Target {
+		if a.panel.usage_open {break}
 		if target == .None { continue }
 		r := panel_bounds(target, width, height)
 		if r.height < 18 || r.width <= 0 { continue }
@@ -612,6 +625,7 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 		return
 	}
 	a.tool_pressed = .None
+	a.usage_pressed = 0
 	a.settings_pressed = .None
 	a.settings_visible = false
 	a.settings_candidate = 0
@@ -649,7 +663,25 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	if a == nil || a.mb.fault { return }
 	if panel_active_now(a) {
 		if !settings_submitted(a) {
+			a.usage_pressed = 0
 			a.settings_pressed = .None
+			return
+		}
+		id := usage_hit(a.panel.usage_open,a.settings_committed_w,a.settings_committed_h,e.x,e.y)
+		if id != 0 || a.usage_pressed != 0 || a.panel.usage_open {
+			a.settings_pressed = .None
+			switch e.kind {
+			case .Down: a.usage_pressed = id
+			case .Leave: a.usage_pressed = 0
+			case .Up:
+				if id != 0 && id == a.usage_pressed {
+					a.mb.inputs += 1
+					_ = panel_enqueue_key(&a.mb,{kind=.Pointer,usage_id=id})
+				}
+				a.usage_pressed = 0
+			case .Move,.Drag,.Enter:
+				if id != a.usage_pressed {a.usage_pressed = 0}
+			}
 			return
 		}
 		hit := panel_target(&a.panel, a.settings_committed_w, a.settings_committed_h, e.x, e.y)

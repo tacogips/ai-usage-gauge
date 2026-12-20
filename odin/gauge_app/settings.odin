@@ -13,6 +13,8 @@ Patch :: struct {
 	cycle:        Cycle_Kind,
 	refresh_set:  bool,
 	refresh_secs: u32,
+	menu_set: bool,
+	menu_mask: u32,
 	pie_set:      bool,
 	pie_mask:     u32,
 	ratio_set:    bool,
@@ -58,6 +60,7 @@ apply_patch :: proc(s: ^Settings, p: Patch, configured: u32) -> (Patch_Error, bo
 	}
 	if p.cycle_set { next.cycle = p.cycle }
 	if p.refresh_set { next.refresh_secs = p.refresh_secs }
+	if p.menu_set { next.menu_mask = p.menu_mask & VENDOR_MENU_MASK }
 	if p.pie_set { next.pie_mask = normalize_pie_mask(p.pie_mask) }
 	if p.ratio_set { next.ratio_mask = normalize_ratio_mask(p.ratio_mask) }
 	if p.show_cost_set { next.show_cost = p.show_cost }

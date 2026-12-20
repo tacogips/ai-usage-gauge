@@ -27,15 +27,19 @@ read_order :: proc(dir: p.FD) -> po.Order {
 save_order :: proc(dir: p.FD, o: po.Order) -> bool {
 	buf,valid := po.encode(o)
 	if !valid {return false}
+	return write_setting(dir,PANEL_FILE,buf[:])
+}
+
+write_setting :: proc(dir: p.FD, file: cstring, buf: []u8) -> bool {
 	name: [96]u8
-	_ = fmt.bprintf(name[:95],".dashboard-panels-%d",p.getpid())
+	_ = fmt.bprintf(name[:95],".%s-%d",file,p.getpid())
 	temp := cstring(raw_data(name[:]))
 	fd := p.openat(dir,temp,{.WRONLY,.CREAT,.EXCL,.NOFOLLOW,.CLOEXEC},p.mode_t{.IRUSR,.IWUSR})
 	if fd < 0 {return false}
 	defer _ = p.unlinkat(dir,temp,{})
 	written := p.write(fd,raw_data(buf[:]),len(buf)) == len(buf) && p.fsync(fd) == .OK
 	closed := p.close(fd) == .OK
-	return written && closed && p.renameat(dir,temp,dir,PANEL_FILE) == .OK
+	return written && closed && p.renameat(dir,temp,dir,file) == .OK
 }
 
 sync_order :: proc(c: ^Ctx, o: po.Order) {

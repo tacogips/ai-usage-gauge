@@ -80,6 +80,7 @@ Panel_Target :: enum u8 {None, Budget, Interval, Cycle, Claude, Codex, Agy, Appl
 Panel_Key_Kind :: enum u8 {None, Pointer, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape}
 
 Panel_Key :: struct {
+	usage_id: u8,
 	kind:  Panel_Key_Kind,
 	target: Panel_Target,
 	digit: u8,
@@ -87,10 +88,12 @@ Panel_Key :: struct {
 }
 
 PANEL_MAX_KEYS :: 8
-PANEL_MAX_LABELS :: 32
+PANEL_MAX_LABELS :: 48
 PANEL_MAX_TEXT :: 160
 
 Settings_Panel :: struct {
+	usage_open: bool,
+	usage: Usage_Masks,
 	active:        bool,
 	focus:         Panel_Focus,
 	budget_text:   [16]u8,
