@@ -32,7 +32,7 @@ usage_preferences :: proc(t: ^testing.T) {
 	apply_panel_key(c,{kind=.Pointer,usage_id=ra.USAGE_NONE})
 	testing.expect(t,c.state.settings.menu_mask == 0)
 	dir :: #config(USAGE_STATE_DIR,"")
-	when dir != "" {
+	if dir != "" {
 		fd := p.open(cstring(dir),{.DIRECTORY,.CLOEXEC})
 		if !testing.expect(t,fd >= 0) {return}
 		defer p.close(fd)
