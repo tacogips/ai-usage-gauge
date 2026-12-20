@@ -78,7 +78,7 @@ panel_active_now :: proc(a: ^Attempt) -> bool {
 
 @(private = "package")
 panel_text :: proc(buf: []u8, n: u8) -> string {
-	return string(buf[:n])
+	return string(buf[:min(int(n), len(buf))])
 }
 
 @(private = "package")

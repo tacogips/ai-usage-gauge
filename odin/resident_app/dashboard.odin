@@ -758,7 +758,9 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 	if .Command in e.modifiers {
 		mods += {.Command}
 	}
+	before := ds.observe(&a.sc).state.range
 	out, err := ds.on_key(&a.sc, e.key_code, mods, e.is_repeat)
+	if err == .None && out.reject == .None && ds.observe(&a.sc).state.range != before { a.mb.toolbar = .Latest }
 	return hook_outcome(a, out, err, .Input) && out.reject == .None
 }
 
@@ -807,39 +809,46 @@ drain_group :: proc(a: ^Attempt) {
 }
 
 @(private = "package")
+ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping)) -> type_of(s.source) {
+	input := s.source
+	input.grouping = grouping
+	input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
+	                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
+	if s.tray.response_present {
+		input.subscriptions.count = 0
+		for provider in s.tray.providers {
+			if input.subscriptions.count >= len(input.subscriptions.items) { break }
+			percent :: proc(w: tray_data.Window) -> i16 {
+				if !w.present || !w.remaining.present || math.is_nan(w.remaining.value) || math.is_inf(w.remaining.value) { return -1 }
+				return i16(math.round(clamp(w.remaining.value,0,100)))
+			}
+			i := input.subscriptions.count
+			item := ds.Subscription{u8(provider.key),-1,-1,provider.status != .Ok}
+			if provider.status == .Ok || provider.status == .Stale {
+				if provider.key == .Kiro {
+					c := provider.credits
+					if c.present && c.enabled && c.used.present && c.used.value >= 0 && c.used.value <= 100 {
+						item.weekly_or_credit = i16(math.round(100-c.used.value))
+					}
+				} else {
+					item.weekly_or_credit, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
+				}
+			}
+			input.subscriptions.items[i] = item
+			input.subscriptions.count += 1
+		}
+	}
+	return input
+}
+
+@(private = "package")
 apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error {
 	switch s.content {
 	case .Ready:
 		arena: mem.Dynamic_Arena
 		mem.dynamic_arena_init(&arena, allocator, allocator)
 		defer mem.dynamic_arena_destroy(&arena)
-		input := s.source
-		input.grouping = a.grouping
-		input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
-		                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
-		if s.tray.response_present {
-			for provider in s.tray.providers {
-				if input.subscriptions.count >= len(input.subscriptions.items) { break }
-				percent :: proc(w: tray_data.Window) -> i16 {
-					if !w.present || !w.remaining.present || math.is_nan(w.remaining.value) || math.is_inf(w.remaining.value) { return -1 }
-					return i16(math.round(clamp(w.remaining.value,0,100)))
-				}
-				i := input.subscriptions.count
-				item := ds.Subscription{u8(provider.key),-1,-1,provider.status != .Ok}
-				if provider.status == .Ok || provider.status == .Stale {
-					if provider.key == .Kiro {
-						c := provider.credits
-						if c.present && c.enabled && c.used.present && c.used.value >= 0 && c.used.value <= 100 {
-							item.weekly_or_credit = i16(math.round(100-c.used.value))
-						}
-					} else {
-						item.weekly_or_credit, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
-					}
-				}
-				input.subscriptions.items[i] = item
-				input.subscriptions.count += 1
-			}
-		}
+		input := ready_projection(s, a.grouping)
 		return ds.replace_source(&a.sc, input, mem.dynamic_arena_allocator(&arena))
 	case .Loading:
 		return ds.set_status(&a.sc, .Loading, s.reason)
@@ -916,14 +925,14 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 	ui.window_init(&a.settings_win, sc.allocator)
 	a.settings_win_ready = true
 	a.settings_w, a.settings_h, a.settings_scale = WINDOW_WIDTH, WINDOW_HEIGHT, 1
+	if sc.have_panel {
+		a.panel = sc.panel_cur
+		a.panel_present = true
+	}
 	if !commit_settings_scene(a, WINDOW_WIDTH, WINDOW_HEIGHT) {
 		r = Prepare_Result{code = .Paint, paint = .Bad_Input}
 		unwind(sc, a)
 		return
-	}
-	if sc.have_panel {
-		a.panel = sc.panel_cur
-		a.panel_present = true
 	}
 	a.host = gp.Host {
 		user     = a,

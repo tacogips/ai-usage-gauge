@@ -80,7 +80,7 @@ admit :: proc(s: ^Snapshot, allocator: mem.Allocator) -> Error {
 		arena: mem.Dynamic_Arena
 		mem.dynamic_arena_init(&arena, allocator, allocator)
 		defer mem.dynamic_arena_destroy(&arena)
-		built, err := ds.source_build(src^, allocator, mem.dynamic_arena_allocator(&arena))
+		built, err := ds.source_build(ready_projection(s, src.grouping), allocator, mem.dynamic_arena_allocator(&arena))
 		if err == .Alloc {
 			return .Allocation
 		}

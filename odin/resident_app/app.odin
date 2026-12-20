@@ -396,17 +396,18 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 }
 
 @(private = "package")
-panel_changed :: proc(a, b: Settings_Panel) -> bool {
-	if a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.budget_len != b.budget_len ||
-	   a.budget_blank != b.budget_blank || a.interval_len != b.interval_len ||
+panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
+	a, b := a_in, b_in
+	if a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.configured_mask != b.configured_mask ||
+	   a.budget_blank != b.budget_blank ||
 	   a.cycle_weekly != b.cycle_weekly || a.enabled_mask != b.enabled_mask ||
-	   a.in_flight != b.in_flight || a.error_len != b.error_len || a.feedback_len != b.feedback_len {
+	   a.in_flight != b.in_flight {
 		return true
 	}
-	for i in 0 ..< int(a.budget_len) { if a.budget_text[i] != b.budget_text[i] { return true } }
-	for i in 0 ..< int(a.interval_len) { if a.interval_text[i] != b.interval_text[i] { return true } }
-	for i in 0 ..< int(a.error_len) { if a.error[i] != b.error[i] { return true } }
-	for i in 0 ..< int(a.feedback_len) { if a.feedback[i] != b.feedback[i] { return true } }
+	if panel_text(a.budget_text[:], a.budget_len) != panel_text(b.budget_text[:], b.budget_len) ||
+	   panel_text(a.interval_text[:], a.interval_len) != panel_text(b.interval_text[:], b.interval_len) ||
+	   panel_text(a.error[:], a.error_len) != panel_text(b.error[:], b.error_len) ||
+	   panel_text(a.feedback[:], a.feedback_len) != panel_text(b.feedback[:], b.feedback_len) { return true }
 	return false
 }
 

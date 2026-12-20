@@ -284,7 +284,6 @@ def mirror(run: Run, name: str) -> Path:
     for f in ("mise.toml", "mise.lock", ".mise.toml"):
         if (ROOT / f).is_file():
             shutil.copy2(ROOT / f, dest / f)
-    (dest / ".raven").mkdir()
     mirror_root = dest.resolve(strict=True)
     for link in dest.rglob("*"):
         if link.is_symlink():
@@ -643,9 +642,9 @@ def main() -> int:
 
     # 2b. Lean: prove, olean, audit, vectors.
     mir = mirror(run, "mirror")
+    lenv["RAVEN_BUILD_ROOT"] = str(run.R / "mirror" / "raven-build")
     mise_env = run.env_for("mirror")
     mise_env.update(lenv)
-    mise_env["RAVEN_BUILD_ROOT"] = str(run.R / "mirror" / "raven-build")
     ok_raven, _ = run.stage("raven-build", ["mise", "run", "build:port-raven"], cwd=mir, env=mise_env)
     vectors_path = run.R / "vectors.txt"
     if ok_raven:

@@ -18,7 +18,7 @@ usage_cell :: proc(id: u8) -> (column: int, bit: u32, ok: bool) {
 }
 
 usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
-	if w < 300 || h < 60 {return {}}
+	if w < 300 || h < 300 {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
 	l := settings_layout(w,h)
 	pw := f64(l.w)
@@ -34,6 +34,7 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 }
 
 usage_hit :: proc(open: bool,w,h,x,y: f64) -> u8 {
+	if w < 300 || h < 300 {return 0}
 	for id in u8(1)..=u8(USAGE_NONE) {
 		if !open && id != USAGE_TAB {break}
 		r := usage_bounds(id,w,h)
