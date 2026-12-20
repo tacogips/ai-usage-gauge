@@ -34,7 +34,23 @@ when ODIN_TEST {
 		// Route through NSWindow. Do not manufacture focus or call the view directly.
 		x,y := f64(450), f64(67) // gutter above the first panel
 		if paired {x,y = 800,200}
-		if !win.send_synthetic_mouse(a.win, .Down, 450, 350, through_window = true) {return false}
+		// NSWindow routes drags and releases even beyond the content rect.
+		// Tracking-area enter/leave callbacks are delivered separately by AppKit.
+		before := ds.observe(&a.sc).state.order
+		for release_outside in ([2]bool{true,false}) {
+			if !win.send_synthetic_mouse(a.win,.Down,450,350,through_window=true) {return false}
+			if !win.send_synthetic_mouse(a.win,.Drag,x,y,through_window=true) {return false}
+			h_pointer(a.win,&a.host,{kind=.Leave,x=980,y=90})
+			if !win.send_synthetic_mouse(a.win,.Drag,1080,90,through_window=true) {return false}
+			grab := ds.observe(&a.sc).state.drag
+			if !grab.dragged || grab.source != .Subscription || grab.over != .None {return false}
+			if release_outside {
+				if !win.send_synthetic_mouse(a.win,.Up,1080,90,through_window=true) {return false}
+				st := ds.observe(&a.sc).state
+				if st.order != before || st.drag.source != .None {return false}
+			}
+		}
+		h_pointer(a.win,&a.host,{kind=.Enter,x=951,y=90})
 		if !win.send_synthetic_mouse(a.win, .Drag, x, y, through_window = true) {return false}
 		if !win.send_synthetic_mouse(a.win, .Up, x, y, through_window = true) {return false}
 		return !a.mb.fault && test_subscription_layout(paired)

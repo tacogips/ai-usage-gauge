@@ -216,3 +216,34 @@ theorem first_drag (p q : Panel) (h : p ≠ q) :
 theorem blur_cancels (g : Gesture) (d : Option Panel) :
     release (onFocus g false) d = none := cancelled_no_move d
 end DashboardPanels
+
+namespace DashboardPanels
+-- In a vertical stack a header takes the source's old side of the target
+-- out of consideration. A downward drag must cross the target row.
+def afterHeader (source target y : Nat) : Bool :=
+  decide (source < target ∧ target ≤ y ∧ y < target + 42)
+
+theorem header_swap (a b : Panel) (distinct : a ≠ b) (top next y : Nat)
+    (below : top < next) (hit : next ≤ y ∧ y < next + 42) :
+    (if afterHeader top next y then [b,a] else [a,b]) = [b,a] ∧
+    release (.moving a) (some b) = some (a,b) := by
+  simp [afterHeader, below, hit.1, hit.2, release, distinct]
+
+theorem upper_header_before (source target y : Nat) (above : target < source) :
+    afterHeader source target y = false := by
+  simp [afterHeader, Nat.not_lt.mpr (Nat.le_of_lt above)]
+end DashboardPanels
+
+namespace DashboardPanels
+
+def exitView (g : Gesture) (_preview : Option Panel) : Gesture × Option Panel :=
+  (g, none)
+
+theorem exit_clears_only_preview (g : Gesture) (preview : Option Panel) :
+    (exitView g preview).2 = none ∧ release (exitView g preview).1 none = none := by
+  cases g <;> simp [exitView, release]
+
+theorem reentry_uses_release_target (p q : Panel) (h : p ≠ q) (preview : Option Panel) :
+    release (exitView (.moving p) preview).1 (some q) = some (p,q) :=
+  accepted p q h
+end DashboardPanels

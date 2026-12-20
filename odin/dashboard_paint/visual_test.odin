@@ -166,7 +166,7 @@ visual_interactions :: proc(t: ^testing.T) {
 			model := q.Model(scene.Scene){selector="op",matches=surface_matches}
 			model.actions = make(type_of(model.actions))
 			defer delete(model.actions)
-			for op in ([7]string{"init","down","drag","blur","focus","metrics","up"}) {model.actions[op] = surface_input}
+			for op in ([9]string{"init","down","drag","leave","enter","blur","focus","metrics","up"}) {model.actions[op] = surface_input}
 			if !testing.expect(t,q.replay(model,&full,trace)) {return}
 		} else {
 			for k,i in ([3]dst.Pointer_Kind{.Down,.Drag,.Up}) {
@@ -223,6 +223,8 @@ surface_input :: proc(s: ^scene.Scene, row: q.Row) -> bool {
 	case "blur": _,e = scene.on_active(s,false)
 	case "focus": _,e = scene.on_active(s,true)
 	case "metrics": _,e = scene.on_resize(s,960,720,2,1920,1440)
+	case "leave": _,e = scene.on_pointer(s,.Leave,f64(x),f64(y))
+	case "enter": _,e = scene.on_pointer(s,.Enter,f64(x),f64(y))
 	case "down": _,e = scene.on_pointer(s,.Down,f64(x),f64(y))
 	case "drag": _,e = scene.on_pointer(s,.Drag,f64(x),f64(y))
 	case "up": _,e = scene.on_pointer(s,.Up,f64(x),f64(y))
@@ -239,6 +241,7 @@ surface_matches :: proc(s: ^scene.Scene, row: q.Row) -> bool {
 	first,f := row["first"].(bool)
 	rings,r := row["rings"].(json.Array)
 	g := scene.observe(s).state.drag
+	if row["op"].(string) == "leave" && g.over != .None {return false}
 	if !h || !m || !f || !r || len(rings) != 6 || g.dragged != moving ||
 	   (g.source == .Subscription) != held || (!held && g.source != .None) {return false}
 	for v,i in rings {

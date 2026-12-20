@@ -199,6 +199,12 @@ panel_hit :: proc(l: Layout, x,y: i64, down: bool, source: po.Panel) -> (po.Pane
 		anchor := peer if id == source else id
 		if anchor == .None {return .None,.Before}
 		dy := y-r.y
+		// A downward header-to-header drop crosses the target. Inserting
+		// before the next row would silently restore the original order.
+		// The gutter above still means Before. Keep body pairing unchanged.
+		if source != .None && l.rows[source].y < r.y && dy < 42 {
+			return anchor,.After
+		}
 		full := peer != .None && source != peer && source != id
 		if full || r.w < 588 {return anchor, .Before if 2*dy < r.h else .After}
 		if 100*dy < 22*r.h {return anchor,.Before}

@@ -10,8 +10,12 @@ A header press begins a gesture. The top and bottom 22% of a row select
 insertion before and after it. The middle selects a side by horizontal
 position. Remove the source from its old row first. If the destination
 still has two members, split its vertical extent at the midpoint and
-insert a new row. Hover only previews. Leaving the window, changing the
-source, resizing or deactivating cancels the gesture. Scrolling preserves
+insert a new row. On the 42-point header of a lower row, insert after it so dragging
+between adjacent headers changes their order. The preceding gap still
+inserts before it. Hover only previews. Leaving the window clears the
+drop indicator while retaining the source and drag state. Release outside
+clears the grab without committing. Changing the source, resizing or
+deactivating cancels the gesture. Scrolling preserves
 the source and whether dragging began, and clears the obsolete drop zone.
 Release uses the new document point even without another drag event.
 Generation

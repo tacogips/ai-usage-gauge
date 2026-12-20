@@ -567,7 +567,11 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 				case .Drag: po.step(&n.order, &n.drag, .Drag, ev.panel, ev.side)
 				case .Up:
 					if po.step(&n.order, &n.drag, .Up, ev.panel, ev.side) {clamp_offsets(n,src)}
-				case .Leave, .Down: n.drag = {}
+				case .Leave:
+					// AppKit continues tracking the button outside the view.
+					// Discard only the old destination until the next hit test.
+					n.drag.over,n.drag.side = .None,.Before
+				case .Down: n.drag = {}
 				case .Enter, .Move:
 				}
 				if ev.pk != .Down {return}
