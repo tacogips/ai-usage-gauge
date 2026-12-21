@@ -38,6 +38,32 @@ NOW_BASE :: i64(1_700_000_000)
 g_instance: u64
 g_compares: int
 CHART_IDS :: 12
+MENU_CHART_COUNT :: 10
+MENU_CHART_MASK :: u32((1 << MENU_CHART_COUNT) - 1)
+CREDIT_CHART_A :: 7
+CREDIT_CHART_B :: 10
+CREDIT_CHART_C :: 11
+
+// Independent oracle table of vendor rows, in published order.
+Vendor_Row :: struct {
+	gauge_id:  string,
+	reset_id:  string,
+	chart:     int,
+	is_credit: bool,
+}
+VENDOR_ROWS := [11]Vendor_Row {
+	{"vendor_gauge_claude_weekly", "vendor_reset_claude_weekly", 2, false},
+	{"vendor_gauge_claude_5h", "vendor_reset_claude_5h", 1, false},
+	{"vendor_gauge_claude_credit", "", 10, true},
+	{"vendor_gauge_codex_weekly", "vendor_reset_codex_weekly", 4, false},
+	{"vendor_gauge_codex_5h", "vendor_reset_codex_5h", 3, false},
+	{"vendor_gauge_codex_credit", "", 11, true},
+	{"vendor_gauge_gemini_weekly", "vendor_reset_gemini_weekly", 6, false},
+	{"vendor_gauge_gemini_5h", "vendor_reset_gemini_5h", 5, false},
+	{"vendor_gauge_muse_weekly", "vendor_reset_muse_weekly", 9, false},
+	{"vendor_gauge_muse_5h", "vendor_reset_muse_5h", 8, false},
+	{"vendor_gauge_kiro_credit", "vendor_reset_kiro_credit", 7, true},
+}
 
 Row :: json.Object
 
@@ -302,7 +328,7 @@ build_input :: proc(sel: u32, u: Inp, provs: ^[5]tm.Provider) -> tm.Input {
 		p := &provs[provider_index[chart]]
 		used := tm.OptF64{true, f64(value)}
 		switch chart {
-		case 7, 10, 11: p.credits = tm.Credits{present = true, enabled = true, used = used}
+		case CREDIT_CHART_A, CREDIT_CHART_B, CREDIT_CHART_C: p.credits = tm.Credits{present = true, enabled = true, used = used}
 		case 1, 3, 5, 8: p.five_hour = tm.Window{present = true, used = used}
 		case: p.weekly = tm.Window{present = true, used = used}
 		}
@@ -409,7 +435,7 @@ observe :: proc(m: ^tm.Model) -> (life, instance, gen: i64, pie: u32, pie_ok: bo
 			}
 		}
 		pie = abstract_mask(v.pie_mask)
-		pie_ok = shown == (pie & 0x3FF)
+		pie_ok = shown == (pie & MENU_CHART_MASK)
 	}
 	return
 }
@@ -505,27 +531,24 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs, input: Inp, oracle: ^Strip_Or
 	ok &= same(c, "n", i64(len(v.entries)), want.n)
 	ok &= same(c, "closed", v.closed, want.closed)
 	// Check each vendor row independently, including absent rows and their order.
-	gauge_ids := [11]string{"vendor_gauge_claude_weekly", "vendor_gauge_claude_5h", "vendor_gauge_claude_credit", "vendor_gauge_codex_weekly", "vendor_gauge_codex_5h", "vendor_gauge_codex_credit", "vendor_gauge_gemini_weekly", "vendor_gauge_gemini_5h", "vendor_gauge_muse_weekly", "vendor_gauge_muse_5h", "vendor_gauge_kiro_credit"}
-	reset_ids := [11]string{"vendor_reset_claude_weekly", "vendor_reset_claude_5h", "", "vendor_reset_codex_weekly", "vendor_reset_codex_5h", "", "vendor_reset_gemini_weekly", "vendor_reset_gemini_5h", "vendor_reset_muse_weekly", "vendor_reset_muse_5h", "vendor_reset_kiro_credit"}
-	charts := [11]int{2, 1, 10, 4, 3, 11, 6, 5, 9, 8, 7}
 	last_index := -1
-	for id, j in gauge_ids {
-		visible := input.menu & (u32(1) << u32(charts[j])) != 0
-		entry, found := find_entry(v, id)
+	for row in VENDOR_ROWS {
+		id := row.gauge_id
+		visible := input.menu & (u32(1) << u32(row.chart)) != 0
+		entry, index, found := find_entry_index(v, id)
 		ok &= same(c, id, found, visible)
-		if reset_ids[j] != "" {
-			_, reset_found := find_entry(v, reset_ids[j])
-			ok &= same(c, reset_ids[j], reset_found, visible)
+		if row.reset_id != "" {
+			_, reset_found := find_entry(v, row.reset_id)
+			ok &= same(c, row.reset_id, reset_found, visible)
 		}
 		if found {
 			ok &= same(c, id, entry.kind, tm.EntryKind.Gauge)
 			ok &= same(c, id, entry.enabled, false)
 			ok &= same(c, id, entry.checked, false)
-			_, index, _ := find_entry_index(v, id)
 			ok &= same(c, "vendor order", index > last_index, true)
 			last_index = index
-			chart := charts[j]
-			if chart == 7 || chart == 10 || chart == 11 {
+			chart := row.chart
+			if row.is_credit {
 				label := " ‒‒% Credit"
 				if input.used[chart] != 0 {
 					remaining := clamp(100 - input.used[chart], 0, 100)
@@ -543,12 +566,12 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs, input: Inp, oracle: ^Strip_Or
 		if en, found := find_entry(v, PIE_ID[i]); found {
 			ok &= same(c, PIE_ID[i], en.enabled, want.pen & bit != 0)
 		} else {
-			ok &= same(c, PIE_ID[i], false, i < 10)
+			ok &= same(c, PIE_ID[i], false, i < MENU_CHART_COUNT)
 		}
 		if en, found := find_entry(v, RATIO_ID[i]); found {
 			ok &= same(c, RATIO_ID[i], en.checked, want.rck & bit != 0)
 		} else {
-			ok &= same(c, RATIO_ID[i], false, i < 10)
+			ok &= same(c, RATIO_ID[i], false, i < MENU_CHART_COUNT)
 		}
 	}
 	flag :: proc(v: tm.View, id: string) -> (checked, enabled, present: bool) {

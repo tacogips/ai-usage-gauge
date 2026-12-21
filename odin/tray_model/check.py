@@ -100,7 +100,18 @@ DIRECTED_ENDINGS = {
     "visibleCreditUpdateRun": "VisibleCreditUpdate",
     "hiddenCreditUpdateRun": "HiddenCreditUpdate",
 }
-TAMPERS = ("gen", "res", "pie", "token", "obs", "chg", "intent", "intent_unused_flag")
+# Replay diagnostic each tamper must provoke; the key order is the stage order.
+TAMPER_EXPECTATIONS = {
+    "gen": r"state \d+ \w+: got life=",
+    "res": r'result got "Ok", model "StaleGeneration"',
+    "pie": r"state \d+ \w+: got life=",
+    "token": r'Toggle: result got "StaleGeneration", model "Ok"',
+    "obs": r"observable cck: got",
+    "chg": r"changes got",
+    "intent": r"intent got",
+    "intent_unused_flag": r"intent got .*flag=",
+}
+TAMPERS = tuple(TAMPER_EXPECTATIONS)
 REQUIRED_RESULTS = {
     "Ok", "NoChange", "StaleGeneration", "ForeignInstance", "DisabledAction", "UnknownAction",
     "GenerationExhausted", "Closed", "Unpublished", "Uninitialized", "InvalidInstance", "AlreadyInitialized",
@@ -993,6 +1004,128 @@ def tlc_stage(run: Run, qnt: str) -> bool:
                      env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")}, cwd=tlc_base / "cwd")
 
 
+def run_negative_controls(run: Run, files: list, problems: list, merged: Path, merged_text, merged_digest: str,
+                          oracle_min, lean_src: str, source_digest: str) -> None:
+    """Negative controls on copies of the sources: mutate, check, restore, recheck.
+
+    Records stages on `run` and appends to `problems`; called only after a clean baseline.
+    """
+    for name, fname, old, new, scenario, diagnostic in CREDIT_CONTROLS:
+        mroot = run.dir / "mut" / name
+        copy_sources(mroot)
+        target = mroot / PKG / fname
+        pristine = target.read_text(encoding="utf-8")
+        exe = mroot / "replay-runner"
+        build = ["odin", "build", str(mroot / PKG / "replay"), "-debug", ATTRS, f"-out:{exe}"]
+        trace = run.dir / "traces" / f"directed_{scenario}.itf.json"
+        if pristine.count(old) != 1 or not trace.is_file():
+            problems.append(f"control {name}: missing unique mutation anchor or directed trace")
+            continue
+        if not run.stage(f"control-{name}-pristine-build", build):
+            continue
+        if not run.stage(f"control-{name}-original-corpus", [str(exe), *files],
+                         must_match=r"replay ok: \d+ traces", must_not_match=LEAK_RE):
+            continue
+        target.write_text(pristine.replace(old, new), encoding="utf-8")
+        if run.stage(f"control-{name}-mutant-build", build):
+            run.stage(f"control-{name}-directed", [str(exe), str(trace)], expect=1,
+                      must_match=diagnostic, must_not_match=LEAK_RE)
+        target.write_text(pristine, encoding="utf-8")
+        if run.stage(f"control-{name}-restored-build", build):
+            run.stage(f"control-{name}-restored-corpus", [str(exe), *files],
+                      must_match=r"replay ok: \d+ traces", must_not_match=LEAK_RE)
+    for name, fname, old, new, count, replayed in MUTATIONS:
+        mroot = run.dir / "mut" / name
+        copy_sources(mroot)
+        target = mroot / PKG / fname
+        text = target.read_text(encoding="utf-8")
+        if text.count(old) != count:
+            problems.append(f"control {name} is ineffective: anchor {old!r} found {text.count(old)}x, need {count}x")
+            continue
+        target.write_text(text.replace(old, new), encoding="utf-8")
+        run.stage(f"control-{name}-test", odin_test_cmd(mroot / PKG, mroot / "tests", vet=False),
+                  expect_fail=True, must_match=r"failed", must_not_match=r"Error:")
+        if replayed and files:
+            exe = mroot / "replay-runner"
+            if run.stage(f"control-{name}-build", ["odin", "build", str(mroot / PKG / "replay"), "-debug", ATTRS, f"-out:{exe}"]):
+                run.stage(f"control-{name}-replay", [str(exe), *files], expect_fail=True, must_match=r"state \d+")
+    # Lean-backed controls: each runs only its public Odin test against the
+    # complete merged corpus and original floor, as pristine -> mutant ->
+    # restored. The expected assertions are derived from the verified rows.
+    test_src = (PKG / ORACLE_TEST_FILE).read_text(encoding="utf-8")
+    merged_abs = merged.resolve()
+    for name, fname, old, new, count, suffix, family in ORACLE_MUTATIONS:
+        mroot = run.dir / "mut" / name
+        copy_sources(mroot)
+        target = mroot / PKG / fname
+        original = target.read_bytes()
+        text = original.decode("utf-8")
+        bad_anchor = anchor_problem(name, text, old, count)
+        if bad_anchor:
+            problems.append(bad_anchor)
+            continue
+        try:
+            expected_lines = oracle_expected(family, merged_text, test_src)
+        except ValueError as e:
+            problems.append(f"control {name}: cannot derive the expected assertions: {redact(str(e))[:200]}")
+            continue
+        if not expected_lines:
+            problems.append(f"control {name}: the corpus has no witness for this mutation (family {family}); "
+                            "the real witness must be extended, not the check loosened")
+            continue
+        sites = [(line, msg) for line, msg in expected_lines]
+
+        def scoped(phase: str, expected: list, tag: str) -> bool:
+            cmd = odin_test_cmd(mroot / PKG, mroot / f"tests-{phase}", merged_abs, oracle_min, suffix)
+            stage = f"control-{name}-{tag}" if tag else f"control-{name}"
+            return run.stage(stage, cmd, verdict=lambda rc, out, kind: oracle_verdict(phase, suffix, expected, rc, out, kind))
+
+        if not scoped("pristine", [], "pristine"):
+            continue
+        try:
+            target.write_text(text.replace(old, new), encoding="utf-8")
+            scoped("mutant", sites, "")
+        finally:
+            target.write_bytes(original)
+        restore_err = restoration_problem(name, original, target.read_bytes())
+        run.record(f"control-{name}-restore-check", restore_err is None,
+                   restore_err or "restored bytes equal the pristine copy")
+        scoped("restored", [], "restored")
+    if merged_digest != sha256_text(merged.read_text(encoding="utf-8")):
+        problems.append("merged Lean case file changed during the controls")
+    for name, old, new in LEAN_CONTROLS:
+        if lean_src.count(old) != 1:
+            problems.append(f"control {name} is ineffective: anchor {old!r} found {lean_src.count(old)}x, need 1x")
+            continue
+        ldir = run.dir / "mut" / name
+        (ldir / "olean").mkdir(parents=True)
+        (ldir / "out").mkdir(parents=True)
+        falsified = ldir / "TrayModel.lean"
+        falsified.write_text(lean_src.replace(old, new), encoding="utf-8")
+        # These mutations change only a numeric bound, so the original
+        # proof line must report the failed arithmetic obligation.
+        proof_line = lean_src[:lean_src.index("\n  omega", lean_src.index(old))].count("\n") + 2
+        diagnostic = rf"TrayModel\.lean:{proof_line}:\d+: error: omega could not prove the goal:"
+        run.stage(f"control-{name}", [str(RAVEN / "raven"), "lean", "prove", str(falsified)],
+                  expect=1, must_match=diagnostic,
+                  env={"RAVEN_LEAN_OLEAN": str(ldir / "olean"), "RAVEN_LEAN_OUT": str(ldir / "out")})
+
+    # Controls only touched copies. Prove the clean sources are intact and
+    # still pass.
+    if tree_digest(PKG) + tree_digest(UW) != source_digest:
+        problems.append("source tree changed during the run")
+    run.stage("recheck-clean-tests", odin_test_cmd(PKG, run.dir / "tests-recheck"),
+              must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE)
+    problems += recheck_problems("recheck-clean-tests", run.output("recheck-clean-tests"), run.counts.get("tests_debug"))
+    if merged_text is not None:
+        run.stage("recheck-merged-tests", odin_test_cmd(PKG, run.dir / "tests-recheck-merged", merged.resolve(), oracle_min),
+                  must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE)
+        problems += recheck_problems("recheck-merged-tests", run.output("recheck-merged-tests"),
+                                     run.counts.get("lean_oracle_tests_debug"))
+    if merged_digest != sha256_text(merged.read_text(encoding="utf-8")):
+        problems.append("merged Lean case file changed before the final recheck")
+
+
 def main() -> int:
     if not Path("mise.toml").exists():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
@@ -1220,17 +1353,7 @@ def main() -> int:
             if src is None:
                 problems.append(f"no trace had a site to tamper with ({how})")
                 continue
-            expected = {
-                "gen": r"state \d+ \w+: got life=",
-                "pie": r"state \d+ \w+: got life=",
-                "res": r'result got "Ok", model "StaleGeneration"',
-                "token": r'Toggle: result got "StaleGeneration", model "Ok"',
-                "obs": r"observable cck: got",
-                "chg": r"changes got",
-                "intent": r"intent got",
-                "intent_unused_flag": r"intent got .*flag=",
-            }
-            run.stage(f"replay-tamper-{how}", [str(runner), str(bad)], expect=1, must_match=expected[how], must_not_match=LEAK_RE)
+            run.stage(f"replay-tamper-{how}", [str(runner), str(bad)], expect=1, must_match=TAMPER_EXPECTATIONS[how], must_not_match=LEAK_RE)
 
     # ---- negative controls: only after a clean baseline passed -----------------
     # Every stage recorded so far is part of the clean baseline, tamper
@@ -1260,120 +1383,7 @@ def main() -> int:
         problems.append(f"negative controls skipped: the clean baseline did not pass ({', '.join(bad)})")
     else:
         controls_ran = True
-        for name, fname, old, new, scenario, diagnostic in CREDIT_CONTROLS:
-            mroot = run.dir / "mut" / name
-            copy_sources(mroot)
-            target = mroot / PKG / fname
-            pristine = target.read_text(encoding="utf-8")
-            exe = mroot / "replay-runner"
-            build = ["odin", "build", str(mroot / PKG / "replay"), "-debug", ATTRS, f"-out:{exe}"]
-            trace = run.dir / "traces" / f"directed_{scenario}.itf.json"
-            if pristine.count(old) != 1 or not trace.is_file():
-                problems.append(f"control {name}: missing unique mutation anchor or directed trace")
-                continue
-            if not run.stage(f"control-{name}-pristine-build", build):
-                continue
-            if not run.stage(f"control-{name}-original-corpus", [str(exe), *files],
-                             must_match=r"replay ok: \d+ traces", must_not_match=LEAK_RE):
-                continue
-            target.write_text(pristine.replace(old, new), encoding="utf-8")
-            if run.stage(f"control-{name}-mutant-build", build):
-                run.stage(f"control-{name}-directed", [str(exe), str(trace)], expect=1,
-                          must_match=diagnostic, must_not_match=LEAK_RE)
-            target.write_text(pristine, encoding="utf-8")
-            if run.stage(f"control-{name}-restored-build", build):
-                run.stage(f"control-{name}-restored-corpus", [str(exe), *files],
-                          must_match=r"replay ok: \d+ traces", must_not_match=LEAK_RE)
-        for name, fname, old, new, count, replayed in MUTATIONS:
-            mroot = run.dir / "mut" / name
-            copy_sources(mroot)
-            target = mroot / PKG / fname
-            text = target.read_text(encoding="utf-8")
-            if text.count(old) != count:
-                problems.append(f"control {name} is ineffective: anchor {old!r} found {text.count(old)}x, need {count}x")
-                continue
-            target.write_text(text.replace(old, new), encoding="utf-8")
-            run.stage(f"control-{name}-test", odin_test_cmd(mroot / PKG, mroot / "tests", vet=False),
-                      expect_fail=True, must_match=r"failed", must_not_match=r"Error:")
-            if replayed and files:
-                exe = mroot / "replay-runner"
-                if run.stage(f"control-{name}-build", ["odin", "build", str(mroot / PKG / "replay"), "-debug", ATTRS, f"-out:{exe}"]):
-                    run.stage(f"control-{name}-replay", [str(exe), *files], expect_fail=True, must_match=r"state \d+")
-        # Lean-backed controls: each runs only its public Odin test against the
-        # complete merged corpus and original floor, as pristine -> mutant ->
-        # restored. The expected assertions are derived from the verified rows.
-        test_src = (PKG / ORACLE_TEST_FILE).read_text(encoding="utf-8")
-        merged_abs = merged.resolve()
-        for name, fname, old, new, count, suffix, family in ORACLE_MUTATIONS:
-            mroot = run.dir / "mut" / name
-            copy_sources(mroot)
-            target = mroot / PKG / fname
-            original = target.read_bytes()
-            text = original.decode("utf-8")
-            bad_anchor = anchor_problem(name, text, old, count)
-            if bad_anchor:
-                problems.append(bad_anchor)
-                continue
-            try:
-                expected_lines = oracle_expected(family, merged_text, test_src)
-            except ValueError as e:
-                problems.append(f"control {name}: cannot derive the expected assertions: {redact(str(e))[:200]}")
-                continue
-            if not expected_lines:
-                problems.append(f"control {name}: the corpus has no witness for this mutation (family {family}); "
-                                "the real witness must be extended, not the check loosened")
-                continue
-            sites = [(line, msg) for line, msg in expected_lines]
-
-            def scoped(phase: str, expected: list, tag: str) -> bool:
-                cmd = odin_test_cmd(mroot / PKG, mroot / f"tests-{phase}", merged_abs, oracle_min, suffix)
-                stage = f"control-{name}-{tag}" if tag else f"control-{name}"
-                return run.stage(stage, cmd, verdict=lambda rc, out, kind: oracle_verdict(phase, suffix, expected, rc, out, kind))
-
-            if not scoped("pristine", [], "pristine"):
-                continue
-            try:
-                target.write_text(text.replace(old, new), encoding="utf-8")
-                scoped("mutant", sites, "")
-            finally:
-                target.write_bytes(original)
-            restore_err = restoration_problem(name, original, target.read_bytes())
-            run.record(f"control-{name}-restore-check", restore_err is None,
-                       restore_err or "restored bytes equal the pristine copy")
-            scoped("restored", [], "restored")
-        if merged_digest != sha256_text(merged.read_text(encoding="utf-8")):
-            problems.append("merged Lean case file changed during the controls")
-        for name, old, new in LEAN_CONTROLS:
-            if lean_src.count(old) != 1:
-                problems.append(f"control {name} is ineffective: anchor {old!r} found {lean_src.count(old)}x, need 1x")
-                continue
-            ldir = run.dir / "mut" / name
-            (ldir / "olean").mkdir(parents=True)
-            (ldir / "out").mkdir(parents=True)
-            falsified = ldir / "TrayModel.lean"
-            falsified.write_text(lean_src.replace(old, new), encoding="utf-8")
-            # These mutations change only a numeric bound, so the original
-            # proof line must report the failed arithmetic obligation.
-            proof_line = lean_src[:lean_src.index("\n  omega", lean_src.index(old))].count("\n") + 2
-            diagnostic = rf"TrayModel\.lean:{proof_line}:\d+: error: omega could not prove the goal:"
-            run.stage(f"control-{name}", [str(RAVEN / "raven"), "lean", "prove", str(falsified)],
-                      expect=1, must_match=diagnostic,
-                      env={"RAVEN_LEAN_OLEAN": str(ldir / "olean"), "RAVEN_LEAN_OUT": str(ldir / "out")})
-
-        # Controls only touched copies. Prove the clean sources are intact and
-        # still pass.
-        if tree_digest(PKG) + tree_digest(UW) != source_digest:
-            problems.append("source tree changed during the run")
-        run.stage("recheck-clean-tests", odin_test_cmd(PKG, run.dir / "tests-recheck"),
-                  must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE)
-        problems += recheck_problems("recheck-clean-tests", run.output("recheck-clean-tests"), run.counts.get("tests_debug"))
-        if merged_text is not None:
-            run.stage("recheck-merged-tests", odin_test_cmd(PKG, run.dir / "tests-recheck-merged", merged.resolve(), oracle_min),
-                      must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE)
-            problems += recheck_problems("recheck-merged-tests", run.output("recheck-merged-tests"),
-                                         run.counts.get("lean_oracle_tests_debug"))
-        if merged_digest != sha256_text(merged.read_text(encoding="utf-8")):
-            problems.append("merged Lean case file changed before the final recheck")
+        run_negative_controls(run, files, problems, merged, merged_text, merged_digest, oracle_min, lean_src, source_digest)
 
     # ---- every required stage must exist -----------------------------------
     required = list(baseline_required)
