@@ -32,11 +32,11 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path.cwd()
+ROOT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/dashboard_paint")
 SCENE = Path("odin/dashboard_scene")
 EXAMPLE = SCENE / "example"
-RAVEN = Path(".raven")
+RAVEN = ROOT / ".raven"
 INDEX = RAVEN / "dashboard-paint-check.log"
 MODEL = PKG / "model" / "dashboard_paint.qnt"
 MAIN = "dashboard_paint"
@@ -159,7 +159,7 @@ class Run:
     def stage(self, name: str, cmd: list, expect: int | None = 0, must_match: str | None = None,
               must_not_match: str | None = None, leak_scan: bool = False, env: dict | None = None,
               timeout: int = STAGE_TIMEOUT, section: str | None = None,
-              lean_errors: dict[str, str] | None = None) -> tuple[bool, str]:
+              lean_errors: dict[str, str] | None = None, cwd: Path | None = None) -> tuple[bool, str]:
         """expect=None means 'any nonzero exit' (negative controls)."""
         path = self.dir / "logs" / f"{name}.log"
         # Index the log path before the command starts.
@@ -173,7 +173,7 @@ class Run:
         e.update(env or {})
         try:
             proc = subprocess.run([str(c) for c in cmd], capture_output=True, text=True, errors="replace",
-                                  timeout=timeout, env=e)  # run() terminates and reaps on timeout
+                                  timeout=timeout, env=e, cwd=cwd or ROOT)  # run() terminates and reaps on timeout
             rc, out = proc.returncode, proc.stdout + proc.stderr
         except subprocess.TimeoutExpired as ex:
             rc, out = -9999, f"TIMEOUT after {timeout}s (terminated and reaped)\n{ex.stdout or ''}{ex.stderr or ''}"
@@ -391,6 +391,19 @@ ORACLE_MUTANTS = [
 # ---------------------------------------------------------------- main
 
 
+def tlc_stage(run):
+    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint)."""
+    tlc_base = run.dir / "tlc" / "quint-tlc"
+    for sub in ("cwd", "build", "tmp"):
+        (tlc_base / sub).mkdir(parents=True, exist_ok=True)
+    return run.stage("quint-tlc", [str(RAVEN / "raven"), "quint", "verify", str(ROOT / MODEL),
+                                   "--main", "dashboard_paint_bounded", "--backend", "tlc",
+                                   "--init", "bounded_init", "--step", "bounded_step",
+                                   "--invariant", "safe", "--max-steps", "6"], section="model",
+                     env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")},
+                     cwd=tlc_base / "cwd", must_match=r"(?s)[1-9]\d* distinct states found, 0 states left on queue.*depth of the complete state graph search is 7\..*No violation found")
+
+
 def main() -> int:
     if not Path("mise.toml").exists() or not PKG.is_dir():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
@@ -578,9 +591,7 @@ def main() -> int:
                             expect=1, must_match=rf"{w}\b|(?i:violat|found an issue)", section="model")
         if ok_w and (not wit.is_file() or wit.stat().st_size == 0):
             problems.append(f"witness {w}: violated but no counterexample trace was written to {wit}")
-    ok_t, tlc_out = run.stage("quint-tlc", ["quint", "verify", q, "--main", "dashboard_paint_bounded", "--backend", "tlc",
-                                            "--init", "bounded_init", "--step", "bounded_step",
-                                            "--invariant", "safe", "--max-steps", "6"], section="model", must_match=r"(?s)[1-9]\d* distinct states found, 0 states left on queue.*depth of the complete state graph search is 7\..*No violation found")
+    ok_t, tlc_out = tlc_stage(run)
     traces = sorted(tdir.rglob("*.itf.json"))
     if len([t for t in traces if "directed" in t.parts]) < 5:
         problems.append("fewer than 5 directed ITF traces")

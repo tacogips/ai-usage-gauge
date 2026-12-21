@@ -107,15 +107,16 @@ clear_ctx_feedback :: proc(c: ^Ctx) {
 	gauge.panel_set_feedback(&c.panel, "")
 }
 
+// Read-only OS observation; Unavailable unless this is the bundled app.
 launch_get :: proc(ctx: rawptr) -> gauge.Launch_Login {
 	_ = ctx
-	return .Unavailable // unbundled CLI: no login-item registration
+	return launch_get_native()
 }
 
+// One guarded OS write; only reached from the explicit Settings intent.
 launch_set :: proc(ctx: rawptr, on: bool) -> gauge.Launch_Login {
 	_ = ctx
-	_ = on
-	return .Unavailable
+	return launch_set_native(on)
 }
 
 binding_key_now :: proc(c: ^Ctx) -> u64 {
@@ -392,6 +393,11 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
         c.interaction_epoch += 1
 		c.usage_open = false
 		c.usage_focus = 0
+		// Fresh read-only observation of the OS login status; other
+		// settings and drafts are untouched and nothing is written.
+		if seen := login_observe_adapter(c.launch); seen != s.settings.login {
+			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{login_set = true, login = seen}, configured = c.configured_mask})
+		}
 		gauge.panel_open(&c.panel, s.settings)
 		if c.feedback_len > 0 { gauge.panel_set_feedback(&c.panel, ctx_feedback(c)) }
 		c.open_requested = true
@@ -399,10 +405,8 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 		// Injected adapter (B2): production injects launch_get/set in
 		// run_app; tests inject a reversible fake. A zero adapter is
 		// honestly Unavailable, never a hardcoded dead path.
-		adapter := c.launch
-		got := gauge.Launch_Login.Unavailable
-		if adapter.set != nil { got = adapter.set(adapter.ctx, intent.flag) }
-		if got == .Unavailable {
+		out := login_request(c.launch, c.state.stopping, intent.flag)
+		if out.kind == .Unavailable {
 			gauge.panel_set_feedback(&c.panel, "Launch at login unavailable in this build; setting unchanged")
 			// Visible even while the dashboard/panel is closed: the
 			// next snapshot carries it as tray error + reason in
@@ -410,13 +414,20 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 			// Prior checkbox kept: settings.login untouched.
 			set_ctx_feedback(c, "Launch at login unavailable in this build; setting unchanged")
 			c.publish_pending = true
-		} else if adapter.get != nil && adapter.get(adapter.ctx) == got {
-			// Read back before showing success; confirmed change
-			// clears any earlier feedback.
-			patch := gauge.Patch{login_set = true, login = got}
+		} else if out.kind == .Confirmed {
+			// Independent readback equals the request; confirmed
+			// change clears any earlier feedback.
+			patch := gauge.Patch{login_set = true, login = out.login}
 			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
 			c.feedback_len = 0
 			gauge.panel_set_feedback(&c.panel, "")
+			c.publish_pending = true
+		} else if out.kind == .Pending {
+			// Approval pending: shown as such, never as success.
+			patch := gauge.Patch{login_set = true, login = .Requires_Approval}
+			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
+			gauge.panel_set_feedback(&c.panel, "Launch at login awaits approval in System Settings")
+			set_ctx_feedback(c, "Launch at login awaits approval in System Settings")
 			c.publish_pending = true
 		} else {
 			gauge.panel_set_feedback(&c.panel, "Launch at login could not be confirmed")
@@ -883,6 +894,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	settings.budget_cents = cfg.budget_cents
 	settings.refresh_secs = cfg.refresh_secs
 	settings.enabled_mask = ctx.configured_mask
+	settings.login = login_observe_adapter(ctx.launch) // read-only seed
 	ctx.state = gauge.init_state(settings)
 	ctx.panel = {}
 

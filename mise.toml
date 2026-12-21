@@ -88,6 +88,12 @@ run = [
   "python -B scripts/migration/verify.py gauge_app --strict",
 ]
 
+[tasks."verify:login"]
+description = "Prove and test launch-at-login decisions with fakes only, then build the app in debug and speed modes"
+depends = ["build:port-raven"]
+shell = ".raven/raven builds run -- sh -e -c"
+run = 'python -B tests/login/verify.py "$RAVEN_RUN_DIR"'
+
 [tasks."verify:dashboard-surface"]
 description = "Verify dashboard composition, scale changes and native window cleanup"
 depends = ["build:port-raven"]
@@ -123,7 +129,10 @@ p=odin/gauge_app/onboarding
 .raven/raven quint check "$p/onboarding.qnt"
 quint test "$p/onboarding.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 quint run "$p/onboarding.qnt" --backend rust --invariant safe --max-samples 1000 --max-steps 40 --seed 12345
-quint verify "$p/onboarding.qnt" --backend tlc --invariant safe --max-steps 8
+tlc="$d/tlc"
+mkdir -p "$tlc/cwd" "$tlc/build" "$tlc/tmp"
+root="$PWD"
+(cd "$tlc/cwd" && RAVEN_BUILD_ROOT="$tlc/build" TMPDIR="$tlc/tmp" "$root/.raven/raven" quint verify "$root/$p/onboarding.qnt" --backend tlc --invariant safe --max-steps 8)
 odin build "$p/replay" -vet -out:"$d/replay"
 "$d/replay" "$d/changeTest.itf.json" "$d/staleTest.itf.json" "$d/externalStaleTest.itf.json" "$d/duplicateTest.itf.json" "$d/failureTest.itf.json" "$d/cancelTest.itf.json"
 python -B tests/onboarding/mutants.py "$d" "$p/onboarding.qnt" "$d/replay"

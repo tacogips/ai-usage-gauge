@@ -80,7 +80,8 @@ def run(name, argv, timeout=BUILD_TIMEOUT, env_extra=None, expect_rc=0, cwd=None
         except OSError as exc:
             fh.write(("exec failed: %s\n" % exc).encode())
             rc = 127
-    text = open(path, "rb").read().decode("utf-8", "replace")
+    with open(path, "rb") as rf:
+        text = rf.read().decode("utf-8", "replace")
     if timed_out:
         status = "timeout"
     elif rc is not None and rc < 0:
@@ -237,6 +238,25 @@ def read_json(path):
         return json.load(fh)
 
 
+def tlc(model):
+    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint).
+
+    Apalache/TLC write `_apalache-out` into their cwd: keep it inside the run."""
+    tlc_cwd = os.path.join(RUN, "tlc")
+    for sub in ("", "build", "tmp"):
+        os.makedirs(os.path.join(tlc_cwd, sub), exist_ok=True)
+    rec, text = run("quint-verify-tlc",
+                    [os.path.join(ROOT, ".raven", "raven"), "quint", "verify", os.path.join(ROOT, model),
+                     "--backend", "tlc", "--main", "host", "--init", "init",
+                     "--step", "tlcStep", "--invariant", "safe", "--max-steps", "6"],
+                    timeout=TLC_TIMEOUT, cwd=tlc_cwd,
+                    env_extra={"RAVEN_BUILD_ROOT": os.path.join(tlc_cwd, "build"),
+                               "TMPDIR": os.path.join(tlc_cwd, "tmp")})
+    if rec["status"] == "ok" and not re.search(r"\[ok\]|No violation|no error", text, re.I):
+        failures.append("quint-verify-tlc: exit 0 without a completion report (log %s)" % rec["log"])
+    return rec
+
+
 def quint():
     model = "odin/tray_host/model/host.qnt"
     traces = os.path.join(RUN, "traces")
@@ -266,16 +286,7 @@ def quint():
                                       or ("❌ " + w) not in text):
             failures.append("quint-witness-%s: exit 1 without an invariant violation report (log %s)"
                             % (w, rec["log"]))
-    # Apalache/TLC write `_apalache-out` into their cwd: keep it inside the run.
-    tlc_cwd = os.path.join(RUN, "tlc")
-    os.makedirs(tlc_cwd, exist_ok=True)
-    rec, text = run("quint-verify-tlc",
-                    ["quint", "verify", "--backend", "tlc", "--main", "host", "--init", "init",
-                     "--step", "tlcStep", "--invariant", "safe", "--max-steps", "6",
-                     os.path.join(ROOT, model)],
-                    timeout=TLC_TIMEOUT, cwd=tlc_cwd)
-    if rec["status"] == "ok" and not re.search(r"\[ok\]|No violation|no error", text, re.I):
-        failures.append("quint-verify-tlc: exit 0 without a completion report (log %s)" % rec["log"])
+    tlc(model)
     return sorted(glob.glob(traces + "/*.itf.json"))
 
 

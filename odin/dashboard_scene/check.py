@@ -27,9 +27,9 @@ import sys
 import time
 from pathlib import Path
 
-ROOT = Path.cwd()
-PKG = Path("odin/dashboard_scene")
-RAVEN = Path(".raven")
+ROOT = Path(__file__).resolve().parents[2]
+PKG = ROOT / "odin" / "dashboard_scene"
+RAVEN = ROOT / ".raven"
 STATUS = RAVEN / "dashboard-scene-check.log"
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 BAD_MEM = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
@@ -106,7 +106,7 @@ class Run:
         e = dict(os.environ)
         e.update(env or {})
         try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=3000, env=e, cwd=cwd)
+            proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=3000, env=e, cwd=cwd or ROOT)
             rc, out = proc.returncode, proc.stdout + proc.stderr
         except subprocess.TimeoutExpired:
             rc, out = -9999, "TIMEOUT"
@@ -142,6 +142,20 @@ class Run:
 
 
 # ---------------------------------------------------------------- tools
+
+def tlc_stage(run: Run, name: str, step: str, tinit: str) -> tuple[bool, str]:
+    """Bounded TLC through the checkout Raven CLI, which alone picks the endpoint.
+
+    Each call owns a private cwd, build root and TMPDIR under the run's managed
+    .raven directory; failures are reported as they are, never retried."""
+    base = run.dir / "tlc" / name
+    for sub in ("cwd", "build", "tmp"):
+        (base / sub).mkdir(parents=True, exist_ok=True)
+    env = {"RAVEN_BUILD_ROOT": str(base / "build"), "TMPDIR": str(base / "tmp")}
+    return run.stage(name, [str(RAVEN / "raven"), "quint", "verify", str(MODEL), "--main", MAIN, "--backend", "tlc",
+                            "--init", tinit, "--step", step, "--invariant", "safe", "--max-steps", "6"],
+                     env=env, cwd=base / "cwd")
+
 
 def lean_env() -> dict:
     """Prepend the pinned Lean toolchain to PATH when mise knows it."""
@@ -190,7 +204,7 @@ def mutate(path: Path, old: str, new: str, problems: list[str], what: str) -> bo
 # ---------------------------------------------------------------- main
 
 def main() -> int:
-    if not Path("mise.toml").exists() or not PKG.is_dir():
+    if not (ROOT / "mise.toml").exists() or not PKG.is_dir():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
         return 2
     run = Run()
@@ -269,8 +283,7 @@ def main() -> int:
                                    "--max-steps", "40", "--seed", "20261215", f"--out-itf={tdir / f'witness_{w}.itf.json'}"],
                   expect=1, must_match=rf"❌ {w}\b")
     for step, name, tinit in TLC_FAMILIES:
-        run.stage(name, ["quint", "verify", q, "--main", MAIN, "--backend", "tlc", "--init", tinit, "--step", step,
-                         "--invariant", "safe", "--max-steps", "6"])
+        tlc_stage(run, name, step, tinit)
 
     # 5. ITF replay against the real production transitions.
     traces = sorted(tdir.rglob("*.itf.json"))

@@ -34,9 +34,10 @@ import sys
 import time
 from pathlib import Path
 
+CHECKOUT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/tray_model")
 UW = Path("odin/usage_windows")
-RAVEN = Path(".raven")
+RAVEN = CHECKOUT / ".raven"
 DEPS_PY = Path(".agents/skills/odin-package-design/scripts/deps.py")
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 BAD_MEM = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
@@ -261,7 +262,7 @@ class Run:
             stdin_f = open(stdin_path, "rb") if stdin_path else None
             try:
                 proc = subprocess.run(cmd, capture_output=True, text=True, errors="replace", timeout=1800,
-                                      env=full_env, cwd=cwd, stdin=stdin_f)
+                                      env=full_env, cwd=cwd or CHECKOUT, stdin=stdin_f)
             finally:
                 if stdin_f:
                     stdin_f.close()
@@ -411,6 +412,16 @@ def select_lean() -> None:
     os.environ["PATH"] = str(lean.parent) + os.pathsep + os.environ["PATH"]
 
 
+def tlc_stage(run: Run, qnt: str) -> bool:
+    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint)."""
+    tlc_base = run.dir / "tlc" / "quint-tlc"
+    for sub in ("cwd", "build", "tmp"):
+        (tlc_base / sub).mkdir(parents=True, exist_ok=True)
+    return run.stage("quint-tlc", [str(RAVEN / "raven"), "quint", "verify", qnt, "--main", "tray_model", "--backend", "tlc",
+                                   "--init", "init", "--step", "stepSmall", "--invariant", "safe", "--max-steps", "6"],
+                     env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")}, cwd=tlc_base / "cwd")
+
+
 def main() -> int:
     if not Path("mise.toml").exists():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
@@ -459,7 +470,7 @@ def main() -> int:
                 problems.append(f"{name}: expected at least {MIN_TESTS} tests, saw {m.group(1) if m else 'no count'}")
 
     # ---- external consumer, dependency closure, linkage -------------------
-    root = Path.cwd().resolve()
+    root = CHECKOUT
     for mode, flag in (("debug", "-debug"), ("speed", "-o:speed")):
         exe = run.dir / f"consumer-{mode}"
         deps = run.dir / f"deps-{mode}.json"
@@ -612,8 +623,7 @@ def main() -> int:
     # input bundles, pie charts {0, 1, 2}, click rows {0, 1, 2, 3, 4, 9, 12},
     # tokens {current, next}. Each action scopes its own nondet choices.
     run.counts["tlc_bounds"] = "gen 0..5, instances {0,1}, 3 bundles, 7 click rows, depth 6"
-    quint("quint-tlc", ["verify", qnt, "--main", "tray_model", "--backend", "tlc", "--init", "init", "--step", "stepSmall",
-                        "--invariant", "safe", "--max-steps", "6"])
+    tlc_stage(run, qnt)
 
     files = traces_of(run)
     for p in trace_problems(files):
