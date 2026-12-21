@@ -325,7 +325,7 @@ route :: proc(c: ^Core, ev: Event_In, rep: ^Report) -> (id: string, ok: bool) {
 	}
 	count := min(int(b.row_count), len(v.entries))
 	i, found := index_of(ev.id, count)
-	if !found || v.entries[i].kind == .Separator {
+	if !found || v.entries[i].kind == .Separator || !published(v.entries[i].id) {
 		fail(rep, .Unknown, .Route)
 		return
 	}

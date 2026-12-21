@@ -5,6 +5,7 @@ package resident_app
 import "core:testing"
 import "core:fmt"
 import win "gekko:window"
+import tm "../tray_model"
 
 @(test)
 settings_key_decoding_is_appkit_free :: proc(t: ^testing.T) {
@@ -154,18 +155,76 @@ settings_gesture_vectors :: proc(t: ^testing.T) {
 usage_grid :: proc(t: ^testing.T) {
 	p := Settings_Panel{active=true,usage_open=true}
 	for width in ([3]f64{320,480,960}) {
-		for id in u8(1)..=u8(USAGE_NONE) {
+		for id in u8(1)..=u8(USAGE_BUDGET_PERCENT) {
 			r := usage_bounds(id,width,340)
 			if id == USAGE_TAB {
 				testing.expect_value(t,usage_hit(false,width,340,f64(r.left+2),f64(r.top+2)),id)
 				r = settings_tab(width,340,false)
 			}
-			testing.expect(t,r.width > 0 && r.height >= 16)
+			testing.expect(t,r.width > 0 && r.height >= 14)
 			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+2),f64(r.top+2)),id)
 			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+r.width),f64(r.top+2)),u8(0))
 		}
 	}
 	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
 	labels,n := settings_labels(&p,960,720,&buf)
-	testing.expect(t,n == 55 && labels[0].text == "Settings")
+	testing.expect(t,n == 57 && labels[0].text == "Settings")
+}
+
+@(test)
+usage_budget_targets_and_last_icon :: proc(t: ^testing.T) {
+	p: Settings_Panel
+	for h in ([3]f64{300,340,720}) {
+		for id in ([2]u8{USAGE_BUDGET_ICON,USAGE_BUDGET_PERCENT}) {
+			r := usage_bounds(id,300,h)
+			testing.expect(t,r.width > 0 && r.height >= 14)
+			testing.expect_value(t,usage_hit(true,300,h,f64(r.left+r.width/2),f64(r.top+r.height/2)),id)
+		}
+	}
+	p.usage[1] = tm.BUDGET_BIT
+	testing.expect(t,!usage_enabled(&p,USAGE_BUDGET_ICON))
+	testing.expect(t,usage_enabled(&p,USAGE_BUDGET_PERCENT))
+	_,vendor,_ := usage_cell(3)
+	p.usage[1] |= vendor
+	testing.expect(t,usage_enabled(&p,USAGE_BUDGET_ICON))
+	p.usage[1] = vendor | (u32(1) << 31)
+	testing.expect(t,!usage_enabled(&p,3))
+	testing.expect(t,usage_enabled(&p,USAGE_BUDGET_ICON))
+	// Every vendor can become the only selected icon after Budget is removed.
+	for row in 0..<len(USAGE_ROWS) {
+		id := u8(3+3*row)
+		_,bit,ok := usage_cell(id)
+		testing.expect(t,ok)
+		p.usage[1] = bit
+		testing.expect(t,!usage_enabled(&p,id))
+		testing.expect(t,usage_enabled(&p,USAGE_BUDGET_ICON))
+	}
+}
+
+@(test)
+usage_hidden_targets_reject_hits :: proc(t: ^testing.T) {
+	// Coordinates that hit the tabs at the minimum size must stop working
+	// when either dimension falls below that size.
+	for open in ([2]bool{false, true}) {
+		r := settings_tab(300,300,!open)
+		x, y := f64(r.left+r.width/2), f64(r.top+r.height/2)
+		testing.expect_value(t,usage_hit(open,300,300,x,y),u8(USAGE_TAB))
+		testing.expect_value(t,usage_hit(open,299,300,x,y),u8(0))
+		testing.expect_value(t,usage_hit(open,300,299,x,y),u8(0))
+	}
+}
+
+@(test)
+usage_controls_do_not_overlap :: proc(t: ^testing.T) {
+	for size in ([3][2]f64{{300,300},{320,340},{960,720}}) {
+		for a in u8(2)..=u8(USAGE_BUDGET_PERCENT) {
+			ra := usage_bounds(a,size[0],size[1])
+			testing.expect(t,ra.left >= 0 && ra.top >= 0 && f64(ra.left+ra.width) <= size[0] && f64(ra.top+ra.height) <= size[1])
+			if a == u8(USAGE_BUDGET_PERCENT) {continue}
+			for b in a+1..=u8(USAGE_BUDGET_PERCENT) {
+				rb := usage_bounds(b,size[0],size[1])
+				testing.expect(t,ra.left+ra.width <= rb.left || rb.left+rb.width <= ra.left || ra.top+ra.height <= rb.top || rb.top+rb.height <= ra.top)
+			}
+		}
+	}
 }

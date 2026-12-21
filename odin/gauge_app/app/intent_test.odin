@@ -534,3 +534,25 @@ settings_pointer_shares_keyboard_draft :: proc(t: ^testing.T) {
 	apply_panel_key(c, {kind = .Pointer, target = .Back})
 	testing.expect(t, !c.panel.active)
 }
+
+@(test)
+intent_close_discards_draft_and_pending_keys :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer free_ctx(c)
+	defer free_banks(c)
+	apply_intent(c, tm.Intent{kind = .OpenSettings})
+	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
+	apply_panel_key(c, {kind = .Pointer, target = .Interval})
+	apply_panel_key(c, {kind = .Digit, digit = '2'})
+	c.open_requested = true
+	c.usage_open = true
+	c.usage_focus = 1
+	gauge.panel_set_feedback(&c.panel, "unsaved")
+	saved := c.state.settings
+	v := ra.View{phase = .Live, attempt = 7, closed_attempt = 7, panel_key_count = 1}
+	v.panel_keys[0] = {kind = .Return, attempt = 7, epoch = c.interaction_epoch, usage_open = true}
+	out := app_next(v, c)
+	testing.expect(t, !c.panel.active && !c.usage_open && c.usage_focus == 0)
+	testing.expect(t, !c.open_requested && c.panel_attempt == 0 && c.feedback_len == 0)
+	testing.expect(t, out.command != .Open && c.state.settings == saved)
+}

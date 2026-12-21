@@ -8,6 +8,7 @@ import ui "gekko:ui"
 // Layout and hit testing share logical point rectangles at every scale.
 Settings_Layout :: struct {
 	x,w,pitch,top,gap,foot: f32,
+	gen: f32, // top of the General button row below the second card
 }
 
 settings_layout :: proc(width,height:f64) -> Settings_Layout {
@@ -15,14 +16,16 @@ settings_layout :: proc(width,height:f64) -> Settings_Layout {
 	h := f32(height)
 	gap := f32(44) if h >= 440 else 26
 	top := f32(134) if h >= 440 else 108
-	pitch := clamp((h-78-top-gap)/6,22,54)
-	return {(f32(width)-w)/2,w,pitch,top,gap, min(h-46,top+6*pitch+gap+52)}
+	// 40 points are reserved for the General row (34 high plus margin).
+	pitch := clamp((h-78-top-gap-40)/6,22,54)
+	gen := top+6*pitch+gap+6
+	return {x=(f32(width)-w)/2,w=w,pitch=pitch,top=top,gap=gap,foot=min(h-46,gen+34+52),gen=gen}
 }
 
 settings_tab :: proc(w,h:f64,menu:bool) -> ui.Rect {
 	l := settings_layout(w,h)
 	width := l.w/2-4
-	return {l.x+(width+8 if menu else 0),52,width,32}
+	return {l.x+(width+8 if menu else 0),44,width,25}
 }
 
 panel_bounds :: proc(target: Panel_Target, width,height:f64) -> ui.Rect {
@@ -45,6 +48,10 @@ panel_bounds :: proc(target: Panel_Target, width,height:f64) -> ui.Rect {
 	}
 	return {}
 }
+
+// Card tint: 16% so that, over the 44% blurred clear, interior alpha stays
+// near 53% (at most 60%) and the backdrop still shows through.
+CARD_TINT :: ui.Color{0.18,0.19,0.22,0.16}
 
 // Match the dashboard's fractional corner coverage. Bound the most
 // expensive case (all menu switches selected) even on scaled displays.
@@ -80,34 +87,49 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 	p := &a.panel
 	l := settings_layout(width,height)
 	if width < 300 || height < 300 {return true}
-	bottom := l.foot+34
-	if p.usage_open {
-		last := usage_bounds(USAGE_NONE,width,height)
-		bottom = last.top+last.height if last.height > 0 else f32(height)
-	}
-	if !settings_box(w,{l.x-12,2,l.w+24,min(bottom+10,f32(height)-2)},ds.PANEL_RADIUS,ds.GLASS,sc) {return false}
+	// No full-page wash: the blurred backdrop must stay visible. Strong fills
+	// are confined to buttons and focus rings; cards carry a light tint only.
 	for menu in ([2]bool{false,true}) {
+		if menu != p.usage_open && p.usage_focus == USAGE_TAB {
+			r := settings_tab(width,height,menu)
+			if !settings_box(w,r,ds.BUTTON_RADIUS+1,ds.FOCUS_RING,sc) {return false}
+			r = {r.left+1,r.top+1,r.width-2,r.height-2}
+			if !settings_button(w,r,false,sc) {return false}
+			continue
+		}
 		if !settings_button(w,settings_tab(width,height,menu),p.usage_open == menu,sc) {return false}
 	}
 	if p.usage_open {
-		for id in u8(2)..=u8(USAGE_NONE) {
+		for id in u8(2)..=u8(USAGE_BUDGET_PERCENT) {
 			r := usage_bounds(id,width,height)
+			if p.usage_focus == id {
+				if !settings_box(w,r,ds.BUTTON_RADIUS,ds.FOCUS_RING,sc) {return false}
+				r = {r.left+1,r.top+1,r.width-2,r.height-2}
+			}
 			if !settings_button(w,r,usage_on(p,id),sc) {return false}
 		}
 	} else {
 		for i in 0..<2 {
 			y := l.top + f32(i)*(3*l.pitch+l.gap)
-			if !settings_box(w,{l.x,y,l.w,3*l.pitch},ds.CARD_RADIUS,ds.TILE,sc) {return false}
+			if !settings_box(w,{l.x,y,l.w,3*l.pitch},ds.CARD_RADIUS,CARD_TINT,sc) {return false}
 			for j in 1..<3 {
 				if !settings_box(w,{l.x+14,y+f32(j)*l.pitch,l.w-28,1},0,ds.DIVIDER,sc) {return false}
 			}
+		}
+		for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
+			r := general_bounds(id,width,height)
+			if r.width <= 0 {continue}
+			if p.usage_focus == id {
+				if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
+			}
+			if !settings_button(w,r,general_on(p,id) && general_enabled(p,id),sc) {return false}
 		}
 	}
 	for target in Panel_Target {
 		if target == .None || p.usage_open && target != .Back || !panel_enabled(p,target) {continue}
 		if target == .Cancel_Refresh && !p.in_flight {continue}
 		r := panel_bounds(target,width,height)
-		if p.focus == panel_focus(target) && !p.usage_open {
+		if p.focus == panel_focus(target) && !p.usage_open && p.usage_focus == 0 || p.usage_open && target == .Back && p.usage_focus == USAGE_BACK {
 			if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 		}
 		selected := target == .Apply || target >= .Claude && target <= .Agy && p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0

@@ -192,6 +192,22 @@ check_view :: proc(v: tm.View) -> Map_Error {
 	return .None
 }
 
+// Entries that reach the native menu. Preferences, interval and approval text
+// live in Settings. Admission uses the same predicate, so a forged id for a
+// hidden entry is rejected rather than merely not displayed.
+published :: proc(id: string) -> bool {
+	switch id {
+	case "open_dashboard", "refresh", "open_settings", "budget_summary", "quit":
+		return true
+	}
+	return has_prefix(id, "vendor_hdr_") || has_prefix(id, "vendor_gauge_") || has_prefix(id, "vendor_reset_")
+}
+
+@(private = "file")
+has_prefix :: proc(s, prefix: string) -> bool {
+	return len(s) > len(prefix) && s[:len(prefix)] == prefix
+}
+
 // Numbering: position -> id (nonzero), id -> position. Zero and out-of-range
 // ids have no position; the check precedes any narrowing.
 numeric_id :: proc(index: int) -> u64 {

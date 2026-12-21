@@ -110,12 +110,12 @@ tray_kind :: proc(k: pol.Kind) -> tm.Intent_Kind {
 // Exhaustive by-name mapping: ordinals are never reinterpreted.
 @(private = "package")
 policy_intent :: proc(i: tm.Intent) -> pol.Intent {
-	return pol.Intent{kind = policy_kind(i.kind), flag = i.flag, mask = i.mask}
+	return pol.Intent{kind = policy_kind(i.kind), flag = i.flag, mask = i.mask, deferred_display = i.deferred_display, origin_mask = i.origin_mask, origin_cost_only = i.origin_cost_only, chart_bit = i.chart_bit}
 }
 
 @(private = "package")
 tray_intent :: proc(i: pol.Intent) -> tm.Intent {
-	return tm.Intent{kind = tray_kind(i.kind), flag = i.flag, mask = i.mask}
+	return tm.Intent{kind = tray_kind(i.kind), flag = i.flag, mask = i.mask, deferred_display = i.deferred_display, origin_mask = i.origin_mask, origin_cost_only = i.origin_cost_only, chart_bit = i.chart_bit}
 }
 
 when ODIN_TEST {

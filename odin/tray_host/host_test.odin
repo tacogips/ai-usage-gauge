@@ -248,28 +248,42 @@ check_mapping :: proc(t: ^testing.T, v: tm.View) {
 	expect_pair(t, v.strip, spec.images)
 	testing.expect_value(t, len(spec.sections), 1)
 	got := spec.sections[0].rows
-	testing.expect_value(t, len(got), len(v.entries))
 	ids := make(map[u64]bool, context.temp_allocator)
 	gauges := 0
+	j := 0
+	pending := false
 	for e, i in v.entries {
 		if e.kind == .Separator {
-			testing.expect_value(t, got[i].kind, si.Row_Kind.Separator)
-			testing.expect(t, got[i].id == 0 && got[i].title == "" && !got[i].enabled && !got[i].checked)
-			testing.expect(t, len(got[i].images.one.pixels) == 0 && len(got[i].images.two.pixels) == 0)
+			pending = j > 0
 			continue
 		}
-		testing.expect_value(t, got[i].kind, si.Row_Kind.Action)
-		testing.expect_value(t, got[i].id, u64(i) + 1)
-		testing.expect(t, got[i].id != 0 && !(got[i].id in ids))
-		ids[got[i].id] = true
-		testing.expect_value(t, got[i].title, e.label)
-		testing.expect_value(t, got[i].enabled, e.enabled)
-		testing.expect_value(t, got[i].checked, e.checked)
-		expect_pair(t, e.image, got[i].images)
+		if !p.published(e.id) {continue}
+		if pending {
+			testing.expect_value(t, got[j].kind, si.Row_Kind.Separator)
+			testing.expect(t, got[j].id == 0 && got[j].title == "" && !got[j].enabled && !got[j].checked)
+			testing.expect(t, len(got[j].images.one.pixels) == 0 && len(got[j].images.two.pixels) == 0)
+			j += 1
+			pending = false
+		}
+		testing.expect_value(t, got[j].kind, si.Row_Kind.Action)
+		// Ids keep the original entry position, independent of the compact cursor.
+		testing.expect_value(t, got[j].id, u64(i) + 1)
+		testing.expect(t, got[j].id != 0 && !(got[j].id in ids))
+		ids[got[j].id] = true
+		testing.expect(t, got[j].title == e.label || (e.id == "open_settings" && got[j].title == "Settings…"))
+		testing.expect_value(t, got[j].enabled, e.enabled)
+		testing.expect(t, !got[j].checked)
+		expect_pair(t, e.image, got[j].images)
 		if e.kind == .Gauge {
 			gauges += 1
-			testing.expect(t, !p.image_absent(e.image) && !got[i].enabled)
+			testing.expect(t, !p.image_absent(e.image) && !got[j].enabled)
 		}
+		j += 1
+	}
+	testing.expect_value(t, len(got), j)
+	testing.expect(t, len(got) > 0 && got[0].kind == .Action && got[len(got) - 1].kind == .Action)
+	for r, k in got {
+		testing.expect(t, r.kind != .Separator || (k > 0 && got[k - 1].kind != .Separator))
 	}
 	testing.expect(t, gauges <= p.MAX_GAUGES)
 }
@@ -328,4 +342,40 @@ mapping_maximal_fixture :: proc(t: ^testing.T) {
 	check_mapping(t, v)
 	testing.expect(t, v.strip.w1 >= 1 && v.strip.w2 == 2 * v.strip.w1 && v.strip.w2 <= 3682)
 	testing.expect(t, len(v.tooltip) <= p.MAX_TOOLTIP)
+}
+
+// Product-level view of the installed rows, independent of check_mapping's
+// reconstruction: exactly one Settings…, no checkbox rows, and preference ids
+// are never admitted.
+@(test)
+mapping_publishes_one_settings_and_no_preference_rows :: proc(t: ^testing.T) {
+	for maximal in 0 ..< 2 {
+		c := new(p.Core)
+		defer {
+			tm.invalidate(&c.model)
+			free(c)
+		}
+		inp := fixture(maximal == 1)
+		if maximal == 1 {
+			inp.pie_mask = tm.CHART_ELIGIBLE_MASK
+			inp.ratio_mask = tm.CHART_ELIGIBLE_MASK
+			inp.menu_mask = tm.CHART_ELIGIBLE_MASK
+		}
+		v, ok := mapped(t, c, &inp)
+		if !ok {
+			return
+		}
+		rows: [p.MAX_ROWS]si.Row
+		secs: [1]si.Section
+		spec := map_spec(v, &rows, &secs)
+		settings := 0
+		for r in spec.sections[0].rows {
+			testing.expect(t, !r.checked, "no checkbox rows in the expanded menu")
+			if r.title == "Settings…" {settings += 1}
+		}
+		testing.expect_value(t, settings, 1)
+	}
+	for id in ([]string{"show_cost", "cost_only", "pie_codex", "ratio_codex", "launch_at_login", "refresh_interval", "clear_override", ""}) {
+		testing.expect(t, !p.published(id), id)
+	}
 }

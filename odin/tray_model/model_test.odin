@@ -278,3 +278,24 @@ banks_and_slots_hold_no_internal_pointers :: proc(t: ^testing.T) {
 	tp := uintptr(raw_data(v.tooltip))
 	testing.expect(t, tp >= base && tp < base + size_of(Model))
 }
+
+@(test)
+deferred_display_keeps_installed_model :: proc(t: ^testing.T) {
+ f := fixture_make(5)
+ defer fixture_free(f)
+ inp := base_input()
+ update(f.m, &inp, f.scratch)
+ set_defer_display(f.m, true)
+ v, _ := view(f.m)
+ generation := v.generation
+ err, changes, intent := activate(f.m, 5, generation, "cost_only", f.scratch)
+ testing.expect_value(t, err, Error.None)
+ testing.expect_value(t, changes, Changes{})
+ testing.expect(t, intent.deferred_display)
+ testing.expect_value(t, intent.origin_mask, inp.ratio_mask)
+ testing.expect_value(t, intent.origin_cost_only, inp.cost_only)
+ after, _ := view(f.m)
+ testing.expect_value(t, after.generation, generation)
+ err, _, _ = activate(f.m, 5, generation + 1, "cost_only", f.scratch)
+ testing.expect_value(t, err, Error.StaleGeneration)
+}

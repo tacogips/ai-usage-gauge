@@ -22,6 +22,7 @@ MAX_EFFECT_DEPTH :: 4
 @(private = "package")
 Scope :: struct {
 	panel_order: po.Order, // Last committed drop survives dashboard close and reopen.
+	closed_attempt: u64,
 	cfg:           Config,
 	allocator:     mem.Allocator,
 	s:             pol.State,
@@ -67,6 +68,7 @@ became_terminal :: proc(sc: ^Scope, before: pol.Fault) -> bool {
 view_of :: proc(sc: ^Scope) -> View {
 	v := View {
 		panel_order       = sc.panel_order,
+		closed_attempt    = sc.closed_attempt,
 		phase             = sc.s.phase,
 		attempt           = sc.s.serial,
 		accepted_revision = sc.s.accepted,
@@ -103,7 +105,7 @@ emit :: proc(sc: ^Scope, origin: Origin, stage: Stage, disp: Disposition, ev: Ev
 	sc.cfg.observe(e, sc.cfg.user)
 }
 
-@(private = "file")
+@(private = "package")
 feed :: proc(sc: ^Scope, in_: pol.Input) -> pol.Effects {
 	e: pol.Effects
 	sc.s, e = pol.step(sc.s, in_)
@@ -308,9 +310,13 @@ handle :: proc(sc: ^Scope, e: pol.Effects, depth: int) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 do_poll :: proc(sc: ^Scope) {
-	rep := th.poll_one(sc.host)
+	do_poll_report(sc, th.poll_one(sc.host))
+}
+
+@(private = "package")
+do_poll_report :: proc(sc: ^Scope, rep: th.Report) {
 	inc(sc, &sc.report.polls)
 	if rep.overflow_observed && rep.overflow {
 		inc(sc, &sc.report.overflows)
@@ -377,10 +383,16 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 	// Drain the attempt mailbox exactly once, on the ordinary next turn.
 	a := sc.attempt
 	if a == nil { return }
+	_ = settings_submitted(a)
+ drain_settings_ax(a)
 	mb := &a.mb
 	if sc.s.phase == .Live && !sc.s.quitting && !mb.closed && !mb.fault && panel_active_now(a) {
-		v.panel_keys = mb.panel_keys
-		v.panel_key_count = mb.panel_key_count
+		for key in mb.panel_keys[:mb.panel_key_count] {
+            if key.attempt == a.serial && key.geometry == a.settings_geometry && key.epoch == a.panel.interaction_epoch && key.usage_open == a.panel.usage_open {
+                v.panel_keys[v.panel_key_count] = key
+                v.panel_key_count += 1
+            }
+        }
 		v.panel_overflow = mb.panel_overflow
 	}
 	if sc.s.phase == .Live && !sc.s.quitting && !mb.closed && !mb.fault && !panel_active_now(a) {
@@ -398,8 +410,10 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 @(private = "package")
 panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
 	a, b := a_in, b_in
-	if a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.configured_mask != b.configured_mask ||
+	if a.interaction_epoch != b.interaction_epoch || a.usage_focus != b.usage_focus ||
+	   a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.configured_mask != b.configured_mask ||
 	   a.budget_blank != b.budget_blank ||
+	   a.show_cost != b.show_cost || a.refresh_secs != b.refresh_secs || a.login != b.login ||
 	   a.cycle_weekly != b.cycle_weekly || a.enabled_mask != b.enabled_mask ||
 	   a.in_flight != b.in_flight {
 		return true
@@ -418,6 +432,7 @@ do_next :: proc(sc: ^Scope) {
 	}
 	v := view_of(sc)
 	drain_panel_keys(sc, &v)
+	sc.closed_attempt = 0
 	in_ := sc.cfg.next(v, sc.cfg.user)
 	if in_.panel_present {
 		changed := !sc.have_panel || panel_changed(sc.panel_cur, in_.panel)
@@ -426,12 +441,14 @@ do_next :: proc(sc: ^Scope) {
 		if a := sc.attempt; a != nil {
 			was := panel_changed(a.panel, in_.panel) || !a.panel_present
 			if was { a.settings_dirty = true }
-			if !a.panel_present || a.panel.active != in_.panel.active || a.panel.usage_open != in_.panel.usage_open {
+			if was {
+                invalidate_settings_ax(a)
 				a.usage_pressed = 0
 				a.tool_pressed = .None
 				a.settings_pressed = .None
 				a.settings_visible = false
-				a.settings_candidate = 0
+				a.settings_candidate = {}
+				a.mb.panel_key_count = 0
 			}
 			a.panel = in_.panel
 			a.panel_present = true
@@ -539,7 +556,7 @@ begin_idle :: proc(sc: ^Scope, attempt: u64) {
 	handle(sc, e, 0)
 }
 
-@(private = "file")
+@(private = "package")
 ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
 	// Flush earlier startup, draw and close records before any latched stop is acted on.
 	drain_hooks(sc)
@@ -558,6 +575,7 @@ ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
 		}
 	}
 	if !sc.s.quitting {
+		if a := sc.attempt; a != nil { _ = settings_submitted(a) }
 		do_next(sc)
 	}
 	e := feed(sc, pol.Input{op = .Decide})
@@ -717,6 +735,7 @@ run :: proc(cfg: Config) -> (rep: Report) {
 	// Startup: host init, detached initial update, accessory, attach. A failure at any
 	// prefix stops startup; only claimed resources are unwound.
 	irep := th.init(host, cfg.instance)
+	if irep.outcome == .Ok {th.set_defer_display(host, cfg.defer_display)}
 	if irep.outcome != .Ok {
 		code := Error.Wrong_Thread if irep.outcome == .Wrong_Thread else Error.Host
 		f := Failure{code = code, stage = .Init, host = irep}

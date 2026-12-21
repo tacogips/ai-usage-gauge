@@ -4,7 +4,7 @@ package dashboard_paint
 
 import "core:fmt"
 import "core:encoding/json"
-import q "../../vendor/raven/quint-odin"
+import q "../../vendor/gekko/vendor/raven/quint-odin"
 import "core:image"
 import "core:image/png"
 import "core:testing"

@@ -19,6 +19,10 @@ Kind :: enum u8 {
 	SetLaunchAtLogin, SetShowCost, SetBudgetDisplay, SetPieMask, SetRatioMask, Quit,
 }
 Intent :: struct {
+	deferred_display: bool,
+	origin_mask: u32,
+	origin_cost_only: bool,
+	chart_bit: u32,
 	kind: Kind,
 	flag: bool,
 	mask: u32,
@@ -700,7 +704,7 @@ route :: proc(n: ^State, in_: Intent) {
 		n.request = merge(n.request, .Open)
 		n.model_toggle = true
 	case .ClearRefreshOverride, .SetShowCost, .SetBudgetDisplay, .SetPieMask, .SetRatioMask:
-		n.model_prefs_dirty = true
+		if !in_.deferred_display {n.model_prefs_dirty = true}
 	case .Quit:
 		n.tray_model_closed = true
 		quit(n, .Tray)

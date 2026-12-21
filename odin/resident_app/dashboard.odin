@@ -7,6 +7,7 @@ package resident_app
 // scope releases it. Hooks only record facts and request a stop; they never run a
 // driver, publish the tray or free owners.
 
+import ax "gekko:accessibility"
 import "core:mem"
 import "core:math"
 import tray_data "../tray_model"
@@ -284,6 +285,15 @@ Mailbox :: struct {
 }
 
 @(private = "package")
+Settings_Submission :: struct {
+ sequence: u32,
+ panel: Settings_Panel,
+ width, height, scale: f64,
+ geometry: u64,
+ attempt: u64,
+}
+
+@(private = "package")
 Attempt :: struct {
 	scope:                                   ^Scope,
 	serial:                                  u64,
@@ -300,8 +310,15 @@ Attempt :: struct {
 	tool_pressed: ds.Toolbar,
 	grouping: ds.Grouping,
 	tool_generation: u64,
-	settings_candidate: u32,
+	settings_candidate: Settings_Submission,
+	settings_submitted_panel: Settings_Panel,
+	settings_geometry: u64,
+	settings_submitted_w, settings_submitted_h: f64,
 	settings_visible: bool,
+ ax_bridge: ax.Bridge,
+ ax_attached: bool,
+ ax_generation: u64,
+ ax_visible: bool,
 	host:                                    gp.Host,
 	sc:                                      ds.Scene,
 	win:                                     ^win.Window,
@@ -460,6 +477,8 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 	if !seed_surface(a, win.current_appearance(w)) {
 		return false
 	}
+	if !ax.attach(&a.ax_bridge, w) { return false }
+ a.ax_attached = true
 	a.win = w
 	a.mb.init_accepted += 1
 	return true
@@ -471,6 +490,14 @@ h_close :: proc(host: ^gp.Host, w: ^win.Window, reason: win.Reason) {
 	if a == nil || w == nil || a.win != w {
 		return
 	}
+	if a.ax_attached {
+  _ = ax.detach(&a.ax_bridge)
+  a.ax_attached = false
+ }
+	a.scope.closed_attempt = a.serial
+	a.mb.panel_keys = {}
+	a.mb.panel_key_count = 0
+	a.mb.panel_overflow = false
 	a.mb.close_calls += 1
 	a.mb.closed = true
 	a.mb.close_reason = reason
@@ -566,7 +593,7 @@ h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 			a.mb.fault_stage = .Draw
 			return false
 		}
-		a.settings_candidate = frame.sequence
+		a.settings_candidate = Settings_Submission{sequence = frame.sequence, panel = a.panel, width = a.settings_committed_w, height = a.settings_committed_h, scale = a.settings_committed_scale, geometry = a.settings_geometry, attempt = a.serial}
 	} else if e := dp.draw_with_clear(&a.painter, &a.sc, frame, clear); e != .None {
 		a.mb.fault_paint = e
 		a.mb.fault = true
@@ -600,8 +627,13 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	a.tool_pressed = .None
 	a.usage_pressed = 0
 	a.settings_pressed = .None
+	invalidate_settings_ax(a)
 	a.settings_visible = false
-	a.settings_candidate = 0
+	a.settings_candidate = {}
+	a.settings_geometry += 1
+	a.mb.panel_keys = {}
+	a.mb.panel_key_count = 0
+	a.mb.panel_overflow = false
 	a.mb.resizes += 1
 	// Finding 2: always forward to the dashboard scene, even while the
 	// settings page suppresses dashboard inputs, so returning via Back does
@@ -616,10 +648,61 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 }
 
 @(private = "package")
+invalidate_settings_ax :: proc(a: ^Attempt) {
+ if a.ax_attached && a.ax_visible { _ = ax.invalidate(&a.ax_bridge); a.ax_visible = false }
+}
+
+enqueue_submitted_key :: proc(a: ^Attempt, input: Panel_Key) -> bool {
+ key := input
+ key.attempt = a.serial
+ key.epoch = a.settings_submitted_panel.interaction_epoch
+ key.geometry = a.settings_geometry
+ key.usage_open = a.settings_submitted_panel.usage_open
+ key.submitted_focus = a.settings_submitted_panel.usage_focus
+ key.submitted_draft_focus = a.settings_submitted_panel.focus
+ return panel_enqueue_key(&a.mb, key)
+}
+
+drain_settings_ax :: proc(a: ^Attempt) {
+ if !a.ax_attached { return }
+ for {
+  press, ok := ax.next_press(&a.ax_bridge)
+  if !ok { break }
+  if settings_submitted(a) && a.ax_visible && press.generation == a.ax_generation && (press.id == u64(USAGE_BUDGET_ICON) || press.id == u64(USAGE_BUDGET_PERCENT)) && usage_enabled(&a.settings_submitted_panel, u8(press.id)) {
+   _ = enqueue_submitted_key(a, {kind = .Pointer, usage_id = u8(press.id)})
+  }
+ }
+}
+
+publish_settings_ax :: proc(a: ^Attempt) {
+ if !a.ax_attached { return }
+ invalidate_settings_ax(a)
+ if !a.settings_submitted_panel.usage_open || a.ax_generation == max(u64) { return }
+ controls, count := budget_accessibility_controls(&a.settings_submitted_panel, a.settings_submitted_w, a.settings_submitted_h)
+ if count != 2 { return }
+ boxes: [2]ax.Checkbox
+ for control, i in controls[:count] {
+  r := control.bounds
+  boxes[i] = {id = u64(control.id), name = control.name, x = f64(r.left), y = f64(r.top), width = f64(r.width), height = f64(r.height), checked = control.checked, enabled = control.enabled}
+ }
+ a.ax_generation += 1
+ if ax.publish(&a.ax_bridge, a.ax_generation, boxes[:]) { a.ax_visible = true } else { _ = ax.invalidate(&a.ax_bridge) }
+}
+
 settings_submitted :: proc(a: ^Attempt) -> bool {
 	if a.win == nil || a.mb.closed || a.mb.fault || !panel_active_now(a) { return false }
-	if !a.settings_visible && a.settings_candidate != 0 && win.gpu_snapshot(a.win).submitted >= a.settings_candidate {
-		a.settings_visible = true
+	if a.settings_candidate.sequence != 0 && win.gpu_snapshot(a.win).submitted >= a.settings_candidate.sequence {
+		if a.settings_candidate.attempt == a.serial && a.settings_candidate.geometry == a.settings_geometry && !panel_changed(a.settings_candidate.panel, a.panel) && a.settings_candidate.width == a.settings_w && a.settings_candidate.height == a.settings_h && a.settings_candidate.scale == a.settings_scale {
+            same_ax := a.settings_visible && a.ax_visible && budget_accessibility_same(
+                &a.settings_submitted_panel, a.settings_submitted_w, a.settings_submitted_h,
+                &a.settings_candidate.panel, a.settings_candidate.width, a.settings_candidate.height,
+            )
+			a.settings_submitted_panel = a.settings_candidate.panel
+			a.settings_submitted_w, a.settings_submitted_h = a.settings_candidate.width, a.settings_candidate.height
+			a.settings_visible = true
+            if !same_ax { publish_settings_ax(a) }
+		}
+		a.settings_candidate = {}
 	}
 	return a.settings_visible && a.scope.s.phase == .Live && !a.scope.s.quitting
 }
@@ -635,21 +718,21 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault { return }
 	if panel_active_now(a) {
-		if !settings_submitted(a) {
+		if !settings_submitted(a) || a.settings_submitted_w < 300 || a.settings_submitted_h < 300 {
 			a.usage_pressed = 0
 			a.settings_pressed = .None
 			return
 		}
-		id := usage_hit(a.panel.usage_open,a.settings_committed_w,a.settings_committed_h,e.x,e.y)
+		id := usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,e.x,e.y)
 		if id != 0 || a.usage_pressed != 0 {
 			a.settings_pressed = .None
 			switch e.kind {
-			case .Down: a.usage_pressed = id
+			case .Down: a.usage_pressed = id if usage_enabled(&a.settings_submitted_panel, id) else 0
 			case .Leave: a.usage_pressed = 0
 			case .Up:
-				if id != 0 && id == a.usage_pressed {
+				if id != 0 && id == a.usage_pressed && usage_enabled(&a.settings_submitted_panel,id) {
 					a.mb.inputs += 1
-					_ = panel_enqueue_key(&a.mb,{kind=.Pointer,usage_id=id})
+					_ = enqueue_submitted_key(a,{kind=.Pointer,usage_id=id})
 				}
 				a.usage_pressed = 0
 			case .Move,.Drag,.Enter:
@@ -657,10 +740,10 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 			}
 			return
 		}
-		hit := panel_target(&a.panel, a.settings_committed_w, a.settings_committed_h, e.x, e.y)
+		hit := panel_target(&a.settings_submitted_panel, a.settings_submitted_w, a.settings_submitted_h, e.x, e.y)
 		if target := panel_gesture(&a.settings_pressed, e.kind, hit); target != .None {
 			a.mb.inputs += 1
-			_ = panel_enqueue_key(&a.mb, Panel_Key{kind = .Pointer, target = target})
+			_ = enqueue_submitted_key(a, Panel_Key{kind = .Pointer, target = target})
 		}
 		return
 	}
@@ -741,8 +824,48 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 		key, captured := decode_panel_key(e.key_code, e.modifiers, e.kind)
 		if !captured { return false }
 		if !settings_submitted(a) { return true }
+		// The enlarge-only frame contains no editable or activatable controls.
+		// Consume captured keys without sending them to the host's retained draft.
+		if a.settings_submitted_w < 300 || a.settings_submitted_h < 300 { return true }
+		if a.settings_submitted_panel.usage_open {
+			p := &a.settings_submitted_panel
+			// Earlier navigation in this mailbox has not reached the host yet.
+			focus := p.usage_focus
+			for i in 0 ..< int(a.mb.panel_key_count) {
+				queued := a.mb.panel_keys[i]
+				if (queued.kind == .Tab || queued.kind == .Back_Tab) && queued.usage_id != 0 {
+					focus = queued.usage_id
+				}
+			}
+			if key.kind == .Tab || key.kind == .Back_Tab {
+				id := int(focus)
+				// Map control IDs to painted order.
+				if id == USAGE_BUDGET_ICON { id = USAGE_ALL }
+				else if id == USAGE_BUDGET_PERCENT { id = USAGE_NONE }
+				else if id == USAGE_ALL { id = USAGE_BUDGET_ICON }
+				else if id == USAGE_NONE { id = USAGE_BUDGET_PERCENT }
+				step := 1 if key.kind == .Tab else -1
+				if id == 0 && step < 0 { id = 1 }
+				for _ in 0 ..< USAGE_BACK {
+					id = (id - 1 + step + USAGE_BACK) % USAGE_BACK + 1
+					target := id
+					if id == USAGE_ALL { target = USAGE_BUDGET_ICON }
+					else if id == USAGE_NONE { target = USAGE_BUDGET_PERCENT }
+					else if id == USAGE_BUDGET_ICON { target = USAGE_ALL }
+					else if id == USAGE_BUDGET_PERCENT { target = USAGE_NONE }
+					r := usage_bounds(u8(target),a.settings_submitted_w,a.settings_submitted_h)
+					if r.width > 0 && r.height > 0 && usage_enabled(p,u8(target)) {key.usage_id = u8(target); break}
+				}
+			} else if key.kind == .Space || key.kind == .Return {
+				// Navigation queued since the submitted frame has not been painted.
+				// Do not activate either the old or the proposed focus in that batch.
+				if focus != p.usage_focus {return true}
+				if !usage_enabled(p, focus) {return true}
+				key.usage_id = focus
+			}
+		}
 		a.mb.inputs += 1
-		_ = panel_enqueue_key(&a.mb, key)
+		_ = enqueue_submitted_key(a, key)
 		return true
 	}
 	mods: dst.Mods

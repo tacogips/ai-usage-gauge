@@ -10,9 +10,76 @@ USAGE_TAB :: 1
 USAGE_ROWS := [tm.CHART_COUNT-1]u8{1,2,10,3,4,11,5,6,8,9,7}
 USAGE_ALL :: 2+3*len(USAGE_ROWS)
 USAGE_NONE :: USAGE_ALL+1
+USAGE_BUDGET_ICON :: USAGE_NONE+1
+USAGE_BUDGET_PERCENT :: USAGE_NONE+2
+USAGE_BACK :: USAGE_NONE+3
 Usage_Masks :: [3]u32
 
+// General page row of three buttons. These ids share the usage pointer and
+// keyboard route, so they never enlarge Panel_Target or its gesture vectors.
+GENERAL_COST :: USAGE_BACK+1
+GENERAL_REFRESH :: USAGE_BACK+2
+GENERAL_LOGIN :: USAGE_BACK+3
+// Mirrors gauge_app default_settings; the host test compares the two.
+DEFAULT_REFRESH_SECS :: 60
+// Same order as gauge_app.Launch_Login.
+LOGIN_OFF :: 0
+LOGIN_ON :: 1
+LOGIN_APPROVAL :: 2
+LOGIN_UNAVAILABLE :: 3
+
+is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_LOGIN}
+
+general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
+	if w < 300 || h < 300 || !is_general(id) {return {}}
+	l := settings_layout(w,h)
+	bw := (l.w-16)/3
+	r := ui.Rect{l.x+f32(id-GENERAL_COST)*(bw+8),l.gen,bw,34}
+	// Hide rather than overlap the footer buttons in very short windows.
+	if r.top+r.height > l.foot-2 {return {}}
+	return r
+}
+
+general_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
+	switch id {
+	case GENERAL_COST: return true
+	case GENERAL_REFRESH: return p.refresh_secs != DEFAULT_REFRESH_SECS
+	case GENERAL_LOGIN: return p.login == LOGIN_OFF || p.login == LOGIN_ON
+	}
+	return false
+}
+
+general_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
+	switch id {
+	case GENERAL_COST: return p.show_cost
+	case GENERAL_REFRESH: return p.refresh_secs == DEFAULT_REFRESH_SECS
+	case GENERAL_LOGIN: return p.login == LOGIN_ON
+	}
+	return false
+}
+
+general_title :: proc(p: ^Settings_Panel,id: u8,wide: bool) -> string {
+	switch id {
+	case GENERAL_COST:
+		if wide {return "✓  Show cost" if p.show_cost else "Show cost"}
+		return "✓  Cost" if p.show_cost else "Cost"
+	case GENERAL_REFRESH:
+		if p.refresh_secs == DEFAULT_REFRESH_SECS {return "Default 60 s" if !wide else "Refresh: default 60 s"}
+		return "Reset to 60 s" if !wide else "Reset refresh to 60 s"
+	case GENERAL_LOGIN:
+		switch p.login {
+		case LOGIN_ON: return "✓  Login" if !wide else "✓  Launch at login"
+		case LOGIN_APPROVAL: return "Login: approval" if !wide else "Launch: approval needed"
+		case LOGIN_UNAVAILABLE: return "Login n/a" if !wide else "Launch at login unavailable"
+		}
+		return "Login" if !wide else "Launch at login"
+	}
+	return ""
+}
+
 usage_cell :: proc(id: u8) -> (column: int, bit: u32, ok: bool) {
+	if id == USAGE_BUDGET_ICON {return 1,tm.BUDGET_BIT,true}
+	if id == USAGE_BUDGET_PERCENT {return 2,tm.BUDGET_BIT,true}
 	if id < 2 || id >= USAGE_ALL {return 0,0,false}
 	return int(id-2)%3,u32(1)<<tm.CHART_BITS[USAGE_ROWS[(id-2)/3]],true
 }
@@ -20,26 +87,36 @@ usage_cell :: proc(id: u8) -> (column: int, bit: u32, ok: bool) {
 usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if w < 300 || h < 300 {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
+	if id == USAGE_BACK {return panel_bounds(.Back,w,h)}
+	if is_general(id) {return general_bounds(id,w,h)}
 	l := settings_layout(w,h)
 	pw := f64(l.w)
-	start := f64(130) if h >= 390 else 108
-	pitch := clamp((h-start-4)/12,16,42)
+	start := f64(85)
+	pitch := min(f64(42),f64(int((h-20-start)/13)))
 	cw := (pw-124)/3
 	row,col := int(id-2)/3,int(id-2)%3
-	if id >= USAGE_ALL {row,col=len(USAGE_ROWS),int(id-USAGE_ALL)}
+	if id == USAGE_ALL || id == USAGE_NONE {row,col=len(USAGE_ROWS)+1,int(id-USAGE_ALL)}
+	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}
 	y := start+f64(row)*pitch
 	if y+pitch-2 > h {return {}}
-	gap := f32(8) if pitch >= 34 else 2
+	gap := f32(1)
 	return {left=l.x+f32(124+f64(col)*cw), top=f32(y),width=f32(cw)-gap,height=f32(pitch)-gap}
 }
 
 usage_hit :: proc(open: bool,w,h,x,y: f64) -> u8 {
 	if w < 300 || h < 300 {return 0}
-	for id in u8(1)..=u8(USAGE_NONE) {
+	for id in u8(1)..=u8(USAGE_BUDGET_PERCENT) {
 		if !open && id != USAGE_TAB {break}
 		r := usage_bounds(id,w,h)
 		if open && id == USAGE_TAB {r = settings_tab(w,h,false)}
 		if x >= f64(r.left) && x < f64(r.left+r.width) && y >= f64(r.top) && y < f64(r.top+r.height) {return id}
+	}
+	if !open {
+		for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
+			r := general_bounds(id,w,h)
+			// Sum in f64: an f32 sum can round past the edge into the next cell.
+			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
+		}
 	}
 	return 0
 }
@@ -47,4 +124,10 @@ usage_hit :: proc(open: bool,w,h,x,y: f64) -> u8 {
 usage_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	col,bit,ok := usage_cell(id)
 	return ok && p.usage[col]&bit != 0
+}
+
+usage_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
+	if is_general(id) {return general_enabled(p,id)}
+	col,bit,ok := usage_cell(id)
+	return !ok || col != 1 || p.usage[1]&bit == 0 || p.usage[1] & tm.CHART_ELIGIBLE_MASK != bit
 }

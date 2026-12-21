@@ -19,6 +19,7 @@ Lifecycle :: enum u8 {
 // only; borrowed strings and slices are formed by `view` at the Model's
 // current address, so a moved Model is valid again after the next `view`.
 Model :: struct {
+	defer_display: bool,
 	instance:   u64,
 	generation: u64,
 	state:      Lifecycle,
@@ -582,6 +583,20 @@ activate :: proc(m: ^Model, instance, generation: u64, id: string, scratch: []u8
 		return .DisabledAction, {}, {}
 	}
 	meta := s.meta[i]
+	if m.defer_display && (meta.act == .Pie || meta.act == .Ratio || meta.act == .CostOnly) {
+		intent := meta.intent
+		intent.deferred_display = true
+		inp := &m.banks[m.bank].inp
+		intent.origin_cost_only = inp.cost_only
+		if meta.act == .Pie {
+			intent.origin_mask = inp.pie_mask
+			intent.chart_bit = CHARTS[meta.arg].bit
+		} else {
+			intent.origin_mask = inp.ratio_mask
+			if meta.act == .Ratio {intent.chart_bit = CHARTS[meta.arg].bit}
+		}
+		return .None, {}, intent
+	}
 	// Zero-delta actions stage and publish nothing.
 	switch meta.act {
 	case .None, .Refresh, .Settings, .Login:
@@ -607,4 +622,8 @@ activate :: proc(m: ^Model, instance, generation: u64, id: string, scratch: []u8
 		return e, {}, {}
 	}
 	return .None, changes, meta.intent
+}
+
+set_defer_display :: proc(m: ^Model, enabled: bool) {
+	if m != nil {m.defer_display = enabled}
 }

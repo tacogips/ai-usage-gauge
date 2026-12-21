@@ -378,11 +378,14 @@ all_actions_route_once :: proc(t: ^testing.T) {
 			testing.expect(t, found)
 			rep: Report
 			routed_id, routed := route(c, Event_In{0, 5, 5, num}, &rep)
-			testing.expect(t, routed)
+			testing.expect_value(t, routed, published(name))
 			if !routed {
-				tm.invalidate(&c.model)
-				free(c)
-				continue
+				// Hidden preference rows are rejected as installed ids without
+				// effect; the logical activation below stays covered.
+				testing.expect_value(t, rep.outcome, Outcome.Unknown)
+				testing.expect(t, !rep.model_accepted && rep.intent.kind == .None)
+				rep = {}
+				routed_id = name
 			}
 			testing.expect(t, activate(c, routed_id, &rep))
 			k := rep.intent.kind

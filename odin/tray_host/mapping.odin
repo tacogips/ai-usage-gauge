@@ -27,25 +27,31 @@ pair_of :: proc(im: tm.Image) -> si.Image_Pair {
 }
 
 // `rows` and `secs` are caller stack storage for the duration of the call. The
-// view must already have passed `p.check_view`. Spec.icon stays zero.
+// view must already have passed `p.check_view`. Spec.icon stays zero. Rows are
+// compacted in source order; ids keep numeric_id(original entry index). A
+// separator is emitted only between two published rows.
 @(private = "package")
 map_spec :: proc(v: tm.View, rows: ^[p.MAX_ROWS]si.Row, secs: ^[1]si.Section) -> si.Spec {
+	n := 0
+	pending := false
 	for e, i in v.entries {
 		if e.kind == .Separator {
-			rows[i] = si.Row{kind = .Separator}
-		} else {
-			rows[i] = si.Row {
-				kind    = .Action,
-				id      = p.numeric_id(i),
-				title   = e.label,
-				enabled = e.enabled,
-				checked = e.checked,
-				images  = pair_of(e.image),
-			}
+			pending = n > 0
+			continue
 		}
+		if !p.published(e.id) {continue}
+		if pending {
+			rows[n] = si.Row{kind = .Separator}
+			n += 1
+			pending = false
+		}
+		title := e.label
+		if e.id == "open_settings" {title = "Settings…"}
+		rows[n] = si.Row{kind = .Action, id = p.numeric_id(i), title = title, enabled = e.enabled, images = pair_of(e.image)}
+		n += 1
 	}
 	secs[0] = si.Section {
-		rows = rows[:len(v.entries)],
+		rows = rows[:n],
 	}
 	return si.Spec{title = v.title, tooltip = v.tooltip, sections = secs[:], images = pair_of(v.strip)}
 }

@@ -36,6 +36,7 @@ Report :: struct {
 @(private = "package")
 Impl :: struct #align(16) {
 	core: p.Core,
+	fixture_updates: u64,
 }
 
 Host :: struct #align(16) {
@@ -50,6 +51,143 @@ Host :: struct #align(16) {
 @(private = "package")
 impl :: proc(h: ^Host) -> ^Impl {
 	return (^Impl)(h)
+}
+
+when ODIN_TEST {
+	// Owned snapshot; callers can compare snapshots after the model reuses its buffers.
+	Fixture_Installed_State :: struct {
+		installed: Native_Token,
+		pie_budget_checked: bool,
+		strip1_len, strip2_len: int,
+		strip1: [p.STRIP_MAX_W * p.STRIP_H * 4]u8,
+		strip2: [p.STRIP_MAX_W * p.STRIP_H * 16]u8,
+	}
+
+	fixture_update_count :: proc(h: ^Host) -> (u64, bool) {
+		if h == nil || uintptr(h) % 16 != 0 || pthread_main_np() != 1 {return 0, false}
+		c := &impl(h).core
+		if c.marker != p.MARKER || !c.attached || c.installed.lifetime == 0 || c.installed.revision == 0 {return 0, false}
+		return impl(h).fixture_updates, true
+	}
+
+	fixture_installed_state :: proc(h: ^Host, out: ^Fixture_Installed_State) -> bool {
+		if h == nil || out == nil {return false}
+		c := &impl(h).core
+		if c.marker != p.MARKER || !c.attached || c.installed.lifetime == 0 || c.installed.revision == 0 {return false}
+		v, err := tm.view(&c.model)
+		if err != .None || v.closed || v.instance != c.installed.instance || v.generation != c.installed.generation {return false}
+		if len(v.strip.px1) == 0 || len(v.strip.px2) == 0 || len(v.strip.px1) > len(out.strip1) || len(v.strip.px2) > len(out.strip2) {return false}
+		found := false
+		checked := false
+		for entry in v.entries {
+			if entry.id == "pie_budget" && entry.enabled {
+				found = true
+				checked = entry.checked
+				break
+			}
+		}
+		if !found {return false}
+		out^ = {}
+		out.installed = c.installed
+		out.pie_budget_checked = checked
+		out.strip1_len = len(v.strip.px1)
+		out.strip2_len = len(v.strip.px2)
+		copy(out.strip1[:], v.strip.px1)
+		copy(out.strip2[:], v.strip.px2)
+		return true
+	}
+
+	// Owned copy of the last spec accepted by si.attach or si.update. Gekko has
+	// no installed-menu readback; this is the exact projection it was given.
+	Published_Row :: struct {
+		separator: bool,
+		id: u64,
+		enabled, checked: bool,
+		title_len: int,
+		title: [p.MAX_LABEL]u8,
+		image1, image2: int,
+	}
+
+	Published_Spec :: struct {
+		count: int,
+		sections: int,
+		strip1, strip2: int,
+		rows: [p.MAX_ROWS]Published_Row,
+	}
+
+	@(private = "package")
+	last_published: Published_Spec
+
+	@(private = "package")
+	record_spec :: proc(spec: si.Spec) {
+		out := &last_published
+		out^ = {}
+		out.sections = len(spec.sections)
+		out.strip1 = len(spec.images.one.pixels)
+		out.strip2 = len(spec.images.two.pixels)
+		for sec in spec.sections {
+			for r in sec.rows {
+				if out.count >= p.MAX_ROWS {return}
+				o := &out.rows[out.count]
+				out.count += 1
+				o.separator = r.kind == .Separator
+				o.id = r.id
+				o.enabled = r.enabled
+				o.checked = r.checked
+				o.title_len = copy(o.title[:], r.title)
+				o.image1 = len(r.images.one.pixels)
+				o.image2 = len(r.images.two.pixels)
+			}
+		}
+	}
+
+	fixture_published :: proc(out: ^Published_Spec) -> bool {
+		if out == nil || last_published.sections == 0 {return false}
+		out^ = last_published
+		return true
+	}
+
+	// Delivers a native action id through the live status item (real polling).
+	fixture_perform_id :: proc(h: ^Host, id: u64) -> bool {
+		if h == nil {return false}
+		c := &impl(h).core
+		if !c.attached || c.installed.lifetime == c.installed.revision {return false}
+		return si.test_perform_action(handle_of(c), id)
+	}
+
+	// Id of the first published row with this title, or 0.
+	fixture_published_id :: proc(title: string) -> u64 {
+		for i in 0 ..< last_published.count {
+			r := &last_published.rows[i]
+			if !r.separator && string(r.title[:r.title_len]) == title {return r.id}
+		}
+		return 0
+	}
+
+	// Forges an id that exists in the current model view but is not published.
+	fixture_hidden_id :: proc(h: ^Host, entry_id: string) -> u64 {
+		if h == nil {return 0}
+		view, err := tm.view(&impl(h).core.model)
+		if err != .None {return 0}
+		for entry, i in view.entries {
+			if entry.id == entry_id {return p.numeric_id(i)}
+		}
+		return 0
+	}
+
+	fixture_perform_pie_budget :: proc(h: ^Host) -> bool {
+		if h == nil {return false}
+		c := &impl(h).core
+		if !c.attached || c.installed.lifetime == c.installed.revision {return false}
+		view, err := tm.view(&c.model)
+		if err != .None {return false}
+		for entry, i in view.entries {
+			if entry.id == "pie_budget" && entry.enabled {
+				return si.test_perform_action(handle_of(c), p.numeric_id(i))
+			}
+		}
+		return false
+	}
 }
 
 // Test seam: observe or refuse a facade call just before it happens. A
@@ -197,6 +335,21 @@ observe_overflow :: proc(c: ^p.Core, rep: ^Report) -> bool {
 	return true
 }
 
+// Shared consumed-event transition; the publisher supplies the native boundary.
+@(private = "file")
+poll_event :: proc(c: ^p.Core, ev: p.Event_In, rep: ^Report, publisher: proc(^p.Core, ^Report)) {
+ rep.event_consumed = true
+ id, routed := p.route(c, ev, rep)
+ if !routed {return}
+ if !p.activate(c, id, rep) {return}
+ if p.needs_publication(c) {publisher(c, rep)}
+}
+
+@(private = "file")
+poll_publish :: proc(c: ^p.Core, rep: ^Report) {
+ publish(c, rep, false)
+}
+
 // Publishes the current view: attach when `attaching`, otherwise one
 // replacement. B advances only on a successful facade result.
 @(private = "file")
@@ -240,6 +393,10 @@ publish :: proc(c: ^p.Core, rep: ^Report, attaching: bool) -> bool {
 		if r, refused := seam(.Update); refused {
 			res = r
 		} else {
+			when ODIN_TEST {
+				// Core is the first field of the validated host implementation.
+				(^Impl)(c).fixture_updates += 1
+			}
 			res = si.update(handle_of(c), spec)
 		}
 		rep.si_result = res
@@ -255,6 +412,9 @@ publish :: proc(c: ^p.Core, rep: ^Report, attaching: bool) -> bool {
 		}
 	}
 	rep.publication_committed = true
+	when ODIN_TEST {
+		record_spec(spec)
+	}
 	return true
 }
 
@@ -357,17 +517,8 @@ poll_one :: proc(h: ^Host) -> (rep: Report) {
 		native_fail(c, &rep, .Poll, res)
 		return leave(c, &rep)
 	}
-	rep.event_consumed = true
-	id, routed := p.route(c, p.Event_In{ev.handle.slot, ev.handle.lifetime, ev.revision, ev.id}, &rep)
-	if !routed {
-		return leave(c, &rep)
-	}
-	if !p.activate(c, id, &rep) {
-		return leave(c, &rep)
-	}
-	if p.needs_publication(c) {
-		publish(c, &rep, false)
-	}
+	poll_event(c, p.Event_In{ev.handle.slot, ev.handle.lifetime, ev.revision, ev.id}, &rep, poll_publish)
+
 	return leave(c, &rep)
 }
 
@@ -458,4 +609,8 @@ invalidate :: proc(h: ^Host) -> (rep: Report) {
 	rep.cleanup_complete = true
 	p.snapshot(c, &rep)
 	return
+}
+
+set_defer_display :: proc(h: ^Host, enabled: bool) {
+	if h != nil {tm.set_defer_display(&impl(h).core.model, enabled)}
 }

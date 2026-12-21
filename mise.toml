@@ -328,15 +328,85 @@ depends = ["build:port-raven"]
 run = """
 set -eu
 d=$(mktemp -d "$(.raven/raven home)/menu-usage.XXXXXXXX")
+export TMPDIR="$d"
+root="$PWD"
+export APALACHE_OUT_DIR="$d/apalache"
 .raven/raven lean prove odin/gauge_app/Usage.lean
-.raven/raven quint check odin/gauge_app/usage.qnt
+(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/usage.qnt")
+(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/budget.qnt")
+(cd "$d" && quint verify "$root/odin/gauge_app/budget.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main budget_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+quint run odin/gauge_app/budget.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345 --n-traces 100 --out-itf "$d/budget_{seq}.itf.json"
 quint test odin/gauge_app/usage.qnt --backend rust --match independenceTest
 quint run odin/gauge_app/usage.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345
-odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_NAMES=resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
+# Include every test in the focused journey files, including new regression cases.
+resident_journeys=$(awk '/^@[(]test[)]/ { test = 1; next } test && / :: proc[(]t: [[:punct:]]testing[.]T[)]/ { sub(/ .*/, "", $1); printf ",resident_app.%s", $1; test = 0 }' odin/resident_app/usage_keyboard_test.odin odin/resident_app/budget_accessibility_test.odin odin/resident_app/tray_routing_test.odin)
+host_journeys=$(awk '/^@[(]test[)]/ { test = 1; next } test && / :: proc[(]t: [[:punct:]]testing[.]T[)]/ { sub(/ .*/, "", $1); printf ",main.%s", $1; test = 0 }' odin/gauge_app/app/usage_test.odin odin/gauge_app/app/budget_replay_test.odin)
+case "$resident_journeys" in *,resident_app.deferred_tray_proposal_survives_resident_routing,*) ;; *,resident_app.deferred_tray_proposal_survives_resident_routing) ;; *) exit 1 ;; esac
+case "$host_journeys" in *,main.real_host_deferred_pie_proposal_reaches_app,*) ;; *,main.real_host_deferred_pie_proposal_reaches_app) ;; *) exit 1 ;; esac
+host_journeys=$(printf "%s" "$host_journeys" | sed "s/,main.real_host_deferred_pie_proposal_reaches_app//")
+odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_NAMES=resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap${resident_journeys} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
 for mode in none speed; do
-  odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_NAMES=main.usage_preferences,main.vendor_usage_pixels,main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/usage"
+  odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.real_host_deferred_pie_proposal_reaches_app -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/proposal-$mode" >"$d/proposal-$mode.log" 2>&1 || { cat "$d/proposal-$mode.log"; exit 1; }
+  cat "$d/proposal-$mode.log"
+  grep -Eq "Finished 1 test in" "$d/proposal-$mode.log"
+  BUDGET_ITF_DIR="$d" odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.usage_dispatch_snapshot_projection,main.usage_projected_blocked_icon_pixels,main.usage_persist_restart_and_rollback,main.budget_store_roundtrip,main.dispatched_usage_pixels,main.budget_itf_dispatch,main.budget_replay_directed,main.usage_preferences,main.usage_budget_icon_journey,main.usage_budget_percent_after_tray_hide,main.usage_percent_can_be_empty_without_changing_icons_or_menu,main.usage_dispatch_rejects_empty_icon_mask,main.usage_failed_save_keeps_live_settings,main.usage_last_vendor_icon_is_preserved,main.vendor_usage_pixels,main.limits_snapshot${host_journeys} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/usage" >"$d/usage-$mode.log" 2>&1 || { cat "$d/usage-$mode.log"; exit 1; }
+  cat "$d/usage-$mode.log"
+  grep -Eq "Finished [1-9][0-9]* tests? in" "$d/usage-$mode.log"
+  native_dir="$d/native-$mode"
+  mkdir "$native_dir"
+  native_log="$native_dir/budget-native.log"
+  native_status=0
+  python3 -B -c 'import subprocess, sys; subprocess.run(sys.argv[1:], timeout=300, check=True)' odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:GAUGE_BUDGET_FIXTURE=true -define:USAGE_STATE_DIR="$native_dir" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.budget_native_host_fixture -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$native_dir/budget-native" >"$native_log" 2>&1 || native_status=$?
+  cat "$native_log"
+  printf 'Native fixture mode=%s log=%s exit=%s\n' "$mode" "$native_log" "$native_status"
+  [ "$native_status" -eq 0 ] || exit "$native_status"
+  grep -Eq 'Finished 1 test in' "$native_log"
 done
 """
+
+[tasks."verify:settings-clarity"]
+description = "Check the projected native menu, General Settings controls and translucent Settings material"
+depends = ["build:port-raven"]
+run = '''
+set -eu
+d=$(mktemp -d "$(.raven/raven home)/settings-clarity.XXXXXXXX")
+export TMPDIR="$d"
+root="$PWD"
+export APALACHE_OUT_DIR="$d/apalache"
+printf 'settings-clarity logs under %s\n' "$d"
+# Formal checks: retained ids and hidden exclusion, then bounded publication,
+# replacement and activation (Rust simulator and TLC).
+.raven/raven lean prove odin/gauge_app/Menu.lean
+(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/menu.qnt")
+(cd "$d" && quint verify "$root/odin/gauge_app/menu.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main menu_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+quint test odin/gauge_app/menu.qnt --backend rust --match 'Test$'
+quint run odin/gauge_app/menu.qnt --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/menu_{seq}.itf.json"
+# Each Odin run is foreground, memory checked and must execute at least one test.
+run_odin() {
+  label=$1
+  shift
+  log="$d/$label.log"
+  odin test "$@" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/$label" >"$log" 2>&1 || { cat "$log"; printf 'FAILED %s log=%s\n' "$label" "$log"; exit 1; }
+  cat "$log"
+  grep -Eq "Finished [1-9][0-9]* tests? in" "$log"
+  printf 'PASSED %s log=%s\n' "$label" "$log"
+}
+# Production projection, admission and ITF replay with negative controls.
+MENU_ITF_DIR="$d" run_odin tray-host odin/tray_host -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=tray_host.mapping_spec_fields,tray_host.mapping_maximal_fixture,tray_host.mapping_publishes_one_settings_and_no_preference_rows,tray_host.menu_itf_admission
+run_odin tray-portable odin/tray_host/portable -define:ODIN_TEST_NAMES=portable.all_actions_route_once
+# Settings controls, focus, labels, hit geometry and rendered pixels at 1x and 2x.
+run_odin resident odin/resident_app -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.general_controls_geometry_and_hits,resident_app.general_controls_states_and_labels,resident_app.general_controls_focus_ring_and_drawn_buttons,resident_app.settings_background_admits_light,resident_app.settings_style,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.deferred_tray_proposal_survives_resident_routing,resident_app.portable_core_routes_every_action_into_policy
+run_odin app odin/gauge_app/app -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.general_default_refresh_matches_resident_constant,main.general_show_cost_is_independent_of_budget_percentage,main.general_reset_refresh_uses_default_and_preserves_draft,main.general_login_is_honest_and_uses_only_the_adapter,main.general_keyboard_travel_and_activation,main.general_controls_ignored_on_menu_page_and_when_closed,main.real_host_deferred_pie_proposal_reaches_app
+# Live status item: published rows from the exact installed spec, then real
+# polling of the four commands and rejection of hidden ids.
+native_log="$d/native-menu.log"
+native_status=0
+python3 -B -c 'import subprocess, sys; subprocess.run(sys.argv[1:], timeout=300, check=True)' odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.installed_menu_publication_is_projected,resident_app.installed_state_detects_real_update -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/native-menu" >"$native_log" 2>&1 || native_status=$?
+cat "$native_log"
+printf 'Native menu fixture log=%s exit=%s\n' "$native_log" "$native_status"
+[ "$native_status" -eq 0 ] || exit "$native_status"
+grep -Eq "Finished [1-9][0-9]* tests? in" "$native_log"
+'''
 
 [tasks."manual:observed-usage"]
 description = "Compare 1x/2x status icons with a read-only GAUGE_RATES observation file"

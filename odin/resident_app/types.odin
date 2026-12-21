@@ -80,6 +80,10 @@ Panel_Target :: enum u8 {None, Budget, Interval, Cycle, Claude, Codex, Agy, Appl
 Panel_Key_Kind :: enum u8 {None, Pointer, Tab, Back_Tab, Digit, Dot, Backspace, Space, Return, Escape}
 
 Panel_Key :: struct {
+ attempt, epoch, geometry: u64,
+ usage_open: bool,
+ submitted_focus: u8,
+ submitted_draft_focus: Panel_Focus,
 	usage_id: u8,
 	kind:  Panel_Key_Kind,
 	target: Panel_Target,
@@ -92,8 +96,15 @@ PANEL_MAX_LABELS :: 64
 PANEL_MAX_TEXT :: 160
 
 Settings_Panel :: struct {
+ interaction_epoch: u64,
 	usage_open: bool,
+	usage_focus: u8,
 	usage: Usage_Masks,
+	// Applied General values (not draft text): Show cost, current refresh
+	// seconds and observed launch-at-login state (LOGIN_*).
+	show_cost: bool,
+	refresh_secs: u32,
+	login: u8,
 	active:        bool,
 	focus:         Panel_Focus,
 	budget_text:   [16]u8,
@@ -116,6 +127,7 @@ View :: struct {
 	panel_order: po.Order,
 	phase:                                                   Phase,
 	attempt, accepted_revision, applied_revision, draw_sequence: u64,
+	closed_attempt: u64,
 	pending_open, quitting, gpu_valid:                       bool,
 	gpu:                                                     win.Gpu_Snapshot,
 	toolbar: ds.Toolbar,
@@ -182,6 +194,7 @@ Input :: struct {
 }
 
 Config :: struct {
+	defer_display: bool,
 	initial_order: po.Order,
 	instance:  u64,
 	initial:   ^Snapshot,

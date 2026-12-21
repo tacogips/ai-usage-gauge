@@ -1,5 +1,6 @@
 """Check resident verification through a relocated Raven output directory."""
 from pathlib import Path
+import os
 import runpy
 import subprocess
 import sys
@@ -12,6 +13,77 @@ class ResidentMirror(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         subprocess.run([sys.executable, "-B", "cli/build_paths.py"], check=True)
+
+    def test_api_closure_allows_only_approved_test_imports(self):
+        gate = runpy.run_path("odin/resident_app/check.py")
+        required = gate["APP_DIRS"] | gate["TRANSITIVE_DIRS"] | {"odin/resident_app/api_test"}
+        test_dirs = ("vendor/gekko/vendor/raven/quint-odin", "vendor/gekko/window/fixture",
+                     "vendor/gekko/window/fixture/policy", "odin/dashboard_scene/replay/decode",
+                     "vendor/gekko/paths", "vendor/gekko/ime")
+        self.assertEqual(gate["DEP_TEST_ONLY_DIRS"], set(test_dirs))
+        for mode in ("debug", "speed"):
+            result = Mock()
+            gate["check_closure"](result, f"api_test-{mode}", required | set(test_dirs), required,
+                                  exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
+            result.problem.assert_not_called()
+        for directory in test_dirs:
+            with self.subTest(directory=directory):
+                for mode in ("debug", "speed"):
+                    result = Mock()
+                    gate["check_closure"](result, f"api_test-{mode}", required | {directory}, required,
+                                          exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
+                    result.problem.assert_not_called()
+                for label in ("policy", "resident_app", "consumer"):
+                    result = Mock()
+                    gate["check_closure"](result, label, {directory}, set(), exact=False, extra_ok={directory})
+                    self.assertTrue(any("production closure includes" in call.args[0]
+                                        for call in result.problem.call_args_list))
+        for directory in ("vendor/gekko/window/optional", "vendor/gekko/window/fixture/invented",
+                          "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode/invented",
+                          "vendor/gekko/paths/invented", "vendor/gekko/ime/invented"):
+            for mode in ("debug", "speed"):
+                result = Mock()
+                gate["check_closure"](result, f"api_test-{mode}", required | {directory}, required,
+                                      exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
+                self.assertIn("unexpected directories", result.problem.call_args.args[0])
+
+    def test_replay_state_shares_decode_quint_odin_package(self):
+        # Two quint_odin copies in one build give "Duplicate declaration of package".
+        import re
+        imports = {}
+        for name in ("decode/decode.odin", "state/main.odin"):
+            text = Path("odin/dashboard_scene/replay", name).read_text()
+            found = re.findall(r'(?m)^import\s+qo\s+"([^"]+)"', text)
+            self.assertEqual(len(found), 1, name)
+            imports[name] = found[0]
+        self.assertEqual(len(set(imports.values())), 1, imports)
+        self.assertTrue(next(iter(imports.values())).endswith("vendor/gekko/vendor/raven/quint-odin"))
+
+    def test_real_api_test_shapes_pass_and_production_rejects_all_six(self):
+        gate = runpy.run_path("odin/resident_app/check.py")
+        required = gate["APP_DIRS"] | gate["TRANSITIVE_DIRS"] | {"odin/resident_app/api_test"}
+        test_dirs = sorted(gate["DEP_TEST_ONLY_DIRS"])
+        self.assertEqual(len(test_dirs), 6)
+        for mode in ("debug", "speed"):
+            result = Mock()
+            gate["check_closure"](result, f"api_test-{mode}", required | set(test_dirs), required,
+                                  exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
+            result.problem.assert_not_called()
+            # A missing mandatory directory still fails next to the test-only ones.
+            result = Mock()
+            gate["check_closure"](result, f"api_test-{mode}", set(test_dirs), required,
+                                  exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
+            self.assertIn("missing directories", result.problem.call_args_list[0].args[0])
+        for directory in test_dirs:
+            for label in ("policy", "resident_app", "consumer"):
+                with self.subTest(directory=directory, label=label):
+                    result = Mock()
+                    gate["check_closure"](result, label, required | {directory}, required,
+                                          exact=False, extra_ok={directory})
+                    self.assertTrue(any("production closure includes" in call.args[0]
+                                        for call in result.problem.call_args_list))
+                    if label != "policy":
+                        self.assertIn(directory, gate["NEG_FORBID"][label])
 
     def test_compiled_panel_dependency(self):
         gate = runpy.run_path("odin/resident_app/check.py")
@@ -43,22 +115,40 @@ class ResidentMirror(unittest.TestCase):
             root = gate["mirror"](run, "closure")
             run.problem.assert_not_called()
             self.assertTrue((root / "odin/dashboard_scene/example/main.odin").is_file())
-            subprocess.run([sys.executable, "-B", "tests/ui_boundary.py"], cwd=root, check=True)
+            build_root = Path(tmp) / "non-default-build-root"
+            env = dict(os.environ, RAVEN_BUILD_ROOT=str(build_root))
+            resolver = [sys.executable, "-B", "cli/build_paths.py", "--project", str(root)]
+            expected = Path(subprocess.check_output([*resolver, "--print-path"], cwd=root, env=env, text=True).strip())
+            subprocess.run(resolver, cwd=root, env=env, check=True)
+            self.assertEqual((root / ".raven").resolve(), expected)
+
+            def launch(_name, argv, *, cwd, env):
+                self.assertEqual(env.get("RAVEN_BUILD_ROOT"), str(build_root))
+                child_env = dict(os.environ, **env)
+                subprocess.run(argv, cwd=cwd, env=child_env, check=True)
+                return True, ""
+
+            run.stage = Mock(side_effect=launch)
+            gate["ui_boundary"](run, root, str(build_root))
+            run.stage.assert_called_once()
+            self.assertEqual((root / ".raven").resolve(), expected)
             pkg = gate["PKG"]
             args = gate["dependency_command"](pkg, gate["NEG_FORBID"]["resident_app"])
+            gate["dependency_stage"](run, "resident_app", pkg, gate["NEG_FORBID"]["resident_app"], root, str(build_root))
+            self.assertEqual(run.stage.call_count, 2)
             source = root / pkg / "forbidden_replay_probe.odin"
             self.assertFalse(source.exists())
-            subprocess.run(args, cwd=root, check=True)
+            subprocess.run(args, cwd=root, env=env, check=True)
             for path in ("quint-odin", "vendor/raven/quint-odin"):
                 with self.subTest(path=path):
                     source.write_text(f'package resident_app\nimport q "../../{path}"\nReplay_Probe :: q.Trace\n')
                     try:
-                        result = subprocess.run(args, cwd=root, text=True, capture_output=True)
+                        result = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True)
                         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                         self.assertIn("forbidden " + path, result.stdout.splitlines(), result.stdout + result.stderr)
                     finally:
                         source.unlink()
-                    subprocess.run(args, cwd=root, check=True)
+                    subprocess.run(args, cwd=root, env=env, check=True)
 
     def test_relocated_output_and_escaping_link(self):
         mirror = runpy.run_path("odin/resident_app/check.py")["mirror"]

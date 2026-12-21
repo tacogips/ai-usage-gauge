@@ -161,6 +161,10 @@ Intent_Kind :: enum u8 {
 // A value intent returned after a successful activation. The host performs
 // the effect and then supplies an authoritative update.
 Intent :: struct {
+	deferred_display: bool,
+	origin_mask: u32,
+	origin_cost_only: bool,
+	chart_bit: u32,
 	kind:      Intent_Kind,
 	flag:      bool, // SetLaunchAtLogin, SetShowCost: desired value; SetBudgetDisplay: cost_only
 	mask:      u32, // SetPieMask, SetRatioMask, SetBudgetDisplay: desired mask

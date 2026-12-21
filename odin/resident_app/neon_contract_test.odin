@@ -24,6 +24,23 @@ neon_panel_bounded_comparison :: proc(t: ^testing.T) {
 }
 
 @(test)
+neon_panel_interaction_invalidation :: proc(t: ^testing.T) {
+ a, b: Settings_Panel
+ testing.expect(t, !panel_changed(a, b))
+ b.interaction_epoch = 1
+ testing.expect(t, panel_changed(a, b))
+ b = a
+ b.usage_focus = 1
+ testing.expect(t, panel_changed(a, b))
+ b = a
+ b.focus = .Interval
+ testing.expect(t, panel_changed(a, b))
+ b = a
+ b.usage[2] = 1
+ testing.expect(t, panel_changed(a, b))
+}
+
+@(test)
 neon_usage_minimum_hit :: proc(t: ^testing.T) {
  sizes := [3][2]f64{{480,200},{480,299},{299,480}}
  for size in sizes {

@@ -84,22 +84,40 @@ deliver :: proc(c: ^pc.Core, ev: pc.Event_In, mode: Publish_Mode) -> th.Report {
 	rep.event_consumed = true
 	id, routed := pc.route(c, ev, &rep)
 	if routed && pc.activate(c, id, &rep) && pc.needs_publication(c) {
-		pub: pc.Report
-		switch mode {
-		case .Commit:
-			if v, ok := pc.begin_publication(c, &pub, true); ok {
-				pc.commit_replace(c, v)
-			}
-		case .Refuse:
-			if _, ok := pc.begin_publication(c, &pub, true); ok {
-				pc.abandon_pending(c)
-				pc.fail(&rep, .Native_Error, .Replace)
-			}
-		case .Skip:
-		}
+		finish_publication(c, &rep, mode)
 	}
 	pc.snapshot(c, &rep)
 	return th.Report{base = rep}
+}
+
+// Logical-layer delivery for entries the native menu no longer publishes:
+// activates the model entry directly, bypassing installed-row admission.
+@(private = "file")
+deliver_logical :: proc(c: ^pc.Core, id: string, mode: Publish_Mode) -> th.Report {
+	rep: pc.Report
+	rep.event_consumed = true
+	if pc.activate(c, id, &rep) && pc.needs_publication(c) {
+		finish_publication(c, &rep, mode)
+	}
+	pc.snapshot(c, &rep)
+	return th.Report{base = rep}
+}
+
+@(private = "file")
+finish_publication :: proc(c: ^pc.Core, rep: ^pc.Report, mode: Publish_Mode) {
+	pub: pc.Report
+	switch mode {
+	case .Commit:
+		if v, ok := pc.begin_publication(c, &pub, true); ok {
+			pc.commit_replace(c, v)
+		}
+	case .Refuse:
+		if _, ok := pc.begin_publication(c, &pub, true); ok {
+			pc.abandon_pending(c)
+			pc.fail(rep, .Native_Error, .Replace)
+		}
+	case .Skip:
+	}
 }
 
 @(private = "file")
@@ -127,6 +145,30 @@ handed_to_caller :: proc(k: tm.Intent_Kind) -> bool {
 		return true
 	}
 	return false
+}
+
+@(test)
+deferred_tray_proposal_survives_resident_routing :: proc(t: ^testing.T) {
+	inp := synthetic_input(false)
+	c := synthetic_core(&inp)
+	if !testing.expect(t, c != nil) {return}
+	defer free_core(c)
+	tm.set_defer_display(&c.model, true)
+	num, found := row_number(c, "pie_budget")
+	if !testing.expect(t, found) {return}
+	// The native menu no longer installs this row: a forged current id is
+	// rejected at admission with no model effect and no intent.
+	forged := deliver(c, pc.Event_In{0, 5, 5, num}, .Skip)
+	testing.expect(t, forged.outcome == .Unknown && !forged.model_accepted && forged.intent.kind == .None)
+	// Deferred proposals remain a logical-layer capability.
+	rep := deliver_logical(c, "pie_budget", .Commit)
+	if !testing.expect(t, rep.outcome == .Ok && rep.model_accepted && rep.intent.deferred_display) {return}
+	_, effects := poll_step(routing_state(), rep)
+	if !testing.expect(t, effects.notify) {return}
+	routed := tray_intent(effects.intent)
+	testing.expect_value(t, routed, rep.intent)
+	testing.expect_value(t, routed.origin_mask, inp.pie_mask)
+	testing.expect_value(t, routed.chart_bit, tm.BUDGET_BIT)
 }
 
 @(test)
@@ -163,7 +205,16 @@ portable_core_routes_every_action_into_policy :: proc(t: ^testing.T) {
 			num, found := row_number(c, name)
 			testing.expect(t, found)
 			ev := pc.Event_In{0, 5, 5, num}
-			rep := deliver(c, ev, .Commit)
+			rep: th.Report
+			if pc.published(name) {
+				rep = deliver(c, ev, .Commit)
+			} else {
+				// Hidden preference rows are rejected as installed ids; their
+				// logical activation stays covered through the model.
+				forged := deliver(c, ev, .Skip)
+				testing.expectf(t, forged.outcome == .Unknown && !forged.model_accepted && forged.intent.kind == .None, "%s: hidden id admitted", name)
+				rep = deliver_logical(c, name, .Commit)
+			}
 			testing.expectf(t, rep.outcome == .Ok && rep.event_consumed && rep.model_accepted, "%s: outcome %v", name, rep.outcome)
 			k := rep.intent.kind
 			testing.expect(t, k != .None, name)
@@ -236,6 +287,11 @@ portable_core_rejections_are_dropped_without_notification :: proc(t: ^testing.T)
 	v, _ := tm.view(&c.model)
 	for e, i in v.entries {
 		n := pc.numeric_id(i)
+		// Hidden (unpublished) entries are rejected as Unknown, not Disabled.
+		if !pc.published(e.id) {
+			check(t, c, pc.Event_In{0, 5, 5, n}, .Unknown)
+			continue
+		}
 		switch e.kind {
 		case .Separator:
 			check(t, c, pc.Event_In{0, 5, 5, n}, .Unknown)

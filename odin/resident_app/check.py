@@ -81,7 +81,7 @@ APP_DIRS = {
     "odin/resident_app", "odin/resident_app/policy", "odin/tray_host", "odin/tray_host/portable",
     "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_scene/panel_order",
     "odin/dashboard_paint", "odin/dashboard_surface", "vendor/gekko/status_item",
-    "vendor/gekko/scene_paint", "vendor/gekko/window",
+    "vendor/gekko/scene_paint", "vendor/gekko/window", "vendor/gekko/accessibility",
 }
 # Verified transitive dependency directories (design-review.md note 2).
 TRANSITIVE_DIRS = {
@@ -93,14 +93,20 @@ TRANSITIVE_DIRS = {
 # Directories that enter a `-test` closure only through dependency packages' own `#+test` files
 # (observed in verify attempt 5 for api_test in both modes). They are never in the production
 # closures, which stay checked without this allowance (closure-resident_app, closure-consumer).
-DEP_TEST_ONLY_DIRS = {"odin/dashboard_scene/replay/decode", "vendor/raven/quint-odin", "vendor/gekko/paths", "vendor/gekko/ime"}
+DEP_TEST_ONLY_DIRS = {
+    "vendor/gekko/vendor/raven/quint-odin", "vendor/gekko/window/fixture", "vendor/gekko/window/fixture/policy",
+    # Imported by `odin/dashboard_scene/replay_test.odin`, `vendor/gekko/text/interleave_test.odin` and
+    # `vendor/gekko/window/backdrop_darwin_window_test.odin` respectively (deps-api-{debug,speed}.json).
+    "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime",
+}
 FORBIDDEN_IN_PRODUCTION = (
     "odin/resident_app/replay", "odin/resident_app/api_test", "quint-odin", "vendor/raven/quint-odin",
-)
+    "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime",
+) + tuple(sorted(DEP_TEST_ONLY_DIRS))
 NEG_FORBID = {  # dir entries whose imports must never contain a subtree
     "policy": ["vendor/gekko", "quint-odin", "vendor/raven/quint-odin"],
-    "resident_app": ["quint-odin", "vendor/raven/quint-odin"],
-    "consumer": ["quint-odin", "vendor/raven/quint-odin"],
+    "resident_app": ["quint-odin", "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime", *sorted(DEP_TEST_ONLY_DIRS)],
+    "consumer": ["quint-odin", "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime", *sorted(DEP_TEST_ONLY_DIRS)],
 }
 
 
@@ -294,6 +300,16 @@ def mirror(run: Run, name: str) -> Path:
         if sha256_file(ROOT / rel) != sha256_file(dest / rel):
             run.problem(f"mirror input hash differs: {rel}")
     return dest
+
+
+def ui_boundary(run, root: Path, build_root: str):
+    return run.stage("ui-boundary", [sys.executable, "-B", "tests/ui_boundary.py"],
+                     cwd=root, env={"RAVEN_BUILD_ROOT": build_root})
+
+
+def dependency_stage(run, label: str, pkg: Path, forbid: list[str], root: Path, build_root: str):
+    return run.stage(f"deps-{label}", dependency_command(pkg, forbid), cwd=root,
+                     env={"RAVEN_BUILD_ROOT": build_root})
 
 
 def dependency_command(pkg: Path, forbid: list[str]) -> list[str]:
@@ -668,7 +684,7 @@ def main() -> int:
                 vectors_path.write_text(body + "\n", encoding="utf-8")
         else:
             run.problem("Verified.olean missing at the module root")
-    ui_ok, _ = run.stage("ui-boundary", [sys.executable, "-B", "tests/ui_boundary.py"], cwd=mir)
+    ui_ok, _ = ui_boundary(run, mir, lenv["RAVEN_BUILD_ROOT"])
 
     # 2c. Quint: typecheck, directed, random, near, TLC. Scratch HOME with copied runtimes.
     model = ROOT / PKG / "model" / "resident.qnt"
@@ -793,7 +809,7 @@ def main() -> int:
         for label, entry, forbid in (("policy", "policy", NEG_FORBID["policy"]), ("resident_app", "", NEG_FORBID["resident_app"]),
                                      ("consumer", "consumer", NEG_FORBID["consumer"])):
             pkg = (PKG / entry) if entry else PKG
-            run.stage(f"deps-{label}", dependency_command(pkg, forbid), cwd=mir)
+            dependency_stage(run, label, pkg, forbid, mir, lenv["RAVEN_BUILD_ROOT"])
             jf = run.R / f"deps-{label}.json"
             obj = hashed_dir(run.R / f"deps-{label}-json", ROOT / pkg) / "entry.o"
             obj.parent.mkdir(parents=True, exist_ok=True)
@@ -864,6 +880,21 @@ def mutate(run: Run, path: Path, old: str, new: str, what: str) -> bool:
 
 def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vectors: Path, lenv: dict, renv: dict) -> None:
     names = "replay.replay_lean_vectors,replay.replay_quint_itf"
+    # Exercise the production prohibition independently of the exact closure comparison.
+    class ClosureProbe:
+        def __init__(self) -> None:
+            self.problems: list[str] = []
+
+        def problem(self, message: str) -> None:
+            self.problems.append(message)
+
+    for label in ("policy", "resident_app", "consumer"):
+        for directory in sorted(DEP_TEST_ONLY_DIRS):
+            probe = ClosureProbe()
+            check_closure(probe, label, {directory}, set(), exact=False, extra_ok={directory})
+            detected = any("production closure includes" in p for p in probe.problems)
+            if not run.synthetic(f"ctl-closure-{label}-{directory.replace('/', '-')}", detected, str(probe.problems)):
+                run.problem(f"production closure control failed: {label} accepts {directory}")
     # Equivalent pristine copy first: must build and pass.
     pristine = make_ctl_tree(run, "pristine")
     ok, _, _ = run.odin_test("ctl-pristine", pristine / PKG / "replay", "-debug", names, env=renv, match=r"replay-itf ok")

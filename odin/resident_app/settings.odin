@@ -159,39 +159,40 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		out[n^] = {text=text, baseline={f64(r.left)+dx,f64(r.top+r.height/2)+size*0.34},size_pt=size,tint=color,clip=r}
 		n^ += 1
 	}
-	add(labels[:],&n,"Settings",{l.x,8,l.w-110,34},16,ds.INK,0)
+	add(labels[:],&n,copy_label_text(&buf[n],{panel_text(p.feedback[:],p.feedback_len)}) if p.usage_open && p.feedback_len > 0 else "Settings",{l.x,8,l.w-110,34},12 if p.usage_open && p.feedback_len > 0 else 16,ds.INK,0)
 	add(labels[:],&n,"‹  Dashboard",panel_bounds(.Back,width,height),13,ds.INK,12)
 	add(labels[:],&n,"Budget & sources",settings_tab(width,height,false),12,ds.DIM if p.usage_open else ds.INK,12)
 	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),12,ds.INK if p.usage_open else ds.DIM,12)
 	if p.usage_open {
-		hint := "Menu shows details on click. Value includes the icon and % or balance. Saves automatically." if width >= 600 else "Changes save automatically."
-		if height >= 390 {
-			if p.feedback_len > 0 {hint = panel_text(p.feedback[:],p.feedback_len)}
-			add(labels[:],&n,copy_label_text(&buf[n],{hint}),{l.x,87,l.w,20},12,ds.DIM,0)
-		}
+		compact := width < 570 || height < 440
 		headings := [3]string{"Menu","Icon","Value"}
-		if width >= 570 {headings = {"Expanded menu","Menu bar icon","Icon + value"}}
+		if width >= 570 {headings = {"Expanded menu","Menu bar icon","Value"}}
 		for title,i in headings {
 			r := usage_bounds(u8(i+2),width,height)
-			add(labels[:],&n,title,{r.left,r.top-22,r.width,21},12,ds.DIM,6)
+			add(labels[:],&n,title,{r.left,70,r.width,14},10 if compact else 12,ds.DIM,3 if compact else 6)
 		}
 		names := [len(USAGE_ROWS)]string{"Claude 5h","Claude weekly","Claude credit","Codex 5h","Codex weekly","Codex credit","Gemini 5h","Gemini weekly","Muse 5h","Muse weekly","Kiro credit"}
-		for id in u8(2)..=u8(USAGE_NONE) {
+		for id in u8(2)..=u8(USAGE_BUDGET_PERCENT) {
 			r := usage_bounds(id,width,height)
-			if (id-2)%3 == 0 {
+			if id <= USAGE_ALL && (id-2)%3 == 0 {
 				name := "Menu usage" if id == USAGE_ALL else names[(id-2)/3]
-				add(labels[:],&n,name,{l.x,r.top,124,r.height},13,ds.INK,0)
+				add(labels[:],&n,name,{l.x,r.top,124,r.height},10 if compact else 13,ds.INK,0)
 			}
+			if id == USAGE_BUDGET_ICON {add(labels[:],&n,"Budget",{l.x,r.top,124,r.height},10 if compact else 13,ds.INK,0)}
 			title := "✓  On" if usage_on(p,id) else "Off"
 			if width >= 570 && id < USAGE_ALL {
 				col,_,_ := usage_cell(id)
 				names_on := [3]string{"✓  Visible","✓  Icon","✓  Icon + value"}
 				if usage_on(p,id) {title = names_on[col]}
-				if col == 1 && usage_on(p,id+1) && !usage_on(p,id) {title = "Included with value"}
+				if col == 1 && id != USAGE_BUDGET_ICON && usage_on(p,id+1) && !usage_on(p,id) {title = "Included with value"}
 			}
+			if id == USAGE_BUDGET_PERCENT {title = "✓  %" if usage_on(p,id) else "% Off"}
 			if id == USAGE_ALL {title = "Show all" if width >= 570 else "All"}
 			if id == USAGE_NONE {title = "Hide all" if width >= 570 else "None"}
-			add(labels[:],&n,title,r,12,ds.INK if usage_on(p,id) else ds.DIM)
+			if id == USAGE_BUDGET_ICON {title = "Icon"}
+			if id == USAGE_BUDGET_PERCENT {title = "Budget %"}
+			if !usage_enabled(p,id) {title = "Locked"}
+			add(labels[:],&n,title,r,9 if compact else 12,ds.INK if usage_on(p,id) && usage_enabled(p,id) else ds.DIM,3 if compact else 8)
 		}
 		return labels,n
 	}
@@ -234,6 +235,10 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			add(labels[:],&n,title,box,13,ds.INK,0)
 		}
 		add(labels[:],&n,copy_label_text(&buf[n],{value}),r,13,ds.INK if panel_enabled(p,target) else ds.DIM,10)
+	}
+	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
+		r := general_bounds(id,width,height)
+		add(labels[:],&n,general_title(p,id,width >= 570),r,12 if width >= 570 else 9,ds.INK if general_enabled(p,id) else ds.DIM,6)
 	}
 	msg := "Apply updates this session. Discard returns to the dashboard."
 	if width < 510 {msg = "Apply updates this session."}

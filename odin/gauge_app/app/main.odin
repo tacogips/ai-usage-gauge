@@ -67,6 +67,8 @@ Ctx :: struct {
 	lock_fd:         posix.FD,
 	state_fd:        posix.FD,
 	usage_open: bool,
+	usage_focus: u8,
+ interaction_epoch: u64,
 	last_order:      po.Order,
 	has_lock:        bool,
 	allocator:       mem.Allocator,
@@ -151,11 +153,12 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	}
 	st, eff := gauge.step(c.state, ev)
 	usage_changed := usage_masks(st.settings) != usage_masks(c.state.settings) || st.settings.cost_only != c.state.settings.cost_only
-	c.state = st
 	if usage_changed && c.has_lock && !save_usage(c.state_fd,st.settings) {
-		gauge.panel_set_feedback(&c.panel,"Could not save menu bar settings")
+		gauge.panel_set_feedback(&c.panel,"Save failed")
 		fmt.eprintln("gauge: could not save menu bar settings")
+		return {}
 	}
+	c.state = st
 	execute_effects(c, eff)
 	// A completion that actually publishes (Ready/Error) is also
 	// lifecycle progress: the transient warning must not wedge the
@@ -361,6 +364,24 @@ panel_to_resident :: proc(p: ^gauge.Panel_State, in_flight: bool, configured_mas
 
 apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 	s := &c.state
+	if intent.deferred_display {
+		s := c.state.settings
+		#partial switch intent.kind {
+		case .SetPieMask:
+			bit := intent.chart_bit
+			if intent.origin_mask != s.pie_mask || bit == 0 || bit & (bit - 1) != 0 || bit & tm.CHART_ELIGIBLE_MASK == 0 || intent.mask != (s.pie_mask ~ bit) || intent.mask == 0 {return}
+		case .SetRatioMask:
+			bit := intent.chart_bit
+			if intent.origin_mask != s.ratio_mask || bit == 0 || bit == tm.BUDGET_BIT || bit & (bit - 1) != 0 || bit & tm.CHART_ELIGIBLE_MASK == 0 || intent.mask != (s.ratio_mask ~ bit) {return}
+		case .SetBudgetDisplay:
+			if intent.origin_mask != s.ratio_mask || intent.origin_cost_only != s.cost_only {return}
+			on := s.ratio_mask & tm.BUDGET_BIT != 0 && !s.cost_only
+			mask := s.ratio_mask | tm.BUDGET_BIT
+			if on {mask = s.ratio_mask &~ tm.BUDGET_BIT}
+			if intent.mask != mask || intent.flag != on {return}
+		case: return
+		}
+	}
 	switch intent.kind {
 	case .Refresh:
 		_ = do_step(c, gauge.Event{kind = .Refresh})
@@ -368,7 +389,9 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 		gauge.rearm_deadline(s, now_mono_secs())
 		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case .OpenSettings:
+        c.interaction_epoch += 1
 		c.usage_open = false
+		c.usage_focus = 0
 		gauge.panel_open(&c.panel, s.settings)
 		if c.feedback_len > 0 { gauge.panel_set_feedback(&c.panel, ctx_feedback(c)) }
 		c.open_requested = true
@@ -403,6 +426,7 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 	case .SetShowCost:
 		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{show_cost_set = true, show_cost = intent.flag}, configured = c.configured_mask})
 	case .SetPieMask:
+		if intent.mask & tm.CHART_ELIGIBLE_MASK == 0 || intent.mask &~ tm.CHART_ELIGIBLE_MASK != 0 {return}
 		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{pie_set = true, pie_mask = intent.mask}, configured = c.configured_mask})
 	case .SetRatioMask:
 		_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{ratio_set = true, ratio_mask = intent.mask}, configured = c.configured_mask})
@@ -414,15 +438,47 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 }
 
 apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
+ defer if !c.panel.active { c.usage_open = false; c.usage_focus = 0 }
+ if !c.usage_open {
+  if key.kind == .Pointer { c.usage_focus = 0 }
+  if key.kind == .Tab && c.panel.focus == .Back && c.usage_focus == 0 { c.usage_focus = ra.USAGE_TAB; return }
+  if key.kind == .Back_Tab && c.panel.focus == .Budget && c.usage_focus == 0 { c.usage_focus = ra.USAGE_TAB; return }
+  // General buttons sit between the source toggles and Apply in tab order.
+  if key.kind == .Tab && c.panel.focus == .Sources && c.usage_focus == 0 { c.usage_focus = ra.GENERAL_COST; return }
+  if key.kind == .Back_Tab && c.panel.focus == .Apply && c.usage_focus == 0 { c.usage_focus = ra.GENERAL_LOGIN; return }
+  if ra.is_general(c.usage_focus) && key.kind != .Escape {
+   #partial switch key.kind {
+   case .Space, .Return:
+    if key.submitted_focus == c.usage_focus { toggle_usage(c, c.usage_focus) }
+   case .Tab:
+    if c.usage_focus == ra.GENERAL_LOGIN { c.usage_focus = 0; c.panel.focus = .Apply } else { c.usage_focus += 1 }
+   case .Back_Tab:
+    if c.usage_focus == ra.GENERAL_COST { c.usage_focus = 0; c.panel.focus = .Sources } else { c.usage_focus -= 1 }
+   }
+   return
+  }
+  if c.usage_focus == ra.USAGE_TAB && key.kind != .Escape {
+   if (key.kind == .Space || key.kind == .Return) && key.submitted_focus == ra.USAGE_TAB { toggle_usage(c, ra.USAGE_TAB); return }
+   if key.kind == .Tab { c.usage_focus = 0; c.panel.focus = .Budget; return }
+   if key.kind == .Back_Tab { c.usage_focus = 0; c.panel.focus = .Back; return }
+   return
+  }
+ }
 	if key.kind == .Pointer && key.usage_id != 0 {
 		if c.panel.active {toggle_usage(c,key.usage_id)}
 		return
 	}
 	if c.usage_open {
+		if key.kind == .Tab || key.kind == .Back_Tab {c.usage_focus = key.usage_id; return}
+		if (key.kind == .Space || key.kind == .Return) && key.usage_id != 0 && key.usage_id == c.usage_focus && key.submitted_focus == c.usage_focus {
+			if key.usage_id == ra.USAGE_BACK {c.panel.active = false; c.usage_open = false; clear_ctx_feedback(c)} else {toggle_usage(c,key.usage_id)}
+			return
+		}
 		if key.kind == .Escape {c.usage_open = false}
 		if key.kind == .Pointer && key.target == .Back {c.panel.active = false; c.usage_open = false; clear_ctx_feedback(c)}
 		return
 	}
+	if (key.kind == .Space || key.kind == .Return) && (key.submitted_focus != 0 || u8(key.submitted_draft_focus) != u8(c.panel.focus)) { return }
 	gp: gauge.Panel_Key
 	gp.digit = key.digit
 	gp.shift = key.shift
@@ -513,16 +569,26 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	// draft is dropped so reopening shows the dashboard, not stale
 	// settings (B3). A fresh OpenSettings in this same turn (open_requested
 	// after intents below reopens) is preserved by re-recording attempt.
-	if c.panel.active && c.panel_attempt != 0 {
-		if v.phase != .Live || (v.attempt != 0 && v.attempt != c.panel_attempt) {
+	if c.panel.active && (c.panel_attempt != 0 || v.closed_attempt != 0) {
+		if v.closed_attempt != 0 || v.phase != .Live || (v.attempt != 0 && v.attempt != c.panel_attempt) {
 			c.panel = {}
+			c.usage_open = false
+			c.usage_focus = 0
 			c.panel_attempt = 0
+			c.open_requested = false
+			c.interaction_epoch += 1
 			c.feedback_len = 0 // window close is lifecycle progress (B2)
 		}
 	}
 
 	// Pending tray intents (recorded by action on this same thread).
+	panel_page_before_intents := c.usage_open
+	panel_active_before_intents := c.panel.active
+	masks_before_intents := usage_masks(c.state.settings)
+	cost_only_before_intents := c.state.settings.cost_only
+	general_before_intents := general_sig(c.state.settings)
 	for i in 0 ..< c.pending_n {
+        if c.pending[i].kind == .SetPieMask || c.pending[i].kind == .SetRatioMask || c.pending[i].kind == .SetBudgetDisplay { c.interaction_epoch += 1 }
 		apply_intent(c, c.pending[i])
 	}
 	c.pending_n = 0
@@ -545,10 +611,30 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	}
 
 	// Settings keys drained from the resident mailbox.
-	if c.panel.active {
+	if c.panel.active && panel_active_before_intents &&
+	   c.usage_open == panel_page_before_intents &&
+	   usage_masks(c.state.settings) == masks_before_intents &&
+	   c.state.settings.cost_only == cost_only_before_intents &&
+	   general_sig(c.state.settings) == general_before_intents {
 		for i in 0 ..< int(v.panel_key_count) {
-			apply_panel_key(c, v.panel_keys[i])
-			if !c.panel.active { break }
+			// Remaining keys were captured before this page transition was
+			// presented. They must not act on the newly selected page.
+			page_before := c.usage_open
+			masks_before := usage_masks(c.state.settings)
+			cost_only_before := c.state.settings.cost_only
+			general_before := general_sig(c.state.settings)
+			key := v.panel_keys[i]
+            if key.attempt != v.attempt || key.epoch != c.interaction_epoch || key.usage_open != c.usage_open { continue }
+            apply_panel_key(c, key)
+			// A committed edit requires a new submitted frame before another
+			// queued key can act on the displayed Usage state.
+			if !c.panel.active || c.usage_open != page_before ||
+			   usage_masks(c.state.settings) != masks_before ||
+			   c.state.settings.cost_only != cost_only_before ||
+			   general_sig(c.state.settings) != general_before {
+                c.interaction_epoch += 1
+                break
+            }
 		}
 		if v.panel_overflow {
 			gauge.panel_set_feedback(&c.panel, "Keyboard input too fast; some keys dropped")
@@ -636,8 +722,14 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	c.panel.in_flight = c.state.busy
 	out.panel_present = true
 	out.panel = panel_to_resident(&c.panel, c.state.busy, c.configured_mask)
+	out.panel.interaction_epoch = c.interaction_epoch
 	out.panel.usage_open = c.panel.active && c.usage_open
+	out.panel.usage_focus = c.usage_focus
+	out.panel.show_cost = c.state.settings.show_cost
+	out.panel.refresh_secs = c.state.settings.refresh_secs
+	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
+	if c.state.settings.cost_only {out.panel.usage[2] &~= tm.BUDGET_BIT}
 	return out
 }
 
@@ -823,6 +915,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	}
 
 	rep := ra.run(ra.Config{
+		defer_display = true,
 		instance = 1,
 		initial_order = ctx.last_order,
 		initial = &ctx.banks[0].snap,
