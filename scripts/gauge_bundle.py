@@ -14,7 +14,7 @@ from gauge_native_stage import APP, assemble, inspect_bundle, relative_to_fd, re
 
 PROJECT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(PROJECT / "cli"))
-from build_paths import configured_dir
+from build_paths import configured_dir, placement_conflict, policy_dir
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 NAMESPACE = "gauge-bundle"
@@ -42,11 +42,15 @@ def ensure_dir(parent, name):
 
 
 def output(stack, project_fd):
-    target = configured_dir(PROJECT)
+    target, explicit = policy_dir(PROJECT)
     raven = entry(project_fd, ".raven")
     blocked = [entry(project_fd, "_apalache-out"), raven]
     for name in (".raven", "_apalache-out"):
         require(not target.is_relative_to(PROJECT / name), "recursive output directory")
+    if explicit and raven is not None and not (
+            stat.S_ISLNK(raven.st_mode) and os.readlink(".raven", dir_fd=project_fd) == str(target)):
+        # Raven-compatible diagnostic; never migrate, replace or fall back.
+        placement_conflict(PROJECT / ".raven", target)
     if raven is not None and stat.S_ISDIR(raven.st_mode):
         fd = held(stack, os.open(".raven", DIR_FLAGS, dir_fd=project_fd))
         require_private_directory(fd)

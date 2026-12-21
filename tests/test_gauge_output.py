@@ -40,11 +40,88 @@ class OutputTest(unittest.TestCase):
         self.check_output(self.target)
         self.assertEqual(self.link.readlink(), self.target)
 
-    def test_local_directory(self):
+    def override(self):
+        root = self.project.parent / "Override root"
+        self.stack.enter_context(patch.dict(os.environ, {"RAVEN_BUILD_ROOT": str(root)}))
+        target = build.configured_dir(self.project)
+        self.assertEqual(target.parent, root.resolve())
+        return target
+
+    def implicit(self):
+        # No Raven config: the isolated default under the private HOME applies.
+        (self.project.parent / "config/raven/config.toml").unlink()
+        target, explicit = build.policy_dir(self.project)
+        self.assertFalse(explicit)
+        return target
+
+    def reject_local_directory(self, target):
+        self.link.mkdir(mode=0o700)
+        sentinel = self.link / "keep"
+        sentinel.write_bytes(b"unchanged")
+        before = self.link.lstat()
+        with self.assertRaisesRegex(ValueError, "conflicts with expected output.*raven builds migrate"):
+            build.output(self.stack, self.fd)
+        self.assertTrue(os.path.samestat(before, self.link.lstat()))
+        self.assertFalse(self.link.is_symlink())
+        self.assertEqual(sentinel.read_bytes(), b"unchanged")
+        self.assertEqual(list(self.link.iterdir()), [sentinel])
+        self.assertFalse(target.exists())
+        self.assertFalse(self.base.exists())
+
+    def test_local_directory_conflicts_with_xdg(self):
+        self.reject_local_directory(self.target)
+
+    def test_local_directory_conflicts_with_override(self):
+        self.reject_local_directory(self.override())
+
+    def test_foreign_link_conflicts_when_explicit(self):
+        other = self.project / "other"
+        other.mkdir(mode=0o700)
+        for resolve in (lambda: self.target, self.override):
+            target = resolve()
+            self.link.unlink(missing_ok=True)
+            self.link.symlink_to(other)
+            with self.assertRaisesRegex(ValueError, "symlink to .*conflicts"):
+                build.output(self.stack, self.fd)
+            self.assertEqual(self.link.readlink(), other)
+            self.assertFalse(target.exists())
+
+    def test_regular_file_conflicts_when_explicit(self):
+        self.link.write_bytes(b"keep")
+        for resolve in (lambda: self.target, self.override):
+            target = resolve()
+            with self.assertRaisesRegex(ValueError, r"\(file\) conflicts"):
+                build.output(self.stack, self.fd)
+            self.assertEqual(self.link.read_bytes(), b"keep")
+            self.assertFalse(target.exists())
+
+    def test_override_absent_and_matching(self):
+        target = self.override()
+        self.check_output(target)
+        self.assertEqual(self.link.readlink(), target)
+        self.assertFalse(self.target.exists())
+        (target / "keep").write_bytes(b"x")
+        self.check_output(target)
+        self.assertEqual((target / "keep").read_bytes(), b"x")
+
+    def test_implicit_local_directory(self):
+        target = self.implicit()
         self.link.mkdir(mode=0o700)
         self.check_output(self.link)
         self.assertFalse(self.link.is_symlink())
-        self.assertFalse(self.base.exists())
+        self.assertFalse(target.exists())
+
+    def test_implicit_absent_and_foreign_link(self):
+        target = self.implicit()
+        self.check_output(target)
+        self.assertEqual(self.link.readlink(), target)
+        self.link.unlink()
+        other = self.project / "other"
+        other.mkdir(mode=0o700)
+        self.link.symlink_to(other)
+        with self.assertRaisesRegex(ValueError, "unexpected Raven link"):
+            build.output(self.stack, self.fd)
+        self.assertEqual(self.link.readlink(), other)
 
     def race(self, winner):
         create = os.symlink
