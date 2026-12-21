@@ -13,3 +13,9 @@ Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
 for package boundaries. Keep runtime code independent of verification tooling.
 Use `mise run build:port-raven` and `.raven/raven` for application checks.
 Use the standalone Quint CLI with the Rust simulator and TLC for model checking.
+
+Use `python3 -B scripts/odin_paths.py --logical` to display paths through
+the configured root, including `~/.builds` symlinks. The default form returns
+the same directory with links resolved for tools that require it. Always
+quote the result. Run checks directly in the current background job without
+opening a terminal window or creating a `.command` launcher.
