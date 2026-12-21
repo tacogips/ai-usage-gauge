@@ -111,6 +111,28 @@ odin test odin/usage_sources -vet -define:ODIN_TEST_NAMES=usage_sources.codex_qu
 odin test "$p" -vet -define:ODIN_TEST_NAMES=gauge_app.codex_quota_refresh -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/refresh"
 '''
 
+[tasks."verify:onboarding"]
+description = "Check source setup: Lean commit proof, Quint model with Rust simulation and TLC, ITF replay, negative controls, and checked/speed Odin tests on synthetic macOS homes"
+depends = ["build:port-raven"]
+shell = ".raven/raven builds run -- sh -e -c"
+run = '''
+set -eu
+d="$RAVEN_RUN_DIR"
+p=odin/gauge_app/onboarding
+.raven/raven lean prove "$p/proofs/Commit.lean"
+.raven/raven quint check "$p/onboarding.qnt"
+quint test "$p/onboarding.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
+quint run "$p/onboarding.qnt" --backend rust --invariant safe --max-samples 1000 --max-steps 40 --seed 12345
+quint verify "$p/onboarding.qnt" --backend tlc --invariant safe --max-steps 8
+odin build "$p/replay" -vet -out:"$d/replay"
+"$d/replay" "$d/changeTest.itf.json" "$d/staleTest.itf.json" "$d/externalStaleTest.itf.json" "$d/duplicateTest.itf.json" "$d/failureTest.itf.json" "$d/cancelTest.itf.json"
+python -B tests/onboarding/mutants.py "$d" "$p/onboarding.qnt" "$d/replay"
+RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/onboarding.qnt" safe 100 50 12345
+for mode in none speed; do
+  odin test tests/onboarding -o:"$mode" -vet -custom-attribute:raven_checked,raven_wrap -define:ONBOARDING_ROOT="$d" -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/onboarding-$mode"
+done
+'''
+
 [tasks."verify:dashboard-panels"]
 description = "Prove panel order, replay gestures and exercise dashboard drawing"
 depends = ["build:port-raven"]
