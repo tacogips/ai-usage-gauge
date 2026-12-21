@@ -20,6 +20,10 @@ Usage_Masks :: [3]u32
 GENERAL_COST :: USAGE_BACK+1
 GENERAL_REFRESH :: USAGE_BACK+2
 GENERAL_LOGIN :: USAGE_BACK+3
+// Automatic sessions only: reopens source selection from Budget & sources.
+// The id follows the General row in tab order but is not part of that row.
+SOURCES_CHANGE :: USAGE_BACK+4
+SOURCES_HINT :: "Save quits Gauge. Reopen to refresh."
 // Mirrors gauge_app default_settings; the host test compares the two.
 DEFAULT_REFRESH_SECS :: 60
 // Same order as gauge_app.Launch_Login.
@@ -30,7 +34,15 @@ LOGIN_UNAVAILABLE :: 3
 
 is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_LOGIN}
 
+// Right end of the "Data sources" heading row, above the sources card.
+sources_bounds :: proc(w,h: f64) -> ui.Rect {
+	if w < 300 || h < 300 {return {}}
+	l := settings_layout(w,h)
+	return {l.x+l.w-150,l.top+3*l.pitch+l.gap-24,150,22}
+}
+
 general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
+	if id == SOURCES_CHANGE {return sources_bounds(w,h)}
 	if w < 300 || h < 300 || !is_general(id) {return {}}
 	l := settings_layout(w,h)
 	bw := (l.w-16)/3
@@ -42,6 +54,7 @@ general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 
 general_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	switch id {
+	case SOURCES_CHANGE: return p.sources_available
 	case GENERAL_COST: return true
 	case GENERAL_REFRESH: return p.refresh_secs != DEFAULT_REFRESH_SECS
 	case GENERAL_LOGIN: return p.login == LOGIN_OFF || p.login == LOGIN_ON
@@ -88,7 +101,7 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if w < 300 || h < 300 {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
 	if id == USAGE_BACK {return panel_bounds(.Back,w,h)}
-	if is_general(id) {return general_bounds(id,w,h)}
+	if is_general(id) || id == SOURCES_CHANGE {return general_bounds(id,w,h)}
 	l := settings_layout(w,h)
 	pw := f64(l.w)
 	start := f64(85)
@@ -103,7 +116,7 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	return {left=l.x+f32(124+f64(col)*cw), top=f32(y),width=f32(cw)-gap,height=f32(pitch)-gap}
 }
 
-usage_hit :: proc(open: bool,w,h,x,y: f64) -> u8 {
+usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false) -> u8 {
 	if w < 300 || h < 300 {return 0}
 	for id in u8(1)..=u8(USAGE_BUDGET_PERCENT) {
 		if !open && id != USAGE_TAB {break}
@@ -112,7 +125,8 @@ usage_hit :: proc(open: bool,w,h,x,y: f64) -> u8 {
 		if x >= f64(r.left) && x < f64(r.left+r.width) && y >= f64(r.top) && y < f64(r.top+r.height) {return id}
 	}
 	if !open {
-		for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
+		last := u8(SOURCES_CHANGE) if sources else u8(GENERAL_LOGIN)
+		for id in u8(GENERAL_COST)..=last {
 			r := general_bounds(id,w,h)
 			// Sum in f64: an f32 sum can round past the edge into the next cell.
 			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
@@ -127,7 +141,7 @@ usage_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 }
 
 usage_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
-	if is_general(id) {return general_enabled(p,id)}
+	if is_general(id) || id == SOURCES_CHANGE {return general_enabled(p,id)}
 	col,bit,ok := usage_cell(id)
 	return !ok || col != 1 || p.usage[1]&bit == 0 || p.usage[1] & tm.CHART_ELIGIBLE_MASK != bit
 }

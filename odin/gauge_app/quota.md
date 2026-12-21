@@ -3,8 +3,9 @@
 Pass a Codex JSONL session file with `--codex`. During each normal refresh
 the worker reads quota observations from the same stream it already scans.
 It does not start a CLI or make a network request. `--rate-limits` continues
-to select a separate JSON cache for every provider and defaults to
-`rate-limits.json` under the state directory.
+to select a separate JSON cache for every provider. The file is read only
+when `--rate-limits` names it (or the user approved it during setup);
+a `rate-limits.json` that merely sits in the state directory is ignored.
 
 Only a complete Codex token_count message can supply an observation.
 A null info field can accompany a valid quota without a billable event.

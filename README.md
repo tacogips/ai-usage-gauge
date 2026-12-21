@@ -16,8 +16,7 @@ to check incremental reads, file replacement, cancellation and replay.
 The [snapshot package](odin/usage_snapshot/design.md) combines scanner
 results and rates into an immutable usage report. Run
 `mise run verify:usage-snapshot` to check publication, pricing and replay.
-The resident app still needs to refresh the tray and dashboard from this
-report.
+The resident app shows this report in the tray and dashboard.
 
 The native UI port uses [Gekko](https://github.com/tacogips/gekko).
 The [tray model](.riela/workflows/tray-model) owns usage text, icon pixels,
@@ -192,9 +191,22 @@ Open Settings and choose Menu bar, or launch the developer bundle with
 credit account. Choose Expanded menu for a row in the dropdown. Choose
 Menu bar icon for an icon, or Icon + value for an icon with a number.
 The latter includes the icon even if the icon-only preference is off.
-Show all and Hide all only affect the dropdown. These choices are saved
-in the locked state directory. Budget and source edits use Apply and last
-for the current session.
+Show all and Hide all only affect the dropdown. Menu bar and General
+choices (Show cost, Reset refresh) save at once in the locked state
+directory and are restored on the next launch. Budget, refresh interval,
+cycle and sources are saved together by Apply; Discard drops those edits.
+Command-line `--budget` and `--refresh` override the saved values for that
+launch only, until you change them in Settings.
+
+Launch at login is separate. The system owns it; Gauge reads its status
+whenever Settings opens and changes it only when you toggle it. It is
+unavailable outside the bundled app and shows approval when macOS asks.
+
+Opening the app from Finder (no arguments) asks you to choose the usage log
+files to read, and optionally a rate limits file, then remembers only those
+paths in `~/Library/Application Support/Gauge`. Change them later in
+Settings, Budget & sources, Change Sources…; saving quits Gauge, so reopen
+it to refresh. Any arguments skip this and use the explicit options.
 
 Use `--rate-limits FILE` for provider observations. Claude and Codex
 support five-hour, weekly and credit rows. Gemini and Muse support

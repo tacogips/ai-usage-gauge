@@ -413,7 +413,7 @@ panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
 	if a.interaction_epoch != b.interaction_epoch || a.usage_focus != b.usage_focus ||
 	   a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.configured_mask != b.configured_mask ||
 	   a.budget_blank != b.budget_blank ||
-	   a.show_cost != b.show_cost || a.refresh_secs != b.refresh_secs || a.login != b.login ||
+	   a.show_cost != b.show_cost || a.sources_available != b.sources_available || a.refresh_secs != b.refresh_secs || a.login != b.login ||
 	   a.cycle_weekly != b.cycle_weekly || a.enabled_mask != b.enabled_mask ||
 	   a.in_flight != b.in_flight {
 		return true
@@ -682,6 +682,12 @@ close_scope :: proc(sc: ^Scope, r: win.Result, driver_ran: bool) -> Report {
 	return rep
 }
 
+// Starts the shared accessory application once, ahead of run, for hosts that
+// must present native dialogs first. Pass accessory_begun in Config afterwards.
+begin_accessory :: proc() -> si.Result {
+	return si.begin_accessory()
+}
+
 run :: proc(cfg: Config) -> (rep: Report) {
 	if _, ok := sync.atomic_compare_exchange_strong(&g_active, 0, 1); !ok {
 		rep.severity = .Fatal
@@ -763,7 +769,7 @@ run :: proc(cfg: Config) -> (rep: Report) {
 			feed(sc, pol.Input{op = .Fail, fault = .Input})
 		}
 	}
-	if startup_ok {
+	if startup_ok && !cfg.accessory_begun {
 		if res := si.begin_accessory(); res != .Ok {
 			code := Error.Wrong_Thread if res == .Wrong_Thread else Error.Accessory
 			fail(sc, Failure{code = code, stage = .Launch, status = res}, true)

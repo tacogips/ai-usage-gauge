@@ -32,13 +32,18 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 	s := c.state.settings
 	gauge.panel_set_feedback(&c.panel,"")
 	switch id {
+	case ra.SOURCES_CHANGE:
+		// Only an automatic session can reconfigure; the dialog itself runs
+		// later in app_next, outside native event dispatch.
+		if c.automatic {c.sources_request = true}
 	case ra.GENERAL_COST:
 		apply_intent(c,tm.Intent{kind=.SetShowCost,flag=!s.show_cost})
 	case ra.GENERAL_REFRESH:
 		def := gauge.default_settings(0).refresh_secs
-		if s.refresh_secs == def {return}
+		// A CLI-held 60 still differs from a saved value, so compare both.
+		if s.refresh_secs == def && (!c.saved_ready || c.saved.refresh_secs == def) {return}
 		_ = do_step(c,{kind=.Edit_Display,patch={refresh_set=true,refresh_secs=def},configured=c.configured_mask})
-		if c.state.settings.refresh_secs != def {return}
+		if !c.edit_ok {return}
 		gauge.rearm_deadline(&c.state,now_mono_secs())
 		// Only the interval draft follows; other unapplied edits stay.
 		gauge.write_u32_text(c.panel.interval_text[:],&c.panel.interval_len,def)
@@ -55,7 +60,7 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 }
 
 toggle_usage :: proc(c: ^Ctx,id: u8) {
-	if ra.is_general(id) {apply_general(c,id); return}
+	if ra.is_general(id) || id == ra.SOURCES_CHANGE {apply_general(c,id); return}
 	if id == ra.USAGE_TAB {gauge.panel_set_feedback(&c.panel,""); c.usage_open = !c.usage_open; return}
 	if !c.usage_open {return}
 	s := c.state.settings
@@ -95,19 +100,15 @@ save_usage :: proc(dir: p.FD,s: gauge.Settings) -> bool {
 	return write_setting(dir,USAGE_FILE,buf[:])
 }
 
-read_usage :: proc(dir: p.FD,s: ^gauge.Settings) {
-	fd := p.openat(dir,USAGE_FILE,{.NOFOLLOW,.NONBLOCK,.CLOEXEC})
-	if fd < 0 {return}
-	defer p.close(fd)
-	st: p.stat_t
+read_usage :: proc(dir: p.FD,s: ^gauge.Settings) -> Load_Status {
 	buf: [7]u8
-	if p.fstat(fd,&st) != .OK || !p.S_ISREG(st.st_mode) || st.st_size != len(buf) ||
-	   st.st_uid != p.geteuid() || st.st_nlink != 1 || p.read(fd,raw_data(buf[:]),len(buf)) != len(buf) {return}
+	if st := read_record(dir,USAGE_FILE,buf[:]); st != .Loaded {return st}
 	m: ra.Usage_Masks
 	for &v,i in m {
 		v = u32(buf[2*i]) | (u32(buf[2*i+1])<<8)
-		if v &~ tm.CHART_ELIGIBLE_MASK != 0 {return}
+		if v &~ tm.CHART_ELIGIBLE_MASK != 0 {return .Invalid}
 	}
-	if m[0]&tm.BUDGET_BIT != 0 || m[1] == 0 || buf[6] > 1 {return}
+	if m[0]&tm.BUDGET_BIT != 0 || m[1] == 0 || buf[6] > 1 {return .Invalid}
 	s.menu_mask,s.pie_mask,s.ratio_mask,s.cost_only = m[0],m[1],m[2],buf[6] == 1
+	return .Loaded
 }

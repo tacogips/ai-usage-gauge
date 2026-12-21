@@ -20,6 +20,7 @@ import gauge ".."
 import po "../../dashboard_scene/panel_order"
 import ra "../../resident_app"
 import tm "../../tray_model"
+import ob "../onboarding"
 
 Day_Slice :: ra.Day_Slice
 Session_Slice :: ra.Session_Slice
@@ -65,6 +66,15 @@ Ctx :: struct {
 	open_requested:  bool,
 	publish_pending: bool,
 	lock_fd:         posix.FD,
+	owns_lock:       bool, // this Ctx opened lock_fd/state_fd; automatic sessions only borrow state_fd
+	session:         ^ob.Session, // automatic launch: holds the lease, closed last by run_session
+	automatic:       bool,
+	sources_request: bool, // Change Sources was activated; handled once in app_next
+	stopping:        bool, // sources were replaced: no old-config work until quit
+	fixture_step:    int,
+	synth_pending:   bool, // a refused dispatch awaiting its error completion
+	synth_id:        u64,
+	synth_epoch:     u64,
 	state_fd:        posix.FD,
 	usage_open: bool,
 	usage_focus: u8,
@@ -76,6 +86,15 @@ Ctx :: struct {
 	feedback:        [gauge.MAX_REASON_BYTES]u8,
 	feedback_len:    u8,
 	launch:          gauge.Launch_Adapter, // injected; zero = Unavailable
+	// Last committed preferences, distinct from state.settings (the live view
+	// that also carries explicit command-line overrides). Seeded lazily from
+	// live settings when a caller never restored from disk (tests).
+	saved:           gauge.Settings,
+	saved_ready:     bool,
+	overrides:       gauge.Overrides,
+	usage_blocked:   bool, // unreadable record: never blindly overwritten
+	prefs_blocked:   bool,
+	edit_ok:         bool, // outcome of the latest Edit_* do_step
 }
 
 now_mono_secs :: proc() -> i64 {
@@ -131,7 +150,13 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 		gauge.clear_stop(&c.worker)
 		job := eff.dispatch_job
 		job.history_days = c.history_days
-		if !gauge.dispatch(&c.worker, job) {
+		// Automatic sessions re-verify the enabled selected files and the
+		// approved limits before any content is consumed. A substitution
+		// completes the job as an error without starting the worker.
+		if c.automatic && ob.recheck_config(c.session, &c.cfg, job.enabled_mask, c.allocator) != .None {
+			c.synth_pending = true
+			c.synth_id, c.synth_epoch = job.id, job.epoch
+		} else if !gauge.dispatch(&c.worker, job) {
 			// Slot busy is a coordinator bug; fail closed via quit.
 			c.want_quit = true
 		}
@@ -152,12 +177,39 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	if ev.kind == .Refresh || ev.kind == .Edit_Query || ev.kind == .Cancel {
 		clear_ctx_feedback(c)
 	}
+	is_edit := ev.kind == .Edit_Query || ev.kind == .Edit_Display
+	saved_next: gauge.Settings
+	if is_edit {
+		c.edit_ok = false
+		if !c.saved_ready {c.saved,c.saved_ready = c.state.settings,true}
+		// Reject invalid or stopped edits before any I/O.
+		if c.state.stopping || gauge.validate_patch(ev.patch,ev.configured) != .None {return {}}
+		saved_next = c.saved
+		// Menu-bar fields have no command-line override, so live is their
+		// committed view; this also covers hosts that restore from disk.
+		saved_next.menu_mask,saved_next.pie_mask = c.state.settings.menu_mask,c.state.settings.pie_mask
+		saved_next.ratio_mask,saved_next.cost_only = c.state.settings.ratio_mask,c.state.settings.cost_only
+		_,_ = gauge.apply_patch(&saved_next,ev.patch,ev.configured)
+		if ev.patch.enabled_set {
+			ev.binding_key = gauge.binding_key_for(&c.cfg,ev.patch.enabled_mask & ev.configured & gauge.SRC_ALL_BITS)
+		}
+	}
 	st, eff := gauge.step(c.state, ev)
-	usage_changed := usage_masks(st.settings) != usage_masks(c.state.settings) || st.settings.cost_only != c.state.settings.cost_only
-	if usage_changed && c.has_lock && !save_usage(c.state_fd,st.settings) {
-		gauge.panel_set_feedback(&c.panel,"Save failed")
-		fmt.eprintln("gauge: could not save menu bar settings")
-		return {}
+	if is_edit {
+		if st.stopping && !c.state.stopping {
+			c.state = st
+			execute_effects(c, eff)
+			return eff
+		}
+		// The record is the commit point: persist before installing the
+		// candidate state or running any effect.
+		if c.has_lock && !persist_candidate(c,saved_next) {
+			gauge.panel_set_feedback(&c.panel,"Save failed; nothing changed")
+			fmt.eprintln("gauge: could not save settings")
+			return {}
+		}
+		c.saved = saved_next
+		c.edit_ok = true
 	}
 	c.state = st
 	execute_effects(c, eff)
@@ -456,13 +508,15 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
   if key.kind == .Back_Tab && c.panel.focus == .Budget && c.usage_focus == 0 { c.usage_focus = ra.USAGE_TAB; return }
   // General buttons sit between the source toggles and Apply in tab order.
   if key.kind == .Tab && c.panel.focus == .Sources && c.usage_focus == 0 { c.usage_focus = ra.GENERAL_COST; return }
-  if key.kind == .Back_Tab && c.panel.focus == .Apply && c.usage_focus == 0 { c.usage_focus = ra.GENERAL_LOGIN; return }
-  if ra.is_general(c.usage_focus) && key.kind != .Escape {
+  // An automatic session adds Change Sources after the General row.
+  last_general := u8(ra.SOURCES_CHANGE) if c.automatic else u8(ra.GENERAL_LOGIN)
+  if key.kind == .Back_Tab && c.panel.focus == .Apply && c.usage_focus == 0 { c.usage_focus = last_general; return }
+  if (ra.is_general(c.usage_focus) || c.automatic && c.usage_focus == ra.SOURCES_CHANGE) && key.kind != .Escape {
    #partial switch key.kind {
    case .Space, .Return:
     if key.submitted_focus == c.usage_focus { toggle_usage(c, c.usage_focus) }
    case .Tab:
-    if c.usage_focus == ra.GENERAL_LOGIN { c.usage_focus = 0; c.panel.focus = .Apply } else { c.usage_focus += 1 }
+    if c.usage_focus == last_general { c.usage_focus = 0; c.panel.focus = .Apply } else { c.usage_focus += 1 }
    case .Back_Tab:
     if c.usage_focus == ra.GENERAL_COST { c.usage_focus = 0; c.panel.focus = .Sources } else { c.usage_focus -= 1 }
    }
@@ -531,11 +585,18 @@ apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
 		} else {
 			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = patch, configured = c.configured_mask})
 		}
-		gauge.panel_set_feedback(&c.panel,"Applied to this session.")
-		// Apply patches all fields including refresh interval; interval-only
-		// changes are display-level above but must still rearm the deadline.
-		if patch.refresh_set {
-			gauge.rearm_deadline(&c.state, now_mono_secs())
+		if !c.edit_ok {
+			// Prior disk, controls and worker stay; the draft is retryable.
+			gauge.panel_set_feedback(&c.panel,"Save failed; draft kept")
+		} else {
+			// Committed fields cannot replay on a later Apply.
+			c.panel.budget_edited,c.panel.interval_edited = false,false
+			c.panel.cycle_edited,c.panel.sources_edited = false,false
+			gauge.panel_set_feedback(&c.panel,"Saved")
+			// Interval-only changes are display-level but rearm the deadline.
+			if patch.refresh_set {
+				gauge.rearm_deadline(&c.state, now_mono_secs())
+			}
 		}
 	case .Cancel_Refresh:
 		_ = do_step(c, gauge.Event{kind = .Cancel})
@@ -554,6 +615,10 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		c.quit_sent = true
 		_ = do_step(c, gauge.Event{kind = .Quit})
 	}
+
+	// Sources were replaced: the old configuration must not tick, scan,
+	// accept input or publish again before shutdown.
+	if c.stopping { return stopping_turn(c, v) }
 
 	// Resolve the prior offer first, on this ordinary View.
 	if c.offered_rev != 0 {
@@ -603,6 +668,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		apply_intent(c, c.pending[i])
 	}
 	c.pending_n = 0
+	fixture_step(c)
 
 	if !c.panel.active && !c.want_quit && !v.quitting {
 		lag := c.history_days
@@ -652,6 +718,16 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 	}
 
+	// A refresh refused by the pre-scan check completes as an error here, one
+	// turn after it was requested, so the coordinator never re-enters itself.
+	if c.synth_pending {
+		c.synth_pending = false
+		res: gauge.Result
+		res.id, res.epoch, res.outcome = c.synth_id, c.synth_epoch, .Err
+		gauge.set_reason(&res.diagnostic, "A selected file changed or moved. Quit and reopen Gauge to review sources.")
+		_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
+	}
+
 	// Worker completion: poll only, never wait.
 	if gauge.completion_ready(&c.worker) {
 		if res, got := gauge.take_completion(&c.worker); got {
@@ -661,6 +737,12 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			}
 			_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
 		}
+	}
+
+	if c.sources_request {
+		c.sources_request = false
+		handle_sources_request(c, v)
+		if c.stopping { return stopping_turn(c, v) }
 	}
 
 	if !c.start_sent && !v.quitting {
@@ -737,6 +819,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out.panel.usage_open = c.panel.active && c.usage_open
 	out.panel.usage_focus = c.usage_focus
 	out.panel.show_cost = c.state.settings.show_cost
+	out.panel.sources_available = c.automatic
 	out.panel.refresh_secs = c.state.settings.refresh_secs
 	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
@@ -823,6 +906,7 @@ acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
 	keep_dir = true
 	c.last_order = read_order(dir_fd)
 	c.has_lock = true
+	c.owns_lock = true
 	return false, true
 }
 
@@ -831,11 +915,14 @@ free_banks :: proc(c: ^Ctx) {
 }
 
 release_lock :: proc(c: ^Ctx) {
-	if c.has_lock {
+	// A borrowed descriptor (automatic session) belongs to the session, which
+	// is closed last by run_session; closing it here would drop the lease.
+	if c.has_lock && c.owns_lock {
 		_ = posix.close(c.state_fd)
 		_ = posix.close(c.lock_fd)
-		c.has_lock = false
 	}
+	c.has_lock = false
+	c.owns_lock = false
 }
 
 // ---- entry ------------------------------------------------------------------
@@ -862,11 +949,97 @@ main :: proc() {
 }
 
 run_app :: proc(allocator: mem.Allocator) -> int {
-	cfg, cerr := gauge.parse(os.args[1:], allocator)
+	args := os.args[1:]
+	if len(args) == 0 { return run_automatic(allocator) }
+	// Explicit arguments: the existing parser, state-directory lock and
+	// errors. No saved selection, prompt or discovery is ever consulted.
+	cfg, cerr := gauge.parse(args, allocator)
 	if cerr != .None {
 		fmt.eprintfln("gauge: invalid arguments (%v)", cerr)
 		return 2
 	}
+	return run_session(allocator, cfg, nil, false)
+}
+
+// Finder / Dock launch without arguments: start the accessory application
+// once, let the user choose sources (or reload the saved choice) through
+// native dialogs, then continue in the same accessory with the lease that
+// onboarding already holds.
+run_automatic :: proc(allocator: mem.Allocator) -> int {
+	if res := ra.begin_accessory(); res != .Ok {
+		fmt.eprintfln("gauge: cannot start the application (%v)", res)
+		return 1
+	}
+	h := Host_Dialogs{allocator = allocator}
+	r := ob.resolve(nil, allocator, host_dialogs(&h), host_env())
+	host_release_pick(&h)
+	switch r.status {
+	case .Ready:
+		return run_session(allocator, r.config, r.session, true)
+	case .Cancelled:
+		return 0
+	case .Busy:
+		fmt.eprintfln("gauge: another instance holds the state directory lock")
+		host_notice("Gauge is already running", "Another Gauge is already open. Look for it in the menu bar.")
+		return 3
+	case .Reset:
+		return 1
+	case .Stale, .Invalid, .IO, .Allocation:
+		text := setup_failure_text(r)
+		fmt.eprintfln("gauge: %s", text)
+		host_notice("Gauge could not start", text)
+		return 1
+	}
+	return 1
+}
+
+setup_failure_text :: proc(r: ob.Result) -> string {
+	#partial switch r.reason {
+	case .Location: return "Gauge could not find its private folder in Application Support."
+	case .Lock: return "Gauge could not lock its private folder. Check its permissions and open Gauge again."
+	case .Unsafe_State: return "Gauge's saved setup is not safe to use and was left untouched. Fix or remove it, then open Gauge again."
+	case .Unrecognized_State: return "Gauge's saved setup was written by something else and was left untouched. Correct it, then open Gauge again."
+	case .Damaged_State: return "Gauge's saved setup is damaged. Open Gauge again and choose Start Fresh."
+	case .Selection: return "A chosen file could not be used. Nothing was saved. Open Gauge again to choose files."
+	case .Callback, .Callback_Limit: return "The file or choice dialog failed. Nothing was saved. Open Gauge again."
+	case .Revision: return "The saved setup cannot be changed any further. Nothing was saved."
+	case .Publish: return "Gauge could not save your choice. Nothing was changed. Open Gauge again."
+	}
+	#partial switch r.status {
+	case .Stale: return "Gauge's saved setup changed while you were editing. Nothing was saved. Open Gauge again."
+	case .Allocation: return "Gauge ran out of memory during setup. Nothing was saved."
+	}
+	return "Gauge could not complete setup. Nothing was saved. Open Gauge again."
+}
+
+// Restore committed records under the held lock, before the first Loading bank,
+// deadline or worker request. Invalid records are reported and ignored;
+// unreadable ones are never overwritten blindly. Then build the initial
+// snapshot: revision 1 Loading in bank 0. Shared by production and the native
+// fixtures so both start with the same banks and revision.
+restore_and_seed :: proc(ctx: ^Ctx) -> bool {
+	if st := read_usage(ctx.state_fd,&ctx.saved); st == .Invalid || st == .Unreadable {
+		fmt.eprintfln("gauge: menu-usage-v1 %v; using defaults",st)
+		ctx.usage_blocked = st == .Unreadable
+	}
+	if st := read_prefs(ctx.state_fd,&ctx.saved); st == .Invalid || st == .Unreadable {
+		fmt.eprintfln("gauge: settings-v1 %v; using defaults",st)
+		ctx.prefs_blocked = st == .Unreadable
+	}
+	ctx.saved_ready = true
+	ctx.state = gauge.init_state(gauge.live_from_saved(ctx.saved,ctx.configured_mask,ctx.overrides))
+	ctx.accepted_idx = 0
+	if !build_snapshot(ctx, 0, 1) { return false }
+	ctx.banks[0].snap.revision = 1
+	return true
+}
+
+// Takes ownership of cfg and, for an automatic launch, of session (the single
+// lease for the whole worker lifetime). Exit order is the reverse of the
+// defers below: banks, config, then the lock or session last.
+run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob.Session, accessory: bool) -> int {
+	cfg := cfg_in
+	defer ob.session_close(session) // registered first, so it runs after everything else
 	// The worker and coordinator each retain a full projection. Keep the
 	// context stable across callbacks without charging it to the main stack.
 	ctx, alloc_err := new(Ctx, allocator)
@@ -879,6 +1052,10 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	ctx.offered_idx = -1
 	ctx.cfg = cfg
 	ctx.launch = gauge.Launch_Adapter{get = launch_get, set = launch_set}
+	if session != nil {
+		ctx.session = session
+		ctx.automatic = true
+	}
 	// Registered first so LIFO exit releases the lock LAST, after
 	// destroy_worker (joins the thread) and destroy_config (N3).
 	// release_lock is a no-op until has_lock is set.
@@ -889,13 +1066,13 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	defer free_banks(ctx)
 	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
 
-	settings := gauge.default_settings(ctx.configured_mask)
-	settings.has_budget = cfg.has_budget
-	settings.budget_cents = cfg.budget_cents
-	settings.refresh_secs = cfg.refresh_secs
-	settings.enabled_mask = ctx.configured_mask
-	settings.login = login_observe_adapter(ctx.launch) // read-only seed
-	ctx.state = gauge.init_state(settings)
+	ctx.overrides = {
+		has_refresh = cfg.has_refresh, refresh_secs = cfg.refresh_secs,
+		has_budget = cfg.has_budget, budget_cents = cfg.budget_cents,
+	}
+	ctx.saved = gauge.default_settings(ctx.configured_mask)
+	ctx.saved.login = login_observe_adapter(ctx.launch) // Read only. The OS owns this setting.
+	ctx.state = gauge.init_state(gauge.live_from_saved(ctx.saved,ctx.configured_mask,ctx.overrides))
 	ctx.panel = {}
 
 	if !gauge.init_worker(&ctx.worker, &ctx.cfg, allocator) {
@@ -904,22 +1081,26 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 	}
 	defer gauge.destroy_worker(&ctx.worker)
 
-	busy, locked := acquire_lock(cfg.state_dir, ctx)
-	if busy {
-		fmt.eprintfln("gauge: another instance holds the state directory lock")
-		return 3
-	}
-	if !locked {
-		fmt.eprintfln("gauge: cannot lock the state directory")
-		return 1
+	if ctx.automatic {
+		// The session already holds the lease and a verified private
+		// descriptor. Borrow the descriptor for settings; never lock again.
+		ctx.state_fd = session.dir_fd
+		ctx.has_lock = true
+		ctx.owns_lock = false
+		ctx.last_order = read_order(ctx.state_fd)
+	} else {
+		busy, locked := acquire_lock(cfg.state_dir, ctx)
+		if busy {
+			fmt.eprintfln("gauge: another instance holds the state directory lock")
+			return 3
+		}
+		if !locked {
+			fmt.eprintfln("gauge: cannot lock the state directory")
+			return 1
+		}
 	}
 
-	read_usage(ctx.state_fd,&ctx.state.settings)
-
-	// Initial snapshot: revision 1 Loading in bank 0.
-	ctx.accepted_idx = 0
-	if !build_snapshot(ctx, 0, 1) { return 1 }
-	ctx.banks[0].snap.revision = 1
+	if !restore_and_seed(ctx) { return 1 }
 
 	if !gauge.start_worker(&ctx.worker) {
 		fmt.eprintfln("gauge: worker start failed")
@@ -928,6 +1109,7 @@ run_app :: proc(allocator: mem.Allocator) -> int {
 
 	rep := ra.run(ra.Config{
 		defer_display = true,
+		accessory_begun = accessory,
 		instance = 1,
 		initial_order = ctx.last_order,
 		initial = &ctx.banks[0].snap,

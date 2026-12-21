@@ -221,10 +221,12 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 		launch_mode = launch_mode,
 		state_dir = clean_state,
 		rate_limits = limits_path,
+		limits_explicit = limits != "",
 		files = files,
 		has_budget = has_budget,
 		budget_cents = budget_cents,
 		refresh_secs = refresh_secs,
+		has_refresh = seen_refresh,
 		allocator = a,
 		ident_count = ident_count,
 	}

@@ -26,7 +26,8 @@ def main():
         with os.fdopen(lock, 'rb'), relative_to_fd(fd):
             inspect_bundle(ROOT, os.fstat(fd))
             require(ICON.read_bytes() == (ROOT / 'Resources/AppIcon.icns').read_bytes(), 'icon mismatch')
-            for args, reason in [([], 'State_Dir'), (['--unknown'], 'Usage')]:
+            for args, reason in [(['--refresh', '60'], 'State_Dir'), (['--claude', '/nonexistent/usage.jsonl'], 'State_Dir'),
+                              (['--unknown'], 'Usage')]:
                 result = subprocess.run([f'./{BINARY}', *args], capture_output=True, text=True, timeout=30)
                 require(result.returncode == 2 and f'gauge: invalid arguments ({reason})' in result.stderr,
                         f'argument probe failed: {args}, status {result.returncode}')

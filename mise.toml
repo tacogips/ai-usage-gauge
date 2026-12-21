@@ -142,6 +142,27 @@ for mode in none speed; do
 done
 '''
 
+[tasks."verify:finder"]
+description = "Check the no-argument Finder launch: onboarding proofs and replay, source closure, explicit-read gating, Settings source control, and real accessory startup in isolated signed checked and speed fixture apps"
+depends = ["verify:onboarding"]
+shell = ".raven/raven builds run -- sh -e -c"
+run = '''
+set -eu
+d="$RAVEN_RUN_DIR"
+deps=".agents/skills/odin-package-design/scripts/deps.py"
+# Headless packages stay free of Gekko, resident UI and trace decoders.
+for pkg in odin/gauge_app odin/gauge_app/onboarding; do
+  python -B "$deps" "$pkg" --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko --forbid odin/resident_app --forbid odin/dashboard_scene --forbid odin/tray_host --forbid quint-odin --forbid vendor/raven/quint-odin
+done
+# The host reaches native dialogs only through Gekko and never imports replay or verification code.
+python -B "$deps" odin/gauge_app/app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --require vendor/gekko/dialogs --require odin/gauge_app/onboarding --forbid quint-odin --forbid vendor/raven/quint-odin --forbid odin/dashboard_scene/replay --forbid odin/gauge_app/replay
+for mode in none speed; do
+  odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.finder_page_cut_stays_on_utf8_boundaries,main.finder_parser_preserves_explicit_errors,main.finder_default_limits_path_never_authorizes_a_read,main.finder_sources_keyboard_and_pointer_routes,main.finder_explicit_session_has_no_source_control,main.finder_sources_request_refuses_while_refreshing,main.finder_stopping_turn_only_quits_once,main.finder_borrowed_descriptor_is_not_closed,main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/finder-host-$mode"
+  odin test odin/resident_app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.sources_control_geometry_hit_and_gating,resident_app.sources_control_label_and_hint_are_present_only_when_available -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/finder-ui-$mode"
+done
+python -B tests/finder_bundle.py
+'''
+
 [tasks."verify:dashboard-panels"]
 description = "Prove panel order, replay gestures and exercise dashboard drawing"
 depends = ["build:port-raven"]
@@ -415,6 +436,54 @@ cat "$native_log"
 printf 'Native menu fixture log=%s exit=%s\n' "$native_log" "$native_status"
 [ "$native_status" -eq 0 ] || exit "$native_status"
 grep -Eq "Finished [1-9][0-9]* tests? in" "$native_log"
+'''
+
+[tasks."verify:settings-persistence"]
+description = "Check committed settings: Lean, Quint, replay with mutations, checked and optimized Odin, and the real Settings window"
+depends = ["build:port-raven"]
+run = '''
+set -eu
+d=$(mktemp -d "$(.raven/raven home)/settings-persistence.XXXXXXXX")
+export TMPDIR="$d"
+root="$PWD"
+export APALACHE_OUT_DIR="$d/apalache"
+printf 'settings-persistence logs under %s\n' "$d"
+.raven/raven lean prove odin/gauge_app/Prefs.lean
+(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/prefs.qnt")
+(cd "$d" && quint verify "$root/odin/gauge_app/prefs.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main prefs_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+quint test odin/gauge_app/prefs.qnt --backend rust --match 'Test$'
+quint run odin/gauge_app/prefs.qnt --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/prefs_{seq}.itf.json"
+# Every Odin run is foreground, memory checked, and must execute at least one test.
+run_odin() {
+  label=$1
+  shift
+  log="$d/$label.log"
+  odin test "$@" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/$label" >"$log" 2>&1 || { cat "$log"; printf 'FAILED %s log=%s\n' "$label" "$log"; exit 1; }
+  cat "$log"
+  grep -Eq "Finished [1-9][0-9]* tests? in" "$log"
+  printf 'PASSED %s log=%s\n' "$label" "$log"
+}
+for mode in none speed; do
+  # Pure record codec, restore precedence and replay with mutation controls.
+  run_odin "codec-$mode" odin/gauge_app -o:"$mode" -define:ODIN_TEST_NAMES=gauge_app.prefs_roundtrip_and_exact_bytes,gauge_app.prefs_reject_malformed_as_a_unit,gauge_app.prefs_encode_rejects_invalid_settings,gauge_app.prefs_live_overlays_only_supplied_overrides,gauge_app.prefs_replay_matches_independent_oracle,gauge_app.prefs_replay_rejects_mutations
+  # Host: bytes, relaunch, failed save, discard, CLI precedence, malformed and changed sources.
+  run_odin "host-$mode" odin/gauge_app/app -o:"$mode" -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.prefs_missing_records_default_without_writing,main.prefs_apply_commits_exact_bytes_and_survives_relaunch,main.prefs_cli_override_is_transient_and_not_captured,main.prefs_failed_save_keeps_disk_live_draft_and_retries,main.prefs_discard_and_invalid_apply_are_inert,main.prefs_general_controls_persist_independently,main.prefs_malformed_records_are_rejected_independently,main.prefs_changed_sources_keep_saved_bits_until_explicit_edit
+  # The production Settings NSWindow receives native Down/Up through the window,
+  # and the retained hook-based Budget fixture still passes. Foreground, bounded.
+  for fixture in GAUGE_SETTINGS_FIXTURE:settings_persist_native_window GAUGE_BUDGET_FIXTURE:budget_native_host_fixture; do
+    flag=${fixture%%:*}
+    name=${fixture##*:}
+    native_dir="$d/native-$name-$mode"
+    mkdir "$native_dir"
+    native_log="$native_dir/$name.log"
+    native_status=0
+    python3 -B -c 'import subprocess, sys; subprocess.run(sys.argv[1:], timeout=300, check=True)' odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:"$flag"=true -define:USAGE_STATE_DIR="$native_dir" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main."$name" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$native_dir/$name" >"$native_log" 2>&1 || native_status=$?
+    cat "$native_log"
+    printf 'Native fixture %s mode=%s log=%s exit=%s\n' "$name" "$mode" "$native_log" "$native_status"
+    [ "$native_status" -eq 0 ] || exit "$native_status"
+    grep -Eq 'Finished 1 test in' "$native_log"
+  done
+done
 '''
 
 [tasks."manual:observed-usage"]

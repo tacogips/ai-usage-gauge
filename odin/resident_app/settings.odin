@@ -240,8 +240,15 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		r := general_bounds(id,width,height)
 		add(labels[:],&n,general_title(p,id,width >= 570),r,12 if width >= 570 else 9,ds.INK if general_enabled(p,id) else ds.DIM,6)
 	}
-	msg := "Apply updates this session. Discard returns to the dashboard."
-	if width < 510 {msg = "Apply updates this session."}
+	if p.sources_available {
+		r := general_bounds(SOURCES_CHANGE,width,height)
+		add(labels[:],&n,"Change Sources…",r,12,ds.INK,6)
+		hint := SOURCES_HINT if width >= 570 else "Save quits Gauge."
+		add(labels[:],&n,hint,{l.x+120,r.top,r.left-l.x-126,r.height},10,ds.DIM,0)
+	}
+	msg := "Apply saves budget, refresh, cycle, sources. Discard drops them. Toggles save at once."
+	if width < 570 {msg = "Apply saves these edits together. Discard drops them."}
+	if width < 510 {msg = "Apply saves edits. Discard drops them."}
 	if p.feedback_len > 0 {msg = panel_text(p.feedback[:],p.feedback_len)}
 	if p.error_len > 0 {msg = panel_text(p.error[:],p.error_len)}
 	if l.foot-l.top-6*l.pitch-l.gap >= 26 {add(labels[:],&n,copy_label_text(&buf[n],{msg}),{l.x,l.foot-27,l.w,24},12,ui.Color{1,0.58,0.46,1} if p.error_len > 0 else ds.DIM,0)}

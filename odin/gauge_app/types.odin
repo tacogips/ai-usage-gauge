@@ -55,10 +55,12 @@ Config :: struct {
 	launch_mode:   Launch_Mode,
 	state_dir:     string, // owned clone
 	rate_limits:   string, // optional read-only observations file
+	limits_explicit: bool, // --rate-limits was consumed; a synthesized default path never authorizes a read
 	files:         []File_Spec, // owned
 	has_budget:    bool,
 	budget_cents:  u64,
 	refresh_secs:  u32,
+	has_refresh:   bool, // --refresh was explicit, even when it equals 60
 	device_inodes: [MAX_FILES][2]u64, // (device, inode) per file, zero if unknown
 	ident_count:   int,
 	allocator:     mem.Allocator,

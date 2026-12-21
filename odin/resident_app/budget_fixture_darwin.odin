@@ -162,6 +162,60 @@ package resident_app
 		return true
 	}
 
+	// Center of a control in the last submitted frame, in logical top-left
+	// coordinates. The tab ids resolve against the submitted page: the Menu bar
+	// tab on Budget & sources and the Budget & sources tab on Menu bar.
+	budget_fixture_point :: proc(id: u8) -> (x, y: f64, ok: bool) {
+		f := budget_fixture_current
+		if f == nil || f.scope.attempt == nil { return }
+		a := f.scope.attempt
+		if !a.settings_visible { return }
+		w, h := a.settings_submitted_w, a.settings_submitted_h
+		open := a.settings_submitted_panel.usage_open
+		r := usage_bounds(id, w, h)
+		if id == USAGE_TAB && open { r = settings_tab(w, h, false) }
+		if r.width <= 0 || r.height <= 0 { return }
+		x, y = f64(r.left + r.width / 2), f64(r.top + r.height / 2)
+		// General controls exist only on Budget & sources; usage cells only on Menu bar.
+		if usage_hit(open, w, h, x, y) != id { return }
+		return x, y, true
+	}
+
+	// Send one native mouse event at the submitted center of `id` through this
+	// window's own NSWindow event path (no global input). A true result means
+	// AppKit accepted the event, not that the host changed.
+	budget_fixture_mouse :: proc(kind: win.Pointer_Kind, id: u8) -> bool {
+		f := budget_fixture_current
+		x, y, ok := budget_fixture_point(id)
+		if f == nil || !ok { return false }
+		return win.send_synthetic_mouse(f.scope.attempt.win, kind, x, y, through_window = true)
+	}
+
+	// Press and release on possibly different controls: the crossed gesture
+	// that production must reject.
+	budget_fixture_drag_between :: proc(down_id, up_id: u8) -> bool {
+		return budget_fixture_mouse(.Down, down_id) && budget_fixture_mouse(.Up, up_id)
+	}
+
+	budget_fixture_tap :: proc(id: u8) -> bool {
+		return budget_fixture_mouse(.Down, id) && budget_fixture_mouse(.Up, id)
+	}
+
+	// Make this fixture's own NSWindow key so AppKit's first-click policy does
+	// not swallow the native press. Only the fixture window is touched; the
+	// result reports whether it is key afterwards.
+	budget_fixture_make_key :: proc() -> bool {
+		f := budget_fixture_current
+		if f == nil || f.scope.attempt == nil { return false }
+		view := Budget_Fixture_AX_Id(win.native_view(f.scope.attempt.win))
+		window := intrinsics.objc_send(Budget_Fixture_AX_Id, view, "window")
+		if window == nil { return false }
+		if !intrinsics.objc_send(bool, window, "isKeyWindow") {
+			intrinsics.objc_send(nil, window, "makeKeyWindow")
+		}
+		return intrinsics.objc_send(bool, window, "isKeyWindow")
+	}
+
 	budget_fixture_pending_keys :: proc() -> int {
 		f := budget_fixture_current
 		if f == nil || f.scope.attempt == nil { return -1 }
@@ -254,7 +308,7 @@ package resident_app
 		_ = fx.close(&f.timer, w)
 		f.hooks.close(w, user, native, reason)
 	}
-	budget_fixture_session_init :: proc(session: ^Budget_Fixture_Session, panel: Settings_Panel, generation: u64 = 1) -> bool {
+	budget_fixture_session_init :: proc(session: ^Budget_Fixture_Session, panel: Settings_Panel, generation: u64 = 1, usage_open := true, initial: ^Snapshot = nil) -> bool {
 		if session == nil || session.initialized { return false }
 		f := &session.state
 		f.scope.allocator = context.allocator
@@ -267,18 +321,38 @@ package resident_app
 		}
 		session.initialized = true
 		f.scope.s.initialized = true
-		f.scope.accepted.content = .Loading
-		f.scope.accepted.revision = 1
-		f.scope.have_accepted = true
 		f.scope.s.phase = .Live
 		f.scope.s.serial = generation
-		f.scope.s.accepted = 1
+		if initial != nil {
+			// Production startup: the initial snapshot goes through the same
+			// admission and model update as ra.run, never a preset revision.
+			offer(&f.scope, initial)
+			if f.scope.s.accepted != initial.revision || !f.scope.have_accepted {
+				session.initialized = false
+				free(f.scope.host, context.allocator)
+				f.scope.host = nil
+				return false
+			}
+		} else {
+			f.scope.accepted.content = .Loading
+			f.scope.accepted.revision = 1
+			f.scope.have_accepted = true
+			f.scope.s.accepted = 1
+		}
 		f.scope.s.outstanding = generation
 		f.scope.have_panel = true
 		f.scope.panel_cur = panel
 		f.scope.panel_cur.active = true
-		f.scope.panel_cur.usage_open = true
+		f.scope.panel_cur.usage_open = usage_open
 		return prepare_attempt(&f.scope, generation).ok
+	}
+
+	// The snapshot the resident application has really admitted, with the
+	// revisions its policy accepted and applied. Read-only view for fixtures.
+	budget_fixture_admitted :: proc(session: ^Budget_Fixture_Session) -> (accepted, applied: u64, snap: ^Snapshot, ok: bool) {
+		if session == nil || !session.initialized { return }
+		sc := &session.state.scope
+		return sc.s.accepted, sc.s.applied, &sc.accepted, sc.have_accepted
 	}
 
 	budget_fixture_session_release :: proc(session: ^Budget_Fixture_Session) {

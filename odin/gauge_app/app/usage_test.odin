@@ -357,6 +357,7 @@ dispatched_usage_pixels :: proc(t: ^testing.T) {
 	fixture := `{"claude":{"observedAt":"1970-01-01T00:00:00Z","windows":[{"kind":"fiveHour","usedPercent":60}]}}`
 	if !testing.expect(t, write_setting(fd, "limits.json", transmute([]u8)fixture)) {return}
 	c.cfg.rate_limits = strings.concatenate({dir, "/limits.json"}, context.temp_allocator)
+	c.cfg.limits_explicit = true
 	c.state.status = .Ready
 	c.state.has_projection = true
 	c.state.last_projection.has_spend = true

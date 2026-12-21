@@ -57,8 +57,10 @@ if "login_observe_adapter" not in open_case:
     bad.append("OpenSettings no longer refreshes the observed status")
 if "login_request(c.launch, c.state.stopping" not in intent:
     bad.append("SetLaunchAtLogin no longer routes through login_request with the stopping guard")
-lo, hi = span(main, "run_app")
-if "login_observe_adapter" not in main[lo:hi]:
+# Startup is run_app (argument routing) plus run_session (the shared session
+# body, split out of run_app when the automatic launch was added).
+startup = "".join(main[a:b] for a, b in (span(main, "run_app"), span(main, "run_session")))
+if "login_observe_adapter" not in startup:
     bad.append("startup no longer seeds from the read-only observer")
 
 # TLC stages must go through this checkout's Raven (no shared fixed port) and stay bounded.

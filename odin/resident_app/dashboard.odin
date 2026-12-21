@@ -710,7 +710,15 @@ settings_submitted :: proc(a: ^Attempt) -> bool {
 @(private = "file")
 h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 	a := attempt_of(user,w)
-	return a != nil && !a.mb.fault && !panel_active_now(a) && ds.panel_header_at(&a.sc,x,y)
+	if a == nil || a.mb.fault {return false}
+	if panel_active_now(a) {
+		// A click on a submitted Settings control acts on the first press even
+		// when this window is not key; a click elsewhere is still swallowed.
+		if !settings_submitted(a) || a.settings_submitted_w < 300 || a.settings_submitted_h < 300 {return false}
+		if usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,x,y) != 0 {return true}
+		return panel_target(&a.settings_submitted_panel,a.settings_submitted_w,a.settings_submitted_h,x,y) != .None
+	}
+	return ds.panel_header_at(&a.sc,x,y)
 }
 
 @(private = "file")
@@ -723,7 +731,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 			a.settings_pressed = .None
 			return
 		}
-		id := usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,e.x,e.y)
+		id := usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,e.x,e.y,a.settings_submitted_panel.sources_available)
 		if id != 0 || a.usage_pressed != 0 {
 			a.settings_pressed = .None
 			switch e.kind {

@@ -116,7 +116,8 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_box(w,{l.x+14,y+f32(j)*l.pitch,l.w-28,1},0,ds.DIVIDER,sc) {return false}
 			}
 		}
-		for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
+		for id in u8(GENERAL_COST)..=u8(SOURCES_CHANGE) {
+			if id == SOURCES_CHANGE && !p.sources_available {continue}
 			r := general_bounds(id,width,height)
 			if r.width <= 0 {continue}
 			if p.usage_focus == id {

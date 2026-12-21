@@ -343,7 +343,7 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 		testing.expect(t, werr == nil && n == len(limits))
 	}
 
-	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--codex",fmt.tprintf("%s/codex.jsonl",dir), "--budget", "10", "--refresh", "1"}, context.allocator)
+	cfg, cerr := gauge.parse([]string{"--state-dir", state_dir, "--claude", claude_path, "--codex",fmt.tprintf("%s/codex.jsonl",dir), "--rate-limits", fmt.tprintf("%s/rate-limits.json",state_dir), "--budget", "10", "--refresh", "1"}, context.allocator)
 	testing.expect_value(t, cerr, gauge.Config_Error.None)
 	defer gauge.destroy_config(&cfg)
 

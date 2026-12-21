@@ -20,6 +20,7 @@ check_observations :: proc(t: ^testing.T) {
 	c := make_ctx(t)
 	defer free_ctx(c)
 	c.cfg.rate_limits = OBSERVED_RATES
+	c.cfg.limits_explicit = true
 	b: Bank
 	now := time.time_to_unix(time.now())
 	load_limits(c,&b,now)

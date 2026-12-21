@@ -110,7 +110,8 @@ def assemble(checkout, namespace_stat, stage_fd, compiler):
                        timeout=60, check=True)
         inspect_bundle(checkout, namespace_stat)
         require(ICON.read_bytes() == source_icon, "packaged icon differs from source")
-        for args, reason in [([], "State_Dir"), (["--unknown"], "Usage")]:
+        for args, reason in [(["--refresh", "60"], "State_Dir"), (["--claude", "/nonexistent/usage.jsonl"], "State_Dir"),
+                          (["--unknown"], "Usage")]:
             result = subprocess.run([f"./{BINARY}", *args], timeout=30, capture_output=True, text=True)
             require(result.returncode == 2 and
                     f"gauge: invalid arguments ({reason})" in result.stderr,

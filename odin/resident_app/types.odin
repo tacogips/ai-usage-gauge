@@ -103,6 +103,8 @@ Settings_Panel :: struct {
 	// Applied General values (not draft text): Show cost, current refresh
 	// seconds and observed launch-at-login state (LOGIN_*).
 	show_cost: bool,
+	// Automatic session: Budget & sources offers Change Sources...
+	sources_available: bool,
 	refresh_secs: u32,
 	login: u8,
 	active:        bool,
@@ -195,6 +197,9 @@ Input :: struct {
 
 Config :: struct {
 	defer_display: bool,
+	// The caller already succeeded in begin_accessory on this thread (so native
+	// dialogs could run before the first window); run must not begin it again.
+	accessory_begun: bool,
 	initial_order: po.Order,
 	instance:  u64,
 	initial:   ^Snapshot,

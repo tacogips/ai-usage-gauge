@@ -8,6 +8,7 @@ import "core:time"
 import p "core:sys/posix"
 import gauge ".."
 import tm "../../tray_model"
+import ob "../onboarding"
 
 limit_number :: proc(v: json.Value) -> tm.OptF64 {
 	n, ok := v.(f64)
@@ -102,7 +103,11 @@ load_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 		subs.items[i] = {u8(i),-1,-1,true}
 	}
 	file := c.cfg.rate_limits
-	if file == "" {return}
+	// Only an explicitly supplied or approved file may be read; the parser's
+	// synthesized default path never authorizes a read.
+	if file == "" || !c.cfg.limits_explicit {return}
+	// Automatic sessions check the approved file again right before opening it.
+	if c.automatic && ob.recheck_limits(c.session, file, c.allocator) != .None {return}
 	name := strings.clone_to_cstring(file, c.allocator)
 	defer delete(name, c.allocator)
 	fd := p.open(name, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
