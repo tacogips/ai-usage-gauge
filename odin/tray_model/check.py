@@ -45,6 +45,8 @@ MIN_TESTS = 70  # package tests, Python oracle tests, edge tests and Lean oracle
 MIN_DIRECTED = 10
 SEED = "20261215"
 LEAK_RE = r"leaks|bad frees|memory leak|bad free|incorrect free"
+PARSER_DIAGNOSTIC = r"(?i:\bUnexpected_Token\b)"
+READ_FAILURE = r"(?i:permission[_ ]denied|read[_ ](?:failure|error)|no such file|not found)"
 
 REQUIRED_TOOLS = ["odin", "python3", "otool", "quint", "java"]
 REQUIRED_ARTIFACTS = [
@@ -76,7 +78,17 @@ REQUIRED_MARKERS = {
     "AcceptedToggle", "LastPie", "RejectedClicks", "TerminalQuit", "UnchangedInput", "ResetOnlyTick",
     "SameLabelFraction", "Approval", "CustomClear", "BudgetCoupled", "DashboardReopen",
 }
-TAMPERS = ("gen", "res", "pie", "token", "obs", "chg", "intent")
+DIRECTED_ENDINGS = {
+    "acceptedToggleRun": "AcceptedToggle", "lastPieMarkerRun": "LastPie",
+    "rejectedClicksRun": "RejectedClicks", "terminalQuitMarkerRun": "TerminalQuit",
+    "equalUpdateKeepsGenerationRun": "UnchangedInput", "resetOnlyTickRun": "ResetOnlyTick",
+    "sameLabelFractionRun": "SameLabelFraction", "approvalRun": "Approval",
+    "customRefreshClearRun": "CustomClear", "budgetCoupledRun": "BudgetCoupled",
+    "dashboardReopenRun": "DashboardReopen",
+    "visibleCreditUpdateRun": "VisibleCreditUpdate",
+    "hiddenCreditUpdateRun": "HiddenCreditUpdate",
+}
+TAMPERS = ("gen", "res", "pie", "token", "obs", "chg", "intent", "intent_unused_flag")
 REQUIRED_RESULTS = {
     "Ok", "NoChange", "StaleGeneration", "ForeignInstance", "DisabledAction", "UnknownAction",
     "GenerationExhausted", "Closed", "Unpublished", "Uninitialized", "InvalidInstance", "AlreadyInitialized",
@@ -143,6 +155,55 @@ def trace_problems(files: list[str]) -> list[str]:
     out = [f"traces never produced result {m}" for m in sorted(REQUIRED_RESULTS - results)]
     out += [f"traces never exercised action {m}" for m in sorted(REQUIRED_TAGS - tags)]
     out += [f"traces never reached scenario marker {m}" for m in sorted(REQUIRED_MARKERS - trace_markers(files))]
+    for name, marker in DIRECTED_ENDINGS.items():
+        matches = [Path(f) for f in files if Path(f).name == f"directed_{name}.itf.json"]
+        if len(matches) != 1:
+            out.append(f"directed scenario {name}: expected one trace")
+            continue
+        states = json.loads(matches[0].read_text(encoding="utf-8"))["states"]
+        if not states or states[-1]["last"]["tag"] != "End" or states[-1]["last"]["res"] != marker:
+            out.append(f"directed scenario {name}: missing final marker {marker}")
+    for name, tag, result, generation in (
+        ("lastPieRun", "Toggle", "DisabledAction", 1),
+        ("staleAfterAcceptRun", "Toggle", "StaleGeneration", 2),
+        ("foreignInstanceRun", "Toggle", "ForeignInstance", 1),
+        ("unknownChartRun", "Toggle", "UnknownAction", 1),
+        ("quitTerminalRun", "Update", "Closed", 2),
+        ("emptyUpdateIsBudgetRun", "Update", "Ok", 2),
+        ("unpublishedRun", "Toggle", "Unpublished", 0),
+        ("exhaustionRun", "Toggle", "GenerationExhausted", 5),
+        ("refreshAtBoundRun", "Refresh", "Ok", 5),
+        ("tickKeepsLabelRun", "Update", "NoChange", 1),
+    ):
+        matches = [Path(f) for f in files if Path(f).name == f"directed_{name}.itf.json"]
+        if len(matches) != 1:
+            out.append(f"directed scenario {name}: expected one trace")
+            continue
+        states = json.loads(matches[0].read_text(encoding="utf-8"))["states"]
+        if not states:
+            out.append(f"directed scenario {name}: incomplete trace")
+            continue
+        last = states[-1]
+        gen = last.get("gen")
+        if isinstance(gen, dict):
+            gen = int(gen["#bigint"])
+        if last["last"]["tag"] != tag or last["last"]["res"] != result or gen != generation:
+            out.append(f"directed scenario {name}: incomplete terminal state")
+    for name, tag in (("sparseToggleRun", "Toggle"), ("sparseRatioRun", "Click"),
+                      ("creditMenuRun", "Update"), ("vendorMasksRun", "Update"),
+                      ("invalidCustomHoursRun", "Update")):
+        matches = [Path(f) for f in files if Path(f).name == f"directed_{name}.itf.json"]
+        if len(matches) != 1:
+            out.append(f"directed scenario {name}: expected one trace")
+            continue
+        states = json.loads(matches[0].read_text(encoding="utf-8"))["states"]
+        if not states or states[-1]["last"]["tag"] != tag or states[-1]["last"]["res"] != "Ok":
+            out.append(f"directed scenario {name}: missing final {tag} action")
+    menu_files = [Path(f) for f in files if Path(f).name == "directed_vendorMasksRun.itf.json"]
+    if len(menu_files) == 1:
+        states = json.loads(menu_files[0].read_text(encoding="utf-8"))["states"]
+        if not states or states[-1].get("inp", {}).get("menu") != {"#set": []}:
+            out.append("directed scenario vendorMasksRun: missing final empty menu")
     return out
 
 
@@ -188,6 +249,32 @@ def harness_selftest(scratch: Path) -> list[str]:
         bad.append("harness: a missing stage is not detected")
     if not trace_problems([]):
         bad.append("harness: an empty trace set is not detected")
+    sparse = scratch / "directed_sparseToggleRun.itf.json"
+    sparse.write_text(json.dumps({"states": [{"last": {"tag": "Start", "res": "Ok"}},
+                                                {"last": {"tag": "Toggle", "res": "Ok"}}]}), encoding="utf-8")
+    doc = json.loads(sparse.read_text(encoding="utf-8"))
+    doc["states"].pop()
+    sparse.write_text(json.dumps(doc), encoding="utf-8")
+    if not any("sparseToggleRun: missing final" in p for p in trace_problems([str(sparse)])):
+        bad.append("harness: dropped sparse terminal is not detected")
+    menu = scratch / "directed_vendorMasksRun.itf.json"
+    menu.write_text(json.dumps({"states": [{"last": {"tag": "Update", "res": "Ok"},
+                                              "inp": {"menu": {"#set": [7, 10, 11]}}}]}), encoding="utf-8")
+    if not any("vendorMasksRun: missing final empty menu" in p for p in trace_problems([str(menu)])):
+        bad.append("harness: truncated vendor menu scenario is accepted")
+    # The exclusion expression is composed at the malformed replay stage.
+    if not re.search(LEAK_RE + "|" + READ_FAILURE, "Permission_Denied"):
+        bad.append("harness: composed read failure exclusion rejected")
+    # An unrelated read failure must never count as a JSON parser diagnostic.
+    if re.search(PARSER_DIAGNOSTIC, "malformed-partial-json.itf.json Permission_Denied"):
+        bad.append("harness: unrelated JSON read failure accepted as parse error")
+    try:
+        json.loads('{"allocated": "string", "states": [')
+        bad.append("harness: malformed JSON parsed successfully")
+    except json.JSONDecodeError:
+        pass
+    if not re.search(PARSER_DIAGNOSTIC, "Unexpected_Token"):
+        bad.append("harness: parser diagnostic rejected")
     if not has_leak("leaks: 1") or not has_leak("bad frees: 2"):
         bad.append("harness: a leak or bad free is not detected")
     if has_leak("replay ok: 3 traces"):
@@ -316,7 +403,8 @@ def copy_sources(root: Path) -> None:
         for f in list(src.glob("*.odin")) + list(src.glob("*.txt")):
             shutil.copy(f, dst / f.name)
     (root / PKG / "replay").mkdir(parents=True, exist_ok=True)
-    shutil.copy(PKG / "replay" / "main.odin", root / PKG / "replay" / "main.odin")
+    for f in (PKG / "replay").glob("*.odin"):
+        shutil.copy(f, root / PKG / "replay" / f.name)
 
 
 def traces_of(run: Run) -> list[str]:
@@ -392,6 +480,13 @@ def tamper(src: str, dst: Path, how: str) -> bool:
         for st in states[1:]:
             if st["last"]["res"] == "Ok" and st["last"]["it"]["k"] == "SetPieMask":
                 st["last"]["it"]["k"] = "SetRatioMask"
+                break
+        else:
+            return False
+    elif how == "intent_unused_flag":
+        for st in states[1:]:
+            if st["last"]["res"] == "Ok" and st["last"]["it"]["k"] in ("SetPieMask", "SetRatioMask"):
+                st["last"]["it"]["flag"] = not st["last"]["it"]["flag"]
                 break
         else:
             return False
@@ -508,25 +603,15 @@ def main() -> int:
             else:
                 problems.append(f"missing compiler dependency JSON for {mode}")
 
-    # Package-design dependency helper with its scratch directory moved into
-    # the run directory. Exactly one assignment is replaced.
-    deps_text = DEPS_PY.read_text(encoding="utf-8")
-    anchor = 'work = root / ".raven"'
-    replacement = f"work = Path({str(run.dir)!r})"
-    if deps_text.count(anchor) != 1:
-        problems.append(f"deps.py anchor {anchor!r} found {deps_text.count(anchor)}x, need 1x")
-    else:
-        local = run.dir / "deps_local.py"
-        local.write_text(deps_text.replace(anchor, replacement), encoding="utf-8")
-        if local.read_text(encoding="utf-8").replace(replacement, anchor) != deps_text:
-            problems.append("deps.py copy differs from the original beyond the work directory")
-        else:
-            run.stage("deps-py", [sys.executable, "-B", str(local), str(PKG / "consumer"),
-                                  "--attribute", "raven_checked", "--attribute", "raven_wrap",
-                                  "--require", str(PKG), "--require", str(UW),
-                                  "--forbid", "vendor/gekko", "--forbid", "vendor/raven", "--forbid", "cli",
-                                  "--forbid", "ir", "--forbid", "lean-odin", "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"],
-                      must_match=r"odin/tray_model")
+    # Package-design dependency helper, executed in place and unmodified. It
+    # verifies the configured Raven placement and owns a self-cleaning scratch
+    # directory under it; this checker never copies or patches helper code.
+    run.stage("deps-py", [sys.executable, "-B", str(DEPS_PY), str(PKG / "consumer"),
+                          "--attribute", "raven_checked", "--attribute", "raven_wrap",
+                          "--require", str(PKG), "--require", str(UW),
+                          "--forbid", "vendor/gekko", "--forbid", "vendor/raven", "--forbid", "cli",
+                          "--forbid", "ir", "--forbid", "lean-odin", "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"],
+              must_match=r"odin/tray_model")
 
     # ---- Lean: run-local olean and output directories ----------------------
     lean_env = {"RAVEN_LEAN_OLEAN": str(run.dir / "lean" / "olean"), "RAVEN_LEAN_OUT": str(run.dir / "lean" / "out")}
@@ -640,7 +725,15 @@ def main() -> int:
     if built and files:
         clean_ok = run.stage("replay-clean", [str(runner), *files], must_match=r"replay ok: \d+ traces",
                              must_not_match=LEAK_RE)
+    clean_ok = clean_ok and not problems and all(s["ok"] for s in run.stages)
     if clean_ok:
+        missing_path = run.dir / "missing-path.itf.json"
+        run.stage("replay-missing-path", [str(runner), str(missing_path)], expect=1,
+                  must_match=r"(?i)(no such file|not found|not_exist)", must_not_match=LEAK_RE)
+        malformed = run.dir / "malformed-partial-json.itf.json"
+        malformed.write_text('{"allocated": "string", "states": [', encoding="utf-8")
+        run.stage("replay-malformed-json", [str(runner), str(malformed)], expect=1,
+                  must_match=PARSER_DIAGNOSTIC, must_not_match=LEAK_RE + "|" + READ_FAILURE)
         for how in TAMPERS:
             bad = run.dir / f"tampered-{how}.itf.json"
             src = next((f for f in files if tamper(f, bad, how)), None)
@@ -655,19 +748,52 @@ def main() -> int:
                 "obs": r"observable cck: got",
                 "chg": r"changes got",
                 "intent": r"intent got",
+                "intent_unused_flag": r"intent got .*flag=",
             }
-            run.stage(f"replay-tamper-{how}", [str(runner), str(bad)], expect_fail=True, must_match=expected[how])
+            run.stage(f"replay-tamper-{how}", [str(runner), str(bad)], expect=1, must_match=expected[how], must_not_match=LEAK_RE)
 
     # ---- negative controls: only after a clean baseline passed -----------------
     # Every stage recorded so far is part of the clean baseline, tamper
     # controls (which expect failure) included.
-    baseline_ok = bool(run.stages) and all(s["ok"] for s in run.stages)
+    baseline_ok = bool(run.stages) and not problems and all(s["ok"] for s in run.stages)
     controls_ran = False
     if not baseline_ok:
         bad = [s["stage"] for s in run.stages if not s["ok"]]
         problems.append(f"negative controls skipped: the clean baseline did not pass ({', '.join(bad)})")
     else:
         controls_ran = True
+        credit_controls = [
+            ("credit-source-swap", "project.odin",
+             "case 10: pk, which = .Claude, 2\n\tcase 11: pk, which = .Codex, 2",
+             "case 10: pk, which = .Codex, 2\n\tcase 11: pk, which = .Claude, 2",
+             "hiddenCreditUpdateRun", r"observable strip (?:credit arc alpha area|ratio glyph)"),
+            ("credit-visible-dirty", "model.odin", "c += {.VendorRows}", "c += {}",
+             "visibleCreditUpdateRun", r'(?s)(?=.*changes got [01]+, model [01]+)(?=.*result got "NoChange", model "Ok")'),
+        ]
+        for name, fname, old, new, scenario, diagnostic in credit_controls:
+            mroot = run.dir / "mut" / name
+            copy_sources(mroot)
+            target = mroot / PKG / fname
+            pristine = target.read_text(encoding="utf-8")
+            exe = mroot / "replay-runner"
+            build = ["odin", "build", str(mroot / PKG / "replay"), "-debug", ATTRS, f"-out:{exe}"]
+            trace = run.dir / "traces" / f"directed_{scenario}.itf.json"
+            if pristine.count(old) != 1 or not trace.is_file():
+                problems.append(f"control {name}: missing unique mutation anchor or directed trace")
+                continue
+            if not run.stage(f"control-{name}-pristine-build", build):
+                continue
+            if not run.stage(f"control-{name}-original-corpus", [str(exe), *files],
+                             must_match=r"replay ok: \d+ traces", must_not_match=LEAK_RE):
+                continue
+            target.write_text(pristine.replace(old, new), encoding="utf-8")
+            if run.stage(f"control-{name}-mutant-build", build):
+                run.stage(f"control-{name}-directed", [str(exe), str(trace)], expect=1,
+                          must_match=diagnostic, must_not_match=LEAK_RE)
+            target.write_text(pristine, encoding="utf-8")
+            if run.stage(f"control-{name}-restored-build", build):
+                run.stage(f"control-{name}-restored-corpus", [str(exe), *files],
+                          must_match=r"replay ok: \d+ traces", must_not_match=LEAK_RE)
         for name, fname, old, new, count, replayed in MUTATIONS:
             mroot = run.dir / "mut" / name
             copy_sources(mroot)
@@ -730,8 +856,13 @@ def main() -> int:
                 "quint-directed", "quint-run-safe", "quint-tlc", "replay-build", "replay-clean", "deps-py"]
     required += [f"consumer-{kind}-{mode}" for mode in ("debug", "speed") for kind in ("build", "run", "otool")]
     required += [f"quint-witness-{w}" for w in WITNESSES]
+    required += ["replay-missing-path", "replay-malformed-json"]
     required += [f"replay-tamper-{how}" for how in TAMPERS]
     if controls_ran:
+        for name in ("credit-source-swap", "credit-visible-dirty"):
+            required += [f"control-{name}-{stage}" for stage in
+                         ("pristine-build", "original-corpus", "mutant-build", "directed",
+                          "restored-build", "restored-corpus")]
         for name, _, _, _, _, replayed in MUTATIONS:
             required.append(f"control-{name}-test")
             if replayed:

@@ -14,8 +14,7 @@ package main
 //     so the model's bound MAX_GEN is exactly the real exhaustion point. The
 //     driver installs that base once, right after a successful `init`, while
 //     the model is still unpublished.
-//   * Abstract chart ids 0..3 are the first four Odin charts; id 4 and above is
-//     an id that does not exist ("pie_unknown").
+//   * Abstract chart ids 0..11 map independently to the public chart bits.
 //   * An empty requested pie set means "no bits", which Odin normalizes to Budget.
 //   * Every modelled observable is read back through the public `view` after
 //     each step: entry count, enabled and checked flags, title, header, gauge and
@@ -38,7 +37,7 @@ BASE :: max(u64) - MAX_GEN
 NOW_BASE :: i64(1_700_000_000)
 g_instance: u64
 g_compares: int
-CHART_IDS :: 4
+CHART_IDS :: 12
 
 Row :: json.Object
 
@@ -47,6 +46,8 @@ Inp :: struct {
 	co, sc, dash:     bool,
 	cu, lg, sm, pv, tk: i64,
 	er:               bool,
+	menu:             u32,
+	used:             [CHART_IDS]i64,
 }
 
 Obs :: struct {
@@ -132,6 +133,15 @@ decode_inp :: proc(v: json.Value) -> (r: Inp, ok: bool) {
 	r.pv = integer(row["pv"]) or_return
 	r.tk = integer(row["tk"]) or_return
 	r.er = boolean(row["er"]) or_return
+	// Older traces predate these fields.
+	r.menu = 0xFFE
+	for i in 0 ..< CHART_IDS { r.used[i] = i64(i + 1) }
+	if menu_value, exists := row["menu"]; exists { r.menu = set_mask(menu_value, CHART_IDS) or_return }
+	if used_value, exists := row["used"]; exists {
+		values, valid := used_value.(json.Array)
+		if !valid || len(values) != CHART_IDS { return {}, false }
+		for value, i in values { r.used[i] = integer(value) or_return }
+	}
 	return r, true
 }
 
@@ -198,9 +208,9 @@ decode :: proc(row: Row) -> (r: Rec, ok: bool) {
 
 // The replay sees only the public contract: the frozen chart bit and the
 // public entry IDs of each abstract chart.
-CHART_BIT := [CHART_IDS]u32{1 << 0, 1 << 1, 1 << 2, 1 << 4}
-PIE_ID := [CHART_IDS]string{"pie_budget", "pie_claude_5h", "pie_claude_weekly", "pie_codex_5h"}
-RATIO_ID := [CHART_IDS]string{"ratio_budget", "ratio_claude_5h", "ratio_claude_weekly", "ratio_codex_5h"}
+CHART_BIT := [CHART_IDS]u32{1 << 0, 1 << 1, 1 << 2, 1 << 4, 1 << 5, 1 << 7, 1 << 8, 1 << 9, 1 << 10, 1 << 11, 1 << 12, 1 << 13}
+PIE_ID := [CHART_IDS]string{"pie_budget", "pie_claude_5h", "pie_claude_weekly", "pie_codex_5h", "pie_codex_weekly", "pie_gemini_5h", "pie_gemini_weekly", "pie_kiro_credit", "pie_muse_5h", "pie_muse_weekly", "pie_claude_credit", "pie_codex_credit"}
+RATIO_ID := [CHART_IDS]string{"ratio_budget", "ratio_claude_5h", "ratio_claude_weekly", "ratio_codex_5h", "ratio_codex_weekly", "ratio_gemini_5h", "ratio_gemini_weekly", "ratio_kiro_credit", "ratio_muse_5h", "ratio_muse_weekly", "ratio_claude_credit", "ratio_codex_credit"}
 // Click rows of the model, by number.
 CLICK_ID := [13]string {
 	"open_dashboard",
@@ -246,14 +256,14 @@ abstract_mask :: proc(real: u32) -> u32 {
 	return out
 }
 
-build_input :: proc(sel: u32, u: Inp, provs: ^[1]tm.Provider) -> tm.Input {
+build_input :: proc(sel: u32, u: Inp, provs: ^[5]tm.Provider) -> tm.Input {
 	inp := tm.Input {
 		sample = tm.Sample{present = u.sm != 0, spend = uw.Decimal{mag = 2}},
 		budget = tm.OptDecimal{present = true, value = uw.Decimal{mag = 10}},
 		cycle = uw.Cycle{kind = .Daily},
 		pie_mask = real_mask(sel),
 		ratio_mask = real_mask(u.ratio),
-		menu_mask = tm.CHART_ELIGIBLE_MASK &~ tm.BUDGET_BIT,
+		menu_mask = real_mask(u.menu),
 		show_cost = u.sc,
 		cost_only = u.co,
 		dashboard_open = u.dash,
@@ -269,31 +279,41 @@ build_input :: proc(sel: u32, u: Inp, provs: ^[1]tm.Provider) -> tm.Input {
 		inp.override_refresh = tm.OptU32{true, 30}
 	case 2:
 		inp.override_refresh = tm.OptU32{true, 45}
+	case 3:
+		inp.cycle = uw.Cycle{kind = .CustomHours, hours = 0}
 	}
 	ticks := [3]i64{0, 1, 1801}
 	inp.now = uw.Instant{secs = NOW_BASE + ticks[u.tk % 3]}
 	if u.er {
 		inp.error = uw.OptString{true, "boom"}
 	}
-	if u.pv != 0 {
-		inp.response_present = true
+	// Populated provider rows require a response, including the pv=0 fixture.
+	inp.response_present = true
+	keys := [5]tm.ProviderKey{.Claude, .Codex, .Gemini, .Kiro, .Muse}
+	for key, i in keys {
+		provs[i].key = key
+		if u.pv != 0 && (i != 0 || u.pv == 3) { provs[i].status = .Unavailable }
+	}
+	provider_index := [CHART_IDS]int{0, 0, 0, 1, 1, 2, 2, 3, 4, 4, 0, 1}
+	for chart in 1 ..< CHART_IDS {
+		if chart == 2 { continue }
+		value := u.used[chart]
+		if value == 0 { continue }
+		p := &provs[provider_index[chart]]
+		used := tm.OptF64{true, f64(value)}
+		switch chart {
+		case 7, 10, 11: p.credits = tm.Credits{present = true, enabled = true, used = used}
+		case 1, 3, 5, 8: p.five_hour = tm.Window{present = true, used = used}
+		case: p.weekly = tm.Window{present = true, used = used}
+		}
 	}
 	if u.pv == 1 || u.pv == 2 {
 		used, remaining := 40.0, 60.0
-		if u.pv == 2 {
-			used, remaining = 40.2, 59.8
-		}
-		provs[0] = tm.Provider {
-			key = .Claude,
-			weekly = tm.Window {
-				present = true,
-				used = tm.OptF64{true, used},
-				remaining = tm.OptF64{true, remaining},
-				reset = tm.Stamp{true, uw.Instant{secs = NOW_BASE + 1830}, 0},
-			},
-		}
-		inp.providers = provs[:]
+		if u.pv == 2 { used, remaining = 40.2, 59.8 }
+		provs[0].weekly = tm.Window{present = true, used = tm.OptF64{true, used}, remaining = tm.OptF64{true, remaining}, reset = tm.Stamp{true, uw.Instant{secs = NOW_BASE + 1830}, 0}}
 	}
+	inp.providers = provs[:]
+
 	return inp
 }
 
@@ -322,20 +342,22 @@ apply :: proc(m: ^tm.Model, scratch: []u8, r: Rec) -> (out: Outcome, ok: bool) {
 		out.res = name_of(e)
 		return out, true
 	case "Update":
-		provs: [1]tm.Provider
+		provs: [5]tm.Provider
 		inp := build_input(r.sel, r.u, &provs)
 		e, ch := tm.update(m, &inp, scratch)
+		out.changes = ch
 		if e != .None {
 			out.res = name_of(e)
 			return out, true
 		}
-		out.changes = ch
 		out.res = "NoChange" if ch == {} else "Ok"
 		return out, true
 	case "Toggle":
 		id := "pie_unknown"
-		if r.c >= 0 && r.c < CHART_IDS {
+		if r.c >= 0 && r.c <= 3 {
 			id = PIE_ID[r.c]
+		} else if r.c >= 5 && r.c <= 12 {
+			id = PIE_ID[r.c - 1]
 		}
 		e, ch, in_ := tm.activate(m, u64(r.a), BASE + u64(r.b), id, scratch)
 		return Outcome{name_of(e), ch, in_}, true
@@ -349,6 +371,8 @@ apply :: proc(m: ^tm.Model, scratch: []u8, r: Rec) -> (out: Outcome, ok: bool) {
 		id := "no_such_row"
 		if r.c >= 0 && r.c < len(CLICK_ID) {
 			id = CLICK_ID[r.c]
+		} else if r.c >= 13 && r.c <= 20 {
+			id = RATIO_ID[r.c - 9]
 		}
 		e, ch, in_ := tm.activate(m, u64(r.a), BASE + u64(r.b), id, scratch)
 		return Outcome{name_of(e), ch, in_}, true
@@ -386,7 +410,8 @@ observe :: proc(m: ^tm.Model) -> (life, instance, gen: i64, pie: u32, pie_ok: bo
 				}
 			}
 		}
-		pie = shown
+		pie = abstract_mask(v.pie_mask)
+		pie_ok = shown == (pie & 0x3FF)
 	}
 	return
 }
@@ -420,16 +445,69 @@ same :: proc(c: Ctx, name: string, got, want: $T) -> bool {
 	return true
 }
 
+// Check the published buffers before inspecting any of their pixels. These
+// dimensions and lengths are part of the adapter contract at both densities.
+check_strip_coverage :: proc(v: tm.View, c: Ctx) -> bool {
+ s := v.strip
+ ok := true
+ ok &= same(c, "strip width scale", s.w2, s.w1 * 2)
+ ok &= same(c, "strip height scale", s.h2, s.h1 * 2)
+ ok &= same(c, "strip 1x byte coverage", len(s.px1), int(s.w1 * s.h1 * 4))
+ ok &= same(c, "strip 2x byte coverage", len(s.px2), int(s.w2 * s.h2 * 4))
+ if s.w2 > 0 {
+  ok &= same(c, "strip 2x height", s.h2, u32(36))
+  ok &= same(c, "strip 1x stride", s.stride1, s.w1 * 4)
+  ok &= same(c, "strip 2x stride", s.stride2, s.w2 * 4)
+ }
+ return ok
+}
+
 // Every observable of the published menu against the model's `obs`.
-check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs) -> bool {
+check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs, input: Inp, oracle: ^Strip_Oracle) -> bool {
 	v, e := tm.view(m)
 	if e != .None {
 		fmt.eprintfln("%s: state %d %s: observable view: error %v", c.path, c.idx, c.tag, e)
 		return false
 	}
-	ok := true
+	ok := check_strip_coverage(v, c)
+	ok &= check_strip_pixels(v, c, oracle)
 	ok &= same(c, "n", i64(len(v.entries)), want.n)
 	ok &= same(c, "closed", v.closed, want.closed)
+	// Check each vendor row independently, including absent rows and their order.
+	gauge_ids := [11]string{"vendor_gauge_claude_weekly", "vendor_gauge_claude_5h", "vendor_gauge_claude_credit", "vendor_gauge_codex_weekly", "vendor_gauge_codex_5h", "vendor_gauge_codex_credit", "vendor_gauge_gemini_weekly", "vendor_gauge_gemini_5h", "vendor_gauge_muse_weekly", "vendor_gauge_muse_5h", "vendor_gauge_kiro_credit"}
+	reset_ids := [11]string{"vendor_reset_claude_weekly", "vendor_reset_claude_5h", "", "vendor_reset_codex_weekly", "vendor_reset_codex_5h", "", "vendor_reset_gemini_weekly", "vendor_reset_gemini_5h", "vendor_reset_muse_weekly", "vendor_reset_muse_5h", "vendor_reset_kiro_credit"}
+	charts := [11]int{2, 1, 10, 4, 3, 11, 6, 5, 9, 8, 7}
+	last_index := -1
+	for id, j in gauge_ids {
+		visible := input.menu & (u32(1) << u32(charts[j])) != 0
+		entry, found := find_entry(v, id)
+		ok &= same(c, id, found, visible)
+		if reset_ids[j] != "" {
+			_, reset_found := find_entry(v, reset_ids[j])
+			ok &= same(c, reset_ids[j], reset_found, visible)
+		}
+		if found {
+			ok &= same(c, id, entry.kind, tm.EntryKind.Gauge)
+			ok &= same(c, id, entry.enabled, false)
+			ok &= same(c, id, entry.checked, false)
+			for actual, index in v.entries {
+				if actual.id == id {
+					ok &= same(c, "vendor order", index > last_index, true)
+					last_index = index
+				}
+			}
+			chart := charts[j]
+			if chart == 7 || chart == 10 || chart == 11 {
+				label := " ‒‒% Credit"
+				if input.used[chart] != 0 {
+					remaining := clamp(100 - input.used[chart], 0, 100)
+					pad := "" if remaining >= 100 else (" " if remaining >= 10 else "  ")
+					label = fmt.tprintf("%s%d%% Credit", pad, remaining)
+				}
+				ok &= same(c, id, entry.label, label)
+			}
+		}
+	}
 	ok &= same(c, "title", v.title, TITLES[want.title % 5])
 	ok &= same(c, "tip", len(v.tooltip) != 0, want.tip)
 	for i in 0 ..< CHART_IDS {
@@ -437,12 +515,12 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs) -> bool {
 		if en, found := find_entry(v, PIE_ID[i]); found {
 			ok &= same(c, PIE_ID[i], en.enabled, want.pen & bit != 0)
 		} else {
-			ok &= same(c, PIE_ID[i], false, true)
+			ok &= same(c, PIE_ID[i], false, i < 10)
 		}
 		if en, found := find_entry(v, RATIO_ID[i]); found {
 			ok &= same(c, RATIO_ID[i], en.checked, want.rck & bit != 0)
 		} else {
-			ok &= same(c, RATIO_ID[i], false, true)
+			ok &= same(c, RATIO_ID[i], false, i < 10)
 		}
 	}
 	flag :: proc(v: tm.View, id: string) -> (checked, enabled, present: bool) {
@@ -463,14 +541,18 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs) -> bool {
 	ok &= same(c, "ap", ap, want.ap)
 	dash, _ := find_entry(v, "open_dashboard")
 	ok &= same(c, "dash", dash.label, "Dashboard")
-	hc, _ := find_entry(v, "vendor_hdr_claude")
-	ok &= same(c, "h-claude", hc.label, "Claude Code — Unavailable" if want.h == 2 else "Claude Code")
-	hx, _ := find_entry(v, "vendor_hdr_codex")
-	ok &= same(c, "h-codex", hx.label, "Codex" if want.h == 0 else "Codex — Unavailable")
-	g, _ := find_entry(v, "vendor_gauge_claude_weekly")
-	ok &= same(c, "rem", g.label, REM_LABELS[want.rem % 3])
-	rs, _ := find_entry(v, "vendor_reset_claude_weekly")
-	ok &= same(c, "rs", rs.label, RESET_LABELS[want.rs % 3])
+	if hc, found := find_entry(v, "vendor_hdr_claude"); found {
+		ok &= same(c, "h-claude", hc.label, "Claude Code — Unavailable" if want.h == 2 else "Claude Code")
+	}
+	if hx, found := find_entry(v, "vendor_hdr_codex"); found {
+		ok &= same(c, "h-codex", hx.label, "Codex" if want.h == 0 else "Codex — Unavailable")
+	}
+	if g, found := find_entry(v, "vendor_gauge_claude_weekly"); found {
+		ok &= same(c, "rem", g.label, REM_LABELS[want.rem % 3])
+	}
+	if rs, found := find_entry(v, "vendor_reset_claude_weekly"); found {
+		ok &= same(c, "rs", rs.label, RESET_LABELS[want.rs % 3])
+	}
 	if want.closed {
 		for en in v.entries {
 			if en.enabled {
@@ -523,6 +605,8 @@ replay_file :: proc(path: string, m: ^tm.Model, scratch: []u8) -> bool {
 		return false
 	}
 	tm.invalidate(m)
+	current_input: Inp
+	oracle: Strip_Oracle
 	for item, idx in states {
 		defer free_all(context.temp_allocator)
 		row, is_row := item.(Row)
@@ -546,21 +630,26 @@ replay_file :: proc(path: string, m: ^tm.Model, scratch: []u8) -> bool {
 				fmt.eprintln(path, "state", idx, "unknown action tag", want.tag)
 				return false
 			}
-			if got.res != want.res {
-				fmt.eprintfln("%s: state %d %s: result got %q, model %q", path, idx, want.tag, got.res, want.res)
+			strip_oracle_step(&oracle, want, got.res)
+			if want.tag == "Update" && (got.res == "Ok" || got.res == "NoChange") { current_input = want.u }
+			// Report result and changes together: a dropped dirty component also
+			// turns an Ok update into NoChange, and both observations are evidence.
+			res_bad := got.res != want.res
+			chg_bad := u32(transmute(u8)got.changes) != want.chg
+			if res_bad || chg_bad {
+				if chg_bad {
+					fmt.eprintfln("%s: state %d %s: changes got %b, model %b", path, idx, want.tag, u32(transmute(u8)got.changes), want.chg)
+				}
+				if res_bad {
+					fmt.eprintfln("%s: state %d %s: result got %q, model %q", path, idx, want.tag, got.res, want.res)
+				}
 				return false
 			}
-			g_compares += 1
-			if u32(transmute(u8)got.changes) != want.chg {
-				fmt.eprintfln("%s: state %d %s: changes got %b, model %b", path, idx, want.tag, u32(transmute(u8)got.changes), want.chg)
-				return false
-			}
-			g_compares += 1
+			g_compares += 2
 			iname := fmt.tprintf("%v", got.intent.kind)
 			imask := abstract_mask(got.intent.mask)
-			flag_kinds := iname == "SetLaunchAtLogin" || iname == "SetShowCost" || iname == "SetBudgetDisplay"
 			mask_kinds := iname == "SetPieMask" || iname == "SetRatioMask" || iname == "SetBudgetDisplay"
-			if iname != want.it.k || (flag_kinds && got.intent.flag != want.it.flag) || (mask_kinds && imask != want.it.mask) || (!mask_kinds && got.intent.mask != 0) {
+			if iname != want.it.k || (got.intent.flag != want.it.flag) || (mask_kinds && imask != want.it.mask) || (!mask_kinds && got.intent.mask != 0) {
 				fmt.eprintfln(
 					"%s: state %d %s: intent got %s flag=%v mask=%b, model %s flag=%v mask=%b",
 					path, idx, want.tag, iname, got.intent.flag, imask, want.it.k, want.it.flag, want.it.mask,
@@ -578,7 +667,7 @@ replay_file :: proc(path: string, m: ^tm.Model, scratch: []u8) -> bool {
 			return false
 		}
 		if want.life >= 2 {
-			if !check_obs(m, Ctx{path, idx, want.tag}, want.obs) {
+			if !check_obs(m, Ctx{path, idx, want.tag}, want.obs, current_input, &oracle) {
 				return false
 			}
 		}

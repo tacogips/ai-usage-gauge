@@ -387,7 +387,7 @@ activate_id_may_borrow_the_current_view :: proc(t: ^testing.T) {
 }
 
 @(test)
-late_failure_keeps_last_good_state_and_hidden_input_survives_rollback :: proc(t: ^testing.T) {
+late_exhaustion_retains_hidden_bank :: proc(t: ^testing.T) {
 	f := efix_make(43)
 	defer efix_free(f)
 	provs: [1]Provider
@@ -398,22 +398,42 @@ late_failure_keeps_last_good_state_and_hidden_input_survives_rollback :: proc(t:
 	// rendering succeeds, the generation cannot advance.
 	hidden := [1]Provider{provs[0]}
 	hidden[0].weekly.remaining = OptF64{true, 60}
+	hidden[0].weekly.used = OptF64{true, 60}
 	changed := inp
 	changed.providers = hidden[:]
 	changed.cycle = uw.Cycle{kind = .Weekly}
 	f.m.generation = max(u64)
+	before, _ := view(f.m)
+	owned := new(Slot)
+	defer free(owned)
+	owned^ = f.m.slots[f.m.slot]
 	err, ch := update(f.m, &changed, es(f))
 	testing.expect_value(t, err, Error.GenerationExhausted)
 	testing.expect_value(t, ch, Changes{})
 	v, _ := view(f.m)
 	testing.expect_value(t, v.generation, max(u64))
+	testing.expect_value(t, v.instance, before.instance)
+	testing.expect_value(t, v.pie_mask, before.pie_mask)
+	testing.expect_value(t, v.closed, before.closed)
+	// The slot owns all published strings, entries, and both image densities.
+	testing.expect(t, mem.compare(mem.slice_ptr((^u8)(owned), size_of(Slot)), mem.slice_ptr((^u8)(&f.m.slots[f.m.slot]), size_of(Slot))) == 0)
 	testing.expect_value(t, elabel(t, f, "budget_summary"), "Daily spent $2.50 / $10.00")
 	// The test lowers the token, the last good state must be intact.
 	f.m.generation = 10
-	testing.expect_value(t, update_ok(t, f, &inp), Changes{})
-	activation_err, _, intent := activate(f.m, 43, 10, "pie_claude_5h", es(f))
+	activation_err, _, intent := activate(f.m, 43, 10, "pie_claude_weekly", es(f))
 	testing.expect_value(t, activation_err, Error.None)
-	testing.expect_value(t, intent.mask, BUDGET_BIT | CHARTS[1].bit)
+	testing.expect_value(t, intent.mask, BUDGET_BIT | CHARTS[2].bit)
+	// Compare the public strip with an independently published safe reading.
+	reference := efix_make(44)
+	defer efix_free(reference)
+	update_ok(t, reference, &inp)
+	rv, _ := view(reference.m)
+	ref_err, _, _ := activate(reference.m, 44, rv.generation, "pie_claude_weekly", es(reference))
+	testing.expect_value(t, ref_err, Error.None)
+	rv, _ = view(reference.m)
+	v, _ = view(f.m)
+	testing.expect(t, mem.compare(v.strip.px1, rv.strip.px1) == 0)
+	testing.expect(t, mem.compare(v.strip.px2, rv.strip.px2) == 0)
 	testing.expect_value(t, elabel(t, f, "budget_summary"), "Daily spent $2.50 / $10.00")
 	// The previously rejected input applies now and its hidden value shows
 	// once the menu reveals it.
@@ -516,6 +536,7 @@ credit_rows_and_status_values_are_independent :: proc(t: ^testing.T) {
 	inp.pie_mask = 1<<13
 	update_ok(t,f,&inp)
 	v,_ := view(f.m)
+	testing.expect_value(t, v.pie_mask, u32(1 << 13))
 	_,has_codex := eentry(v,"vendor_gauge_codex_credit")
 	_,has_claude := eentry(v,"vendor_gauge_claude_credit")
 	testing.expect(t,has_claude && !has_codex)
@@ -525,6 +546,26 @@ credit_rows_and_status_values_are_independent :: proc(t: ^testing.T) {
 	inp.menu_mask = 0
 	update_ok(t,f,&inp)
 	next,_ := view(f.m)
+	testing.expect_value(t, next.pie_mask, u32(1 << 13))
 	_,visible := eentry(next,"vendor_gauge_claude_credit")
 	testing.expect(t,!visible && next.strip.w2 == v.strip.w2)
+}
+
+@(test)
+unrenderable_negative_credit_does_not_dirty_strip :: proc(t: ^testing.T) {
+	f := efix_make(91)
+	defer efix_free(f)
+	inp := einput()
+	inp.response_present = true
+	inp.ratio_mask = 1 << 9
+	inp.pie_mask = 0
+	inp.menu_mask = 0
+	inp.show_cost = false
+	provs := [1]Provider{{key = .Kiro, credits = Credits{present = true, enabled = true, balance = OptF64{true, 1e25}}}}
+	inp.providers = provs[:]
+	update_ok(t, f, &inp)
+	gen := f.m.generation
+	provs[0].credits.balance.value = -1e25
+	testing.expect_value(t, update_ok(t, f, &inp), Changes{})
+	testing.expect_value(t, f.m.generation, gen)
 }

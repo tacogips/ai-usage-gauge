@@ -930,6 +930,7 @@ view_of :: proc(s: ^Slot, instance, generation: u64) -> View {
 	v := View {
 		instance    = instance,
 		generation  = generation,
+		pie_mask    = s.pie_mask,
 		title       = slot_text(s, s.title),
 		tooltip     = slot_text(s, s.tooltip),
 		diagnostics = slot_text(s, s.diag),

@@ -447,16 +447,19 @@ ALL_CHANGES :: Changes{.Title, .Tooltip, .StripKey, .BudgetSummary, .VendorRows,
 // ---------------------------------------------------------------- commit
 
 // Renders bank `ib` into the inactive slot and publishes it when anything
-// changed (or `force`). On any failure the published state is untouched.
+// changed or a dashboard focus was requested. On failure publication is untouched.
 @(private)
-commit :: proc(m: ^Model, ib: u8, scratch: []u8, force: bool) -> (Error, Changes) {
+commit :: proc(m: ^Model, ib: u8, scratch: []u8, dashboard_focus: bool) -> (Error, Changes) {
 	first := m.state == .Init
 	is := u8(0) if first else 1 - m.slot
 	if e := render(&m.banks[ib], &m.slots[is], scratch[:PLANES_BYTES]); e != .None {
 		return e, {}
 	}
 	changes := ALL_CHANGES if first else slot_diff(&m.slots[m.slot], &m.slots[is])
-	if changes == {} && !force {
+	if !first && (dashboard_focus || m.banks[m.bank].inp.dashboard_open != m.banks[ib].inp.dashboard_open) {
+		changes += {.Controls}
+	}
+	if changes == {} {
 		m.bank = ib // hidden inputs may differ; the projection did not
 		return .None, {}
 	}
@@ -617,7 +620,7 @@ activate :: proc(m: ^Model, instance, generation: u64, id: string, scratch: []u8
 	if !mutates {
 		return .None, {}, meta.intent
 	}
-	e, changes := commit(m, ib, scratch, true)
+	e, changes := commit(m, ib, scratch, meta.act == .Dashboard)
 	if e != .None {
 		return e, {}, {}
 	}

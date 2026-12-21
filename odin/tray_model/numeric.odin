@@ -209,6 +209,20 @@ cents_of :: proc(d: uw.Decimal) -> (cents: u128, neg: bool) {
 // Uses up to 310 ASCII bytes. Returns the new length or -1.
 @(private)
 put_f64_round0 :: proc(out: []u8, at: int, x: f64) -> int {
+	if at < 0 || at > len(out) {
+		return -1
+	}
+	tmp: [320]u8
+	n := put_f64_round0_into(tmp[:], 0, x)
+	if n < 0 || n > len(out) - at {
+		return -1
+	}
+	copy(out[at:at+n], tmp[:n])
+	return at + n
+}
+
+@(private)
+put_f64_round0_into :: proc(out: []u8, at: int, x: f64) -> int {
 	bits := transmute(u64)x
 	neg := bits >> 63 == 1
 	ex := int((bits >> 52) & 0x7FF)

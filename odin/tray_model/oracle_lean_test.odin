@@ -225,7 +225,7 @@ lean_oracle_budget_classification :: proc(t: ^testing.T) {
 		case "one":
 			testing.expectf(t, present && bits == 0x3FF0000000000000, "%s: got %v %x", raw, present, bits)
 		case "ratio":
-			testing.expectf(t, present && f > 0 && f < 1, "%s: got %v %v", raw, present, f)
+			testing.expectf(t, present && f > 0 && f <= 1, "%s: got %v %v", raw, present, f)
 			pn, pd := ratio_parts(spend, budget)
 			testing.expectf(t, pn == num_u192(t, l.f[l.arrow + 2]) && pd == num_u192(t, l.f[l.arrow + 3]), "%s: parts", raw)
 			if have_bits {

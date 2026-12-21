@@ -214,6 +214,7 @@ Changes :: bit_set[Change; u8]
 View :: struct {
 	instance:   u64,
 	generation: u64,
+	pie_mask:   u32, // normalized selection, including Settings-only charts
 	title:      string,
 	tooltip:    string,
 	diagnostics: string, // read-only used-rate lines, LF separated, outside the menu

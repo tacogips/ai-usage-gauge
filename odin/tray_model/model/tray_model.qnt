@@ -48,17 +48,19 @@
 //          it:  value intent {k, flag, mask}
 module tray_model {
   pure val MAX_GEN = 5
-  pure val CHARTS = 0.to(3)
+  pure val CHARTS = 0.to(11)
+  pure val MENU_CHARTS = 0.to(9)
+  pure val BASE_CHARTS = 0.to(3)
   pure val ALLCH = 0.to(7)
 
-  type Inp = { ratio: Set[int], co: bool, sc: bool, dash: bool, cu: int, lg: int, sm: int, pv: int, tk: int, er: bool }
+  type Inp = { ratio: Set[int], co: bool, sc: bool, dash: bool, cu: int, lg: int, sm: int, pv: int, tk: int, er: bool, menu: Set[int], used: List[int] }
   type Intent = { k: str, flag: bool, mask: Set[int] }
   type Last = { tag: str, a: int, b: int, c: int, s: Set[int], u: Inp, res: str, chg: Set[int], it: Intent }
   type Item = { sel: bool, icon: bool, txt: bool, f: int }
-  type Key = { un: bool, er: bool, i0: Item, i1: Item, i2: Item, i3: Item }
-  type Vend = { h: int, rem: int, rs: int }
+  type Key = { un: bool, er: bool, i0: Item, i1: Item, i2: Item, i3: Item, i4: Item, i5: Item, i6: Item, i7: Item, i8: Item, i9: Item, i10: Item, i11: Item }
+  type Vend = { h: int, rem: int, rs: int, menu: Set[int], credit7: int, credit10: int, credit11: int }
   type Ctrl = { dash: bool, cu: int, lg: int, sc: bool, b: bool, ratio: Set[int], pie: Set[int], closed: bool }
-  type Stru = { ap: bool, er: bool, cust: bool, pie: Set[int] }
+  type Stru = { ap: bool, er: bool, cust: bool, pie: Set[int], menu: Set[int] }
   type Proj = { title: int, tip: bool, key: Key, summ: int, vend: Vend, ctrl: Ctrl, diag: bool, stru: Stru }
   type Obs = {
     pen: Set[int], rck: Set[int], cck: bool, sc: bool, ud: bool, ude: bool, lck: bool, len: bool,
@@ -73,7 +75,7 @@ module tray_model {
   var obs: Obs
   var last: Last
 
-  pure val INP0: Inp = { ratio: Set(0), co: false, sc: true, dash: false, cu: 0, lg: 0, sm: 1, pv: 0, tk: 0, er: false }
+  pure val INP0: Inp = { ratio: Set(0), co: false, sc: true, dash: false, cu: 0, lg: 0, sm: 1, pv: 0, tk: 0, er: false, menu: 1.to(11), used: List(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12) }
   pure val NOINTENT: Intent = { k: "None", flag: false, mask: Set() }
 
   pure def norm(s: Set[int]): Set[int] = if (s.size() == 0) Set(0) else s
@@ -94,7 +96,7 @@ module tray_model {
   pure def fracOf(r: Inp, c: int): int =
     if (c == 0) r.sm
     else if (c == 2) (if (r.pv == 1) 1 else if (r.pv == 2) 2 else 0)
-    else 0
+    else r.used[c]
 
   pure def textReq(r: Inp, c: int): bool = if (c == 0) bOn(r) else r.ratio.contains(c)
   pure def hasFrac(r: Inp, c: int): bool = fracOf(r, c) != 0
@@ -112,12 +114,17 @@ module tray_model {
   pure def projOf(p: Set[int], r: Inp, closed: bool): Proj = {
     title: titleC(r),
     tip: r.er,
-    key: { un: r.sm == 0, er: r.er, i0: itemOf(p, r, 0), i1: itemOf(p, r, 1), i2: itemOf(p, r, 2), i3: itemOf(p, r, 3) },
+    key: { un: r.sm == 0, er: r.er, i0: itemOf(p, r, 0), i1: itemOf(p, r, 1), i2: itemOf(p, r, 2), i3: itemOf(p, r, 3), i4: itemOf(p, r, 4), i5: itemOf(p, r, 5), i6: itemOf(p, r, 6), i7: itemOf(p, r, 7), i8: itemOf(p, r, 8), i9: itemOf(p, r, 9), i10: itemOf(p, r, 10), i11: itemOf(p, r, 11) },
     summ: if (r.sm == 0) 0 else 1,
-    vend: { h: vendH(r), rem: vendRem(r), rs: vendRs(r) },
+    vend: { h: if (r.menu.size() > 0) vendH(r) else 0,
+      rem: if (r.menu.contains(2)) vendRem(r) else 0,
+      rs: if (r.menu.contains(2)) vendRs(r) else 0, menu: r.menu,
+      credit7: if (r.menu.contains(7)) r.used[7] else 0,
+      credit10: if (r.menu.contains(10)) r.used[10] else 0,
+      credit11: if (r.menu.contains(11)) r.used[11] else 0 },
     ctrl: { dash: r.dash, cu: r.cu, lg: r.lg, sc: r.sc, b: bOn(r), ratio: r.ratio, pie: p, closed: closed },
     diag: r.pv == 1 or r.pv == 2,
-    stru: { ap: r.lg == 2, er: r.er, cust: r.cu != 0, pie: p },
+    stru: { ap: r.lg == 2, er: r.er, cust: r.cu != 0, pie: p, menu: r.menu },
   }
 
   // Dirty components: one bit per differing component.
@@ -135,9 +142,15 @@ module tray_model {
   pure def chgOf(p0: Set[int], r0: Inp, c0: bool, p1: Set[int], r1: Inp, c1: bool): Set[int] =
     diffs(projOf(p0, r0, c0), projOf(p1, r1, c1))
 
+  // Vendor sections contain two fixed entries each. Regular gauges have a
+  // reset row; compact credit gauges have no reset row.
+  pure def menuCount(menu: Set[int], approval: bool): int =
+    33 + 2 * Set(Set(1, 2, 10), Set(3, 4, 11), Set(5, 6), Set(8, 9), Set(7)).filter(s => s.intersect(menu).size() > 0).size()
+      + 2 * menu.intersect(1.to(9)).size() + menu.intersect(Set(10, 11)).size() + (if (approval) 1 else 0)
+
   pure def obsOf(p: Set[int], r: Inp, closed: bool): Obs = {
-    pen: if (closed) Set() else if (p.size() == 1) CHARTS.exclude(p) else CHARTS,
-    rck: (if (bOn(r)) Set(0) else Set()).union(r.ratio.exclude(Set(0))),
+    pen: if (closed) Set() else if (p.size() == 1) MENU_CHARTS.exclude(p) else MENU_CHARTS,
+    rck: (if (bOn(r)) Set(0) else Set()).union(r.ratio.intersect(MENU_CHARTS).exclude(Set(0))),
     cck: not(bOn(r)),
     sc: r.sc,
     ud: r.cu == 0,
@@ -146,7 +159,7 @@ module tray_model {
     len: not(closed) and r.lg != 2,
     ap: r.lg == 2,
     dash: r.dash,
-    n: if (r.lg == 2) 62 else 61,
+    n: menuCount(r.menu, r.lg == 2),
     title: titleC(r),
     tip: r.er,
     h: vendH(r),
@@ -190,7 +203,8 @@ module tray_model {
     pie' = np,
     inp' = ni,
     obs' = obsOf(np, ni, nclosed),
-    last' = mkLast(tag, a, b, c, Set(), ni, "Ok", chgOf(pie, inp, life == 3, np, ni, nclosed), it),
+    last' = mkLast(tag, a, b, c, Set(), ni, "Ok",
+      chgOf(pie, inp, life == 3, np, ni, nclosed).union(if (tag == "Click" and c == 0) Set(5) else Set()), it),
   }
 
   action doInit(i: int): bool =
@@ -212,6 +226,7 @@ module tray_model {
   action doUpdate(sel: Set[int], ni: Inp): bool =
     if (life == 0) keepFull("Update", 0, 0, 0, sel, ni, "Uninitialized")
     else if (life == 3) keepFull("Update", 0, 0, 0, sel, ni, "Closed")
+    else if (ni.cu == 3) keepFull("Update", 0, 0, 0, sel, ni, "InvalidInput")
     else if (life == 1) all {
       life' = 2,
       instance' = instance,
@@ -244,16 +259,20 @@ module tray_model {
   action upd(sel: Set[int]): bool = doUpdate(sel, INP0)
 
   // activate a pie checkbox for `chart`. Check order matches the Odin code.
-  action doToggle(inst: int, g: int, chart: int): bool =
-    if (life == 0) keep("Toggle", inst, g, chart, "Uninitialized")
-    else if (life == 1) keep("Toggle", inst, g, chart, "Unpublished")
-    else if (life == 3) keep("Toggle", inst, g, chart, "Closed")
-    else if (inst != instance) keep("Toggle", inst, g, chart, "ForeignInstance")
-    else if (g != gen) keep("Toggle", inst, g, chart, "StaleGeneration")
-    else if (not(CHARTS.contains(chart))) keep("Toggle", inst, g, chart, "UnknownAction")
-    else if (pie.contains(chart) and pie.size() == 1) keep("Toggle", inst, g, chart, "DisabledAction")
-    else if (gen >= MAX_GEN) keep("Toggle", inst, g, chart, "GenerationExhausted")
-    else advance("Toggle", inst, g, chart, flip(pie, chart), inp, false, mkIntent("SetPieMask", false, flip(pie, chart)))
+  pure def toggleChart(code: int): int = if (code <= 3) code else if (code >= 5 and code <= 12) code - 1 else -1
+
+  action doToggle(inst: int, g: int, code: int): bool = {
+    val chart = toggleChart(code)
+    if (life == 0) keep("Toggle", inst, g, code, "Uninitialized")
+    else if (life == 1) keep("Toggle", inst, g, code, "Unpublished")
+    else if (life == 3) keep("Toggle", inst, g, code, "Closed")
+    else if (inst != instance) keep("Toggle", inst, g, code, "ForeignInstance")
+    else if (g != gen) keep("Toggle", inst, g, code, "StaleGeneration")
+    else if (not(MENU_CHARTS.contains(chart))) keep("Toggle", inst, g, code, "UnknownAction")
+    else if (pie.contains(chart) and pie.size() == 1) keep("Toggle", inst, g, code, "DisabledAction")
+    else if (gen >= MAX_GEN) keep("Toggle", inst, g, code, "GenerationExhausted")
+    else advance("Toggle", inst, g, code, flip(pie, chart), inp, false, mkIntent("SetPieMask", false, flip(pie, chart)))
+  }
 
   // activate quit: terminal; the final generation stays readable.
   action doQuit(inst: int, g: int): bool =
@@ -285,19 +304,21 @@ module tray_model {
     last' = mkLast(tag, a, b, c, Set(), inp, "Ok", Set(), it),
   }
 
+  pure def clickChart(k: int): int = if (k <= 8) k - 5 else k - 9
+
   pure def clickNext(r: Inp, k: int): Inp =
     if (k == 0) { ...r, dash: true }
     else if (k == 1) { ...r, cu: 0 }
     else if (k == 3) { ...r, sc: not(r.sc) }
     else if (k == 4 or k == 5) { ...r, ratio: (if (bOn(r)) r.ratio.exclude(Set(0)) else r.ratio.union(Set(0))), co: bOn(r) }
-    else { ...r, ratio: flip(r.ratio, k - 5) }
+    else { ...r, ratio: flip(r.ratio, clickChart(k)) }
 
   pure def clickIntent(r: Inp, k: int): Intent =
     if (k == 0) mkIntent("OpenDashboard", false, Set())
     else if (k == 1) mkIntent("ClearRefreshOverride", false, Set())
     else if (k == 3) mkIntent("SetShowCost", not(r.sc), Set())
     else if (k == 4 or k == 5) mkIntent("SetBudgetDisplay", bOn(r), clickNext(r, k).ratio)
-    else mkIntent("SetRatioMask", false, flip(r.ratio, k - 5))
+    else mkIntent("SetRatioMask", false, flip(r.ratio, clickChart(k)))
 
   // activate any row other than the pie checkboxes, quit and refresh.
   action doClick(inst: int, g: int, k: int): bool =
@@ -306,7 +327,7 @@ module tray_model {
     else if (life == 3) keep("Click", inst, g, k, "Closed")
     else if (inst != instance) keep("Click", inst, g, k, "ForeignInstance")
     else if (g != gen) keep("Click", inst, g, k, "StaleGeneration")
-    else if (k < 0 or k > 11) keep("Click", inst, g, k, "UnknownAction")
+    else if (k < 0 or k == 12 or k > 18) keep("Click", inst, g, k, "UnknownAction")
     else if (k == 11 and inp.lg != 2) keep("Click", inst, g, k, "UnknownAction")
     else if (k == 10 or k == 11) keep("Click", inst, g, k, "DisabledAction")
     else if (k == 1 and inp.cu == 0) keep("Click", inst, g, k, "DisabledAction")
@@ -325,8 +346,13 @@ module tray_model {
   }
 
   action stepUpdate = {
-    nondet n = CHARTS.powerset().oneOf()
-    nondet r = CHARTS.powerset().oneOf()
+    nondet n0 = BASE_CHARTS.powerset().oneOf()
+    nondet r0 = BASE_CHARTS.powerset().oneOf()
+    nondet extra = 4.to(11).oneOf()
+    nondet includePie = Set(false, true).oneOf()
+    nondet includeRatio = Set(false, true).oneOf()
+    val n = if (includePie) n0.union(Set(extra)) else n0
+    val r = if (includeRatio) r0.union(Set(extra)) else r0
     nondet co = Set(false, true).oneOf()
     nondet sc = Set(false, true).oneOf()
     nondet d = Set(false, true).oneOf()
@@ -336,7 +362,7 @@ module tray_model {
     nondet pv = 0.to(3).oneOf()
     nondet tk = 0.to(2).oneOf()
     nondet er = Set(false, true).oneOf()
-    doUpdate(n, { ratio: r, co: co, sc: sc, dash: d, cu: cu, lg: lg, sm: sm, pv: pv, tk: tk, er: er })
+    doUpdate(n, { ratio: r, co: co, sc: sc, dash: d, cu: cu, lg: lg, sm: sm, pv: pv, tk: tk, er: er, menu: INP0.menu, used: INP0.used })
   }
 
   // One field of the current input changes: reset-only ticks, sample and
@@ -361,7 +387,7 @@ module tray_model {
   action stepToggle = {
     nondet i = Set(instance, 1, 2).oneOf()
     nondet g = Set(gen, gen + 1, 0).oneOf()
-    nondet c = 0.to(4).oneOf()
+    nondet c = 0.to(12).oneOf()
     doToggle(i, g, c)
   }
 
@@ -380,7 +406,7 @@ module tray_model {
   action stepClick = {
     nondet i = Set(instance, 1, 2).oneOf()
     nondet g = Set(gen, gen + 1, 0).oneOf()
-    nondet k = 0.to(12).oneOf()
+    nondet k = 0.to(20).oneOf()
     doClick(i, g, k)
   }
 
@@ -455,13 +481,17 @@ module tray_model {
   val inertOkKeepsGeneration = (last.res == "Ok" and last.tag == "Refresh") implies last.chg.size() == 0
 
   // Published menu state is a function of the model state only.
-  val soleSelectedPieDisabled = (life == 2 and pie.size() == 1) implies obs.pen == CHARTS.exclude(pie)
+  val soleSelectedPieDisabled = (life == 2 and pie.size() == 1) implies obs.pen == MENU_CHARTS.exclude(pie)
   val closedDisablesActions = (life == 3) implies (obs.pen.size() == 0 and not(obs.ude) and not(obs.len) and obs.closed)
-  val approvalRowMatches = (life >= 2) implies (obs.ap == (inp.lg == 2) and obs.n == (if (inp.lg == 2) 62 else 61))
+  val approvalRowMatches = (life >= 2) implies (obs.ap == (inp.lg == 2) and obs.n == menuCount(inp.menu, inp.lg == 2))
+  val vendorMenuCounts = menuCount(1.to(11), false) == 63 and menuCount(1.to(9).exclude(Set(7)), false) == 57 and
+    menuCount(Set(7, 10, 11), false) == 43 and menuCount(Set(), false) == 33 and
+    menuCount(1.to(11), true) == 64 and menuCount(1.to(9).exclude(Set(7)), true) == 58 and
+    menuCount(Set(7, 10, 11), true) == 44 and menuCount(Set(), true) == 34
   val budgetCoupling = (life >= 2) implies ((obs.rck.contains(0) == bOn(inp)) and obs.cck == not(bOn(inp)))
   val safe = genBounded and publishedHasGeneration and pieNonempty and instanceSetOnceInit and
     acceptedChangesNonempty and noChangeIsClean and rejectedIsInert and inertOkKeepsGeneration and
-    soleSelectedPieDisabled and closedDisablesActions and approvalRowMatches and budgetCoupling
+    soleSelectedPieDisabled and closedDisablesActions and approvalRowMatches and vendorMenuCounts and budgetCoupling
 
   // Witnesses: each must be violated by some trace, proving the outcome reachable.
   val noOk = last.res != "Ok"
@@ -486,7 +516,7 @@ module tray_model {
   run acceptedToggleRun =
     init.then(doInit(1)).then(upd(Set(0))).then(doToggle(1, 1, 1))
       .then(doEnd("AcceptedToggle"))
-      .expect(last.res == "AcceptedToggle" and gen == 2 and pie == Set(0, 1) and obs.pen == CHARTS)
+      .expect(last.res == "AcceptedToggle" and gen == 2 and pie == Set(0, 1) and obs.pen == MENU_CHARTS)
 
   run lastPieRun =
     init.then(doInit(1)).then(upd(Set(0)))
@@ -497,7 +527,7 @@ module tray_model {
     init.then(doInit(1)).then(upd(Set(2)))
       .then(doToggle(1, 1, 2))
       .then(doEnd("LastPie"))
-      .expect(last.res == "LastPie" and gen == 1 and obs.pen == CHARTS.exclude(Set(2)))
+      .expect(last.res == "LastPie" and gen == 1 and obs.pen == MENU_CHARTS.exclude(Set(2)))
 
   run staleAfterAcceptRun =
     init.then(doInit(1)).then(upd(Set(0, 1)))
@@ -601,7 +631,7 @@ module tray_model {
       .then(doUpdate(Set(0), { ...INP0, lg: 0 }))
       .then(doClick(1, 2, 2))
       .then(doEnd("Approval"))
-      .expect(last.res == "Approval" and gen == 2 and obs.len and not(obs.ap) and obs.n == 61)
+      .expect(last.res == "Approval" and gen == 2 and obs.len and not(obs.ap) and obs.n == 63)
 
   run customRefreshClearRun =
     init.then(doInit(1)).then(doUpdate(Set(0), { ...INP0, cu: 1 }))
@@ -622,4 +652,52 @@ module tray_model {
       .then(doClick(1, 2, 0))
       .then(doEnd("DashboardReopen"))
       .expect(last.res == "DashboardReopen" and gen == 3 and inp.dash)
+  // Extended dispatch retains the original unknown action slot.
+  run sparseToggleRun =
+    init.then(doInit(1)).then(upd(Set(0, 11)))
+      .then(doToggle(1, 1, 5))
+      .expect(last.res == "Ok" and pie == Set(0, 4, 11) and last.it.mask == Set(0, 4, 11))
+
+  run sparseRatioRun =
+    init.then(doInit(1)).then(doUpdate(Set(0), { ...INP0, ratio: Set(0, 11) }))
+      .then(doClick(1, 1, 13))
+      .expect(last.res == "Ok" and inp.ratio == Set(0, 4, 11) and last.it.mask == Set(0, 4, 11))
+
+  run creditMenuRun =
+    init.then(doInit(1))
+      .then(doUpdate(Set(10), { ...INP0, menu: Set(), ratio: Set(11) }))
+      .expect(pie == Set(10) and inp.ratio == Set(11) and obs.n == 33 and
+        projOf(pie, inp, false).key.i10.f == 11 and projOf(pie, inp, false).key.i11.f == 12)
+
+  // Budget alone in the strip isolates the visible credit gauge from StripKey.
+  run visibleCreditUpdateRun =
+    init.then(doInit(1))
+      .then(doUpdate(Set(0), { ...INP0, menu: Set(10) }))
+      .then(doUpdate(Set(0), { ...INP0, menu: Set(10), used: List(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 80, 12) }))
+      .expect(last.res == "Ok" and last.chg == Set(4) and gen == 2)
+      .then(doEnd("VisibleCreditUpdate"))
+
+  // Settings-only credit charts still affect the strip when vendor rows are hidden.
+  run hiddenCreditUpdateRun =
+    init.then(doInit(1))
+      .then(doUpdate(Set(10), { ...INP0, menu: Set(), ratio: Set(11) }))
+      .then(doUpdate(Set(10), { ...INP0, menu: Set(), ratio: Set(11), used: List(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 10, 80) }))
+      .expect(last.res == "Ok" and last.chg == Set(2) and gen == 2)
+      .then(doEnd("HiddenCreditUpdate"))
+
+  run vendorMasksRun =
+    init.then(doInit(1))
+      .then(doUpdate(Set(0), { ...INP0, menu: 1.to(11) }))
+      .then(doUpdate(Set(0), { ...INP0, menu: 1.to(9).exclude(Set(7)) }))
+      .then(doUpdate(Set(0), { ...INP0, menu: Set(7, 10, 11) }))
+      .then(doUpdate(Set(0), { ...INP0, menu: Set() }))
+      .expect(obs.n == 33 and inp.menu == Set())
+
+  run invalidCustomHoursRun =
+    init.then(doInit(1)).then(upd(Set(0)))
+      .then(doUpdate(Set(1), { ...INP0, cu: 3 }))
+      .expect(last.res == "InvalidInput" and last.chg == Set() and gen == 1 and pie == Set(0))
+      .then(doUpdate(Set(1), INP0))
+      .expect(last.res == "Ok" and gen == 2 and pie == Set(1))
+
 }

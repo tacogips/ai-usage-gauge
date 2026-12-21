@@ -154,27 +154,39 @@ run :: proc() -> int {
 		if st.w2 != 78 || st.h2 != 36 || st.w1 != 39 || st.h1 != 18 || !st.template || len(st.px2) != 78 * 36 * 4 || len(st.px1) != 39 * 18 * 4 {
 			return fail("25%% strip geometry %dx%d / %dx%d template=%v", st.w2, st.h2, st.w1, st.h1, st.template)
 		}
-		icon_ink, glyph_ink := 0, 0
-		for y in 0 ..< 36 {
-			for x in 0 ..< 78 {
-				a := st.px2[(y * 78 + x) * 4 + 3]
-				if a == 0 {
-					continue
-				}
-				if x < 36 {
-					icon_ink += 1
-				} else if x >= 42 {
-					glyph_ink += 1
-					if a != 255 {
-						return fail("non-binary glyph alpha %d at %d,%d", a, x, y)
+		for density in 0 ..< 2 {
+			w, h, icon, gap, cell := 78, 36, 36, 6, 12
+			px := st.px2
+			if density == 1 {
+				w, h, icon, gap, cell = 39, 18, 18, 3, 6
+				px = st.px1
+			}
+			icon_ink := 0
+			fractional: [3]int
+			peak: [3]u8
+			for y in 0 ..< h {
+				for x in 0 ..< w {
+					a := px[(y * w + x) * 4 + 3]
+					if x < icon {
+						if a != 0 { icon_ink += 1 }
+					} else if x < icon + gap {
+						if a != 0 { return fail("ink in gap at %d,%d", x, y) }
+					} else {
+						i := (x - icon - gap) / cell
+						if a > 0 && a < 255 { fractional[i] += 1 }
+						if a > peak[i] { peak[i] = a }
 					}
-				} else {
-					return fail("ink in the gap at %d,%d", x, y)
+					if density == 1 {
+						i := ((y * 2) * 78 + x * 2) * 4 + 3
+						sum := int(st.px2[i]) + int(st.px2[i+4]) + int(st.px2[i+78*4]) + int(st.px2[i+78*4+4])
+						if int(a) != (sum + 2) / 4 { return fail("downsample mismatch at %d,%d", x, y) }
+					}
 				}
 			}
-		}
-		if icon_ink == 0 || glyph_ink == 0 {
-			return fail("25%% strip has no ink: icon %d glyph %d", icon_ink, glyph_ink)
+			if icon_ink == 0 { return fail("strip has no icon ink") }
+			for i in 0 ..< 3 {
+				if fractional[i] < 2 || peak[i] < 160 { return fail("glyph %d lacks coverage at density %d", i, density) }
+			}
 		}
 	}
 
