@@ -26,7 +26,9 @@ and bounded below by MIN_TESTS, so deleting a test fails the run.
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import importlib.util
 import json
 import os
 import re
@@ -36,6 +38,7 @@ import socket
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -53,6 +56,9 @@ TEST_FLAGS = [
 ]
 LEAK_RE = re.compile(r"leak|bad free|double free|use after free|out of bounds|bad memory|panic|assertion failed", re.I)
 MODES = (("debug", "-debug"), ("speed", "-o:speed"))
+QUINT_RUNTIMES = ("rust-evaluator-v0.8.0", "apalache-dist-0.62.4")
+# Installed Quint runtimes, captured at import time before any HOME override.
+QUINT_SOURCE = Path(os.path.expanduser("~")) / ".quint"
 
 # Bare -vet also vets upstream quint-odin and dependency test files, which fail under the
 # pinned compiler and are not editable here. Vet only the packages this directory owns.
@@ -579,6 +585,149 @@ def verify_native(case: str, log: str) -> list[str]:
     return p
 
 
+# ---- Quint tool staging: one private, disposable tree per invocation ---------------------
+
+class QuintScratchError(RuntimeError):
+    """Quint tools are missing or incomplete, or scratch could not be released."""
+
+
+def _odin_paths():
+    spec = importlib.util.spec_from_file_location("odin_paths", ROOT / "scripts" / "odin_paths.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _entries(tree: Path) -> list[Path]:
+    return [p for p in tree.rglob("*") if p.is_symlink() or not p.is_dir()]
+
+
+def verify_quint_runtime(sub: str, tree: Path) -> None:
+    """Fail closed unless `tree` is a complete runtime whose links stay inside it."""
+    if not tree.is_dir():
+        raise QuintScratchError(f"preinstalled quint runtime missing: {tree}")
+    base = Path(os.path.realpath(tree))
+    for p in tree.rglob("*"):
+        if p.is_symlink():
+            target = Path(os.path.realpath(p))
+            if target != base and base not in target.parents:
+                raise QuintScratchError(f"quint runtime link escapes {sub}: {p}")
+    files = [p for p in tree.rglob("*") if p.is_file()]
+    if sub.startswith("rust-evaluator"):
+        if not any(os.access(p, os.X_OK) for p in files):
+            raise QuintScratchError(f"quint runtime incomplete: no evaluator executable in {tree}")
+    else:
+        if not any(p.name == "apalache-mc" and os.access(p, os.X_OK) for p in files):
+            raise QuintScratchError(f"quint runtime incomplete: no apalache-mc in {tree}")
+        if not any(p.suffix == ".jar" for p in files):
+            raise QuintScratchError(f"quint runtime incomplete: no jar in {tree}")
+
+
+def _force_rmtree(owned: Path) -> None:
+    def fix(func, path, _exc):
+        if not os.path.islink(path):
+            os.chmod(path, 0o700)
+        func(path)
+    shutil.rmtree(owned, onerror=fix)
+    if os.path.lexists(owned):
+        raise QuintScratchError(f"quint scratch still present after cleanup: {owned.name}")
+
+
+@contextlib.contextmanager
+def quint_scratch(run: "Run", *, runtimes: bool = True, source: Path | None = None):
+    """Yield (child env overrides, work root) for Quint children.
+
+    Allocates one private run.XXXXXXXX under this checkout's configured build
+    directory and removes exactly that directory on every exit path. A release
+    failure is a failure; with another exception active that one stays primary."""
+    source = QUINT_SOURCE if source is None else source
+    paths = _odin_paths()
+    logical = paths.logical_build_dir(ROOT)
+    owned = Path(tempfile.mkdtemp(prefix="run.", dir=paths.build_dir(ROOT)))
+    pending: BaseException | None = None
+    try:
+        lown = logical / owned.name
+        for d in ("home", "tmp", "deno", "cache", "config", "data", "state", "work"):
+            (owned / d).mkdir()
+        if runtimes:
+            if shutil.which("quint") is None:
+                raise QuintScratchError("missing tool on PATH: quint")
+            for sub in QUINT_RUNTIMES:
+                verify_quint_runtime(sub, source / sub)
+            (owned / "home" / ".quint").mkdir()
+            for sub in QUINT_RUNTIMES:
+                dest = owned / "home" / ".quint" / sub
+                shutil.copytree(source / sub, dest, symlinks=True)
+                verify_quint_runtime(sub, dest)
+                if len(_entries(source / sub)) != len(_entries(dest)):
+                    raise QuintScratchError(f"quint runtime copy incomplete: {sub}")
+        h, t = str(lown / "home"), str(lown / "tmp")
+        props = f'-Duser.home="{h}" -Djava.io.tmpdir="{t}"'
+        env = {
+            "HOME": h, "TMPDIR": t, "TMP": t, "TEMP": t, "DENO_DIR": str(lown / "deno"),
+            "XDG_CACHE_HOME": str(lown / "cache"), "XDG_CONFIG_HOME": str(lown / "config"),
+            "XDG_DATA_HOME": str(lown / "data"), "XDG_STATE_HOME": str(lown / "state"),
+            "npm_config_cache": str(lown / "cache" / "npm"),
+            "JAVA_TOOL_OPTIONS": props, "_JAVA_OPTIONS": props,
+        }
+        yield env, lown / "work"
+    except BaseException as ex:
+        pending = ex
+        raise
+    finally:
+        try:
+            _force_rmtree(owned)
+        except Exception as cleanup:
+            if pending is None:
+                raise QuintScratchError(f"quint scratch cleanup failed: {cleanup}") from cleanup
+            run.problem(f"quint scratch cleanup failed after {type(pending).__name__}: {cleanup}")
+            pending.add_note(f"quint scratch cleanup also failed: {cleanup}")
+
+
+def quint_gate(run: "Run", model: Path) -> None:
+    """Section 2c: typecheck, directed, random, near and TLC Quint stages in private scratch."""
+    traces = run.R / "traces"
+    for sub in ("directed", "directed-near", "seed7", "seed20261216", "near"):
+        (traces / sub).mkdir(parents=True, exist_ok=True)
+    try:
+        with quint_scratch(run) as (qenv, work):
+            qwork = {s: work / s for s in ("tc", "dir", "dirn", "r7", "r2026", "near", "tlc")}
+            for d in qwork.values():
+                d.mkdir(parents=True)
+            quint_stages(run, model, traces, qenv, qwork)
+    except QuintScratchError as ex:
+        run.problem(str(ex))
+    except Exception as ex:
+        run.problem(f"quint gate raised {type(ex).__name__}: {ex}")
+        raise
+
+
+def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict) -> None:
+    run.stage("quint-typecheck", ["quint", "typecheck", str(model)], cwd=qwork["tc"], env=qenv)
+    run.stage("quint-directed", ["quint", "test", str(model), "--main", "resident_normal", "--backend", "rust", "--match", ".*Test$",
+                                 f"--out-itf={traces}/directed/{{test}}.itf.json"], cwd=qwork["dir"], env=qenv, match=r"[1-9]\d* passing")
+    run.stage("quint-directed-near", ["quint", "test", str(model), "--main", "resident_near", "--backend", "rust", "--match", "nearLimitTest",
+                                      f"--out-itf={traces}/directed-near/{{test}}.itf.json"], cwd=qwork["dirn"], env=qenv, match=r"[1-9]\d* passing")
+    # Random walks use the guided executor-discipline step so lifecycles are exercised:
+    # the unguided `step` mostly hits protocol faults and quits within a few steps.
+    for seed, sub, w in ((7, "seed7", "r7"), (20261216, "seed20261216", "r2026")):
+        run.stage(f"quint-random-{seed}", ["quint", "run", str(model), "--main", "resident_normal", "--backend", "rust", "--invariant", "safe",
+                                           "--step", "guidedStep",
+                                           "--max-samples", "100", "--max-steps", "60", "--n-traces", "5", "--seed", str(seed),
+                                           f"--out-itf={traces}/{sub}/random_{{seq}}.itf.json"], cwd=qwork[w], env=qenv)
+    run.stage("quint-random-near", ["quint", "run", str(model), "--main", "resident_near", "--backend", "rust", "--invariant", "safe",
+                                    "--init", "nearInit", "--step", "guidedStep", "--max-samples", "100", "--max-steps", "40",
+                                    "--n-traces", "5", "--seed", "7",
+                                    f"--out-itf={traces}/near/near_{{seq}}.itf.json"], cwd=qwork["near"], env=qenv)
+    # Concurrent worktrees must not share Apalache's default port.
+    with socket.socket() as probe:
+        probe.bind(("127.0.0.1", 0))
+        endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
+    run.stage("quint-tlc-near", ["quint", "verify", str(model), "--main", "resident_near", "--backend", "tlc", "--init", "nearInit",
+                                 "--server-endpoint", endpoint, "--step", "tlcStep", "--invariant", "safe", "--max-steps", "12"], cwd=qwork["tlc"], env=qenv, timeout=3000,
+                                 match=r"(?s)Model checking completed\. No error has been found\..*?\n[1-9][0-9,]* states generated, [1-9][0-9,]* distinct states found, 0 states left on queue\.\s+The depth of the complete state graph search is (?:1[2-9]|[2-9][0-9]|[1-9][0-9]{2,})\..*?\[ok\] No violation found")
+
+
 # ---- main -------------------------------------------------------------------------------
 
 def main() -> int:
@@ -594,7 +743,15 @@ def main() -> int:
         return finish(run, before)
     ver = {}
     for tool, argv in (("odin", ["odin", "version"]), ("quint", ["quint", "--version"]), ("mise", ["mise", "--version"])):
-        r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
+        if tool == "quint":
+            try:
+                with quint_scratch(run, runtimes=False) as (qo, _work):
+                    r = subprocess.run(argv, capture_output=True, text=True, timeout=60, env={**os.environ, **qo})
+            except QuintScratchError as ex:
+                run.problem(str(ex))
+                return finish(run, before)
+        else:
+            r = subprocess.run(argv, capture_output=True, text=True, timeout=60)
         ver[tool] = (r.stdout + r.stderr).strip()
     lw = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, timeout=60)
     L = Path(lw.stdout.strip()) if lw.returncode == 0 and lw.stdout.strip() else None
@@ -688,44 +845,8 @@ def main() -> int:
 
     # 2c. Quint: typecheck, directed, random, near, TLC. Scratch HOME with copied runtimes.
     model = ROOT / PKG / "model" / "resident.qnt"
-    qhome = run.R / "quint-home"
-    (qhome / ".quint").mkdir(parents=True)
-    real_q = Path(os.path.expanduser("~")) / ".quint"
-    for sub in ("rust-evaluator-v0.8.0", "apalache-dist-0.62.4"):
-        if (real_q / sub).is_dir():
-            shutil.copytree(real_q / sub, qhome / ".quint" / sub, symlinks=True)
-        else:
-            run.problem(f"preinstalled quint runtime missing: {real_q / sub}")
-    qenv = {"HOME": str(qhome), "JAVA_TOOL_OPTIONS": f'-Duser.home="{qhome}" -Djava.io.tmpdir="{qhome}"'}
     traces = run.R / "traces"
-    for sub in ("directed", "directed-near", "seed7", "seed20261216", "near"):
-        (traces / sub).mkdir(parents=True)
-    qwork = {s: run.R / "qwork" / s for s in ("tc", "dir", "dirn", "r7", "r2026", "near", "tlc")}
-    for d in qwork.values():
-        d.mkdir(parents=True)
-    run.stage("quint-typecheck", ["quint", "typecheck", str(model)], cwd=qwork["tc"], env=qenv)
-    run.stage("quint-directed", ["quint", "test", str(model), "--main", "resident_normal", "--backend", "rust", "--match", ".*Test$",
-                                 f"--out-itf={traces}/directed/{{test}}.itf.json"], cwd=qwork["dir"], env=qenv, match=r"[1-9]\d* passing")
-    run.stage("quint-directed-near", ["quint", "test", str(model), "--main", "resident_near", "--backend", "rust", "--match", "nearLimitTest",
-                                      f"--out-itf={traces}/directed-near/{{test}}.itf.json"], cwd=qwork["dirn"], env=qenv, match=r"[1-9]\d* passing")
-    # Random walks use the guided executor-discipline step so lifecycles are exercised:
-    # the unguided `step` mostly hits protocol faults and quits within a few steps.
-    for seed, sub, w in ((7, "seed7", "r7"), (20261216, "seed20261216", "r2026")):
-        run.stage(f"quint-random-{seed}", ["quint", "run", str(model), "--main", "resident_normal", "--backend", "rust", "--invariant", "safe",
-                                           "--step", "guidedStep",
-                                           "--max-samples", "100", "--max-steps", "60", "--n-traces", "5", "--seed", str(seed),
-                                           f"--out-itf={traces}/{sub}/random_{{seq}}.itf.json"], cwd=qwork[w], env=qenv)
-    run.stage("quint-random-near", ["quint", "run", str(model), "--main", "resident_near", "--backend", "rust", "--invariant", "safe",
-                                    "--init", "nearInit", "--step", "guidedStep", "--max-samples", "100", "--max-steps", "40",
-                                    "--n-traces", "5", "--seed", "7",
-                                    f"--out-itf={traces}/near/near_{{seq}}.itf.json"], cwd=qwork["near"], env=qenv)
-    # Concurrent worktrees must not share Apalache's default port.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
-    run.stage("quint-tlc-near", ["quint", "verify", str(model), "--main", "resident_near", "--backend", "tlc", "--init", "nearInit",
-                                 "--server-endpoint", endpoint, "--step", "tlcStep", "--invariant", "safe", "--max-steps", "12"], cwd=qwork["tlc"], env=qenv, timeout=3000,
-                                 match=r"(?s)Model checking completed\. No error has been found\..*?\n[1-9][0-9,]* states generated, [1-9][0-9,]* distinct states found, 0 states left on queue\.\s+The depth of the complete state graph search is (?:1[2-9]|[2-9][0-9]|[1-9][0-9]{2,})\..*?\[ok\] No violation found")
+    quint_gate(run, model)
     directed = sorted((traces / "directed").glob("*.itf.json"))
     needed = {"lifecycleTest", "staleRejectTest", "coalesceTest", "delayedDrainTest", "failedPreparationTest",
               "rejectedInitRecoveryTest", "committedBehindResyncTest", "quitDuringDrainTest", "detachFailureTest", "hookFailureClosesTest",
