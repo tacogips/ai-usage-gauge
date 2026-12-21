@@ -34,9 +34,7 @@ strip_oracle_step :: proc(s: ^Strip_Oracle, r: Rec, result: string) {
   s.committed = true
  }
  if r.tag == "Toggle" && result == "Ok" {
-  chart := int(r.c)
-  if chart >= 5 { chart -= 1 }
-  if chart >= 0 && chart < CHART_IDS { s.pie ~= u32(1) << u32(chart) }
+  if chart, ok := toggle_chart_index(r.c); ok { s.pie ~= u32(1) << u32(chart) }
  }
  if r.tag == "Click" && result == "Ok" {
   if r.it.k == "SetRatioMask" || r.it.k == "SetBudgetDisplay" { s.input.ratio = r.it.mask }
@@ -88,12 +86,12 @@ strip_expected :: proc(s: ^Strip_Oracle) -> (out: Strip_Expected) {
   }
   icon := pie || (chart != 0 && ratio)
   if !icon && len(item.ratio) == 0 { continue }
-  if out.count > 0 { x += ITEM_GAP }
-  if icon { item.icon_x = x; x += ICON_N }
+  if out.count > 0 { x += ITEM_GAP_2X }
+  if icon { item.icon_x = x; x += ICON_2X }
   if len(item.ratio) > 0 {
-   x += LABEL_GAP
+   x += RATIO_GAP_2X
    item.ratio_x = x
-   x += GLYPH_WIDTH * len(item.ratio)
+   x += GLYPH_W_2X * len(item.ratio)
   }
   out.items[out.count] = item
   out.count += 1
@@ -110,10 +108,10 @@ check_strip_pixels :: proc(v: tm.View, c: Ctx, oracle: ^Strip_Oracle) -> bool {
  ok := same(c, "strip expected width", int(s.w2), expected.width)
  if expected.width == 0 { return ok }
  if !same(c, "strip pixels present", len(s.px1) > 0 && len(s.px2) > 0, true) { return false }
- ok &= same(c, "strip 2x oracle bytes", len(s.px2), expected.width * ICON_N * 4)
- ok &= same(c, "strip 1x oracle bytes", len(s.px1), expected.width * ICON_N)
+ ok &= same(c, "strip 2x oracle bytes", len(s.px2), expected.width * ICON_2X * 4)
+ ok &= same(c, "strip 1x oracle bytes", len(s.px1), expected.width * ICON_2X)
  if !ok { return false }
- for y in 0 ..< ICON_N / 2 {
+ for y in 0 ..< ICON_1X {
   for x in 0 ..< expected.width / 2 {
    sum := 0
    for dy in 0 ..< 2 { for dx in 0 ..< 2 {
@@ -153,17 +151,19 @@ check_strip_pixels :: proc(v: tm.View, c: Ctx, oracle: ^Strip_Oracle) -> bool {
 // 80% (or the Claude credit source from the Codex one) even when both labels
 // have the same width.
 
-ICON_N :: 36
-ITEM_GAP :: 14
-LABEL_GAP :: 6
-GLYPH_WIDTH :: 12
+ICON_2X :: 36
+ICON_1X :: ICON_2X / 2
+ITEM_GAP_2X :: 14
+RATIO_GAP_2X :: 6
+GLYPH_W_2X :: 12
+GLYPH_W_1X :: GLYPH_W_2X / 2
 CREDIT_MASKS_SRC :: #load("../masks.gen.odin", string)
 
-g_credit_masks: [2][ICON_N * ICON_N]u8
+g_credit_masks: [2][ICON_2X * ICON_2X]u8
 g_credit_masks_state: int // 0 not loaded, 1 ready, -1 unreadable
 g_glyph_ink2: [128]int    // first observed 2x ink per glyph; later cells must agree
 
-parse_mask :: proc(name: string) -> (m: [ICON_N * ICON_N]u8, ok: bool) {
+parse_mask :: proc(name: string) -> (m: [ICON_2X * ICON_2X]u8, ok: bool) {
  src := CREDIT_MASKS_SRC
  at := strings.index(src, name)
  if at < 0 { return }
@@ -197,7 +197,7 @@ parse_mask :: proc(name: string) -> (m: [ICON_N * ICON_N]u8, ok: bool) {
  return m, n == len(m)
 }
 
-credit_mask :: proc(chart: int) -> (^[ICON_N * ICON_N]u8, bool) {
+credit_mask :: proc(chart: int) -> (^[ICON_2X * ICON_2X]u8, bool) {
  if g_credit_masks_state == 0 {
   a, aok := parse_mask("MASK_CLAUDE")
   b, bok := parse_mask("MASK_CODEX")
@@ -227,12 +227,12 @@ check_credit_icon :: proc(c: Ctx, px2: []u8, width: int, item: Strip_Expected_It
  total := 0
  weight := 0.0
  ink := 0.0
- for y in 1 ..< ICON_N - 1 {
-  for x in 1 ..< ICON_N - 1 {
+ for y in 1 ..< ICON_2X - 1 {
+  for x in 1 ..< ICON_2X - 1 {
    lo := 255
-   for yy in y - 1 ..= y + 1 { for xx in x - 1 ..= x + 1 { lo = min(lo, int(mask[yy * ICON_N + xx])) } }
+   for yy in y - 1 ..= y + 1 { for xx in x - 1 ..= x + 1 { lo = min(lo, int(mask[yy * ICON_2X + xx])) } }
    if lo < 100 { continue }
-   outline := int(mask[y * ICON_N + x]) - lo
+   outline := int(mask[y * ICON_2X + x]) - lo
    a := int(px2[(y * width + item.icon_x + x) * 4 + 3])
    share := clamp(f64(a - outline) / f64(lo), 0, 1)
    ink += share * f64(lo)
@@ -271,19 +271,19 @@ check_strip_glyphs :: proc(c: Ctx, px2, px1: []u8, width: int, expected_in: Stri
   if item.icon_x >= 0 {
    // Nothing is drawn between the icon and its label.
    gap := 0
-   for y in 0 ..< ICON_N { for x in item.icon_x + ICON_N ..< item.ratio_x { gap += int(px2[(y * width + x) * 4 + 3]) } }
+   for y in 0 ..< ICON_2X { for x in item.icon_x + ICON_2X ..< item.ratio_x { gap += int(px2[(y * width + x) * 4 + 3]) } }
    ok &= same(c, "strip ratio gap alpha", gap, 0)
   }
   for k in 0 ..< len(item.ratio) {
    if n >= len(cells) { break }
-   x0 := item.ratio_x + GLYPH_WIDTH * k
+   x0 := item.ratio_x + GLYPH_W_2X * k
    cell := Glyph_Cell{ch = item.ratio[k]}
    margin := 0
-   for y in 0 ..< ICON_N { for x in 0 ..< GLYPH_WIDTH {
+   for y in 0 ..< ICON_2X { for x in 0 ..< GLYPH_W_2X {
     a := int(px2[(y * width + x0 + x) * 4 + 3])
     if y < 9 || y >= 27 { margin += a } else { cell.ink2 += a }
    }}
-   for y in 0 ..< ICON_N / 2 { for x in 0 ..< GLYPH_WIDTH / 2 { cell.ink1 += int(px1[(y * w1 + x0 / 2 + x) * 4 + 3]) } }
+   for y in 0 ..< ICON_1X { for x in 0 ..< GLYPH_W_1X { cell.ink1 += int(px1[(y * w1 + x0 / 2 + x) * 4 + 3]) } }
    ok &= same(c, fmt.tprintf("strip ratio glyph margin (%c at %d)", cell.ch, x0), margin, 0)
    ok &= same(c, fmt.tprintf("strip ratio glyph ink present (%c at %d)", cell.ch, x0), cell.ink2 > 0 && cell.ink1 > 0, true)
    ok &= same(c, fmt.tprintf("strip ratio glyph 1x reduction (%c at %d)", cell.ch, x0), abs(4 * cell.ink1 - cell.ink2) <= 128, true)

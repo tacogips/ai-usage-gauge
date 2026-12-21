@@ -43,6 +43,7 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+from typing import NamedTuple
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/tray_model")
@@ -124,10 +125,20 @@ MUTATIONS = [
 # Production defects that only the Lean differential oracle may catch: the
 # package tests are compiled with the full Lean case file for these.
 #
-# (name, file, old, new, count, public test suffix, family). Each control runs
-# only `tray_model.lean_oracle_<suffix>` and must fail with exactly the
-# assertions that `oracle_expected` derives from the verified corpus rows.
-ORACLE_MUTATIONS = [
+# Each control runs only `tray_model.lean_oracle_<suffix>` and must fail with
+# exactly the assertions that `oracle_expected` derives from the verified
+# corpus rows. Still unpackable as a plain 7-tuple.
+class OracleMutation(NamedTuple):
+    name: str
+    file: str
+    old: str
+    new: str
+    count: int
+    suffix: str  # public test suffix
+    family: str
+
+
+ORACLE_MUTATIONS = [OracleMutation(*row) for row in [
     ("oracle-title-tie", "numeric.odin", "if twice > p || (twice == p && q & 1 == 1) {", "if twice > p {", 1,
      "title_and_cents", "title"),
     ("oracle-until-borrow", "timefmt.odin", "if reset.nanos < now.nanos {", "if false {", 1,
@@ -140,7 +151,7 @@ ORACLE_MUTATIONS = [
     ("oracle-last-pie", "project.odin", "!(on && checked_pies <= 1)", "true", 1, "pie_clicks", "pie"),
     ("oracle-binary-tie", "numeric.odin", "if c > 0 || (c == 0 && mant & 1 == 1) {", "if c >= 0 {", 1,
      "budget_classification", "frac"),
-]
+]]
 ORACLE_TEST_PKG = "tray_model"
 ORACLE_TEST_FILE = "oracle_lean_test.odin"
 # Each assertion marker must occur exactly once in its public test.
@@ -154,6 +165,16 @@ ORACLE_SITES = {
     "pie_activate": ("pie_clicks", "aerr == .DisabledAction"),
     "frac": ("budget_classification", "bits == want_bits"),
 }
+# (name, file, old, new, directed scenario, diagnostic regex): replay-level
+# controls driven by a directed trace.
+CREDIT_CONTROLS = [
+    ("credit-source-swap", "project.odin",
+     "case 10: pk, which = .Claude, 2\n\tcase 11: pk, which = .Codex, 2",
+     "case 10: pk, which = .Codex, 2\n\tcase 11: pk, which = .Claude, 2",
+     "hiddenCreditUpdateRun", r"observable strip (?:credit arc alpha area|ratio glyph)"),
+    ("credit-visible-dirty", "model.odin", "c += {.VendorRows}", "c += {}",
+     "visibleCreditUpdateRun", r'(?s)(?=.*changes got [01]+, model [01]+)(?=.*result got "NoChange", model "Ok")'),
+]
 PIE_INTENT = ("Intent{deferred_display = false, origin_mask = 0, origin_cost_only = false, chart_bit = 0, "
               "kind = \"SetPieMask\", flag = false, mask = 0}")
 # Names of the Python detector regression tests (check_test.py); the normal
@@ -1015,7 +1036,7 @@ def main() -> int:
     # ---- package tests: -vet, bad memory fatal, both builds ---------------
     for mode, flag in (("debug", "-debug"), ("speed", "-o:speed")):
         name = f"test-{mode}"
-        if run.stage(name, ["odin", "test", str(PKG), "-vet", flag, BAD_MEM, ATTRS, f"-out:{run.dir / ('tests-' + mode)}"],
+        if run.stage(name, odin_test_cmd(PKG, run.dir / ("tests-" + mode), opt=flag),
                      must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE):
             m = re.search(r"Finished (\d+) tests?", run.output(name))
             run.counts[f"tests_{mode}"] = int(m.group(1)) if m else 0
@@ -1128,9 +1149,7 @@ def main() -> int:
                 merged_digest = sha256_text(merged_text)
                 for mode, flag in (("debug", "-debug"), ("speed", "-o:speed")):
                     name = f"lean-oracle-test-{mode}"
-                    if run.stage(name, ["odin", "test", str(PKG), "-vet", flag, BAD_MEM, ATTRS,
-                                        f"-define:LEAN_ORACLE={merged.resolve()}", f"-define:LEAN_ORACLE_MIN={oracle_min}",
-                                        f"-out:{run.dir / ('lean-oracle-' + mode)}"],
+                    if run.stage(name, odin_test_cmd(PKG, run.dir / ("lean-oracle-" + mode), merged.resolve(), oracle_min, opt=flag),
                                  must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE):
                         problems += recheck_problems(name, run.output(name), run.counts.get(f"tests_{mode}"))
                         m = re.search(r"Finished (\d+) tests?", run.output(name))
@@ -1241,15 +1260,7 @@ def main() -> int:
         problems.append(f"negative controls skipped: the clean baseline did not pass ({', '.join(bad)})")
     else:
         controls_ran = True
-        credit_controls = [
-            ("credit-source-swap", "project.odin",
-             "case 10: pk, which = .Claude, 2\n\tcase 11: pk, which = .Codex, 2",
-             "case 10: pk, which = .Codex, 2\n\tcase 11: pk, which = .Claude, 2",
-             "hiddenCreditUpdateRun", r"observable strip (?:credit arc alpha area|ratio glyph)"),
-            ("credit-visible-dirty", "model.odin", "c += {.VendorRows}", "c += {}",
-             "visibleCreditUpdateRun", r'(?s)(?=.*changes got [01]+, model [01]+)(?=.*result got "NoChange", model "Ok")'),
-        ]
-        for name, fname, old, new, scenario, diagnostic in credit_controls:
+        for name, fname, old, new, scenario, diagnostic in CREDIT_CONTROLS:
             mroot = run.dir / "mut" / name
             copy_sources(mroot)
             target = mroot / PKG / fname
@@ -1282,8 +1293,7 @@ def main() -> int:
                 problems.append(f"control {name} is ineffective: anchor {old!r} found {text.count(old)}x, need {count}x")
                 continue
             target.write_text(text.replace(old, new), encoding="utf-8")
-            run.stage(f"control-{name}-test", ["odin", "test", str(mroot / PKG), "-debug", BAD_MEM, ATTRS,
-                                               f"-out:{mroot / 'tests'}"],
+            run.stage(f"control-{name}-test", odin_test_cmd(mroot / PKG, mroot / "tests", vet=False),
                       expect_fail=True, must_match=r"failed", must_not_match=r"Error:")
             if replayed and files:
                 exe = mroot / "replay-runner"
@@ -1327,8 +1337,9 @@ def main() -> int:
                 scoped("mutant", sites, "")
             finally:
                 target.write_bytes(original)
-            run.record(f"control-{name}-restore-check", restoration_problem(name, original, target.read_bytes()) is None,
-                       restoration_problem(name, original, target.read_bytes()) or "restored bytes equal the pristine copy")
+            restore_err = restoration_problem(name, original, target.read_bytes())
+            run.record(f"control-{name}-restore-check", restore_err is None,
+                       restore_err or "restored bytes equal the pristine copy")
             scoped("restored", [], "restored")
         if merged_digest != sha256_text(merged.read_text(encoding="utf-8")):
             problems.append("merged Lean case file changed during the controls")
@@ -1353,8 +1364,7 @@ def main() -> int:
         # still pass.
         if tree_digest(PKG) + tree_digest(UW) != source_digest:
             problems.append("source tree changed during the run")
-        run.stage("recheck-clean-tests", ["odin", "test", str(PKG), "-vet", "-debug", BAD_MEM, ATTRS,
-                                          f"-out:{run.dir / 'tests-recheck'}"],
+        run.stage("recheck-clean-tests", odin_test_cmd(PKG, run.dir / "tests-recheck"),
                   must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE)
         problems += recheck_problems("recheck-clean-tests", run.output("recheck-clean-tests"), run.counts.get("tests_debug"))
         if merged_text is not None:
@@ -1368,7 +1378,7 @@ def main() -> int:
     # ---- every required stage must exist -----------------------------------
     required = list(baseline_required)
     if controls_ran:
-        for name in ("credit-source-swap", "credit-visible-dirty"):
+        for name, *_ in CREDIT_CONTROLS:
             required += [f"control-{name}-{stage}" for stage in
                          ("pristine-build", "original-corpus", "mutant-build", "directed",
                           "restored-build", "restored-corpus")]
@@ -1378,7 +1388,7 @@ def main() -> int:
                 required.append(f"control-{name}-replay")
         required += [f"control-{name}" for name, _, _ in LEAN_CONTROLS]
         for entry in ORACLE_MUTATIONS:
-            n = entry[0]
+            n = entry.name
             required += [f"control-{n}-pristine", f"control-{n}", f"control-{n}-restore-check", f"control-{n}-restored"]
         required += ["recheck-clean-tests", "recheck-merged-tests"]
         # Controls only touched copies: the checkout must be unchanged at completion.

@@ -354,10 +354,8 @@ apply :: proc(m: ^tm.Model, scratch: []u8, r: Rec) -> (out: Outcome, ok: bool) {
 		return out, true
 	case "Toggle":
 		id := "pie_unknown"
-		if r.c >= 0 && r.c <= 3 {
-			id = PIE_ID[r.c]
-		} else if r.c >= 5 && r.c <= 12 {
-			id = PIE_ID[r.c - 1]
+		if idx, ok := toggle_chart_index(r.c); ok {
+			id = PIE_ID[idx]
 		}
 		e, ch, in_ := tm.activate(m, u64(r.a), BASE + u64(r.b), id, scratch)
 		return Outcome{name_of(e), ch, in_}, true
@@ -371,8 +369,8 @@ apply :: proc(m: ^tm.Model, scratch: []u8, r: Rec) -> (out: Outcome, ok: bool) {
 		id := "no_such_row"
 		if r.c >= 0 && r.c < len(CLICK_ID) {
 			id = CLICK_ID[r.c]
-		} else if r.c >= 13 && r.c <= 20 {
-			id = RATIO_ID[r.c - 9]
+		} else if idx, ok := click_ratio_index(r.c); ok {
+			id = RATIO_ID[idx]
 		}
 		e, ch, in_ := tm.activate(m, u64(r.a), BASE + u64(r.b), id, scratch)
 		return Outcome{name_of(e), ch, in_}, true
@@ -416,13 +414,46 @@ observe :: proc(m: ^tm.Model) -> (life, instance, gen: i64, pie: u32, pie_ok: bo
 	return
 }
 
-find_entry :: proc(v: tm.View, id: string) -> (tm.Entry, bool) {
-	for e in v.entries {
+// Trace chart codes reserve slot 4 for an unknown chart; codes above it are
+// shifted by one relative to the model's chart ids.
+UNKNOWN_CHART_CODE :: 4
+// Click codes at or above this base address the ratio rows, shifted by
+// RATIO_CODE_SHIFT into the model's RATIO_ID table.
+RATIO_CODE_BASE :: 13
+RATIO_CODE_LAST :: 20
+RATIO_CODE_SHIFT :: 9
+
+// Chart index of a Toggle code; false for the reserved slot or anything else.
+toggle_chart_index :: proc(code: i64) -> (int, bool) {
+	if code >= 0 && code < UNKNOWN_CHART_CODE {
+		return int(code), true
+	}
+	if code > UNKNOWN_CHART_CODE && code <= CHART_IDS {
+		return int(code) - 1, true
+	}
+	return 0, false
+}
+
+// RATIO_ID index of a Click code in the extended ratio range.
+click_ratio_index :: proc(code: i64) -> (int, bool) {
+	if code >= RATIO_CODE_BASE && code <= RATIO_CODE_LAST {
+		return int(code) - RATIO_CODE_SHIFT, true
+	}
+	return 0, false
+}
+
+find_entry_index :: proc(v: tm.View, id: string) -> (tm.Entry, int, bool) {
+	for e, i in v.entries {
 		if e.id == id {
-			return e, true
+			return e, i, true
 		}
 	}
-	return {}, false
+	return {}, -1, false
+}
+
+find_entry :: proc(v: tm.View, id: string) -> (tm.Entry, bool) {
+	e, _, found := find_entry_index(v, id)
+	return e, found
 }
 
 TITLES := [5]string{"", "$2", "$—", "$!", "$2 !"}
@@ -455,7 +486,7 @@ check_strip_coverage :: proc(v: tm.View, c: Ctx) -> bool {
  ok &= same(c, "strip 1x byte coverage", len(s.px1), int(s.w1 * s.h1 * 4))
  ok &= same(c, "strip 2x byte coverage", len(s.px2), int(s.w2 * s.h2 * 4))
  if s.w2 > 0 {
-  ok &= same(c, "strip 2x height", s.h2, u32(36))
+  ok &= same(c, "strip 2x height", s.h2, u32(ICON_2X))
   ok &= same(c, "strip 1x stride", s.stride1, s.w1 * 4)
   ok &= same(c, "strip 2x stride", s.stride2, s.w2 * 4)
  }
@@ -490,12 +521,9 @@ check_obs :: proc(m: ^tm.Model, c: Ctx, want: Obs, input: Inp, oracle: ^Strip_Or
 			ok &= same(c, id, entry.kind, tm.EntryKind.Gauge)
 			ok &= same(c, id, entry.enabled, false)
 			ok &= same(c, id, entry.checked, false)
-			for actual, index in v.entries {
-				if actual.id == id {
-					ok &= same(c, "vendor order", index > last_index, true)
-					last_index = index
-				}
-			}
+			_, index, _ := find_entry_index(v, id)
+			ok &= same(c, "vendor order", index > last_index, true)
+			last_index = index
 			chart := charts[j]
 			if chart == 7 || chart == 10 || chart == 11 {
 				label := " ‒‒% Credit"

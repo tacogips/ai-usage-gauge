@@ -42,12 +42,11 @@ def test_src() -> str:
 
 @lru_cache(maxsize=None)
 def expected_for(name: str) -> tuple:
-    entry = next(e for e in check.ORACLE_MUTATIONS if e[0] == name)
-    return tuple(check.oracle_expected(entry[6], corpus(), test_src()))
+    return tuple(check.oracle_expected(entry(name).family, corpus(), test_src()))
 
 
-def entry(name: str) -> tuple:
-    return next(e for e in check.ORACLE_MUTATIONS if e[0] == name)
+def entry(name: str) -> check.OracleMutation:
+    return next(e for e in check.ORACLE_MUTATIONS if e.name == name)
 
 
 def transcript(suffix: str, expected, success: bool = False, proc: str = "", summary: bool = True) -> str:
@@ -65,11 +64,11 @@ def transcript(suffix: str, expected, success: bool = False, proc: str = "", sum
 def mutant_ok(name: str, text: str, rc: int = 1, kind: str = "exit", expected=None) -> bool:
     e = entry(name)
     exp = list(expected_for(name)) if expected is None else expected
-    return check.oracle_verdict("mutant", e[5], exp, rc, text, kind)[0]
+    return check.oracle_verdict("mutant", e.suffix, exp, rc, text, kind)[0]
 
 
 def good(name: str) -> str:
-    return transcript(entry(name)[5], expected_for(name))
+    return transcript(entry(name).suffix, expected_for(name))
 
 
 class OracleVerdictProbes(unittest.TestCase):
@@ -82,19 +81,19 @@ class OracleVerdictProbes(unittest.TestCase):
         self.assertEqual(len(check.DETECTOR_PROBES), len(set(check.DETECTOR_PROBES)))
         self.assertEqual(len(check.ORACLE_MUTATIONS), 7)
         for e in check.ORACLE_MUTATIONS:
-            self.assertIn(f"lean_oracle_{e[5]} :: proc", test_src())
+            self.assertIn(f"lean_oracle_{e.suffix} :: proc", test_src())
 
     # All seven valid transcripts, derived from the corpus, are accepted.
     def test_seven_valid_transcripts_accepted(self):
         for e in check.ORACLE_MUTATIONS:
-            self.assertTrue(expected_for(e[0]), e[0])
-            ok, detail = check.oracle_verdict("mutant", e[5], list(expected_for(e[0])), 1, good(e[0]))
-            self.assertTrue(ok, f"{e[0]}: {detail}")
+            self.assertTrue(expected_for(e.name), e.name)
+            ok, detail = check.oracle_verdict("mutant", e.suffix, list(expected_for(e.name)), 1, good(e.name))
+            self.assertTrue(ok, f"{e.name}: {detail}")
 
     # Each family has a real corpus witness, including the binary tie.
     def test_every_family_has_a_real_witness(self):
         for e in check.ORACLE_MUTATIONS:
-            self.assertGreater(len(expected_for(e[0])), 0, e[0])
+            self.assertGreater(len(expected_for(e.name)), 0, e.name)
         tie = [m for _, m in expected_for("oracle-binary-tie") if m.startswith("frac 0 9007199254740993 0 18014398509481984 0")]
         self.assertEqual(len(tie), 1)
         self.assertTrue(tie[0].endswith("bits 3fe0000000000001 want 3fe0000000000000"), tie[0])
@@ -112,112 +111,112 @@ class OracleVerdictProbes(unittest.TestCase):
     # Pristine and restored phases need exit 0, one success and no assertions.
     def test_clean_phases_accepted(self):
         for e in check.ORACLE_MUTATIONS:
-            text = transcript(e[5], [], success=True)
+            text = transcript(e.suffix, [], success=True)
             for phase in ("pristine", "restored"):
-                self.assertTrue(check.oracle_verdict(phase, e[5], [], 0, text)[0], e[0])
+                self.assertTrue(check.oracle_verdict(phase, e.suffix, [], 0, text)[0], e.name)
 
     def test_clean_phase_rejections(self):
         e = entry("oracle-cents")
-        ok = transcript(e[5], [], success=True)
-        failing = good(e[0])
-        self.assertFalse(check.oracle_verdict("pristine", e[5], [], 1, ok)[0])
-        self.assertFalse(check.oracle_verdict("restored", e[5], [], 1, failing)[0])
-        self.assertFalse(check.oracle_verdict("pristine", e[5], [], 0, failing)[0])
+        ok = transcript(e.suffix, [], success=True)
+        failing = good(e.name)
+        self.assertFalse(check.oracle_verdict("pristine", e.suffix, [], 1, ok)[0])
+        self.assertFalse(check.oracle_verdict("restored", e.suffix, [], 1, failing)[0])
+        self.assertFalse(check.oracle_verdict("pristine", e.suffix, [], 0, failing)[0])
         # a success that still logged an assertion, two summaries, or none
-        extra = transcript(e[5], list(expected_for(e[0]))[:1], success=True)
-        self.assertFalse(check.oracle_verdict("restored", e[5], [], 0, extra)[0])
-        self.assertFalse(check.oracle_verdict("pristine", e[5], [], 0, ok + ok)[0])
-        self.assertFalse(check.oracle_verdict("pristine", e[5], [], 0, "")[0])
-        self.assertFalse(check.oracle_verdict("pristine", e[5], [], 0, transcript(e[5], [], True, summary=False))[0])
+        extra = transcript(e.suffix, list(expected_for(e.name))[:1], success=True)
+        self.assertFalse(check.oracle_verdict("restored", e.suffix, [], 0, extra)[0])
+        self.assertFalse(check.oracle_verdict("pristine", e.suffix, [], 0, ok + ok)[0])
+        self.assertFalse(check.oracle_verdict("pristine", e.suffix, [], 0, "")[0])
+        self.assertFalse(check.oracle_verdict("pristine", e.suffix, [], 0, transcript(e.suffix, [], True, summary=False))[0])
 
     # A bare failure, with or without unrelated diagnostics, is not evidence.
     def test_generic_failure_rejected(self):
         e = entry("oracle-title-tie")
-        self.assertFalse(mutant_ok(e[0], "Finished 1 test in 1ms. The test failed.\n"))
-        self.assertFalse(mutant_ok(e[0], "[ERROR] --- failed\nFinished 1 test in 1ms. The test failed.\n"))
-        self.assertFalse(mutant_ok(e[0], transcript(e[5], [(1, "failed")])))
-        self.assertFalse(mutant_ok(e[0], transcript(e[5], [])))
+        self.assertFalse(mutant_ok(e.name, "Finished 1 test in 1ms. The test failed.\n"))
+        self.assertFalse(mutant_ok(e.name, "[ERROR] --- failed\nFinished 1 test in 1ms. The test failed.\n"))
+        self.assertFalse(mutant_ok(e.name, transcript(e.suffix, [(1, "failed")])))
+        self.assertFalse(mutant_ok(e.name, transcript(e.suffix, [])))
 
     # Same public test, other family or another mutant's assertions.
     def test_wrong_family_in_same_test_rejected(self):
         pairs = (("oracle-title-tie", "oracle-cents"), ("oracle-cents", "oracle-title-tie"),
                  ("oracle-reduce-round", "oracle-bar-class"), ("oracle-bar-class", "oracle-reduce-round"))
         for want, other in pairs:
-            self.assertEqual(entry(want)[5], entry(other)[5])
+            self.assertEqual(entry(want).suffix, entry(other).suffix)
             self.assertFalse(mutant_ok(want, good(other)), f"{want} accepted {other}")
         # a different public test entirely
         self.assertFalse(mutant_ok("oracle-binary-tie", good("oracle-until-borrow")))
 
     def test_wrong_site_test_row_value_rejected(self):
         for e in check.ORACLE_MUTATIONS:
-            exp = list(expected_for(e[0]))
+            exp = list(expected_for(e.name))
             line, msg = exp[0]
             for label, bad in (("site", [(line + 1, msg)] + exp[1:]),
                                ("row", [(line, msg.replace(" ", "  ", 1))] + exp[1:]),
                                ("value", [(line, msg[:-1] + ("0" if msg[-1] != "0" else "1"))] + exp[1:])):
-                self.assertFalse(mutant_ok(e[0], transcript(e[5], bad)), f"{e[0]} accepted a wrong {label}")
-            self.assertFalse(mutant_ok(e[0], transcript(e[5], exp, proc="lean_oracle_normalization")), e[0])
-            wrong_file = good(e[0]).replace(FILE, "model_test.odin")
-            self.assertFalse(mutant_ok(e[0], wrong_file), e[0])
+                self.assertFalse(mutant_ok(e.name, transcript(e.suffix, bad)), f"{e.name} accepted a wrong {label}")
+            self.assertFalse(mutant_ok(e.name, transcript(e.suffix, exp, proc="lean_oracle_normalization")), e.name)
+            wrong_file = good(e.name).replace(FILE, "model_test.odin")
+            self.assertFalse(mutant_ok(e.name, wrong_file), e.name)
 
     def test_modified_and_extra_output_rejected(self):
         for e in check.ORACLE_MUTATIONS:
-            text = good(e[0])
+            text = good(e.name)
             for tail in ("\nextra line\n", "\n[ERROR] --- [other.odin:1:x()] boom\n",
-                         f"\n[ERROR] --- [{FILE}:1:lean_oracle_{e[5]}()] extra\n"):
-                self.assertFalse(mutant_ok(e[0], text + tail), e[0])
-            self.assertFalse(mutant_ok(e[0], text.replace("\nFinished", "x\nFinished", 1)), e[0])
-            self.assertFalse(mutant_ok(e[0], "Warning: odd\n" + text), e[0])
+                         f"\n[ERROR] --- [{FILE}:1:lean_oracle_{e.suffix}()] extra\n"):
+                self.assertFalse(mutant_ok(e.name, text + tail), e.name)
+            self.assertFalse(mutant_ok(e.name, text.replace("\nFinished", "x\nFinished", 1)), e.name)
+            self.assertFalse(mutant_ok(e.name, "Warning: odd\n" + text), e.name)
 
     def test_dropped_and_duplicated_assertions_rejected(self):
         for e in check.ORACLE_MUTATIONS:
-            exp = list(expected_for(e[0]))
+            exp = list(expected_for(e.name))
             if len(exp) > 1:
-                self.assertFalse(mutant_ok(e[0], transcript(e[5], exp[:-1])), f"{e[0]} dropped")
-                self.assertFalse(mutant_ok(e[0], transcript(e[5], exp[::-1] if exp[::-1] != exp else exp[1:])), e[0])
-            self.assertFalse(mutant_ok(e[0], transcript(e[5], exp + exp[:1])), f"{e[0]} duplicated")
-            self.assertFalse(mutant_ok(e[0], transcript(e[5], exp[1:])), f"{e[0]} first dropped")
+                self.assertFalse(mutant_ok(e.name, transcript(e.suffix, exp[:-1])), f"{e.name} dropped")
+                self.assertFalse(mutant_ok(e.name, transcript(e.suffix, exp[::-1] if exp[::-1] != exp else exp[1:])), e.name)
+            self.assertFalse(mutant_ok(e.name, transcript(e.suffix, exp + exp[:1])), f"{e.name} duplicated")
+            self.assertFalse(mutant_ok(e.name, transcript(e.suffix, exp[1:])), f"{e.name} first dropped")
         # one valid witness left of a multi-witness family is still rejected
         self.assertGreater(len(expected_for("oracle-title-tie")), 1)
         self.assertFalse(mutant_ok("oracle-title-tie", transcript("title_and_cents", expected_for("oracle-title-tie")[:1])))
 
     def test_partial_summary_and_compiler_exit_rejected(self):
         e = entry("oracle-until-borrow")
-        text = good(e[0])
-        self.assertFalse(mutant_ok(e[0], transcript(e[5], expected_for(e[0]), summary=False)))
-        self.assertFalse(mutant_ok(e[0], text.replace(" The test failed.", "")))
-        self.assertFalse(mutant_ok(e[0], text.replace("Finished 1 test in 1.5ms. The test failed.", "Finished 1 test in")))
+        text = good(e.name)
+        self.assertFalse(mutant_ok(e.name, transcript(e.suffix, expected_for(e.name), summary=False)))
+        self.assertFalse(mutant_ok(e.name, text.replace(" The test failed.", "")))
+        self.assertFalse(mutant_ok(e.name, text.replace("Finished 1 test in 1.5ms. The test failed.", "Finished 1 test in")))
         compiler = "odin/tray_model/numeric.odin(12:3) Error: Undeclared name: x\n"
-        self.assertFalse(mutant_ok(e[0], compiler))
-        self.assertFalse(mutant_ok(e[0], compiler + text))
-        self.assertFalse(mutant_ok(e[0], text.replace("Finished 1 test", "Finished 2 tests")))
+        self.assertFalse(mutant_ok(e.name, compiler))
+        self.assertFalse(mutant_ok(e.name, compiler + text))
+        self.assertFalse(mutant_ok(e.name, text.replace("Finished 1 test", "Finished 2 tests")))
 
     def test_other_exits_crash_timeout_rejected(self):
         e = entry("oracle-bar-class")
-        text = good(e[0])
+        text = good(e.name)
         for rc in (2, 3, 134, 139, -6, -11, -9, 255):
-            self.assertFalse(mutant_ok(e[0], text, rc=rc), rc)
-        self.assertFalse(mutant_ok(e[0], "TIMEOUT", rc=-1, kind="timeout"))
-        self.assertFalse(mutant_ok(e[0], text, rc=1, kind="timeout"))
-        self.assertFalse(mutant_ok(e[0], "cannot execute", rc=-2, kind="exec"))
-        self.assertFalse(check.oracle_verdict("pristine", e[5], [], 0, "TIMEOUT", "timeout")[0])
-        self.assertFalse(check.oracle_verdict("restored", e[5], [], -11, transcript(e[5], [], True))[0])
+            self.assertFalse(mutant_ok(e.name, text, rc=rc), rc)
+        self.assertFalse(mutant_ok(e.name, "TIMEOUT", rc=-1, kind="timeout"))
+        self.assertFalse(mutant_ok(e.name, text, rc=1, kind="timeout"))
+        self.assertFalse(mutant_ok(e.name, "cannot execute", rc=-2, kind="exec"))
+        self.assertFalse(check.oracle_verdict("pristine", e.suffix, [], 0, "TIMEOUT", "timeout")[0])
+        self.assertFalse(check.oracle_verdict("restored", e.suffix, [], -11, transcript(e.suffix, [], True))[0])
 
     def test_memory_errors_and_panics_rejected(self):
         for e in check.ORACLE_MUTATIONS:
-            text = good(e[0])
+            text = good(e.name)
             for bad in ("\nleaks: 2\n", "\n3 bad frees\n", "\nmemory leak at 0x1\n", "\npanic: oops\n",
                         "\nSegmentation fault\n", "\nIllegal instruction\n"):
-                self.assertFalse(mutant_ok(e[0], text + bad), f"{e[0]} accepted {bad!r}")
+                self.assertFalse(mutant_ok(e.name, text + bad), f"{e.name} accepted {bad!r}")
         clean = transcript("pie_clicks", [], True)
         self.assertFalse(check.oracle_verdict("pristine", "pie_clicks", [], 0, clean + "leaks: 1\n")[0])
 
     def test_mutant_success_rejected(self):
         for e in check.ORACLE_MUTATIONS:
-            clean = transcript(e[5], [], success=True)
-            self.assertFalse(mutant_ok(e[0], clean, rc=0), e[0])
-            self.assertFalse(mutant_ok(e[0], clean, rc=1), e[0])
-            self.assertFalse(mutant_ok(e[0], good(e[0]), rc=0), e[0])
+            clean = transcript(e.suffix, [], success=True)
+            self.assertFalse(mutant_ok(e.name, clean, rc=0), e.name)
+            self.assertFalse(mutant_ok(e.name, clean, rc=1), e.name)
+            self.assertFalse(mutant_ok(e.name, good(e.name), rc=0), e.name)
         self.assertFalse(mutant_ok("oracle-title-tie", good("oracle-title-tie"), expected=[]))
 
     # Each anchor must match its real source exactly the planned number of times.
@@ -225,9 +224,9 @@ class OracleVerdictProbes(unittest.TestCase):
         self.assertIsNone(check.anchor_problem("x", "a b a", "b", 1))
         self.assertIn("ineffective", check.anchor_problem("x", "a b a", "c", 1))
         self.assertIn("ineffective", check.anchor_problem("x", "a b a", "a", 1))
-        for name, fname, old, _new, count, _s, _f in check.ORACLE_MUTATIONS:
-            text = (HERE / fname).read_text(encoding="utf-8")
-            self.assertIsNone(check.anchor_problem(name, text, old, count), name)
+        for m in check.ORACLE_MUTATIONS:
+            text = (HERE / m.file).read_text(encoding="utf-8")
+            self.assertIsNone(check.anchor_problem(m.name, text, m.old, m.count), m.name)
         with self.assertRaises(ValueError):
             check.oracle_site("no tests here", "title")
 
@@ -298,15 +297,28 @@ class HarnessProbes(unittest.TestCase):
     # Only the three scoped phases select a test; the corpus and floor are never reduced.
     def test_scoped_commands_only_select_tests(self):
         for e in check.ORACLE_MUTATIONS:
-            cmd = check.odin_test_cmd("pkg", "out", "/m/oracle.txt", 7, e[5])
+            cmd = check.odin_test_cmd("pkg", "out", "/m/oracle.txt", 7, e.suffix)
             names = [c for c in cmd if c.startswith("-define:ODIN_TEST_NAMES=")]
-            self.assertEqual(names, [f"-define:ODIN_TEST_NAMES=tray_model.lean_oracle_{e[5]}"])
+            self.assertEqual(names, [f"-define:ODIN_TEST_NAMES=tray_model.lean_oracle_{e.suffix}"])
             self.assertIn("-define:LEAN_ORACLE=/m/oracle.txt", cmd)
             self.assertIn("-define:LEAN_ORACLE_MIN=7", cmd)
             for flag in ("-vet", "-debug", check.BAD_MEM, check.ATTRS, "-out:out"):
                 self.assertIn(flag, cmd)
         unscoped = check.odin_test_cmd("pkg", "out", "/m/o.txt", 7)
         self.assertFalse([c for c in unscoped if "ODIN_TEST_NAMES" in c])
+        # The speed-build and mutation-control callers share this builder.
+        fast = check.odin_test_cmd("pkg", "out", opt="-o:speed")
+        self.assertEqual(fast[:5], ["odin", "test", "pkg", "-vet", "-o:speed"])
+        self.assertNotIn("-debug", fast)
+        plain = check.odin_test_cmd("pkg", "out", vet=False)
+        self.assertNotIn("-vet", plain)
+        self.assertEqual(plain[-1], "-out:out")
+        # Records keep their positional layout for unpacking.
+        for m in check.ORACLE_MUTATIONS:
+            self.assertIsInstance(m, check.OracleMutation)
+            name, fname, old, new, count, suffix, family = m
+            self.assertEqual((name, suffix, family), (m.name, m.suffix, m.family))
+            self.assertEqual((fname, old, new, count), (m.file, m.old, m.new, m.count))
         src = Path(check.__file__).read_text(encoding="utf-8")
         self.assertEqual(sum(1 for ln in src.splitlines() if "-define:ODIN_TEST_NAMES" in ln), 1)
 

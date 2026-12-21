@@ -150,24 +150,29 @@ run :: proc() -> int {
 	// Independent geometry of the 25% strip: a 36 px icon, a 6 px gap and
 	// three 12 px glyphs at 2x, half of that at 1x, with ink in both parts.
 	{
+		ICON_2X :: 36
+		GAP_2X :: 6
+		CELL_2X :: 12
 		GLYPHS :: len("25%")
-		ICON :: 18
-		GAP :: 3
-		CELL :: 6
-		WIDTH :: ICON + GAP + GLYPHS * CELL
-		STRIDE_2X :: WIDTH * 2 * 4
+		W2 :: ICON_2X + GAP_2X + GLYPHS * CELL_2X
+		H2 :: 36
+		W1 :: W2 / 2
+		H1 :: H2 / 2
+		STRIDE_2X :: W2 * 4
 
 		st := v.strip
-		valid_1x := st.w1 == WIDTH && st.h1 == ICON && len(st.px1) == WIDTH * ICON * 4
-		valid_2x := st.w2 == WIDTH * 2 && st.h2 == ICON * 2 && len(st.px2) == STRIDE_2X * ICON * 2
+		valid_1x := st.w1 == W1 && st.h1 == H1 && len(st.px1) == W1 * H1 * 4
+		valid_2x := st.w2 == W2 && st.h2 == H2 && len(st.px2) == STRIDE_2X * H2
 		if !st.template || !valid_1x || !valid_2x {
 			return fail("25%% strip geometry %dx%d / %dx%d template=%v", st.w2, st.h2, st.w1, st.h1, st.template)
 		}
 		for scale in ([]int{2, 1}) {
-			w, h := WIDTH * scale, ICON * scale
-			icon, gap, cell := ICON * scale, GAP * scale, CELL * scale
+			w, h := W2, H2
+			icon, gap, cell := ICON_2X, GAP_2X, CELL_2X
 			px := st.px2
 			if scale == 1 {
+				w, h = W1, H1
+				icon, gap, cell = ICON_2X / 2, GAP_2X / 2, CELL_2X / 2
 				px = st.px1
 			}
 			icon_ink := 0
