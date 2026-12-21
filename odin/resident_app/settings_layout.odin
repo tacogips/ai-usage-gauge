@@ -22,6 +22,13 @@ settings_layout :: proc(width,height:f64) -> Settings_Layout {
 	return {x=(f32(width)-w)/2,w=w,pitch=pitch,top=top,gap=gap,foot=min(h-46,gen+34+52),gen=gen}
 }
 
+// The title and feedback share the space to the left of the Back button.
+settings_title_bounds :: proc(width, height: f64) -> ui.Rect {
+	l := settings_layout(width, height)
+	back := panel_bounds(.Back, width, height)
+	return {l.x, 8, back.left - l.x - 6, 34}
+}
+
 settings_tab :: proc(w,h:f64,menu:bool) -> ui.Rect {
 	l := settings_layout(w,h)
 	width := l.w/2-4
@@ -87,8 +94,9 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 	p := &a.panel
 	l := settings_layout(width,height)
 	if width < 300 || height < 300 {return true}
-	// No full-page wash: the blurred backdrop must stay visible. Strong fills
-	// are confined to buttons and focus rings; cards carry a light tint only.
+	// Confine the contrast layer to the heading. Cards keep their light tint
+	// and the surrounding page remains transparent.
+	if !settings_box(w,settings_title_bounds(width,height),ds.BUTTON_RADIUS,ds.GLASS,sc) {return false}
 	for menu in ([2]bool{false,true}) {
 		if menu != p.usage_open && p.usage_focus == USAGE_TAB {
 			r := settings_tab(width,height,menu)

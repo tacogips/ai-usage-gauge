@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Verification driver for odin/usage_snapshot.
 
-    mise exec -- python3 -B odin/usage_snapshot/check.py
+    mise exec -- python -B odin/usage_snapshot/check.py
 
 Run from the repository root. Every stage logs to a fresh
 `.raven/usage_snapshot.<random>/` directory and any failure fails the run:
@@ -693,11 +693,10 @@ def main():
     # 7. Dependency closure via deps.py (both package and consumer),
     # production-code audits, and test-symbol leak probe on the consumer
     # binary built from production sources.
-    python3 = shutil.which("python3") or shutil.which("python")
     deps_py = ROOT / ".agents" / "skills" / "odin-package-design" / "scripts" / "deps.py"
-    run("deps-snapshot", [python3, str(deps_py), str(PKG),
+    run("deps-snapshot", [sys.executable, "-B", str(deps_py), str(PKG),
                          "--attribute", "raven_checked", "--attribute", "raven_wrap"])
-    run("deps-consumer", [python3, str(deps_py), str(PKG / "consumer"),
+    run("deps-consumer", [sys.executable, "-B", str(deps_py), str(PKG / "consumer"),
                           "--attribute", "raven_checked", "--attribute", "raven_wrap",
                           "--require", "odin/usage_snapshot",
                           "--require", "odin/usage_sources",

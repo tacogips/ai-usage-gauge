@@ -73,19 +73,7 @@ strip_expected :: proc(s: ^Strip_Oracle) -> (out: Strip_Expected) {
   } else {
    // build_input assigns each raw value to a distinct provider window or
    // credit account. Zero denotes an absent window/credit, not zero usage.
-   raw_percent: i64
-   switch chart {
-   case 1: raw_percent = u.used[1]   // Claude five hour
-   case 3: raw_percent = u.used[3]   // Codex five hour
-   case 4: raw_percent = u.used[4]   // Codex weekly
-   case 5: raw_percent = u.used[5]   // Gemini five hour
-   case 6: raw_percent = u.used[6]   // Gemini weekly
-   case 7: raw_percent = u.used[7]   // Kiro credit
-   case 8: raw_percent = u.used[8]   // Muse five hour
-   case 9: raw_percent = u.used[9]   // Muse weekly
-   case 10: raw_percent = u.used[10] // Claude credit
-   case 11: raw_percent = u.used[11] // Codex credit
-   }
+   raw_percent := u.used[chart]
    if raw_percent != 0 {
     item.has_fraction = true
     item.fraction = f64(raw_percent) / 100.0
@@ -100,9 +88,13 @@ strip_expected :: proc(s: ^Strip_Oracle) -> (out: Strip_Expected) {
   }
   icon := pie || (chart != 0 && ratio)
   if !icon && len(item.ratio) == 0 { continue }
-  if out.count > 0 { x += 14 }
-  if icon { item.icon_x = x; x += 36 }
-  if len(item.ratio) > 0 { x += 6; item.ratio_x = x; x += 12 * len(item.ratio) }
+  if out.count > 0 { x += ITEM_GAP }
+  if icon { item.icon_x = x; x += ICON_N }
+  if len(item.ratio) > 0 {
+   x += LABEL_GAP
+   item.ratio_x = x
+   x += GLYPH_WIDTH * len(item.ratio)
+  }
   out.items[out.count] = item
   out.count += 1
  }
@@ -118,10 +110,10 @@ check_strip_pixels :: proc(v: tm.View, c: Ctx, oracle: ^Strip_Oracle) -> bool {
  ok := same(c, "strip expected width", int(s.w2), expected.width)
  if expected.width == 0 { return ok }
  if !same(c, "strip pixels present", len(s.px1) > 0 && len(s.px2) > 0, true) { return false }
- ok &= same(c, "strip 2x oracle bytes", len(s.px2), expected.width * 36 * 4)
- ok &= same(c, "strip 1x oracle bytes", len(s.px1), expected.width * 36)
+ ok &= same(c, "strip 2x oracle bytes", len(s.px2), expected.width * ICON_N * 4)
+ ok &= same(c, "strip 1x oracle bytes", len(s.px1), expected.width * ICON_N)
  if !ok { return false }
- for y in 0 ..< 18 {
+ for y in 0 ..< ICON_N / 2 {
   for x in 0 ..< expected.width / 2 {
    sum := 0
    for dy in 0 ..< 2 { for dx in 0 ..< 2 {
@@ -162,6 +154,9 @@ check_strip_pixels :: proc(v: tm.View, c: Ctx, oracle: ^Strip_Oracle) -> bool {
 // have the same width.
 
 ICON_N :: 36
+ITEM_GAP :: 14
+LABEL_GAP :: 6
+GLYPH_WIDTH :: 12
 CREDIT_MASKS_SRC :: #load("../masks.gen.odin", string)
 
 g_credit_masks: [2][ICON_N * ICON_N]u8
@@ -276,19 +271,19 @@ check_strip_glyphs :: proc(c: Ctx, px2, px1: []u8, width: int, expected_in: Stri
   if item.icon_x >= 0 {
    // Nothing is drawn between the icon and its label.
    gap := 0
-   for y in 0 ..< 36 { for x in item.icon_x + 36 ..< item.ratio_x { gap += int(px2[(y * width + x) * 4 + 3]) } }
+   for y in 0 ..< ICON_N { for x in item.icon_x + ICON_N ..< item.ratio_x { gap += int(px2[(y * width + x) * 4 + 3]) } }
    ok &= same(c, "strip ratio gap alpha", gap, 0)
   }
   for k in 0 ..< len(item.ratio) {
    if n >= len(cells) { break }
-   x0 := item.ratio_x + 12 * k
+   x0 := item.ratio_x + GLYPH_WIDTH * k
    cell := Glyph_Cell{ch = item.ratio[k]}
    margin := 0
-   for y in 0 ..< 36 { for x in 0 ..< 12 {
+   for y in 0 ..< ICON_N { for x in 0 ..< GLYPH_WIDTH {
     a := int(px2[(y * width + x0 + x) * 4 + 3])
     if y < 9 || y >= 27 { margin += a } else { cell.ink2 += a }
    }}
-   for y in 0 ..< 18 { for x in 0 ..< 6 { cell.ink1 += int(px1[(y * w1 + x0 / 2 + x) * 4 + 3]) } }
+   for y in 0 ..< ICON_N / 2 { for x in 0 ..< GLYPH_WIDTH / 2 { cell.ink1 += int(px1[(y * w1 + x0 / 2 + x) * 4 + 3]) } }
    ok &= same(c, fmt.tprintf("strip ratio glyph margin (%c at %d)", cell.ch, x0), margin, 0)
    ok &= same(c, fmt.tprintf("strip ratio glyph ink present (%c at %d)", cell.ch, x0), cell.ink2 > 0 && cell.ink1 > 0, true)
    ok &= same(c, fmt.tprintf("strip ratio glyph 1x reduction (%c at %d)", cell.ch, x0), abs(4 * cell.ink1 - cell.ink2) <= 128, true)

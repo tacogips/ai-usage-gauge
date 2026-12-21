@@ -150,20 +150,29 @@ run :: proc() -> int {
 	// Independent geometry of the 25% strip: a 36 px icon, a 6 px gap and
 	// three 12 px glyphs at 2x, half of that at 1x, with ink in both parts.
 	{
+		GLYPHS :: len("25%")
+		ICON :: 18
+		GAP :: 3
+		CELL :: 6
+		WIDTH :: ICON + GAP + GLYPHS * CELL
+		STRIDE_2X :: WIDTH * 2 * 4
+
 		st := v.strip
-		if st.w2 != 78 || st.h2 != 36 || st.w1 != 39 || st.h1 != 18 || !st.template || len(st.px2) != 78 * 36 * 4 || len(st.px1) != 39 * 18 * 4 {
+		valid_1x := st.w1 == WIDTH && st.h1 == ICON && len(st.px1) == WIDTH * ICON * 4
+		valid_2x := st.w2 == WIDTH * 2 && st.h2 == ICON * 2 && len(st.px2) == STRIDE_2X * ICON * 2
+		if !st.template || !valid_1x || !valid_2x {
 			return fail("25%% strip geometry %dx%d / %dx%d template=%v", st.w2, st.h2, st.w1, st.h1, st.template)
 		}
-		for density in 0 ..< 2 {
-			w, h, icon, gap, cell := 78, 36, 36, 6, 12
+		for scale in ([]int{2, 1}) {
+			w, h := WIDTH * scale, ICON * scale
+			icon, gap, cell := ICON * scale, GAP * scale, CELL * scale
 			px := st.px2
-			if density == 1 {
-				w, h, icon, gap, cell = 39, 18, 18, 3, 6
+			if scale == 1 {
 				px = st.px1
 			}
 			icon_ink := 0
-			fractional: [3]int
-			peak: [3]u8
+			fractional: [GLYPHS]int
+			peak: [GLYPHS]u8
 			for y in 0 ..< h {
 				for x in 0 ..< w {
 					a := px[(y * w + x) * 4 + 3]
@@ -176,16 +185,17 @@ run :: proc() -> int {
 						if a > 0 && a < 255 { fractional[i] += 1 }
 						if a > peak[i] { peak[i] = a }
 					}
-					if density == 1 {
-						i := ((y * 2) * 78 + x * 2) * 4 + 3
-						sum := int(st.px2[i]) + int(st.px2[i+4]) + int(st.px2[i+78*4]) + int(st.px2[i+78*4+4])
+					if scale == 1 {
+						i := y * 2 * STRIDE_2X + x * 2 * 4 + 3
+						below := i + STRIDE_2X
+						sum := int(st.px2[i]) + int(st.px2[i+4]) + int(st.px2[below]) + int(st.px2[below+4])
 						if int(a) != (sum + 2) / 4 { return fail("downsample mismatch at %d,%d", x, y) }
 					}
 				}
 			}
 			if icon_ink == 0 { return fail("strip has no icon ink") }
-			for i in 0 ..< 3 {
-				if fractional[i] < 2 || peak[i] < 160 { return fail("glyph %d lacks coverage at density %d", i, density) }
+			for i in 0 ..< GLYPHS {
+				if fractional[i] < 2 || peak[i] < 160 { return fail("glyph %d lacks coverage at %dx", i, scale) }
 			}
 		}
 	}

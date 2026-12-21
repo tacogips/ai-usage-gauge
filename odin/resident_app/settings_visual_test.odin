@@ -129,14 +129,20 @@ settings_style :: proc(t: ^testing.T) {
 			testing.expect(t,len(cmds) > 0 && len(cmds) <= MAX_QUADS)
 			glass,border,fill,tile := false,false,false,false
 			for c in cmds {
-				glass ||= c.color == ds.GLASS
+				if c.color == ds.GLASS {
+					glass = true
+					title := settings_title_bounds(960,720)
+					testing.expect(t,c.rect.left >= title.left && c.rect.top >= title.top &&
+						c.rect.left+c.rect.width <= title.left+title.width &&
+						c.rect.top+c.rect.height <= title.top+title.height)
+				}
 				border ||= c.color == ds.SELECT_BORDER
 				fill ||= c.color == ds.SELECT_FILL
 				tile ||= c.color == CARD_TINT
 				// No broad wash and no opaque-ish tile may sit over the blurred material.
 				testing.expect(t,c.color != ds.TILE)
 			}
-			testing.expect(t,!glass && border && fill && (menu || tile))
+			testing.expect(t,glass && border && fill && (menu || tile))
 		}
 	}
 }

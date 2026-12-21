@@ -159,7 +159,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		out[n^] = {text=text, baseline={f64(r.left)+dx,f64(r.top+r.height/2)+size*0.34},size_pt=size,tint=color,clip=r}
 		n^ += 1
 	}
-	add(labels[:],&n,copy_label_text(&buf[n],{panel_text(p.feedback[:],p.feedback_len)}) if p.usage_open && p.feedback_len > 0 else "Settings",{l.x,8,l.w-110,34},12 if p.usage_open && p.feedback_len > 0 else 16,ds.INK,0)
+	add(labels[:],&n,copy_label_text(&buf[n],{panel_text(p.feedback[:],p.feedback_len)}) if p.usage_open && p.feedback_len > 0 else "Settings",settings_title_bounds(width,height),12 if p.usage_open && p.feedback_len > 0 else 16,ds.INK,8)
 	add(labels[:],&n,"‹  Dashboard",panel_bounds(.Back,width,height),13,ds.INK,12)
 	add(labels[:],&n,"Budget & sources",settings_tab(width,height,false),12,ds.DIM if p.usage_open else ds.INK,12)
 	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),12,ds.INK if p.usage_open else ds.DIM,12)

@@ -696,7 +696,8 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			surface_check(c, math.abs(sgb[0] - sgw[0]) > 5, "s2_settings_gap_separates")
 			// Sample the glass next to the title. The outer gap is not the
 			// background behind the glyphs.
-			sb, sg, sr, sa := surface_pixel(spx, 360, 23)
+			title := settings_title_bounds(960,720)
+			sb, sg, sr, sa := surface_pixel(spx, int(title.left+title.width/2), int(title.top+title.height/2))
 			surface_check(c, surface_alpha_ok(sa, 0.48 + 0.52 * set_clear[3]), "s2_settings_glass")
 			label_s, label_ok := surface_log_sample("settings_label", spx, settings_ink)
 			set_c := min(

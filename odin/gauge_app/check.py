@@ -576,8 +576,10 @@ def main() -> int:
             print("PASS duplicate-lock-reacquire lock free after exit", flush=True)
         finally:
             os.close(lock_fd2)
+    # The installed menu fixture calls AppKit and must run on the main thread.
     ok &= run_stage(logs, "test-app",
                     [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+                     "-define:ODIN_TEST_INLINE=true",
                      "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
                      "-define:ODIN_TEST_THREADS=1"])[0]
     g2_ok, g2_text = run_stage(

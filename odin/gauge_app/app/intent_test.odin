@@ -523,7 +523,7 @@ settings_pointer_shares_keyboard_draft :: proc(t: ^testing.T) {
 	testing.expect(t, c.panel.focus == .Interval)
 	apply_panel_key(c, {kind = .Pointer, target = .Cycle})
 	testing.expect(t, c.panel.cycle_weekly)
-	apply_panel_key(c, {kind = .Space})
+	apply_panel_key(c, {kind = .Space, submitted_draft_focus = .Cycle})
 	testing.expect(t, !c.panel.cycle_weekly)
 	apply_panel_key(c, {kind = .Pointer, target = .Codex})
 	testing.expect(t, c.panel.enabled_mask == (original ~ gauge.SRC_CODEX_BIT))
