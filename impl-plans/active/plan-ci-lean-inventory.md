@@ -2,12 +2,13 @@
 
 - **planId**: `plan-ci-lean-inventory`
 - **planPath**: `impl-plans/active/plan-ci-lean-inventory.md`
-- **dependsOn**: `["plan-gauge-app-host"]` *(Prior Wave 1, Wave 2, and Wave 3a plans including `plan-resident-app` are already committed at `97c1418`/`6aa1232`/`2b3e17c` and archived under `impl-plans/completed/`)*
-- **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§5.3)
+- **dependsOn**: `[]` *(Prior Wave 1, Wave 2, Wave 3a `plan-resident-app` at `97c1418`/`6aa1232`/`2b3e17c`, and Wave 3b `plan-gauge-app-host` accepted in Wave 2 integration-review on checkpoint `9893cd5` are recorded in `acceptedDependencies`)*
+- **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§4 `dashboard_scene`, §5.3)
 - **writePaths**:
+  - `mise.toml`
   - `tests/test_lean_inventory.py`
-- **sharedPaths**:
-  - `mise.toml` *(Serialized after `plan-gauge-app-host` via `dependsOn`; preserves the `-define:ODIN_TEST_INLINE=true` fix at `mise.toml:377` from Amendment 2026-12-23 round 1)*
+  - `odin/resident_app/dashboard_surface_live_test.odin`
+- **sharedPaths**: `[]`
 
 ## 1. Intent & Context
 
@@ -15,7 +16,7 @@ Final serial convergence plan wiring ALL 28+ tracked `*.lean` proofs and package
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
-- Do NOT modify any `.odin`, `.lean`, or `.qnt` files in this plan (if a gate fails due to a runtime/proof issue, report the blocker rather than editing outside `writePaths`).
+- Do NOT modify any `.lean`, `.qnt`, or `.odin` files outside the single test file `odin/resident_app/dashboard_surface_live_test.odin` authorized by `Amendment 2026-12-23 (blocked-wave-scope-or-contract, round 2)` (keep `odin/dashboard_scene/scene.odin` `render_equal`, all other `odin/resident_app/` files, and `odin/dashboard_surface/` untouched).
 - Do NOT push commits or merge/integrate remote branches (`gitPush = false`).
 - Do NOT install tools or modify `vendor/`.
 
@@ -79,8 +80,26 @@ Run in foreground from repository root:
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 6 verification commands exit `0`; `git diff` touches only `writePaths` and `sharedPaths` (`mise.toml`, `tests/test_lean_inventory.py`); read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground logs in the worker's own progress notes only; all commits remain local on `migration/odin` (`gitPush = false`).
+- All 6 verification commands exit `0`; `git diff` touches only `writePaths` (`mise.toml`, `tests/test_lean_inventory.py`, `odin/resident_app/dashboard_surface_live_test.odin`); read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground logs in the worker's own progress notes only; all commits remain local on `migration/odin` (`gitPush = false`).
 
 ## Amendment 2026-12-23 (blocked-wave-scope-or-contract, round 1)
 
-- **Shared-path serialization with `plan-gauge-app-host`**: `mise.toml` is moved to `sharedPaths` on both `plan-gauge-app-host` (Wave 1) and `plan-ci-lean-inventory` (Wave 2, `dependsOn: ["plan-gauge-app-host"]`), preventing any same-level write clash. When updating `mise.toml` in Wave 2, read `mise.toml` fresh and preserve the `-define:ODIN_TEST_INLINE=true` flag added to `[tasks."verify:menu-usage"]` at `mise.toml:377` by `plan-gauge-app-host`.
+- **Shared-path serialization with `plan-gauge-app-host`**: `mise.toml` was serialized across `plan-gauge-app-host` (Wave 1) and `plan-ci-lean-inventory` (Wave 2). Now that `plan-gauge-app-host` is accepted in Wave 2 integration-review (`acceptedDependencies`), `mise.toml` returns to `plan-ci-lean-inventory.writePaths`; preserve the `-define:ODIN_TEST_INLINE=true` flag at `mise.toml:377`.
+
+## Amendment 2026-12-23 (blocked-wave-scope-or-contract, round 2)
+
+- **Blocker resolved**: `mise run test` -> `mise run verify:dashboard-surface` exited `1` because `resident_app.dashboard_surface_live` (`odin/resident_app/dashboard_surface_live_test.odin:942-995`) hit its 60-second `SURFACE_DEADLINE` after `s3 day_click` (`SURFACE_CHECK deadline ok=false`, `missing validated live surface evidence for none`).
+- **Root cause**: Wave 1 `plan-dashboard-scene` (`97c1418`, `design-odin-audit-resolution.md` §4 `dashboard_scene`) intentionally introduced `render_equal` (`odin/dashboard_scene/scene.odin:116-123`) excluding `press`, `chart`, `rx`, and `ry` from redraw dirty comparisons so no-op chart clicks skip redundant GPU redraws. In `odin/resident_app/dashboard_surface_live_test.odin:942-995` (`surface_next`, stage 1 `case 7`), `s3 day_click` sends `.Down` + `.Up` on a chart bar (which intentionally leaves `pin`, `focus`, `hover`, and rendered pixels unchanged, matching `s2_click_unchanged`), then waits on `surface_settled_newer(c, v)` (`frame_done(v) && v.draw_sequence > c.base_seq`). Because `render_equal` correctly suppresses a redundant redraw, `v.draw_sequence` never advances and the test hangs until `SURFACE_DEADLINE`.
+- **Authorized bounded change**: Authorize `odin/resident_app/dashboard_surface_live_test.odin` in `plan-ci-lean-inventory.writePaths` solely to synchronize stage 1 `case 7` (`s3 day_click`) using the exact same bounded-pump synchronization pattern already used for no-op clicks at `dashboard_surface_live_test.odin:849-872` (`case 2`, `c.gap_turns >= 10`) and `1038-1049` (stage 3 `case 2`, `c.iso_turns >= 8`):
+  1. Add `day_turns: int` to `Surface_Ctx` (initialized to `0` when sending `s3 day_click`).
+  2. In stage 1 `case 7`'s `else` branch (after `c.day_clicked == true`), increment `c.day_turns += 1` and proceed once `c.day_turns >= 10 && frame_done(v)` (without requiring `v.draw_sequence > c.base_seq`), keeping ALL existing assertions (`s3_click_released`, `s3_click_wheel`, `s3_click_wheel_restore`, and stages 2–8) completely unchanged!
+- **Forbidden changes**: Do NOT modify `odin/dashboard_scene/scene.odin` (preserve Wave 1 `render_equal`), do NOT edit any other file in `odin/resident_app/` or `odin/dashboard_surface/`, and do NOT weaken or remove any `SURFACE_CHECK` assertion or `SURFACE_DEADLINE`.
+- **Resume criterion**: Update `odin/resident_app/dashboard_surface_live_test.odin` (`Surface_Ctx.day_turns` + stage 1 `case 7`), confirm `mise run verify:dashboard-surface` exits `0` (printing `GAUGE_SURFACE_OK` in both `none` and `speed` modes), and re-run all 6 plan verification commands (`python3 -B odin/tray_model/check.py`, `python3 -B tests/test_lean_inventory.py`, `mise run verify:usage-scalar`, `mise run test`, `python3 -B tests/gauge_bundle.py`, and the 18-package static `odin check` matrix) to terminal exit `0` with zero `verificationGaps`.
+
+## Progress Log (Step 6, 2026-12-23)
+
+- `mise.toml`: `verify:usage-scalar` now proves `KernelCorrespondence.lean` (appended to fresh `$d/Core.lean`), `UsageWindowsProofs.lean` and runs `odin test odin/usage_windows` (memory-checked); added `verify:tray-model`, `verify:tray-host`, `verify:dashboard-paint`; wired those plus `verify:login|onboarding|settings-clarity|settings-persistence` and `python -B tests/test_lean_inventory.py` into `[tasks.test]`. `-define:ODIN_TEST_INLINE=true` at `verify:menu-usage` preserved.
+- `tests/test_lean_inventory.py` (W3-LEAN-INVENTORY-ADMIT): 28/28 tracked `*.lean` covered (24 proofs, 4 drivers); syntax-aware scan (comments/strings stripped, `admit` only in tactic position); positive control `Menu.lean` unedited; 4 negative controls pass.
+- Evidence: `tmp/odin-audit-resolution-20261222/plan-ci-lean-inventory/*.log`. Passed: inventory, tray_model check, verify:usage-scalar, gauge_bundle, 18-package static check. `mise run test`: see log `mise-test.log`.
+- Pending downstream: formal review, commit.
+- Result: `mise run test` exit 1 at pre-existing-scope `verify:dashboard-surface` (live-window test `resident_app.dashboard_surface_live` hit its 60s deadline after `s3 day_click`; reproduced twice, logs `mise-test.log`, `verify-dashboard-surface-retry.log`). Not in this plan's writePaths (odin/dashboard_surface, resident_app frozen); tasks ordered after it in `[tasks.test]` run, individually passed exit 0: tray-model, tray-host, dashboard-paint, login, onboarding, settings-clarity, settings-persistence.
