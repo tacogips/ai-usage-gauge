@@ -36,6 +36,7 @@
   - `odin/dashboard_paint/decide.odin`
   - `odin/dashboard_paint/paint.odin`
   - `odin/dashboard_paint/paint_test.odin`
+  - `odin/dashboard_paint/check.py`
 - **sharedPaths**: `[]`
 
 ## 1. Intent & Context
@@ -66,7 +67,7 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
-- Do NOT edit `odin/gauge_app/app/` (owned by Wave 3 `plan-gauge-app-host`), `odin/tray_host/`, `vendor/gekko/`, or `mise.toml`. Inside `odin/dashboard_scene/`, edit ONLY `odin/dashboard_scene/scene.odin` (solely to add `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error` sharing the post-`source_build` commit path with `replace_source`) and `odin/dashboard_scene/scene_test.odin` (to add its unit test). Inside `odin/dashboard_paint/` (authorized by the 2026-12-22 Wave 3 TI-02 amendment below), edit ONLY `odin/dashboard_paint/decide.odin`, `odin/dashboard_paint/paint.odin`, and `odin/dashboard_paint/paint_test.odin` (do NOT edit `proofs/Verified.lean`, `check.py`, `hooks.odin`, or `hooks_test.odin`, and preserve all `check.py` mutant anchors).
+- Do NOT edit `odin/gauge_app/app/` (owned by Wave 3 `plan-gauge-app-host`), `odin/tray_host/`, `vendor/gekko/`, or `mise.toml`. Inside `odin/dashboard_scene/`, edit ONLY `odin/dashboard_scene/scene.odin` (solely to add `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error` sharing the post-`source_build` commit path with `replace_source`) and `odin/dashboard_scene/scene_test.odin` (to add its unit test). Inside `odin/dashboard_paint/` (authorized by the 2026-12-22 Wave 3 round 1 & round 2 amendments below), edit ONLY `odin/dashboard_paint/decide.odin`, `odin/dashboard_paint/paint.odin`, `odin/dashboard_paint/paint_test.odin`, and `odin/dashboard_paint/check.py` (in `check.py`, add ONLY the `dashboard_surface` symlink in `make_tree`; do NOT edit `proofs/Verified.lean`, `hooks.odin`, or `hooks_test.odin`, and preserve all `check.py` mutant anchors and negative controls).
 - Do NOT import `darwin/AppKit` (`tests/ui_boundary.py`), do NOT add local `foreign` declarations (`odin/resident_app/design.md:112`), and do NOT invent any wake API or return struct (keep `Config.next: proc(view: View, user: rawptr) -> Input`).
 - Keep all new fields on `ra.Input` (`idle_timeout_ms: u32`) zero-value backward-compatible (`idle_timeout_ms == 0` falls back safely to `PUMP_TIMEOUT_MS :: 16` so existing tests and callers continue unchanged).
 - Preserve `resident_app/ownership.md` attempt retirement, loan, and failure-precedence invariants.
@@ -174,3 +175,22 @@ Resolves the Wave 1 (`plan-resident-app`) blocker where painting a real macOS fr
 3. **Required regression tests & verification**:
    - In `odin/dashboard_paint/paint_test.odin`: keep all existing `test_arithmetic_boundaries` assertions (`paint_test.odin:901-902`) intact; add assertions verifying `metrics_match` admits `(960, 539, 2, 960.0, 539.5, 2.0, 1920, 1079)` and `(959, 539, 2, 959.5, 539.5, 2.0, 1919, 1079)`, rejects `(960, 539, 2, 960.0, 539.5, 2.0, 1920, 1078)`, `(960, 539, 2, 960.0, 539.25, 2.0, 1920, 1078)`, `(8192, 8192, 2, 8192.0, 8192.5, 2.0, 16384, 16385)`, and `NaN`/`Inf`, plus an end-to-end fractional-drawable `dp.draw_with_clear` / `h_draw` test verifying a `960 × 539.5 @ 2x` (`1920 × 1079` pixel) frame does not fault in `dashboard_paint` or `resident_app`.
    - Run all 6 verification commands in §7 (including `odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` and `python3 -B odin/dashboard_paint/check.py`) to exit `0` with `verificationGaps: []`.
+
+### Progress Log: round 3 (TI-02 fractional drawable)
+
+- decide.odin `metrics_match`: admits floored viewport with fractional window metrics when scale matches and pixel extents equal metric*scale within 1..MAX_AXIS.
+- paint.odin: Window mode passes `f.metrics.width/height` to gp.Scene; capture keeps viewport; `scale = f64(vp.scale),` anchor kept.
+- paint_test.odin: fractional 2x admitted (960x539.5@2x -> 1920x1079) and mismatch/range rejections.
+- Gates: ds check, ds test (50), resident_app check, verify:resident-app (PASS), dashboard_paint check exit 0.
+- BLOCKED: `python3 -B odin/dashboard_paint/check.py` baseline stages pass but all negative controls fail: `make_tree` in odin/dashboard_paint/check.py does not copy/symlink `odin/dashboard_surface`, which visual_test.odin imports (`../dashboard_surface`). Pre-existing, unrelated to TI-02; check.py is outside writePaths. Needs amendment adding check.py (symlink dashboard_surface in make_tree).
+
+## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 2) — `dashboard_paint/check.py` `make_tree` `dashboard_surface` Symlink
+
+Resolves the Wave 2 (`plan-resident-app`) blocker where `python3 -B odin/dashboard_paint/check.py` passed all baseline sections (`proof: 4/4`, `model: 30/30`, `pixels: 2/2`, `resources: 2/2`, `smoke: 2/2`) but failed its mutant negative controls because `make_tree` (`odin/dashboard_paint/check.py:280-290`) omitted `odin/dashboard_surface` while `odin/dashboard_paint/visual_test.odin:13` imports `../dashboard_surface`:
+1. **Authorized extra `writePath`** (disjoint across all 3 active Wave 3 plans; zero `sharedPaths`, zero `artifactRoots`):
+   - `odin/dashboard_paint/check.py`
+2. **Exact scoped fix (`odin/dashboard_paint/check.py:280-290`, `make_tree`)**:
+   - Add `(base / "odin" / "dashboard_surface").symlink_to(ROOT / "odin" / "dashboard_surface")` alongside the existing `usage_windows` and `vendor` symlinks in `make_tree` (`dashboard_surface` has zero sibling imports outside `core:testing`).
+   - Do NOT alter any mutant anchors, negative-control assertions, Lean/Quint stages, or `deps` checks in `check.py`.
+3. **Completion & verification**:
+   - Re-run all 6 verification commands in §7 (including `odin check odin/dashboard_paint -no-entry-point ...` and `python3 -B odin/dashboard_paint/check.py` -> `VERDICT PASS` with all negative controls passing) to exit `0` with `verificationGaps: []`.

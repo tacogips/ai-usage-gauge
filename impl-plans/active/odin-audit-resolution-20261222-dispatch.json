@@ -88,7 +88,7 @@
     ],
     "nonGoals": [
       "Pushing commits or merging/integrating remote branches (gitPush=false; local commits on migration/odin only).",
-      "Re-executing or modifying Wave 1 (97c1418) or Wave 2 (6aa1232) packages except the authorized additive ds.replace_source_data entry point in odin/dashboard_scene/scene.odin (+ scene_test.odin) and the TI-02 fractional-drawable amendment in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin}.",
+      "Re-executing or modifying Wave 1 (97c1418) or Wave 2 (6aa1232) packages except the authorized additive ds.replace_source_data entry point in odin/dashboard_scene/scene.odin (+ scene_test.odin) and the TI-02/check.py amendments in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin,check.py}.",
       "Modifying vendor/gekko or vendor/raven or adding darwin/AppKit imports or local foreign declarations in odin/resident_app.",
       "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1) or editing/exempting odin/gauge_app/Menu.lean."
     ],
@@ -128,6 +128,10 @@
       {
         "decision": "Amendment 2026-12-22 round 1: Authorize odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin} in plan-resident-app for TI-02 fractional 2x drawable painting",
         "rationale": "plan-resident-app (blocked-wave-scope-or-contract): Allows metrics_match to admit floored logical extents whose real physical pixel dimensions match mw*ms and mh*ms within 1..MAX_AXIS (e.g., 960x539.5@2x -> 1920x1079) and passes f.metrics.width/height to gp.Scene in .Window mode (keeping scale = f64(vp.scale) for check.py's change-scale mutant anchor and zero vendor/gekko changes)."
+      },
+      {
+        "decision": "Amendment 2026-12-22 round 2: Authorize odin/dashboard_paint/check.py in plan-resident-app to symlink odin/dashboard_surface in make_tree",
+        "rationale": "plan-resident-app (blocked-wave-scope-or-contract): visual_test.odin:13 imports ../dashboard_surface, causing mutant negative controls inside make_tree (check.py:280-290) to fail to compile with missing ../dashboard_surface; adding the read-only dashboard_surface symlink unblocks all negative controls while keeping all mutant anchors and controls unchanged."
       }
     ],
     "intentionalTradeoffs": [
@@ -142,7 +146,7 @@
       "Fractional macOS viewport bounds, Kiro >100% overage clamping, control-char identity sanitization across Agents/Models/Machines, and 100% Lean inventory coverage across all 28 tracked *.lean files with odin/gauge_app/Menu.lean passing as positive control."
     ],
     "outOfScopeEdgeCases": [
-      "Modifying vendor/gekko, vendor/raven, or completed Wave 1/Wave 2 packages except additive ds.replace_source_data in odin/dashboard_scene/{scene.odin,scene_test.odin} and the TI-02 fractional-drawable amendment in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin}.",
+      "Modifying vendor/gekko, vendor/raven, or completed Wave 1/Wave 2 packages except additive ds.replace_source_data in odin/dashboard_scene/{scene.odin,scene_test.odin} and the TI-02/check.py amendments in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin,check.py}.",
       "Editing or exempting odin/gauge_app/Menu.lean to work around a naive token scan.",
       "Remote git push or Homebrew tap release publishing."
     ],
@@ -190,7 +194,8 @@
         "odin/dashboard_scene/scene_test.odin",
         "odin/dashboard_paint/decide.odin",
         "odin/dashboard_paint/paint.odin",
-        "odin/dashboard_paint/paint_test.odin"
+        "odin/dashboard_paint/paint_test.odin",
+        "odin/dashboard_paint/check.py"
       ],
       "sharedPaths": [],
       "artifactRoots": [],
