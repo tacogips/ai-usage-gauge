@@ -53,7 +53,7 @@ Resolve Wave 3 performance overhead and Wave 4 tautological Lean proof in `odin/
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root:
-1. `odin check odin/dashboard_paint -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
+1. `odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
 2. `python3 -B -m unittest discover -s tests -p test_dashboard_proofs.py` -> exit `0`, all tests pass.
 3. `python3 -B odin/dashboard_paint/check.py` -> exit `0` (passes Lean `Verified.lean`, oracle, Quint + replay, Odin paint tests in debug & speed, and mutants).
 

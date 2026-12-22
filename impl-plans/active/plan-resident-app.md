@@ -110,7 +110,7 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root:
-1. `odin check odin/resident_app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
+1. `odin check odin/resident_app -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
 2. `mise run verify:resident-app` -> exit `0` (passes `verify:ui-boundary`, `verify:settings-gesture`, tray replay, `test_resident_mirror.py`, and `odin/resident_app/check.py` including Lean `Verified.lean` + `Eval.lean` differential and memory-checked Odin tests).
 
 ## 8. Completion Criteria & Progress Tracking

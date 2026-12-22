@@ -70,7 +70,7 @@ Resolve all Wave 2 host bugs and Wave 4 Lean/CI drifts in `odin/tray_host`:
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root:
-1. `odin check odin/tray_host -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` and `odin check odin/tray_host/portable -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
+1. `odin check odin/tray_host -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` and `odin check odin/tray_host/portable -no-entry-point -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
 2. `python3 -B odin/tray_host/check.py` -> exit `0` (passes preflight, `deps.py` without `.raven` conflict, Lean `TrayHost.lean`, oracle-compare, Quint + TLC + replay, portable & host Odin tests in debug & speed, and mutants).
 
 ## 8. Completion Criteria & Progress Tracking

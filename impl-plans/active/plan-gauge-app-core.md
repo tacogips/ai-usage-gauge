@@ -135,7 +135,7 @@ Resolve all Wave 1–4 findings in the headless `odin/gauge_app` core package:
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root (covering all headless `odin/gauge_app` builds, replay drivers, Lean/Quint/TLC checks, and `check.py` invariants):
-1. `odin check odin/gauge_app -vet -vet-shadowing -vet-cast` -> exit `0`, zero warnings.
+1. `odin check odin/gauge_app -no-entry-point -vet -vet-shadowing -vet-cast` -> exit `0`, zero warnings.
 2. `odin test odin/gauge_app -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ga-none` and `odin test odin/gauge_app -o:speed -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ga-speed` -> exit `0`, zero leaks/bad frees.
 3. `odin build odin/gauge_app/replay -vet -out:.raven/ga-replay && .raven/ga-replay --table` -> exit `0`, outputs full differential table (traces, 14-bit pie/ratio, budget).
 4. `odin build odin/gauge_app/quota_replay -vet -out:.raven/ga-quota-replay` -> exit `0`.

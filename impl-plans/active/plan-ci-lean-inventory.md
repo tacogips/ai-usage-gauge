@@ -11,7 +11,7 @@
 
 ## 1. Intent & Context
 
-Final serial convergence plan wiring ALL 28+ tracked `*.lean` proofs and package verification gates into `mise.toml` `[tasks.test]` / CI, adding the automated Lean inventory test (`tests/test_lean_inventory.py`), and running the full repository verification matrix (including `odin check -vet -vet-shadowing -vet-cast` across all 18 Odin packages and `mise run test`).
+Final serial convergence plan wiring ALL 28+ tracked `*.lean` proofs and package verification gates into `mise.toml` `[tasks.test]` / CI, adding the automated Lean inventory test (`tests/test_lean_inventory.py`), and running the full repository verification matrix (including `odin check -no-entry-point -vet -vet-shadowing -vet-cast` across all 18 Odin packages and `mise run test`).
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
@@ -72,7 +72,7 @@ Run in foreground from repository root:
 2. `mise run verify:usage-scalar` -> exit `0` (proves `Arithmetic.lean`, `KernelCorrespondence.lean`, `UsageWindowsProofs.lean`, and passes `odin test odin/usage_windows`).
 3. `mise run test` -> exit `0` (full foreground CI gate including all newly wired `verify:tray-model`, `verify:tray-host`, `verify:dashboard-paint`, `verify:login`, `verify:onboarding`, `verify:settings-clarity`, `verify:settings-persistence`, `verify:usage-sources`, `verify:usage-snapshot`, `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-surface`, `verify:codex-quota`, `verify:dashboard-panels`, `verify:menu-usage`, `verify:chart-pan`, and `test_lean_inventory.py`).
 4. `python3 -B tests/gauge_bundle.py` -> exit `0` (verifies `-o:speed` bundle build and contents).
-5. Static check across all 18 Odin packages (`odin check <pkg> -vet -vet-shadowing -vet-cast ...` for every package under `odin/`) -> exit `0`, zero warnings/errors.
+5. Static check across all 18 Odin packages (`odin check <pkg> -no-entry-point -vet -vet-shadowing -vet-cast ...` for every package under `odin/`) -> exit `0`, zero warnings/errors.
 
 ## 8. Completion Criteria & Progress Tracking
 
