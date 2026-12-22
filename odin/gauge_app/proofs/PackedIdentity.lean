@@ -26,13 +26,13 @@ theorem storage_bound (cs : List Charge) :
     unfold bytes at *
     omega
 
-theorem capacity (cs : List Charge) (h : cs.length ≤ 256) :
-    (cs.map bytes).sum ≤ 137216 := by
+theorem capacity (cs : List Charge) (h : cs.length ≤ 1024) :
+    (cs.map bytes).sum ≤ 548864 := by
   have := storage_bound cs
   omega
 
 theorem checked_span (off len used : Nat) (limit : Nat)
-    (ho : off ≤ used) (hl : len ≤ used - off) (hu : used ≤ 137216)
+    (ho : off ≤ used) (hl : len ≤ used - off) (hu : used ≤ 548864)
     (hf : len ≤ limit) (hm : limit ≤ 256) :
     off + len ≤ used ∧ off + len < 2^32 ∧ len < 2^16 := by omega
 
@@ -40,7 +40,8 @@ theorem lookup_after_copy (beforeBytes field afterBytes : List UInt8) :
     ((beforeBytes ++ field ++ afterBytes).drop beforeBytes.length).take field.length = field := by
   simp [List.append_assoc]
 
-#guard 256 * (256 + 24 + 256) == 137216
+#guard 1024 * (256 + 24 + 256) == 548864
 #guard 256 * 256 + 5 + 6 > 65535
+#guard 1024 * 256 + 5 + 6 < 2 ^ 32
 
 end GaugePackedIdentity

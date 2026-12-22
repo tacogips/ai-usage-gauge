@@ -290,7 +290,10 @@ test_failed_capture_after_resize_and_growth_sweep :: proc(t: ^testing.T) {
 		// Warm changed capture: hover a day, sweep the first few ordinals of the next capture.
 		dx, dy, found := scene.find_target_point(&s, dst.Target{kind = .Day, index = 3, metric = .Cost})
 		if found && k <= 4 {
-			_, perr := scene.on_pointer(&s, .Move, dx, dy)
+			// Click pins day 3 (hover alone is a stable-pixel no-op since 28be0f9).
+			_, perr := scene.on_pointer(&s, .Down, dx, dy)
+			testing.expect_value(t, perr, scene.Error.None)
+			_, perr = scene.on_pointer(&s, .Up, dx, dy)
 			testing.expect_value(t, perr, scene.Error.None)
 			pc.failed = false
 			pc.fail_at = pc.count + k
@@ -303,8 +306,12 @@ test_failed_capture_after_resize_and_growth_sweep :: proc(t: ^testing.T) {
 				wpx, werr = capture(&p, &s)
 			}
 			testing.expect_value(t, werr, gp.Error.None)
-			testing.expect(t, string(wpx.data) != string(big_ref.data), "hover must change the warm capture")
+			testing.expect(t, string(wpx.data) != string(big_ref.data), "pinning a day must change the warm capture")
 			gp.release(&wpx)
+			// Escape unpins; deactivating then reactivating drops the click's day focus.
+			_, _ = scene.on_key(&s, dst.KEY_ESCAPE, {}, false)
+			_, _ = scene.on_active(&s, false)
+			_, _ = scene.on_active(&s, true)
 			_, lerr := scene.on_pointer(&s, .Leave, -1, -1)
 			testing.expect_value(t, lerr, scene.Error.None)
 		}

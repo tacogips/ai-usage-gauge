@@ -350,7 +350,7 @@ RUNTIME_MUTANTS = [
      r"(?s)outside label coverage: [1-9]\d* first \(\d{1,3},\d+\).*outside label coverage: [1-9]\d* first \((?:3[2-9]\d|[4-9]\d\d),"),
     ("one-short-storage", "decide.odin", "return n >= 0 && n <= capacity", "return n >= 0 && n < capacity",
      "test_label_budget_boundaries", r"(?i)Capacity|expected"),
-    ("suppress-scratch-clear", "paint.odin", "\t\tused[i] = {}\n\t}\n\tfor l, i in v.labels", "\t\t_ = i\n\t}\n\tfor l, i in v.labels",
+    ("suppress-scratch-clear", "paint.odin", "\t\tused[i] = {}\n\t}\n\tfor i in 0 ..< n {", "\t\t_ = i\n\t}\n\tfor i in 0 ..< n {",
      "test_label_budget_boundaries", r"(?i)scratch must be zero"),
     ("accept-foreign-identity", "decide.odin", "return !has_bound || bound == candidate", "return true",
      "test_foreign_scene_and_failed_paint_do_not_advance", r"(?i)Not_Ready|expected"),
@@ -459,8 +459,8 @@ def main() -> int:
     git_orig = subprocess.run(["git", "show", f"HEAD:{EXAMPLE / 'main.odin'}"], capture_output=True, text=True)
     if git_orig.returncode == 0:
         (tree / "odin" / "dashboard_scene" / "example" / "main.odin").write_text(git_orig.stdout, encoding="utf-8")
-        ok, out = run.stage("deps-original-example", [sys.executable, "-B", DEPS, tree / "odin" / "dashboard_scene" / "example",
-                                                       "--attribute", "raven_checked", "--attribute", "raven_wrap"])
+        ok, out = run.stage("deps-original-example", [sys.executable, "-B", ROOT / DEPS, Path("odin") / "dashboard_scene" / "example",
+                                                       "--attribute", "raven_checked", "--attribute", "raven_wrap"], cwd=tree)
     else:
         problems.append("cannot read the original example from git HEAD for the pre-migration deps baseline")
     ok, out = run.stage("deps-migrated-example", [sys.executable, "-B", DEPS, EXAMPLE, "--attribute", "raven_checked", "--attribute", "raven_wrap",
@@ -479,7 +479,7 @@ def main() -> int:
             problems.append(f"{f}: missing #+test file tag")
 
     # 3. Odin tests: fresh debug and optimized builds -------------------------------------
-    expected_tests = count_tests(*(PKG / f for f in ("paint_test.odin", "oracle_test.odin", "recovery_test.odin", "hooks_test.odin")))
+    expected_tests = count_tests(*sorted(PKG.glob("*_test.odin")))
     for mode in MODES:
         ok, out = odin_test(run, f"test-{mode}", PKG, mode, must_match=r"Finished \d+ tests?", section="pixels",
                             must_not_match=r"dashboard_paint hooks sites=")

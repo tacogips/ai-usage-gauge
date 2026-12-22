@@ -56,7 +56,11 @@ def run(name, argv, timeout=BUILD_TIMEOUT, env_extra=None, expect_rc=0, cwd=None
     env = dict(os.environ)
     env["TMPDIR"] = os.path.join(RUN, "tmp")
     env["ODIN_BUILD_ROOT"] = os.path.join(RUN, "odin-build")
-    env["RAVEN_BUILD_ROOT"] = os.path.join(RUN, "raven-build")
+    # Raven resolves its own output through the checkout's `.raven` link. Pointing
+    # RAVEN_BUILD_ROOT inside that link makes it conflict with its expected
+    # output, so inherited values are dropped; stages that need a private root
+    # (TLC) pass one through env_extra.
+    env.pop("RAVEN_BUILD_ROOT", None)
     env.update(env_extra or {})
     path = log_path(name)
     start = time.time()
@@ -154,8 +158,9 @@ def portable_tests():
             expect_tests("portable-test-" + mode, text, len(re.findall(r"^@\(test\)", src, re.M)), exact=True)
 
 
-NATIVE = ["worker_rejection", "guards_on_main", "dirty_storage", "detached_update_stores_desired_only",
-          "attach_without_application_fails", "forced_attach_refusal_and_recovery", "reentry_is_busy",
+NATIVE = ["worker_rejection", "guards_on_main", "set_defer_display_guards", "dirty_storage", "detached_update_stores_desired_only",
+          "attach_without_application_fails", "forced_attach_refusal_and_recovery", "commit_attach_failure_detaches_handle",
+          "fixture_perform_id_initial_revision", "reentry_is_busy",
           "valid_host_refusals_snapshot", "mapping_spec_fields", "mapping_maximal_fixture"]
 
 
@@ -480,7 +485,7 @@ def copy_sources(root, pkgs):
         os.makedirs(dst, exist_ok=True)
         srcdir = os.path.join(ROOT, "odin", pkg)
         for fn in os.listdir(srcdir):
-            if fn.endswith(".odin"):
+            if fn.endswith((".odin", "_seed.txt")):  # tray_model #loads its oracle seed
                 shutil.copy(os.path.join(srcdir, fn), os.path.join(dst, fn))
 
 
@@ -530,7 +535,7 @@ def mutation_controls(files):
             os.makedirs(dst, exist_ok=True)
             srcdir = os.path.join(ROOT, "odin", pkg)
             for fn in os.listdir(srcdir):
-                if fn.endswith(".odin"):
+                if fn.endswith((".odin", "_seed.txt")):  # tray_model #loads its oracle seed
                     shutil.copy(os.path.join(srcdir, fn), os.path.join(dst, fn))
         target = os.path.join(root, "odin", "tray_host", rel)
         with open(target, encoding="utf-8") as fh:
@@ -596,7 +601,9 @@ def main():
         os.makedirs(os.path.join(RUN, d), exist_ok=True)
     print("run directory:", RUN)
     stray_before = set(os.listdir(ROOT))
-    if "_apalache-out" in stray_before:
+    # Raven keeps `_apalache-out` as a link into its own home (never a real
+    # directory in the checkout); only a real directory is pollution.
+    if "_apalache-out" in stray_before and not os.path.islink(os.path.join(ROOT, "_apalache-out")):
         failures.append("workspace pollution: stale _apalache-out in repository root; remove it")
     try:
         preflight()
@@ -617,6 +624,8 @@ def main():
     finally:
         # Tools must keep scratch under the run directory.
         for extra in sorted(set(os.listdir(ROOT)) - stray_before):
+            if extra == "_apalache-out" and os.path.islink(os.path.join(ROOT, extra)):
+                continue
             failures.append("workspace pollution: new top-level entry %s" % extra)
         summary = {"run": RUN, "records": records, "failures": failures, "passed": not failures,
                    "tools": tool_versions(), "source_sha256": source_hashes()}

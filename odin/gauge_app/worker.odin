@@ -1,6 +1,7 @@
 package gauge_app
 
 import "core:mem"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:thread"
@@ -14,6 +15,20 @@ import S "../usage_sources"
 // turns. Slot handshakes use a mutex+condvar (release/acquire equivalent);
 // the stop and completion-ready flags are atomics for polling and scan stops.
 
+// Reuse_Key identifies every non-scan input the cached projection depends
+// on. The cached projection is reusable only when this key is unchanged.
+Reuse_Key :: struct {
+	binding_epoch: u64,
+	binding_key:   u64,
+	enabled_mask:  u32,
+	cycle:         Cycle_Kind,
+	has_budget:    bool,
+	budget_cents:  u64,
+	history_days:  i64,
+	today_ord:     i64,
+	since_secs:    i64,
+}
+
 Worker :: struct {
 	cfg:            ^Config,
 	allocator:      mem.Allocator,
@@ -21,6 +36,7 @@ Worker :: struct {
 	mutex:          sync.Mutex,
 	cond:           sync.Cond,
 	req_job:        Job,
+	req_slot:       i8,
 	has_req:        bool,
 	comp:           Result,
 	has_comp:       bool,
@@ -29,6 +45,11 @@ Worker :: struct {
 	shutdown_flag:  u32, // atomic: permanent thread shutdown (stop_worker only)
 	started:        bool,
 	joined:         bool,
+	// Two heap Projection slots with four owners (Free, Worker_Writing,
+	// Pending_Completion, Retained); owner states are guarded by mutex.
+	slots:          ^[SLOT_COUNT]Projection,
+	slot_owner:     [SLOT_COUNT]Slot_Owner,
+	sync_next:      int, // synchronous refresh(): round-robin slot for tests
 	// Worker-owned scan/snapshot state (worker thread only, except tests
 	// calling refresh synchronously before start).
 	scanner:        S.Scanner,
@@ -38,11 +59,26 @@ Worker :: struct {
 	binding_epoch:  u64,
 	has_binding:    bool,
 	binding_key:    u64,
+	// Pre-scan rollback cutoff: advanced right after snap.finish succeeds
+	// (before quality checks) and on fast-path reuse.
 	last_cutoff_secs: i64,
 	last_cutoff_nanos: u32,
 	has_cutoff:     bool,
-	arena:          mem.Arena,
-	arena_buf:      []byte,
+	// Cached projection reuse state: advanced only after quality and
+	// projection success, or fast-path reuse.
+	has_last_ok:        bool,
+	last_ok_scan_gen:   u64,
+	last_ok_cutoff_secs: i64,
+	last_ok_cutoff_nanos: u32,
+	last_ok_key:        Reuse_Key,
+	cache:              ^Projection, // last successful projection (heap)
+	// Growing per-job scratch (H1). Reset after every job.
+	scratch_arena:  mem.Dynamic_Arena,
+	scratch_ready:  bool,
+	// Optional worker-side pre-scan recheck hook (injected by the host so
+	// this package never imports onboarding).
+	recheck:        proc(ctx: rawptr, enabled_mask: u32, scratch: mem.Allocator) -> bool,
+	recheck_ctx:    rawptr,
 	// Test seam: fixed UTC clock (seconds/nanos) replacing time.now.
 	fixed_now:      bool,
 	fixed_secs:     i64,
@@ -55,6 +91,9 @@ Worker :: struct {
 	test_deliver_gate: u32,
 	test_read_hits:    u32,
 	test_deliver_hits: u32,
+	// Test seam: number of full snap.finish runs (fast-path skips excluded).
+	finish_count:      u64,
+	test_cap_override: int, // >0 replaces REUSE_COMPARE_MAX_BYTES
 }
 
 @(private)
@@ -95,10 +134,18 @@ init_worker :: proc(w: ^Worker, cfg: ^Config, allocator: mem.Allocator) -> bool 
 	w^ = {}
 	w.cfg = cfg
 	w.allocator = a
+	w.req_slot = SLOT_NONE
 	aerr: mem.Allocator_Error
-	w.arena_buf, aerr = make([]byte, 4 * 1024 * 1024, a)
-	if aerr != nil || w.arena_buf == nil { return false }
-	mem.arena_init(&w.arena, w.arena_buf)
+	w.slots, aerr = new([SLOT_COUNT]Projection, a)
+	if aerr != nil || w.slots == nil { w.slots = nil; return false }
+	w.cache, aerr = new(Projection, a)
+	if aerr != nil || w.cache == nil {
+		free(w.slots, a)
+		w.slots = nil; w.cache = nil
+		return false
+	}
+	mem.dynamic_arena_init(&w.scratch_arena, a, a, 1024 * 1024, 256 * 1024)
+	w.scratch_ready = true
 	return true
 }
 
@@ -119,8 +166,61 @@ destroy_worker :: proc(w: ^Worker) {
 		snap.destroy(&w.owner)
 		w.owner_ready = false
 	}
-	if w.arena_buf != nil { delete(w.arena_buf, w.allocator) }
+	// Slots are freed only after the thread joined and any pending
+	// completion is dropped with the worker.
+	if w.slots != nil { free(w.slots, w.allocator) }
+	if w.cache != nil { free(w.cache, w.allocator) }
+	if w.scratch_ready { mem.dynamic_arena_destroy(&w.scratch_arena) }
 	w^ = {}
+}
+
+// lend_free_slot_locked claims a Free slot as Worker_Writing. Caller holds mutex.
+// identity_duplicate: a (device, inode) pair already seen. A zero device
+// means the identity is unknown and is never a duplicate.
+@(private)
+identity_duplicate :: proc(seen_dev, seen_ino: []u64, dev, ino: u64) -> bool {
+	if dev == 0 { return false }
+	for k in 0 ..< len(seen_dev) {
+		if seen_dev[k] == dev && seen_ino[k] == ino { return true }
+	}
+	return false
+}
+
+@(private)
+lend_free_slot_locked :: proc(w: ^Worker) -> i8 {
+	for i in 0 ..< SLOT_COUNT {
+		if w.slot_owner[i] == .Free {
+			w.slot_owner[i] = .Worker_Writing
+			return i8(i)
+		}
+	}
+	return SLOT_NONE
+}
+
+// worker_release_slot returns the exact Pending_Completion/Retained slot to
+// Free. SLOT_NONE, out-of-range and already-free/in-flight slots are inert.
+worker_release_slot :: proc(w: ^Worker, slot: i8) {
+	if w == nil || slot < 0 || int(slot) >= SLOT_COUNT { return }
+	sync.lock(&w.mutex)
+	defer sync.unlock(&w.mutex)
+	o := w.slot_owner[slot]
+	if o == .Pending_Completion || o == .Retained { w.slot_owner[slot] = .Free }
+}
+
+// worker_retain_slot promotes a consumed Pending_Completion slot to Retained.
+worker_retain_slot :: proc(w: ^Worker, slot: i8) {
+	if w == nil || slot < 0 || int(slot) >= SLOT_COUNT { return }
+	sync.lock(&w.mutex)
+	defer sync.unlock(&w.mutex)
+	if w.slot_owner[slot] == .Pending_Completion { w.slot_owner[slot] = .Retained }
+}
+
+// worker_settle applies the slot effects of one coordinator step: promote
+// the accepted slot first, then release the exact old/rejected slot. The
+// host calls it strictly before dispatching queued work.
+worker_settle :: proc(w: ^Worker, eff: Effects) {
+	worker_retain_slot(w, eff.retain_slot)
+	worker_release_slot(w, eff.release_slot)
 }
 
 worker_loop :: proc(data: rawptr) {
@@ -130,20 +230,31 @@ worker_loop :: proc(data: rawptr) {
 		for !w.has_req && sync.atomic_load(&w.shutdown_flag) == 0 {
 			sync.cond_wait(&w.cond, &w.mutex)
 		}
-		if !w.has_req && sync.atomic_load(&w.shutdown_flag) != 0 {
+		// Shutdown wins over a queued job: never start work once stopping.
+		if sync.atomic_load(&w.shutdown_flag) != 0 {
+			if w.has_req {
+				if w.req_slot >= 0 { w.slot_owner[w.req_slot] = .Free }
+				w.has_req = false
+				w.req_slot = SLOT_NONE
+			}
 			sync.unlock(&w.mutex)
 			break
 		}
 		job := w.req_job
+		slot := w.req_slot
 		w.has_req = false
 		sync.unlock(&w.mutex)
 
-		scratch := mem.arena_allocator(&w.arena)
-		res := refresh_worker(w, job, worker_stop(w), scratch)
-		mem.arena_free_all(&w.arena)
+		scratch := mem.dynamic_arena_allocator(&w.scratch_arena)
+		res: Result
+		refresh_into(w, job, worker_stop(w), scratch, &res, &w.slots[slot])
+		mem.dynamic_arena_free_all(&w.scratch_arena)
+		res.projection_slot = slot
+		if res.outcome != .Ok { res.projection = nil }
 		test_gate_wait(w, false) // delivery barrier (tests only)
 
 		sync.lock(&w.mutex)
+		w.slot_owner[slot] = .Pending_Completion
 		w.comp = res
 		w.has_comp = true
 		sync.atomic_store(&w.comp_ready, 1)
@@ -191,14 +302,19 @@ clear_stop :: proc(w: ^Worker) {
 	}
 }
 
-// dispatch queues the single request slot. The coordinator guarantees the
-// slot is free (busy fencing); a dispatch onto a full slot is refused.
+// dispatch queues the single request slot and lends a Free projection slot
+// as Worker_Writing (never touching Retained). The coordinator guarantees
+// the request slot is free (busy fencing); a dispatch onto a full request
+// slot or without a Free projection slot is refused.
 dispatch :: proc(w: ^Worker, job: Job) -> bool {
-	if w == nil { return false }
+	if w == nil || w.slots == nil { return false }
 	sync.lock(&w.mutex)
 	defer sync.unlock(&w.mutex)
 	if w.has_req { return false }
+	slot := lend_free_slot_locked(w)
+	if slot == SLOT_NONE { return false }
 	w.req_job = job
+	w.req_slot = slot
 	w.has_req = true
 	sync.cond_broadcast(&w.cond)
 	return true
@@ -208,7 +324,9 @@ completion_ready :: proc(w: ^Worker) -> bool {
 	return w != nil && sync.atomic_load(&w.comp_ready) != 0
 }
 
-// take_completion drains the completion slot exactly once.
+// take_completion drains the completion slot exactly once, in O(1) and
+// without copying a Projection. The slot stays Pending_Completion until
+// worker_settle releases or retains it.
 take_completion :: proc(w: ^Worker) -> (Result, bool) {
 	if w == nil || sync.atomic_load(&w.comp_ready) == 0 { return {}, false }
 	sync.lock(&w.mutex)
@@ -248,10 +366,122 @@ instant_lt_pair :: proc(a_secs: i64, a_nanos: u32, b_secs: i64, b_nanos: u32) ->
 	return a_nanos < b_nanos
 }
 
-// refresh_worker runs one job synchronously on the worker (or, in tests,
-// on the calling thread before the worker starts). scratch is reset by
-// the caller after each job.
-refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> Result {
+// Quota_Commit records whether S.refresh committed a scan so the live
+// completion can carry the committed Codex log quota even when spend later
+// fails quality or projection checks.
+@(private)
+Quota_Commit :: struct {
+	committed: bool,
+	quota:     Codex_Quota,
+}
+
+// Owned, bounded copy of the pre-refresh published view's snapshot inputs.
+@(private)
+Pre_Report :: struct {
+	path_len:   int,
+	source:     S.Source,
+	counts:     S.Counts,
+	tail_state: S.TailState,
+}
+
+@(private)
+Pre_Capture :: struct {
+	events:  []S.Event,
+	reports: []Pre_Report,
+}
+
+@(private)
+event_bytes :: proc(ev: ^S.Event) -> int {
+	return size_of(S.Event) + len(ev.session_id) + len(ev.request_id) + len(ev.message_id) +
+		len(ev.model) + len(ev.directory) + len(ev.effort)
+}
+
+@(private)
+events_equal :: proc(a, b: ^S.Event) -> bool {
+	return a.source == b.source && a.timestamp == b.timestamp &&
+		a.session_id == b.session_id && a.request_id == b.request_id &&
+		a.message_id == b.message_id && a.model == b.model &&
+		a.directory == b.directory && a.has_directory == b.has_directory &&
+		a.effort == b.effort && a.has_effort == b.has_effort &&
+		a.input_tokens == b.input_tokens && a.output_tokens == b.output_tokens &&
+		a.cache_creation_tokens == b.cache_creation_tokens &&
+		a.cache_read_tokens == b.cache_read_tokens &&
+		a.cache_creation_5m_tokens == b.cache_creation_5m_tokens &&
+		a.cache_creation_1h_tokens == b.cache_creation_1h_tokens
+}
+
+@(private)
+report_summary :: proc(r: ^S.FileReport) -> Pre_Report {
+	return Pre_Report{path_len = len(r.path), source = r.source, counts = r.counts, tail_state = r.tail_state}
+}
+
+// capture_pre copies the view into scratch. It fails closed (false) when
+// the copy would exceed the cap or any allocation fails.
+@(private)
+capture_pre :: proc(pv: S.View, scratch: mem.Allocator, cap_bytes: int) -> (pc: Pre_Capture, ok: bool) {
+	total := size_of(Pre_Report) * len(pv.reports)
+	for &ev in pv.events {
+		total += event_bytes(&ev)
+		if total > cap_bytes { return {}, false }
+	}
+	if total > cap_bytes { return {}, false }
+	evs, e1 := make([]S.Event, len(pv.events), scratch)
+	if e1 != nil { return {}, false }
+	reps, e2 := make([]Pre_Report, len(pv.reports), scratch)
+	if e2 != nil { return {}, false }
+	for i in 0 ..< len(pv.events) {
+		src := &pv.events[i]
+		d := src^
+		cloned: mem.Allocator_Error
+		if d.session_id, cloned = strings.clone(src.session_id, scratch); cloned != nil { return {}, false }
+		if d.request_id, cloned = strings.clone(src.request_id, scratch); cloned != nil { return {}, false }
+		if d.message_id, cloned = strings.clone(src.message_id, scratch); cloned != nil { return {}, false }
+		if d.model, cloned = strings.clone(src.model, scratch); cloned != nil { return {}, false }
+		if d.directory, cloned = strings.clone(src.directory, scratch); cloned != nil { return {}, false }
+		if d.effort, cloned = strings.clone(src.effort, scratch); cloned != nil { return {}, false }
+		evs[i] = d
+	}
+	for i in 0 ..< len(pv.reports) { reps[i] = report_summary(&pv.reports[i]) }
+	return Pre_Capture{events = evs, reports = reps}, true
+}
+
+@(private)
+capture_matches :: proc(pc: Pre_Capture, sv: S.View) -> bool {
+	if len(pc.events) != len(sv.events) || len(pc.reports) != len(sv.reports) { return false }
+	for i in 0 ..< len(sv.events) {
+		if !events_equal(&pc.events[i], &sv.events[i]) { return false }
+	}
+	for i in 0 ..< len(sv.reports) {
+		if pc.reports[i] != report_summary(&sv.reports[i]) { return false }
+	}
+	return true
+}
+
+@(private)
+all_before :: proc(events: []S.Event, secs: i64, nanos: u32) -> bool {
+	for &ev in events {
+		if !instant_lt_pair(ev.timestamp.secs, ev.timestamp.nanos, secs, nanos) { return false }
+	}
+	return true
+}
+
+// refresh_into runs one job on the worker thread (or synchronously in
+// tests) writing the projection into the caller's heap slot, so the stack
+// stays small. out.projection is set only for .Ok.
+refresh_into :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator, out: ^Result, proj_out: ^Projection) {
+	q: Quota_Commit
+	out^ = refresh_core(w, job, stop, scratch, proj_out, &q)
+	if q.committed {
+		out.codex_quota_committed = true
+		out.codex_quota = q.quota
+		out.codex_binding_key = w.binding_key
+	}
+	if out.outcome == .Ok { out.projection = proj_out } else { out.projection = nil }
+}
+
+// refresh_core runs the job; the Ok projection is written into proj.
+@(private)
+refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator, proj: ^Projection, q: ^Quota_Commit) -> Result {
 	cfg := w.cfg
 	now_secs, now_nanos := now_utc(w)
 
@@ -284,6 +514,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		w.binding_key = key
 		w.has_binding = true
 		w.has_cutoff = false
+		w.has_last_ok = false
 	}
 
 	// Clock rollback guard (per binding_epoch): never regress the cutoff.
@@ -348,7 +579,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			if lock_alias_matches(f.path, cfg.state_dir) {
 				return fail_result(job, .Scan, 7, "A selected file is the state lock; remove it and retry")
 			}
-			dev, ino, typ, exists, alloc_failed := path_identity(f.path, w.allocator)
+			dev, ino, typ, exists, alloc_failed := path_identity(f.path, scratch)
 			if alloc_failed { return fail_result(job, .Allocation, 8, "Out of memory checking sources; retry") }
 			if !exists {
 				// Missing at parse time or deleted since: the scan
@@ -358,10 +589,8 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			if typ != .Regular {
 				return fail_result(job, .Scan, 10, "A selected source is not a regular file; repair it and retry")
 			}
-			for k in 0 ..< seen_n {
-				if seen_dev[k] == dev && seen_ino[k] == ino {
-					return fail_result(job, .Scan, 12, "Duplicate source file identity; remove the duplicate and retry")
-				}
+			if identity_duplicate(seen_dev[:seen_n], seen_ino[:seen_n], dev, ino) {
+				return fail_result(job, .Scan, 12, "Duplicate source file identity; remove the duplicate and retry")
 			}
 			seen_dev[seen_n] = dev; seen_ino[seen_n] = ino; seen_n += 1
 		}
@@ -383,9 +612,59 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		return fail_result(job, .Scan, 1, "No enabled source files; enable a source in Settings")
 	}
 
-	cov := S.Coverage{since = S.Instant{secs = sel_start.secs, nanos = sel_start.nanos}, has_since = true, zone_id = ZONE_UTC}
+	// Worker-side config recheck (off the UI thread), injected by the host.
+	if w.recheck != nil && !w.recheck(w.recheck_ctx, job.enabled_mask, scratch) {
+		return fail_result(job, .Config, 1, "Configuration changed; repair it and retry")
+	}
+
+	// Coarser scanner since: the first day of the month containing the
+	// first selected day, so the scanner's coverage key is stable within a
+	// month. Snapshot window filtering still uses the exact selection.
+	exact_since := S.Instant{secs = sel_start.secs}
+	first_date := SW.date_from_ordinal(first_ord)
+	coarse_ord := first_ord - i64(first_date.day) + 1
+	coarse_since := S.Instant{secs = coarse_ord * SW.SECONDS_PER_DAY}
+	cov := S.Coverage{since = coarse_since, has_since = true, zone_id = ZONE_UTC}
+
+	rkey := Reuse_Key{
+		binding_epoch = w.binding_epoch, binding_key = w.binding_key,
+		enabled_mask = job.enabled_mask, cycle = job.cycle,
+		has_budget = job.has_budget, budget_cents = job.budget_cents,
+		history_days = job.history_days, today_ord = today_ord, since_secs = coarse_since.secs,
+	}
+	if !job.has_budget { rkey.budget_cents = 0 }
+
+	// Fast-path candidate: the published pre-refresh view is exactly the
+	// one the cached projection was built from, every row precedes the
+	// cached cutoff, and every other input is unchanged. The owned bounded
+	// copy (captured before refresh) proves input equivalence independently
+	// of FileReport.step.
+	pre: Pre_Capture
+	pre_captured := false
+	fast_candidate := false
+	if w.has_last_ok && w.last_ok_key == rkey {
+		if pv, perr := S.view(&w.scanner); perr == .None && pv.generation == w.last_ok_scan_gen &&
+		   !instant_lt_pair(now_secs, now_nanos, w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos) &&
+		   all_before(pv.events, w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos) {
+			fast_candidate = true
+			cap_bytes := REUSE_COMPARE_MAX_BYTES
+			if w.test_cap_override > 0 { cap_bytes = w.test_cap_override }
+			pre, pre_captured = capture_pre(pv, scratch, cap_bytes)
+		}
+	}
+
 	test_gate_wait(w, true) // read barrier (tests only)
-	if e := S.refresh(&w.scanner, locs[:], cov, stop); e != .None {
+	// ONE bounded refresh preserves the scanner's private retry cache
+	// across the first .Changed. Fall back to the exact since when the
+	// coarser coverage exceeds scanner limits.
+	e := S.refresh(&w.scanner, locs[:], cov, stop, 2)
+	if e == .LimitExceeded && coarse_since != exact_since {
+		cov.since = exact_since
+		rkey.since_secs = exact_since.secs
+		pre_captured = false
+		e = S.refresh(&w.scanner, locs[:], cov, stop, 2)
+	}
+	if e != .None {
 		if e == .Cancelled || stop_requested(stop) {
 			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 		}
@@ -396,6 +675,9 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		if e == .AllocationFailure { stage = .Allocation; reason = "Out of memory during scan; retry" }
 		return fail_result(job, stage, code, reason)
 	}
+	// Committed scan: carry the Codex log quota before any later failure.
+	q.committed = true
+	q.quota = S.codex_quota(&w.scanner)
 	if stop_requested(stop) {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
@@ -403,6 +685,20 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	if serr != .None {
 		return fail_result(job, .Scan, 9, "No scan data; retry")
 	}
+
+	// Fast path: unchanged snapshot input -> reuse the cached projection.
+	if fast_candidate && pre_captured && rkey == w.last_ok_key &&
+	   capture_matches(pre, sv) && all_before(sv.events, w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos) {
+		proj^ = w.cache^
+		proj.now_secs = now_secs
+		proj.now_nanos = now_nanos
+		proj.codex_quota = q.quota
+		w.last_cutoff_secs, w.last_cutoff_nanos, w.has_cutoff = now_secs, now_nanos, true
+		w.last_ok_scan_gen = sv.generation
+		w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos = now_secs, now_nanos
+		return Result{id = job.id, epoch = job.epoch, outcome = .Ok}
+	}
+
 	malformed: u64
 	for rep in sv.reports {
 		next_m, mok := add_u64(malformed, rep.counts.malformed)
@@ -436,6 +732,7 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 			sources_mask = sources_mask,
 			coverage = cov,
 		}},
+		sections = snap.Section_Mask{.Daily},
 	}
 	tk, berr := snap.begin(&w.owner, req)
 	if berr != .None {
@@ -464,7 +761,9 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		if ferr == .AllocationFailure { stage = .Allocation }
 		return fail_result(job, stage, u32(rune(ferr)), "Snapshot finish failed; retry")
 	}
-	// Commit the cutoff only after a successful finish at this observation.
+	w.finish_count += 1
+	// Rollback cutoff advances immediately after finish (before quality
+	// checks); the reuse state below advances only on full success.
 	w.last_cutoff_secs = now_secs
 	w.last_cutoff_nanos = now_nanos
 	w.has_cutoff = true
@@ -474,17 +773,16 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 		return fail_result(job, .Snapshot, 20, "No snapshot published; retry")
 	}
 
-	// Quality gates: never draw partial/unpriced spend as exact.
-	// Intervals can overlap. Never add their counts or present unpriced
-	// usage from either interval as an exact total.
+	// Quality gates: never draw partial/unpriced spend as exact. Estimated
+	// fallback pricing (cost_quality Partial with unpriced == 0 and exact
+	// tokens) is allowed and propagates c.estimated.
 	unpriced := max(view.selected.totals.unpriced,view.active.totals.unpriced)
 	if !view.selected.has_totals || !view.active.has_totals {
 		d := Diagnostic{stage = .Quality, code = 1, unpriced = unpriced, malformed = malformed}
 		set_reason_counts(&d, "Usage totals unavailable; retry", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
-	if view.selected.token_quality != .Exact || view.selected.cost_quality != .Exact ||
-	   view.active.token_quality != .Exact || view.active.cost_quality != .Exact {
+	if view.selected.token_quality != .Exact || view.active.token_quality != .Exact {
 		d := Diagnostic{stage = .Quality, code = 2, unpriced = unpriced, malformed = malformed}
 		set_reason_counts(&d, "Partial usage data; showing no totals until a complete scan succeeds", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
@@ -502,8 +800,8 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 
 	// The snapshot is ordered by UTC day, machine, agent and model.
 	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok}
-	proj := &res.projection
-	proj.codex_quota = S.codex_quota(&w.scanner)
+	proj^ = {}
+	proj.codex_quota = q.quota
 	proj.now_secs = now_secs
 	proj.now_nanos = now_nanos
 	proj.today_ordinal = today_ord
@@ -513,37 +811,10 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	proj.has_spend = view.active.totals.has_cost
 	proj.spend = view.active.totals.cost
 
-	for &row in view.daily {
-		if stop_requested(stop) {
-			return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
-		}
-		ord := SW.date_ordinal(row.date)
-		if ord < first_ord || ord >= last_ord + 1 { continue } // future guard days excluded
-		idx, err := group_index(proj, ord, {row.machine, row.agent, row.model})
-		if err != 0 {
-			return fail_result(job, .Projection, err, "Invalid daily identity, order or group limit")
-		}
-		c := &proj.cells[idx]
-		t := row.totals
-		sum, ok1 := add_u64(c.input, t.input)
-		sum2, ok2 := add_u64(c.output, t.output)
-		sum3, ok3 := add_u64(c.creation, t.creation)
-		sum4, ok4 := add_u64(c.read, t.read)
-		sum5, ok5 := add_u64(c.total_tokens, t.total_tokens)
-		if !ok1 || !ok2 || !ok3 || !ok4 || !ok5 {
-			return fail_result(job, .Projection, 3, "Usage total overflow; retry")
-		}
-		c.input, c.output, c.creation, c.read, c.total_tokens = sum, sum2, sum3, sum4, sum5
-		if t.has_cost {
-			added, aerr := SW.decimal_add(c.cost, t.cost)
-			if aerr != .None {
-				return fail_result(job, .Projection, 4, "Cost total overflow; retry")
-			}
-			c.cost = added
-		} else if t.total_tokens > 0 || t.input > 0 || t.output > 0 || t.creation > 0 || t.read > 0 {
-			return fail_result(job, .Quality, 5, "Some daily cost is unavailable; retry")
-		}
-		if t.estimated > 0 { c.estimated = true }
+	if d, canceled := build_cells(proj, view.daily, first_ord, last_ord, scratch, stop); canceled {
+		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
+	} else if d.stage != .None {
+		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
 
 	// Conservation (finding 6): folded cells == selected totals, and in
@@ -560,6 +831,12 @@ refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocato
 	if stop_requested(stop) {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
+	// Quality + projection success: advance the cached reuse state.
+	w.cache^ = proj^
+	w.has_last_ok = true
+	w.last_ok_scan_gen = sv.generation
+	w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos = now_secs, now_nanos
+	w.last_ok_key = rkey
 	return res
 }
 
@@ -661,11 +938,221 @@ set_reason_counts :: proc(d: ^Diagnostic, base: string, unpriced: u64, malformed
 	append_reason_text(d, "]")
 }
 
-// refresh is the public synchronous entry (design API): run one job on the
-// calling thread using a worker whose scan/snapshot state is initialized.
-// The thread loop uses the same core via refresh_worker.
+// refresh is the public synchronous entry (tests and tools): runs one job
+// on the calling thread, lending the next heap slot round-robin. The
+// returned projection pointer stays valid until the slot is reused two
+// calls later. The worker thread uses refresh_into with its own lent slot.
 refresh :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> Result {
-	return refresh_worker(w, job, stop, scratch)
+	if w == nil || w.slots == nil { return fail_result(job, .Allocation, 1, "Worker not initialized") }
+	slot := w.sync_next % SLOT_COUNT
+	w.sync_next += 1
+	res: Result
+	refresh_into(w, job, stop, scratch, &res, &w.slots[slot])
+	res.projection_slot = i8(slot)
+	if res.outcome != .Ok { res.projection = nil }
+	return res
+}
+
+// refresh_worker is the historical name for the synchronous entry.
+refresh_worker :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator) -> Result {
+	return refresh(w, job, stop, scratch)
+}
+
+// Fold_Row is one output row before group_index placement.
+@(private)
+Fold_Row :: struct {
+	model:        string,
+	input:        u64,
+	output:       u64,
+	creation:     u64,
+	read:         u64,
+	total_tokens: u64,
+	cost:         SW.Decimal,
+	has_cost:     bool,
+	estimated:    bool,
+}
+
+@(private)
+fold_from_row :: proc(row: ^snap.DailyRow) -> Fold_Row {
+	t := row.totals
+	return Fold_Row{
+		model = row.model, input = t.input, output = t.output, creation = t.creation,
+		read = t.read, total_tokens = t.total_tokens, cost = t.cost, has_cost = t.has_cost,
+		estimated = t.estimated > 0,
+	}
+}
+
+// fold_add accumulates src into dst (checked lanes, exact Decimal cost).
+@(private)
+fold_add :: proc(dst: ^Fold_Row, src: Fold_Row) -> (code: u32) {
+	ok: [5]bool
+	dst.input, ok[0] = add_u64(dst.input, src.input)
+	dst.output, ok[1] = add_u64(dst.output, src.output)
+	dst.creation, ok[2] = add_u64(dst.creation, src.creation)
+	dst.read, ok[3] = add_u64(dst.read, src.read)
+	dst.total_tokens, ok[4] = add_u64(dst.total_tokens, src.total_tokens)
+	if !(ok[0] && ok[1] && ok[2] && ok[3] && ok[4]) { return 3 }
+	if src.has_cost {
+		added, aerr := SW.decimal_add(dst.cost, src.cost)
+		if aerr != .None { return 4 }
+		dst.cost = added
+		dst.has_cost = true
+	}
+	if src.estimated { dst.estimated = true }
+	return 0
+}
+
+// emit_fold writes one row into the projection through group_index.
+@(private)
+emit_fold :: proc(proj: ^Projection, ord: i64, machine, agent: string, fr: Fold_Row) -> Diagnostic {
+	d: Diagnostic
+	idx, err := group_index(proj, ord, {machine, agent, fr.model})
+	if err != 0 {
+		d.stage = .Projection; d.code = err
+		set_reason(&d, "Invalid daily identity, order or group limit")
+		return d
+	}
+	c := &proj.cells[idx]
+	one := Fold_Row{
+		input = c.input, output = c.output, creation = c.creation, read = c.read,
+		total_tokens = c.total_tokens, cost = c.cost, has_cost = true, estimated = c.estimated,
+	}
+	if code := fold_add(&one, fr); code != 0 {
+		d.stage = .Projection; d.code = code
+		set_reason(&d, "Usage total overflow; retry" if code == 3 else "Cost total overflow; retry")
+		return d
+	}
+	if !fr.has_cost && (fr.total_tokens > 0 || fr.input > 0 || fr.output > 0 || fr.creation > 0 || fr.read > 0) {
+		d.stage = .Quality; d.code = 5
+		set_reason(&d, "Some daily cost is unavailable; retry")
+		return d
+	}
+	c.input, c.output, c.creation, c.read, c.total_tokens = one.input, one.output, one.creation, one.read, one.total_tokens
+	c.cost = one.cost
+	c.estimated = one.estimated
+	return d
+}
+
+@(private)
+same_key :: proc(a, b: ^snap.DailyRow) -> bool {
+	return SW.date_ordinal(a.date) == SW.date_ordinal(b.date) && a.machine == b.machine && a.agent == b.agent
+}
+
+// rank_before orders by cost desc, total tokens desc, model asc, then the
+// key (day, machine, agent) for full determinism.
+@(private)
+rank_before :: proc(a, b: ^snap.DailyRow) -> bool {
+	if c := SW.decimal_cmp(a.totals.cost, b.totals.cost); c != 0 { return c > 0 }
+	if a.totals.total_tokens != b.totals.total_tokens { return a.totals.total_tokens > b.totals.total_tokens }
+	if a.model != b.model { return a.model < b.model }
+	ao, bo := SW.date_ordinal(a.date), SW.date_ordinal(b.date)
+	if ao != bo { return ao < bo }
+	if a.machine != b.machine { return a.machine < b.machine }
+	return a.agent < b.agent
+}
+
+// build_cells fills proj from the in-window daily rows. When the rows fit
+// MAX_CELLS they are emitted verbatim. Otherwise deterministic ranked keyed
+// overflow folding reserves one slot per (day, machine, agent) key, keeps
+// the top-ranked non-"other" models in the remaining slots and coalesces
+// everything else (plus any literal "other") into one "other" row per key,
+// conserving all five token lanes, exact cost and the estimated flag.
+@(private)
+build_cells :: proc(proj: ^Projection, daily: []snap.DailyRow, first_ord, last_ord: i64, scratch: mem.Allocator, stop: S.Stop) -> (d: Diagnostic, canceled: bool) {
+	rows_in := 0
+	keys := 0
+	prev: ^snap.DailyRow
+	for &row in daily {
+		ord := SW.date_ordinal(row.date)
+		if ord < first_ord || ord >= last_ord + 1 { continue } // future guard days excluded
+		rows_in += 1
+		if prev == nil || !same_key(prev, &row) { keys += 1 }
+		prev = &row
+	}
+
+	if rows_in <= MAX_CELLS {
+		for &row in daily {
+			if stop_requested(stop) { return {}, true }
+			ord := SW.date_ordinal(row.date)
+			if ord < first_ord || ord >= last_ord + 1 { continue }
+			if d = emit_fold(proj, ord, row.machine, row.agent, fold_from_row(&row)); d.stage != .None { return }
+		}
+		return
+	}
+
+	if keys > MAX_CELLS {
+		d.stage = .Projection; d.code = 2
+		set_reason(&d, "Invalid daily identity, order or group limit")
+		return
+	}
+	free_slots := MAX_CELLS - keys
+
+	// Rank every non-"other" in-window row globally.
+	cand, cerr := make([dynamic]^snap.DailyRow, 0, rows_in, scratch)
+	if cerr != nil {
+		d.stage = .Allocation; d.code = 5
+		set_reason(&d, "Out of memory; retry")
+		return
+	}
+	for &row in daily {
+		ord := SW.date_ordinal(row.date)
+		if ord < first_ord || ord >= last_ord + 1 { continue }
+		if row.model == "other" { continue }
+		append(&cand, &row)
+	}
+	slice.sort_by(cand[:], proc(a, b: ^snap.DailyRow) -> bool { return rank_before(a, b) })
+	keep, kerr := make(map[^snap.DailyRow]bool, 0, scratch)
+	if kerr != nil {
+		d.stage = .Allocation; d.code = 5
+		set_reason(&d, "Out of memory; retry")
+		return
+	}
+	defer delete(keep)
+	for i in 0 ..< min(free_slots, len(cand)) { keep[cand[i]] = true }
+
+	// Emit per key run in canonical (model asc) order.
+	i := 0
+	n := len(daily)
+	for i < n {
+		if stop_requested(stop) { return {}, true }
+		ord := SW.date_ordinal(daily[i].date)
+		if ord < first_ord || ord >= last_ord + 1 { i += 1; continue }
+		j := i + 1
+		for j < n && same_key(&daily[i], &daily[j]) { j += 1 }
+		out, oerr := make([dynamic]Fold_Row, 0, j - i, scratch)
+		if oerr != nil {
+			d.stage = .Allocation; d.code = 5
+			set_reason(&d, "Out of memory; retry")
+			return
+		}
+		other := Fold_Row{model = "other"}
+		has_other := false
+		for k in i ..< j {
+			row := &daily[k]
+			if row.model != "other" && keep[row] {
+				append(&out, fold_from_row(row))
+				continue
+			}
+			if code := fold_add(&other, fold_from_row(row)); code != 0 {
+				d.stage = .Projection; d.code = code
+				set_reason(&d, "Usage total overflow; retry" if code == 3 else "Cost total overflow; retry")
+				return
+			}
+			has_other = true
+		}
+		if has_other {
+			pos := len(out)
+			for k in 0 ..< len(out) {
+				if out[k].model > "other" { pos = k; break }
+			}
+			inject_at(&out, pos, other)
+		}
+		for fr in out[:] {
+			if d = emit_fold(proj, ord, daily[i].machine, daily[i].agent, fr); d.stage != .None { return }
+		}
+		i = j
+	}
+	return
 }
 
 

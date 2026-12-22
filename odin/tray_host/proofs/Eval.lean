@@ -23,6 +23,7 @@ def verdictCode : Verdict → Nat
   | .closed => 5
   | .unknown => 6
   | .disabled => 7
+  | .busy => 8
 
 def optStr : Option Nat → String
   | none => "n"
@@ -36,9 +37,9 @@ def evalCase (tag : String) (a : List Nat) : String :=
   | "replace", [rev] => optStr (TrayHost.replace rev)
   | "strip", [w1, h1, w2, h2] => boolStr (decide (stripOk w1 h1 w2 h2))
   | "gauge", [w1, h1, w2, h2] => boolStr (decide (gaugeOk w1 h1 w2 h2))
-  | "route", [bs, bl, br, bi, bg, es, el, er, vi, vg, cl, cnt, id, kind, en] =>
+  | "route", [bs, bl, br, bi, bg, es, el, er, vi, vg, cl, cnt, id, kind, en, pend, pub] =>
       toString (verdictCode
-        (TrayHost.route ⟨bs, bl, br, bi, bg⟩ es el er vi vg cl cnt id kind en))
+        (TrayHost.route ⟨bs, bl, br, bi, bg⟩ es el er vi vg cl cnt id kind en pend pub))
   | _, _ => "bad"
 
 def runCorpus : IO Unit := do

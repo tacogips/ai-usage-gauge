@@ -1119,9 +1119,9 @@ private theorem nodup_length_le_of_subset [DecidableEq α] :
     omega
 
 /-- Cardinality bound: folding arbitrarily many daily rows over the 30-day window
-    produces at most `90` `SessionRecord` cells, well within `resident_app.MAX_SESSIONS` (256). -/
+    produces at most `90` `SessionRecord` cells, well within `IDENTITY_GROUP_LIMIT` (1024). -/
 theorem foldCells_card_le_90 (rows : List DailyRow) (hdays : ∀ r ∈ rows, r.day < 30) :
-    (foldCells rows).length ≤ 90 ∧ (foldCells rows).length ≤ 256 := by
+    (foldCells rows).length ≤ 90 ∧ (foldCells rows).length ≤ 1024 := by
   have hnd := foldCells_keys_nodup rows
   have hsub := foldCells_keys_subset rows hdays
   have hlen : ((foldCells rows).map Prod.fst).length ≤ allValidKeys.length :=
@@ -1158,7 +1158,7 @@ theorem foldCells_cell_fits_fixed_width (rows : List DailyRow) (k : CellKey) (t 
 
 def BUDGET_BIT : Nat := 1
 def LEGACY_MASK : Nat := (1 <<< 3) ||| (1 <<< 6)
-def ELIGIBLE_MASK : Nat := 0xFFF &&& (0xFFF ^^^ LEGACY_MASK)
+def ELIGIBLE_MASK : Nat := 0x3FFF &&& (0x3FFF ^^^ LEGACY_MASK)
 
 def normalizePieMask (mask : Nat) : Nat :=
   let cleaned := mask &&& ELIGIBLE_MASK
@@ -1250,6 +1250,48 @@ theorem applySettingsPatch_all_or_none (configured : Nat) (cur : SessionSettings
   cases hv : settingsValid configured _ with
   | true => simp [hv]
   | false => simp
+
+/-- Odin `validate_patch`: only the patch's own fields are validated (a patch never
+    re-validates untouched current fields), and the enabled mask is intersected with the
+    configured kinds (`enabled & configured & SRC_ALL_BITS`) which must stay non-empty. -/
+def patchValid (configured : Nat) (p : SettingsPatch) : Bool :=
+  (match p.budgetCents with | some (some c) => validBudgetCents c | _ => true) &&
+  (match p.refreshSecs with | some r => validRefreshSecs r | none => true) &&
+  (match p.sourcesMask with | some m => decide ((m &&& configured &&& 7) ≠ 0) | none => true)
+
+/-- Odin `apply_patch`: all fields atomically, enabled intersected with configured. -/
+def applyPatchOdin (configured : Nat) (cur : SessionSettings) (p : SettingsPatch) :
+    SessionSettings × Bool :=
+  if patchValid configured p then
+    ({ budgetCents := match p.budgetCents with | none => cur.budgetCents | some b => b
+       cycle       := p.cycle.getD cur.cycle
+       refreshSecs := p.refreshSecs.getD cur.refreshSecs
+       sourcesMask := match p.sourcesMask with
+                      | none => cur.sourcesMask
+                      | some m => m &&& configured &&& 7 }, true)
+  else (cur, false)
+
+theorem applyPatchOdin_invalid_inert (configured : Nat) (cur : SessionSettings)
+    (p : SettingsPatch) (h : patchValid configured p = false) :
+    applyPatchOdin configured cur p = (cur, false) := by
+  simp [applyPatchOdin, h]
+
+theorem applyPatchOdin_sources (configured : Nat) (cur : SessionSettings)
+    (p : SettingsPatch) (m : Nat) (hm : p.sourcesMask = some m)
+    (h : patchValid configured p = true) :
+    (applyPatchOdin configured cur p).1.sourcesMask = m &&& configured &&& 7 ∧
+    (m &&& configured &&& 7) ≠ 0 := by
+  have hv := h
+  simp only [patchValid, hm, Bool.and_eq_true, decide_eq_true_eq] at hv
+  refine ⟨?_, hv.2⟩
+  simp [applyPatchOdin, h, hm]
+
+theorem applyPatchOdin_untouched (configured : Nat) (cur : SessionSettings)
+    (p : SettingsPatch) (hc : p.cycle = none) (hr : p.refreshSecs = none)
+    (h : patchValid configured p = true) :
+    (applyPatchOdin configured cur p).1.cycle = cur.cycle ∧
+    (applyPatchOdin configured cur p).1.refreshSecs = cur.refreshSecs := by
+  simp [applyPatchOdin, h, hc, hr]
 
 /-! ### 4. 37-Day UTC Calendar Table Coverage -/
 
@@ -1391,5 +1433,256 @@ theorem edit_dispatch_change_clears_cutoff (s : WorkerBinding) (mask hint limit 
     (different : s.selection ≠ some mask) (room : s.epoch < limit) :
     applyDispatch s (dispatchEdit mask hint) limit true = ⟨some mask, true, s.epoch + 1, none⟩ := by
   simp [applyDispatch, dispatchEdit, bindWorker, different, Nat.not_le_of_gt room]
+
+/-! ### Ranked keyed overflow folding (`IDENTITY_GROUP_LIMIT = 1024`)
+
+Concrete model of production `build_cells` (`worker.odin`). Rows are grouped by the
+`(day, machine, agent)` key; each group reserves one slot. All non-`"other"` rows are ranked
+globally by `(cost desc, total tokens desc, model asc)` and the first
+`free = IDENTITY_GROUP_LIMIT - |K|` of them (those whose global `rank < free`) are kept
+verbatim. Every other row of the group, including a literal `"other"`, is coalesced into one
+`"other"` row. Models are abstracted to naturals ordered like the strings; `OTHER` is the
+literal `"other"`. The five token lanes (`totalTokens` independent of the four counters),
+exact cost and the estimated flag are carried explicitly. Canonical emission order is
+checked by the Odin tests. -/
+
+def IDENTITY_GROUP_LIMIT : Nat := 1024
+
+/-- Model id of the literal `"other"`. -/
+def OTHER : Nat := 0
+
+structure FRow where
+  model       : Nat
+  rank        : Nat   -- position in the global ranking of non-`OTHER` rows
+  input       : Nat
+  output      : Nat
+  creation    : Nat
+  read        : Nat
+  totalTokens : Nat
+  cost        : Nat
+  estimated   : Bool
+  deriving DecidableEq, Repr
+
+structure FSum where
+  input       : Nat
+  output      : Nat
+  creation    : Nat
+  read        : Nat
+  totalTokens : Nat
+  cost        : Nat
+  estimated   : Bool
+  deriving DecidableEq, Repr
+
+def FSum.zero : FSum := ⟨0, 0, 0, 0, 0, 0, false⟩
+
+def FSum.add (a b : FSum) : FSum :=
+  ⟨a.input + b.input, a.output + b.output, a.creation + b.creation, a.read + b.read,
+   a.totalTokens + b.totalTokens, a.cost + b.cost, a.estimated || b.estimated⟩
+
+theorem FSum.add_assoc (a b c : FSum) : (a.add b).add c = a.add (b.add c) := by
+  cases a; cases b; cases c
+  simp only [FSum.add]
+  congr 1 <;> first | omega | exact Bool.or_assoc _ _ _
+
+theorem FSum.add_comm (a b : FSum) : a.add b = b.add a := by
+  cases a; cases b
+  simp only [FSum.add]
+  congr 1 <;> first | omega | exact Bool.or_comm _ _
+
+theorem FSum.zero_add (a : FSum) : FSum.zero.add a = a := by
+  cases a; simp [FSum.zero, FSum.add]
+
+theorem FSum.add_zero (a : FSum) : a.add FSum.zero = a := by
+  cases a; simp [FSum.zero, FSum.add]
+
+def FRow.toSum (r : FRow) : FSum :=
+  ⟨r.input, r.output, r.creation, r.read, r.totalTokens, r.cost, r.estimated⟩
+
+def sumF : List FRow → FSum
+  | [] => FSum.zero
+  | r :: rs => r.toSum.add (sumF rs)
+
+theorem sumF_append (xs ys : List FRow) : sumF (xs ++ ys) = (sumF xs).add (sumF ys) := by
+  induction xs with
+  | nil => simp [sumF, FSum.zero_add]
+  | cons x xs ih => simp [sumF, ih, FSum.add_assoc]
+
+/-- The coalesced `"other"` row of a folded remainder (cost, lanes and estimated summed). -/
+def coalesce (rs : List FRow) : FRow :=
+  let t := sumF rs
+  ⟨OTHER, 0, t.input, t.output, t.creation, t.read, t.totalTokens, t.cost, t.estimated⟩
+
+theorem coalesce_toSum (rs : List FRow) : (coalesce rs).toSum = sumF rs := by
+  cases h : sumF rs; simp [coalesce, FRow.toSum, h]
+
+/-- A row stays verbatim iff it is a named model inside the global top `free`. -/
+def isKept (free : Nat) (r : FRow) : Bool := r.model != OTHER && decide (r.rank < free)
+
+/-- One key group: kept rows verbatim plus at most one coalesced `"other"` row. -/
+def foldKey (free : Nat) (rows : List FRow) : List FRow :=
+  rows.filter (isKept free) ++
+    (let rest := rows.filter (fun r => !isKept free r)
+     if rest.isEmpty then [] else [coalesce rest])
+
+/-- Every key group of the projection. -/
+def foldGroups (free : Nat) (groups : List (List FRow)) : List FRow :=
+  groups.flatMap (foldKey free)
+
+theorem sumF_partition (p : FRow → Bool) (rows : List FRow) :
+    (sumF (rows.filter p)).add (sumF (rows.filter (fun r => !p r))) = sumF rows := by
+  induction rows with
+  | nil => simp [sumF, FSum.add, FSum.zero]
+  | cons r rs ih =>
+    by_cases h : p r = true
+    · simp [h, sumF, FSum.add_assoc, ih]
+    · have hf : p r = false := Bool.eq_false_iff.mpr h
+      rw [List.filter_cons_of_neg h, List.filter_cons_of_pos (by simp [hf])]
+      simp only [sumF]
+      rw [← ih, ← FSum.add_assoc, FSum.add_comm _ r.toSum, FSum.add_assoc]
+
+/-- All five token lanes, exact cost and the estimated flag are conserved per key. -/
+theorem foldKey_conserves (free : Nat) (rows : List FRow) :
+    sumF (foldKey free rows) = sumF rows := by
+  unfold foldKey
+  by_cases h : (rows.filter (fun r => !isKept free r)).isEmpty = true
+  · have e : rows.filter (fun r => !isKept free r) = [] := List.isEmpty_iff.mp h
+    have hp := sumF_partition (isKept free) rows
+    rw [e] at hp
+    simp only [h, ↓reduceIte, List.append_nil]
+    simpa [sumF, FSum.add_zero] using hp
+  · have hf : (rows.filter (fun r => !isKept free r)).isEmpty = false := Bool.eq_false_iff.mpr h
+    simp only [hf, Bool.false_eq_true, ↓reduceIte]
+    rw [sumF_append]
+    have hc : sumF [coalesce (rows.filter fun r => !isKept free r)] =
+        sumF (rows.filter fun r => !isKept free r) := by
+      simp [sumF, FSum.add_zero, coalesce_toSum]
+    rw [hc]
+    exact sumF_partition _ _
+
+theorem foldGroups_conserves (free : Nat) (groups : List (List FRow)) :
+    sumF (foldGroups free groups) = sumF groups.flatten := by
+  induction groups with
+  | nil => simp [foldGroups, sumF]
+  | cons g gs ih =>
+    simp only [foldGroups, List.flatMap_cons, List.flatten_cons, sumF_append] at ih ⊢
+    rw [ih, foldKey_conserves]
+
+/-- Even when the input holds a literal `"other"` (of any cost), a key emits at most one
+    `"other"` row: kept rows are never `OTHER`, and everything else coalesces. -/
+theorem foldKey_other_at_most_one (free : Nat) (rows : List FRow) :
+    (foldKey free rows).countP (fun r => r.model == OTHER) ≤ 1 := by
+  unfold foldKey
+  rw [List.countP_append]
+  have h0 : (rows.filter (isKept free)).countP (fun r => r.model == OTHER) = 0 := by
+    rw [List.countP_eq_zero]
+    intro r hr
+    have := (List.mem_filter.mp hr).2
+    simp [isKept] at this
+    simp [this.1]
+  rw [h0]
+  by_cases h : (rows.filter (fun r => !isKept free r)).isEmpty = true <;> simp [h, coalesce]
+
+/-- A literal `"other"` input row is always absorbed: the key emits exactly one `"other"`. -/
+theorem foldKey_literal_other_coalesced (free : Nat) (rows : List FRow) (lit : FRow)
+    (hl : lit ∈ rows) (ho : lit.model = OTHER) :
+    (foldKey free rows).countP (fun r => r.model == OTHER) = 1 := by
+  have hle := foldKey_other_at_most_one free rows
+  have hnk : (rows.filter (fun r => !isKept free r)).isEmpty = false := by
+    cases hr : rows.filter (fun r => !isKept free r) with
+    | nil =>
+      have : lit ∈ rows.filter (fun r => !isKept free r) := by
+        simp [List.mem_filter, hl, isKept, ho]
+      rw [hr] at this; cases this
+    | cons _ _ => rfl
+  unfold foldKey at hle ⊢
+  rw [List.countP_append] at hle ⊢
+  have h0 : (rows.filter (isKept free)).countP (fun r => r.model == OTHER) = 0 := by
+    rw [List.countP_eq_zero]
+    intro r hr
+    have := (List.mem_filter.mp hr).2
+    simp [isKept] at this
+    simp [this.1]
+  rw [h0]
+  simp [hnk, coalesce]
+
+theorem foldKey_card (free : Nat) (rows : List FRow) :
+    (foldKey free rows).length ≤ (rows.filter (isKept free)).length + 1 := by
+  unfold foldKey
+  by_cases h : (rows.filter (fun r => !isKept free r)).isEmpty = true <;> simp [h]
+
+theorem foldGroups_card (free : Nat) (groups : List (List FRow)) :
+    (foldGroups free groups).length ≤ (groups.flatten.filter (isKept free)).length + groups.length := by
+  induction groups with
+  | nil => simp [foldGroups]
+  | cons g gs ih =>
+    simp only [foldGroups, List.flatMap_cons, List.length_append, List.flatten_cons,
+      List.filter_append, List.length_cons] at ih ⊢
+    have := foldKey_card free g
+    omega
+
+/-- Kept rows are bounded by `free` when the global ranks of the named rows are distinct. -/
+theorem kept_le_free (free : Nat) (rows : List FRow)
+    (hnd : ((rows.filter (fun r => r.model != OTHER)).map FRow.rank).Nodup) :
+    (rows.filter (isKept free)).length ≤ free := by
+  have hsplit : rows.filter (isKept free) =
+      (rows.filter (fun r => r.model != OTHER)).filter (fun r => decide (r.rank < free)) := by
+    rw [List.filter_filter]
+    apply List.filter_congr
+    intro r _
+    simp [isKept, Bool.and_comm]
+  have hsub : ((rows.filter (isKept free)).map FRow.rank).Sublist
+      ((rows.filter (fun r => r.model != OTHER)).map FRow.rank) := by
+    rw [hsplit]; exact (List.filter_sublist).map _
+  have hnd2 := hsub.nodup hnd
+  have hin : ∀ x ∈ (rows.filter (isKept free)).map FRow.rank, x ∈ List.range free := by
+    intro x hx
+    obtain ⟨r, hr, rfl⟩ := List.mem_map.mp hx
+    have := (List.mem_filter.mp hr).2
+    simp [isKept] at this
+    simpa [List.mem_range] using this.2
+  have := hnd2.length_le_of_subset (fun x hx => hin x hx)
+  simpa using this
+
+/-- The 1024-cell bound is derived, not assumed: with `free = limit - |K|`, one reserved slot
+    per key and distinct named ranks, the folded projection emits at most `limit` rows. -/
+theorem foldGroups_card_le_limit (groups : List (List FRow))
+    (hkeys : groups.length ≤ IDENTITY_GROUP_LIMIT)
+    (hnd : ((groups.flatten.filter (fun r => r.model != OTHER)).map FRow.rank).Nodup) :
+    (foldGroups (IDENTITY_GROUP_LIMIT - groups.length) groups).length ≤ IDENTITY_GROUP_LIMIT := by
+  have h1 := foldGroups_card (IDENTITY_GROUP_LIMIT - groups.length) groups
+  have h2 := kept_le_free (IDENTITY_GROUP_LIMIT - groups.length) groups.flatten hnd
+  omega
+
+/-- Ranking comparator: cost desc, total tokens desc, model asc. -/
+def rankBefore (a b : FRow) : Prop :=
+  b.cost < a.cost ∨ (a.cost = b.cost ∧ (b.totalTokens < a.totalTokens ∨
+    (a.totalTokens = b.totalTokens ∧ a.model ≤ b.model)))
+
+/-- Top-k dominance of the production selection: when `ranked` is sorted under `rankBefore`
+    and each row's `rank` is its index, every kept row (`rank < free`) ranks at or above
+    every folded named row (`rank ≥ free`). -/
+theorem kept_ranks_before_folded (ranked : List FRow) (free : Nat)
+    (hsorted : ranked.Pairwise rankBefore)
+    (hidx : ∀ i (h : i < ranked.length), (ranked[i]'h).rank = i) :
+    ∀ a ∈ ranked, ∀ b ∈ ranked, a.rank < free → free ≤ b.rank → rankBefore a b := by
+  intro a ha b hb hak hbf
+  obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem ha
+  obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hb
+  rw [hidx i hi] at hak
+  rw [hidx j hj] at hbf
+  exact (List.pairwise_iff_getElem.mp hsorted) i j hi hj (by omega)
+
+/-- Boundary witness: `free = 1`; a literal `"other"` (cost 100) competes with a named
+    high-cost model `7` (rank 0, cost 50) and a cheap model `8` (rank 1, cost 10). The
+    named model keeps its row; the literal `"other"` and the cheap model share ONE
+    `"other"` row (lanes, cost and estimated summed) - no duplicate. -/
+theorem b5_literal_other_witness :
+    foldKey 1
+      [ ⟨7, 0, 5, 6, 7, 8, 26, 50, false⟩,
+        ⟨OTHER, 0, 70, 1, 2, 3, 76, 100, true⟩,
+        ⟨8, 1, 1, 1, 1, 1, 4, 10, false⟩ ]
+    = [ ⟨7, 0, 5, 6, 7, 8, 26, 50, false⟩,
+        ⟨OTHER, 0, 71, 2, 3, 4, 80, 110, true⟩ ] := by
+  decide
 
 end GaugeApp

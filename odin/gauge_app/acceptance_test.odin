@@ -28,9 +28,9 @@ setup_cfg :: proc(t: ^testing.T, name: string, args_extra: []string) -> (Config,
 run_job :: proc(t: ^testing.T, w: ^Worker, id: u64, mask: u32, cycle: Cycle_Kind, key: u64, secs: i64) -> Result {
 	w.fixed_now = true
 	w.fixed_secs = secs
-	mem.arena_free_all(&w.arena)
+	mem.dynamic_arena_free_all(&w.scratch_arena)
 	job := Job{id = id, epoch = 1, enabled_mask = mask, cycle = cycle, has_budget = true, budget_cents = 1000, binding_key = key}
-	return refresh(w, job, worker_stop(w), mem.arena_allocator(&w.arena))
+	return refresh(w, job, worker_stop(w), mem.dynamic_arena_allocator(&w.scratch_arena))
 }
 
 codex_line :: proc(input: u64) -> string {
@@ -628,7 +628,11 @@ g4_barrier_before_delivery_holds_completion :: proc(t: ^testing.T) {
 	res2.id = 2
 	res2.epoch = 2
 	res2.outcome = .Ok
-	res2.projection.has_spend = true
+	tp := new(Projection)
+	defer free(tp)
+	tp.has_spend = true
+	res2.projection = tp
+	res2.projection_slot = 1
 	coord, eff = step(coord, Event{kind = .Complete, result = res2, now_mono = 200, binding_key = key})
 	testing.expect(t, eff.publish == .Ready && coord.status == .Ready && coord.has_projection)
 	testing.expect(t, eff.dispatch && eff.dispatch_job.id == 3) // one follow-up
@@ -659,6 +663,7 @@ codex_quota_refresh :: proc(t: ^testing.T) {
 	base := run_job(t,&w,1,SRC_CODEX_BIT,.Daily,key,G1_NOON+60)
 	testing.expect_value(t,base.outcome,Outcome.Ok)
 	testing.expect(t,!base.projection.codex_quota.weekly.present)
+	base_spend := base.projection.spend
 	record :: `{"timestamp":"2024-01-01T12:00:01Z","type":"event_msg","payload":{"type":"token_count","info":null,"rate_limits":{"primary":{"window_minutes":10080,"used_percent":27.5},"secondary":{"window_minutes":300,"used_percent":100,"resets_in_seconds":90}}}}`
 	g1_write(t,path,record,true)
 	for step in 2..=5 {
@@ -669,11 +674,12 @@ codex_quota_refresh :: proc(t: ^testing.T) {
 		res := run_job(t,&w,u64(step),SRC_CODEX_BIT,.Daily,key,G1_NOON+60)
 		if step == 2 {
 			testing.expect(t,res.outcome == .Err && res.diagnostic.stage == .Quality && res.diagnostic.code == 2)
-			testing.expect(t,!res.projection.codex_quota.weekly.present && !res.projection.codex_quota.five_hour.present)
+			testing.expect(t,res.codex_quota_committed && res.projection == nil)
+			testing.expect(t,!res.codex_quota.weekly.present && !res.codex_quota.five_hour.present)
 			continue
 		}
 		testing.expect_value(t,res.outcome,Outcome.Ok)
-		testing.expect_value(t,res.projection.spend,base.projection.spend)
+		testing.expect_value(t,res.projection.spend,base_spend)
 		q := res.projection.codex_quota
 		if step == 3 || step == 4 {
 			testing.expect(t,q.weekly.present && q.weekly.used == 27.5)
@@ -709,13 +715,13 @@ idle_edit_dispatch_rebinds_from_mask :: proc(t: ^testing.T) {
 	key := binding_key_for(&cfg, mask)
 	e: Effects
 	s, e = step(s, Event{kind = .Start, binding_key = key})
-	r := refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	r := refresh(&w, e.dispatch_job, worker_stop(&w), mem.dynamic_arena_allocator(&w.scratch_arena))
 	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 1)
 	first_chunk := raw_data(w.scanner.chunk)
 	s, _ = step(s, Event{kind = .Complete, result = r, binding_key = key})
 	s, e = step(s, Event{kind = .Edit_Query, configured = mask, binding_key = key, patch = Patch{enabled_set = true, enabled_mask = SRC_CLAUDE_BIT}})
 	testing.expect(t, e.dispatch && e.dispatch_job.binding_key == key)
-	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.dynamic_arena_allocator(&w.scratch_arena))
 	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 2 && w.binding_key == binding_key_for(&cfg, SRC_CLAUDE_BIT))
 	testing.expect(t, raw_data(w.scanner.chunk) != first_chunk && w.scanner.generation == 1 && w.owner.next_serial == 2)
 	rebound_chunk := raw_data(w.scanner.chunk)
@@ -723,19 +729,19 @@ idle_edit_dispatch_rebinds_from_mask :: proc(t: ^testing.T) {
 	if r.outcome == .Ok { testing.expect_value(t, SW.decimal_cmp(r.projection.spend, want), 0) }
 	s, _ = step(s, Event{kind = .Complete, result = r, binding_key = w.binding_key})
 	s, e = step(s, Event{kind = .Refresh, binding_key = w.binding_key})
-	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.dynamic_arena_allocator(&w.scratch_arena))
 	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 2)
-	testing.expect(t, raw_data(w.scanner.chunk) == rebound_chunk && w.scanner.generation == 2 && w.owner.next_serial == 3)
-	mem.arena_free_all(&w.arena)
+	testing.expect(t, raw_data(w.scanner.chunk) == rebound_chunk && w.scanner.generation == 2 && w.owner.next_serial == 2) // unchanged input: fast path skips snap.finish
+	mem.dynamic_arena_free_all(&w.scratch_arena)
 	if r.outcome == .Ok {
-		testing.expect(t, valid_projection(&r.projection) && r.projection.cell_count > 0 && r.projection.used > 0)
+		testing.expect(t, valid_projection(r.projection) && r.projection.cell_count > 0 && r.projection.used > 0)
 		testing.expect_value(t, SW.decimal_cmp(r.projection.spend, want), 0)
 	}
 	s, _ = step(s, Event{kind = .Complete, result = r, binding_key = w.binding_key})
 	s, e = step(s, Event{kind = .Edit_Query, configured = mask, binding_key = w.binding_key, patch = Patch{enabled_set = true, enabled_mask = SRC_CLAUDE_BIT}})
 	testing.expect(t, e.dispatch)
-	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.arena_allocator(&w.arena))
+	r = refresh(&w, e.dispatch_job, worker_stop(&w), mem.dynamic_arena_allocator(&w.scratch_arena))
 	testing.expect(t, r.outcome == .Ok && w.binding_epoch == 2)
-	testing.expect(t, raw_data(w.scanner.chunk) == rebound_chunk && w.scanner.generation == 3 && w.owner.next_serial == 4)
+	testing.expect(t, raw_data(w.scanner.chunk) == rebound_chunk && w.scanner.generation == 3 && w.owner.next_serial == 2)
 	if r.outcome == .Ok { testing.expect_value(t, SW.decimal_cmp(r.projection.spend, want), 0) }
 }

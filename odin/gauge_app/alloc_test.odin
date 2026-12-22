@@ -107,7 +107,10 @@ allocation_failure_sweep_worker :: proc(t: ^testing.T) {
 		w.fixed_now = true
 		w.fixed_secs = G1_NOON + 3600
 		job := Job{id = 1, epoch = 1, enabled_mask = SRC_CLAUDE_BIT, cycle = .Daily, has_budget = true, budget_cents = 1000, binding_key = binding_key_for(&cfg, SRC_CLAUDE_BIT)}
-		scratch := mem.arena_allocator(&w.arena)
+		sa: mem.Dynamic_Arena
+		mem.dynamic_arena_init(&sa, context.allocator, context.allocator)
+		defer mem.dynamic_arena_destroy(&sa)
+		scratch := mem.dynamic_arena_allocator(&sa)
 		res := refresh(&w, job, worker_stop(&w), scratch)
 		if res.outcome == .Ok {
 			saw_success = true
@@ -126,11 +129,14 @@ allocation_failure_sweep_worker :: proc(t: ^testing.T) {
 	w.fixed_secs = G1_NOON + 3600
 	w.fixed_nanos = 10
 	job := Job{id = 1, epoch = 1, enabled_mask = SRC_CLAUDE_BIT, cycle = .Daily, binding_key = binding_key_for(&cfg, SRC_CLAUDE_BIT)}
-	scratch := mem.arena_allocator(&w.arena)
+	sa: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&sa, context.allocator, context.allocator)
+	defer mem.dynamic_arena_destroy(&sa)
+	scratch := mem.dynamic_arena_allocator(&sa)
 	st.budget = 1
 	failed := refresh(&w, job, worker_stop(&w), scratch)
 	testing.expect(t, failed.outcome == .Err && failed.diagnostic.stage == .Allocation && failed.diagnostic.code == 2)
-	testing.expect(t, failed.id == job.id && failed.epoch == job.epoch && !failed.projection.has_spend && failed.projection.cell_count == 0 && failed.projection.used == 0)
+	testing.expect(t, failed.id == job.id && failed.epoch == job.epoch && failed.projection == nil)
 	testing.expect(t, !w.has_binding && !w.scanner_ready && !w.owner_ready)
 	st.budget = 1000
 	retried := refresh(&w, job, worker_stop(&w), scratch)
@@ -148,7 +154,7 @@ allocation_failure_sweep_worker :: proc(t: ^testing.T) {
 	st.budget = 1
 	failed = refresh(&w, job, worker_stop(&w), scratch)
 	testing.expect(t, failed.outcome == .Err && failed.diagnostic.stage == .Allocation && failed.diagnostic.code == 2)
-	testing.expect(t, failed.id == job.id && failed.epoch == job.epoch && !failed.projection.has_spend && failed.projection.cell_count == 0 && failed.projection.used == 0)
+	testing.expect(t, failed.id == job.id && failed.epoch == job.epoch && failed.projection == nil)
 	testing.expect(t, w.binding_key == old_key && w.binding_epoch == 1 && w.scanner_ready && w.owner_ready && w.has_cutoff && w.last_cutoff_secs == old_cutoff)
 	testing.expect(t, st.live == old_live && raw_data(w.scanner.chunk) == old_chunk && w.scanner.generation == old_generation && w.owner.next_serial == old_serial)
 	st.budget = 1000

@@ -182,3 +182,96 @@ module prefs_bounded {
   action boundedStep = all { depth < 6, step, depth' = depth + 1 }
   val boundedSafe = safe and depth >= 0 and depth <= 6
 }
+
+// (Kept in this file because model.qnt must stay a single-module file: quint's
+// default main module is the one named after the file.)
+// Two-slot, four-owner heap Projection ownership machine (state.odin
+// Complete + worker.odin dispatch/take_completion/worker_settle). Checked
+// with: quint test prefs.qnt --main gauge_slots --match 'Test$'
+//       quint run prefs.qnt --main gauge_slots --invariant slotSafe
+module gauge_slots {
+  // Phase: "Idle" (no job), "Running" (slot lent, Worker_Writing),
+  // "Posted" (completion posted, slot Pending_Completion until settled).
+  var owners: int -> str
+  var phase: str
+  var lent: int       // running or posted slot, -1 otherwise
+  var retained: int   // Retained slot, -1 if none
+  var stopping: bool
+  var dispatches: int
+
+  pure def freeSlots(o: int -> str): Set[int] = Set(0, 1).filter(i => o.get(i) == "Free")
+
+  action init = all {
+    owners' = Map(0 -> "Free", 1 -> "Free"),
+    phase' = "Idle", lent' = -1, retained' = -1, stopping' = false, dispatches' = 0,
+  }
+
+  // Dispatch lends a Free slot; never the Retained one; never while stopping.
+  action dispatch = all {
+    phase == "Idle", not(stopping), freeSlots(owners).size() > 0,
+    nondet s = freeSlots(owners).oneOf()
+    all {
+      owners' = owners.set(s, "Worker_Writing"),
+      lent' = s,
+    },
+    phase' = "Running", retained' = retained, stopping' = stopping,
+    dispatches' = dispatches + 1,
+  }
+
+  // Every posted completion (Ok, Err or Canceled) carries the lent slot.
+  action post = all {
+    phase == "Running",
+    owners' = owners.set(lent, "Pending_Completion"),
+    phase' = "Posted", lent' = lent, retained' = retained, stopping' = stopping,
+    dispatches' = dispatches,
+  }
+
+  // Matched accepted Ok: promote the lent slot, release the old Retained slot.
+  action settleAccept = all {
+    phase == "Posted", not(stopping),
+    owners' = if (retained >= 0)
+      owners.set(lent, "Retained").set(retained, "Free")
+    else owners.set(lent, "Retained"),
+    retained' = lent, phase' = "Idle", lent' = -1, stopping' = stopping,
+    dispatches' = dispatches,
+  }
+
+  // Rejected/canceled/stale/Err (and any completion consumed while stopping):
+  // release only the lent slot; Retained stays intact.
+  action settleReject = all {
+    phase == "Posted",
+    owners' = owners.set(lent, "Free"),
+    retained' = retained, phase' = "Idle", lent' = -1, stopping' = stopping,
+    dispatches' = dispatches,
+  }
+
+  action quit = all {
+    owners' = owners, phase' = phase, lent' = lent, retained' = retained,
+    stopping' = true, dispatches' = dispatches,
+  }
+
+  action step = any { dispatch, post, settleAccept, settleReject, quit }
+
+  val retainedOk = (retained == -1) == (Set(0, 1).filter(i => owners.get(i) == "Retained").size() == 0) and
+    (retained == -1 or owners.get(retained) == "Retained")
+  val oneRetained = Set(0, 1).filter(i => owners.get(i) == "Retained").size() <= 1
+  val lentOk = (phase == "Idle") == (lent == -1) and
+    (phase == "Running" implies owners.get(lent) == "Worker_Writing") and
+    (phase == "Posted" implies owners.get(lent) == "Pending_Completion") and
+    (lent == -1 or lent != retained)
+  // A dispatch is always possible between jobs: a Free slot exists when Idle.
+  val freeWhenIdle = phase == "Idle" implies freeSlots(owners).size() > 0
+  val slotSafe = retainedOk and oneRetained and lentOk and freeWhenIdle
+
+  run acceptReleasesOldTest = init.then(dispatch).then(post).then(settleAccept)
+    .then(dispatch).then(post).then(settleAccept)
+    .expect(retained != -1 and freeSlots(owners).size() == 1 and dispatches == 2)
+
+  run rejectKeepsRetainedTest = init.then(dispatch).then(post).then(settleAccept)
+    .then(dispatch).then(post).then(settleReject)
+    .expect(retained != -1 and owners.get(retained) == "Retained" and freeSlots(owners).size() == 1)
+
+  run quitRetiresWithoutDispatchTest = init.then(dispatch).then(post).then(settleAccept)
+    .then(dispatch).then(quit).then(post).then(settleReject)
+    .expect(dispatches == 2 and phase == "Idle" and stopping and retained != -1 and owners.get(retained) == "Retained" and freeSlots(owners).size() == 1)
+}

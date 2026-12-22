@@ -73,12 +73,13 @@ apply_patch :: proc(s: ^Settings, p: Patch, configured: u32) -> (Patch_Error, bo
 
 // Whether applying `next` on top of `cur` changes query inputs (data), as
 // opposed to presentation only. Query fields: budget, cycle, enabled sources.
-patch_changes_query :: proc(cur: Settings, p: Patch) -> bool {
+patch_changes_query :: proc(cur: Settings, p: Patch, configured: u32 = SRC_ALL_BITS) -> bool {
 	if p.budget_set {
 		if p.budget_clear && cur.has_budget { return true }
 		if !p.budget_clear && (!cur.has_budget || cur.budget_cents != p.budget_cents) { return true }
 	}
 	if p.cycle_set && p.cycle != cur.cycle { return true }
-	if p.enabled_set && (p.enabled_mask & SRC_ALL_BITS) != (cur.enabled_mask & SRC_ALL_BITS) { return true }
+	cfg := configured & SRC_ALL_BITS
+	if p.enabled_set && (p.enabled_mask & cfg) != (cur.enabled_mask & cfg) { return true }
 	return false
 }

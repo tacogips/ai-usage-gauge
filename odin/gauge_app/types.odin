@@ -16,6 +16,7 @@ MAX_REASON_BYTES :: 160
 MAX_CELLS :: IDENTITY_GROUP_LIMIT
 DAYS :: 30
 GUARD_DAYS :: 7
+REUSE_COMPARE_MAX_BYTES :: 16 * 1024 * 1024
 
 BUDGET_BIT :: u32(1)
 CHART_LEGACY_MASK :: u32(1 << 3 | 1 << 6)
@@ -106,13 +107,13 @@ default_settings :: proc(configured_mask: u32) -> Settings {
 }
 
 normalize_pie_mask :: proc(m: u32) -> u32 {
-	v := m &~ CHART_LEGACY_MASK
+	v := m & u32(0x3fff) &~ CHART_LEGACY_MASK
 	if v == 0 { return BUDGET_BIT }
 	return v
 }
 
 normalize_ratio_mask :: proc(m: u32) -> u32 {
-	return m &~ CHART_LEGACY_MASK
+	return m & u32(0x3fff) &~ CHART_LEGACY_MASK
 }
 
 configured_mask :: proc(cfg: ^Config) -> u32 {
@@ -285,17 +286,29 @@ Job :: struct {
 	binding_key:  u64, // hash of locations+enabled for reinit detection
 }
 
+// Four-owner heap slot machine for the two worker-owned Projection slots.
+Slot_Owner :: enum u8 { Free, Worker_Writing, Pending_Completion, Retained }
+SLOT_NONE :: i8(-1)
+SLOT_COUNT :: 2
+
+// Lightweight completion. The Projection itself lives in a Worker heap slot;
+// projection_slot is lent on EVERY posted completion (Ok, Err, Canceled) and
+// projection is non-nil only when outcome == .Ok.
 Result :: struct {
-	id:       u64,
-	epoch:    u64,
-	outcome:  Outcome,
-	diagnostic: Diagnostic,
-	projection: Projection, // valid only when outcome == .Ok
+	id:                    u64,
+	epoch:                 u64,
+	outcome:               Outcome,
+	diagnostic:            Diagnostic,
+	projection_slot:       i8,
+	projection:            ^Projection,
+	codex_quota_committed: bool, // true iff S.refresh committed a scan (present or empty quota)
+	codex_quota:           Codex_Quota,
+	codex_binding_key:     u64,
 }
 
 // Packed identity storage limits for the full-key projection. Offsets must
 // cover the whole pool, including strings beginning beyond 64 KiB.
-IDENTITY_GROUP_LIMIT :: 256
+IDENTITY_GROUP_LIMIT :: 1024
 IDENTITY_MACHINE_BYTES :: 256
 IDENTITY_AGENT_BYTES :: 24
 IDENTITY_MODEL_BYTES :: 256

@@ -56,7 +56,7 @@ PKG = Path("odin/gauge_app")
 COLLECTION = "-collection:gekko=vendor/gekko"
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 STRICT = ["-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1"]
-MIN_TESTS = 30
+MIN_TESTS = 60
 FAILURES: list[str] = []
 
 
@@ -256,8 +256,10 @@ TRACES = {
     "t13": [("Start",), ("Complete", 1, 1, "Canceled"), ("Complete", 1, 1, "Canceled")],
 }
 
-PIE_CASES = {"p0": 0, "p1": 1, "p2": (1 << 3) | (1 << 6) | 1, "p3": 2, "p4": (1 << 3) | 2, "p5": 4}
-RATIO_CASES = {"r0": 0, "r1": (1 << 3) | (1 << 6), "r2": (1 << 3) | 2, "r3": 1 | 2 | 4}
+PIE_CASES = {"p0": 0, "p1": 1, "p2": (1 << 3) | (1 << 6) | 1, "p3": 2, "p4": (1 << 3) | 2, "p5": 4,
+             "p6": 1 << 12, "p7": (1 << 13) | (1 << 3), "p8": (1 << 14) | 2, "p9": 1 << 14}
+RATIO_CASES = {"r0": 0, "r1": (1 << 3) | (1 << 6), "r2": (1 << 3) | 2, "r3": 1 | 2 | 4,
+               "r4": (1 << 12) | (1 << 13), "r5": (1 << 14) | (1 << 13), "r6": (1 << 20) | 2}
 BUDGET_TEXTS = {"b0": "0.01", "b1": "10", "b2": "10.00", "b3": "1.5", "b4": "0",
                 "b5": "1.234", "b6": "1e3", "b7": "999999.99", "b8": "1000000.00",
                 "b9": "12.", "b10": "", "b11": ".5"}
@@ -306,11 +308,12 @@ def oracle_table() -> dict[str, str]:
             o.step(ev)
         out[f"trace.{tid}"] = o.line(tid)
     legacy = (1 << 3) | (1 << 6)
+    eligible = 0x3FFF & ~legacy  # upper bits beyond the 14 chart bits are stripped
     for cid, m in PIE_CASES.items():
-        v = m & ~legacy
+        v = m & eligible
         out[f"pie.{cid}"] = str(v if v else 1)
     for cid, m in RATIO_CASES.items():
-        out[f"ratio.{cid}"] = str(m & ~legacy)
+        out[f"ratio.{cid}"] = str(m & eligible)
     for cid, text in BUDGET_TEXTS.items():
         out[f"budget.{cid}"] = str(oracle_budget(text))
     return out
@@ -421,6 +424,7 @@ def main() -> int:
 
     # 1. Lean proofs (fixed; never edited by this driver).
     ok &= run_stage(logs, "lean-prove", [raven, "lean", "prove", str(PKG / "proofs" / "Verified.lean")])[0]
+    ok &= run_stage(logs, "lean-prove-packed-identity", [raven, "lean", "prove", str(PKG / "proofs" / "PackedIdentity.lean")])[0]
 
     # 2. Odin tests, both modes. Floor guards accidental test removal.
     for mode, name in (("none", "test-debug"), ("speed", "test-speed")):

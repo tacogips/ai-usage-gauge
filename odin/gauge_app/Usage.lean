@@ -38,9 +38,7 @@ def iconCandidate (current bit : BitVec 32) : BitVec 32 := current ^^^ bit
 def toggleIcon (current bit : BitVec 32) : BitVec 32 :=
   if iconCandidate current bit = 0 then current else iconCandidate current bit
 
-theorem icon_rejection_exact (current bit : BitVec 32)
-    (_currentEligible : iconEligible allowed current) (_nonempty : current ≠ 0)
-    (_oneHot : iconOneHot bit) (_bitEligible : iconEligible allowed bit) :
+theorem icon_rejection_exact (current bit : BitVec 32) :
     iconCandidate current bit = 0 ↔ current = bit := by
   unfold iconCandidate
   bv_decide
@@ -73,4 +71,20 @@ theorem icon_toggle_eligible (allowed current bit : BitVec 32)
   split
   · exact currentEligible
   · exact icon_candidate_eligible allowed current bit currentEligible bitEligible
+end GaugeUsage
+
+namespace GaugeUsage
+-- Odin's eligible chart mask: the 14 chart bits minus the legacy bits (3 and 6),
+-- i.e. `0x3fff &~ CHART_LEGACY_MASK`; upper bits are never eligible.
+def odinEligible : BitVec 32 := (0x3fff : BitVec 32) &&& ~~~(((1 : BitVec 32) <<< 3) ||| ((1 : BitVec 32) <<< 6))
+
+theorem odin_toggle_eligible (current bit : BitVec 32)
+    (currentEligible : iconEligible odinEligible current)
+    (bitEligible : iconEligible odinEligible bit) :
+    iconEligible odinEligible (toggleIcon current bit) :=
+  icon_toggle_eligible odinEligible current bit currentEligible bitEligible
+
+theorem odin_upper_bits_ineligible : ¬ iconEligible odinEligible ((1 : BitVec 32) <<< 14) := by
+  unfold iconEligible odinEligible
+  bv_decide
 end GaugeUsage

@@ -7,7 +7,9 @@
 // expectation that is compared, never used to drive the real transitions.
 //
 // Reduced: one slot, one native lifetime per attach (lifetime 1), instance
-// fixed, quit not modeled (covered by portable tests and Lean routing).
+// fixed, quit not modeled (covered by portable tests and Lean routing). A
+// mutating event is `open_dashboard`, the one published mutating row; every
+// grant advances D (the dashboard activation always stages a new generation).
 module host {
   pure val MAX_REV = 3
   pure val MAX_GEN = 3

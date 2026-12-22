@@ -273,10 +273,11 @@ route_rejections :: proc(t: ^testing.T) {
 		case .Separator:
 			check(t, c, Event_In{0, 5, 5, numeric_id(i)}, .Unknown)
 		case .Text, .Gauge:
-			check(t, c, Event_In{0, 5, 5, numeric_id(i)}, .Disabled)
+			// Unpublished ids are rejected as Unknown before the kind test.
+			check(t, c, Event_In{0, 5, 5, numeric_id(i)}, .Disabled if published(e.id) else .Unknown)
 		case .Command, .Check:
 			if !e.enabled {
-				check(t, c, Event_In{0, 5, 5, numeric_id(i)}, .Disabled)
+				check(t, c, Event_In{0, 5, 5, numeric_id(i)}, .Disabled if published(e.id) else .Unknown)
 			}
 		}
 	}

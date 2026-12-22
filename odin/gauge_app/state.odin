@@ -36,7 +36,8 @@ State :: struct {
 	has_success:      bool,
 	status:           Display_Status,
 	settings:         Settings,
-	last_projection:  Projection,
+	retained_slot:    i8, // Worker heap slot holding the Retained projection, or SLOT_NONE
+	last_projection:  ^Projection, // points into the Retained slot; never a copy
 	has_projection:   bool,
 	last_error:       Diagnostic,
 	has_error:        bool,
@@ -46,6 +47,7 @@ State :: struct {
 
 init_state :: proc(settings: Settings) -> State {
 	return State{
+		retained_slot = SLOT_NONE,
 		settings_epoch = 1,
 		issued_revision = 1,
 		accepted_revision = 1,
@@ -77,6 +79,14 @@ Effects :: struct {
 	offer_rev:    u64,
 	stop:         bool,
 	rearm:        bool, // host should recompute deadline from completion time
+	// Slot ownership effects of a matched completion. The host applies
+	// them (worker_settle) strictly BEFORE any queued redispatch.
+	retain_slot:  i8, // accepted slot: Pending_Completion -> Retained
+	release_slot: i8, // exact slot returning to Free
+}
+
+no_effects :: proc() -> Effects {
+	return Effects{retain_slot = SLOT_NONE, release_slot = SLOT_NONE}
 }
 
 @(private)
@@ -124,7 +134,7 @@ try_dispatch :: proc(s: State, base: Effects, binding_key: u64) -> (State, Effec
 
 step :: proc(s_in: State, ev: Event) -> (State, Effects) {
 	s := s_in
-	eff: Effects
+	eff := no_effects()
 	switch ev.kind {
 	case .Quit:
 		if s.stopping { return s, eff }
@@ -175,7 +185,8 @@ step :: proc(s_in: State, ev: Event) -> (State, Effects) {
 			eff.publish = .Loading
 			return s, eff
 		}
-		base := Effects{publish = .Loading}
+		base := no_effects()
+			base.publish = .Loading
 		return try_dispatch(s, base, ev.binding_key)
 
 	case .Edit_Display:
@@ -211,16 +222,22 @@ step :: proc(s_in: State, ev: Event) -> (State, Effects) {
 		s.canceled = false
 		s.last_consumed = r.id
 		eff.retire_result = true
+		eff.release_slot = r.projection_slot // rejected unless accepted below
 		eff.rearm = true
 		if ev.now_mono != 0 {
 			s.deadline_secs = ev.now_mono + i64(s.settings.refresh_secs)
 		}
 		if s.stopping {
+			// Retire the matched completion without dispatching; the
+			// Retained projection stays intact and only the lent slot frees.
 			return s, eff
 		}
 		is_current_live := !was_canceled && r.epoch == s.settings_epoch
 		pub := Publish_Kind.None
-		if is_current_live && r.outcome == .Ok && s.accepted_data_job < r.id {
+		if is_current_live && r.outcome == .Ok && s.accepted_data_job < r.id && r.projection != nil {
+			eff.release_slot = s.retained_slot // old Retained slot (or SLOT_NONE)
+			eff.retain_slot = r.projection_slot
+			s.retained_slot = r.projection_slot
 			s.accepted_data_job = r.id
 			s.has_success = true
 			s.has_error = false
@@ -303,6 +320,13 @@ step :: proc(s_in: State, ev: Event) -> (State, Effects) {
 }
 
 // rearm_deadline recomputes the Due deadline from a completion monotonic time.
+// step_ptr steps the coordinator in place without copying State.
+step_ptr :: proc(s: ^State, ev: ^Event) -> Effects {
+	ns, eff := step(s^, ev^)
+	s^ = ns
+	return eff
+}
+
 rearm_deadline :: proc(s: ^State, now_mono: i64) {
 	s.deadline_secs = now_mono + i64(s.settings.refresh_secs)
 }

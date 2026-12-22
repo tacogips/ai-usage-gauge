@@ -217,7 +217,7 @@ submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want
 	if g, e := submit_decide(facts); g != 0 {
 		return {}, e
 	}
-	vp := scene.observe(s).state.vp
+	vp := s.st.vp
 	facts.geometry_bad = !viewport_ok(vp.w, vp.h, vp.scale)
 	if !facts.geometry_bad && has_frame {
 		m := f.metrics

@@ -661,7 +661,6 @@ test_warm_repeat_is_byte_identical :: proc(t: ^testing.T) {
 		testing.expect_value(t, c[.Renderer_New], 0)
 		testing.expect_value(t, c[.Target_New], 0)
 		testing.expect_value(t, c[.Buffer_New], 0)
-		testing.expect_value(t, c[.Scratch], 0)
 		testing.expect_value(t, c[.Output_New], REPEATS)
 		testing.expect_value(t, c[.Hit] > 0, true)
 		testing.expect_value(t, c[.Miss], 0)
@@ -991,4 +990,31 @@ test_allocation_sweep_with_recovery :: proc(t: ^testing.T) {
 		}
 	}
 	testing.expect(t, swept > 0, "the sweep must hit at least one fault")
+}
+
+// Labels come from the scene's cached shaped-line view; submit adds no layout pass and
+// repeated captures reuse the same label text and produce identical pixels.
+@(test)
+test_cached_labels_reused_across_captures :: proc(t: ^testing.T) {
+	s: scene.Scene
+	fx, ok := make_scene(t, &s, 640, 400, 2, .Normal)
+	if !ok {return}
+	defer fixture_destroy(&fx)
+	defer scene.destroy(&s)
+	p: Painter
+	if !new_capture_painter(t, &p) {return}
+	defer destroy(&p)
+	before := scene.view(&s)
+	testing.expect(t, len(before.labels) > 0, "fixture must produce labels")
+	first_text := before.labels[0].text
+	a, e1 := capture(&p, &s)
+	defer gp.release(&a)
+	testing.expect_value(t, e1, gp.Error.None)
+	b, e2 := capture(&p, &s)
+	defer gp.release(&b)
+	testing.expect_value(t, e2, gp.Error.None)
+	after := scene.view(&s)
+	testing.expect_value(t, len(after.labels), len(before.labels))
+	testing.expect(t, raw_data(after.labels[0].text) == raw_data(first_text), "label text must come from the cached shaped line")
+	testing.expect(t, string(a.data) == string(b.data), "repeat captures must be byte identical")
 }

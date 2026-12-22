@@ -56,6 +56,16 @@ panel_open :: proc(p: ^Panel_State, s: Settings) {
 	write_u32_text(p.interval_text[:], &p.interval_len, s.refresh_secs)
 }
 
+// panel_open_or_refresh opens a fresh draft when inactive. When Settings is
+// already active it is live-only: unapplied draft edits are preserved and
+// the caller refreshes live status (login, feedback) itself. Returns true
+// when a fresh draft was created.
+panel_open_or_refresh :: proc(p: ^Panel_State, s: Settings) -> bool {
+	if p.active { return false }
+	panel_open(p, s)
+	return true
+}
+
 write_cents_text :: proc(buf: []u8, len_out: ^u8, cents: u64) {
 	whole := cents / 100
 	frac := cents % 100

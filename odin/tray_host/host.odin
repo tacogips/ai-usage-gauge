@@ -151,7 +151,7 @@ when ODIN_TEST {
 	fixture_perform_id :: proc(h: ^Host, id: u64) -> bool {
 		if h == nil {return false}
 		c := &impl(h).core
-		if !c.attached || c.installed.lifetime == c.installed.revision {return false}
+		if !c.attached {return false}
 		return si.test_perform_action(handle_of(c), id)
 	}
 
@@ -178,7 +178,7 @@ when ODIN_TEST {
 	fixture_perform_pie_budget :: proc(h: ^Host) -> bool {
 		if h == nil {return false}
 		c := &impl(h).core
-		if !c.attached || c.installed.lifetime == c.installed.revision {return false}
+		if !c.attached {return false}
 		view, err := tm.view(&c.model)
 		if err != .None {return false}
 		for entry, i in view.entries {
@@ -384,6 +384,7 @@ publish :: proc(c: ^p.Core, rep: ^Report, attaching: bool) -> bool {
 			return false
 		}
 		if !p.commit_attach(c, v, h.slot, h.lifetime) {
+			_ = si.detach(h) // do not leak the native handle
 			p.abandon_pending(c)
 			p.fail(rep, .Invalid_View, .Attach)
 			return false
@@ -612,5 +613,11 @@ invalidate :: proc(h: ^Host) -> (rep: Report) {
 }
 
 set_defer_display :: proc(h: ^Host, enabled: bool) {
-	if h != nil {tm.set_defer_display(&impl(h).core.model, enabled)}
+	rep: Report
+	c, ok := enter(h, .Update, &rep)
+	if !ok {
+		return
+	}
+	tm.set_defer_display(&c.model, enabled)
+	leave(c, &rep)
 }

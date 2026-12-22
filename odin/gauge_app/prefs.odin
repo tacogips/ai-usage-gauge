@@ -69,3 +69,13 @@ live_from_saved :: proc(saved: Settings, configured: u32, o: Overrides) -> Setti
 	if o.has_budget { live.has_budget = true; live.budget_cents = o.budget_cents }
 	return live
 }
+
+// enable_newly_configured auto-enables source kinds that became configured
+// (added = new & ~old) while keeping previously configured, disabled kinds
+// off. Pure: the 10-byte settings-v1 wire format is unchanged.
+enable_newly_configured :: proc(saved: Settings, old_configured, new_configured: u32) -> Settings {
+	next := saved
+	added := (new_configured &~ old_configured) & SRC_ALL_BITS
+	if added != 0 { next.enabled_mask = (saved.enabled_mask | added) & SRC_ALL_BITS }
+	return next
+}

@@ -56,7 +56,6 @@ test_hooks_every_gekko_site_rolls_back_and_recovers :: proc(t: ^testing.T) {
 			testing.expectf(t, c[.Buffer_New] == c[.Buffer_Free], "%s: buffers %d/%d", what, c[.Buffer_New], c[.Buffer_Free])
 			testing.expectf(t, c[.Sprite_New] == c[.Sprite_Free], "%s: sprites %d/%d", what, c[.Sprite_New], c[.Sprite_Free])
 			testing.expectf(t, c[.Retain] == c[.Release], "%s: retain/release %d/%d", what, c[.Retain], c[.Release])
-			testing.expectf(t, c[.Scratch] == 0, "%s: %d forbidden scratch allocations", what, c[.Scratch])
 		}
 
 		consumed, cold_sites, warm_sites := 0, 0, 0

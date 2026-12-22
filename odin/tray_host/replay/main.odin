@@ -21,6 +21,10 @@ import p "../portable"
 import tm "../../tray_model"
 import uw "../../usage_windows"
 
+// tray_model keeps its chart table private; this is the Claude 5h chart's pie
+// mask bit (tray_model/project.odin CHARTS[1]). `update` toggles it.
+CLAUDE_5H_BIT :: u32(1 << 1)
+
 Row :: json.Object
 
 Want :: struct {
@@ -36,6 +40,7 @@ Drv :: struct {
 	granted:   bool,
 	ev_gen:    i64,
 	pie:       u32, // the replay's own record of the last pie mask it supplied
+	dash:      bool, // dashboard opened by a granted `open_dashboard` event
 }
 
 Stats :: struct {
@@ -77,7 +82,7 @@ decode :: proc(row: Row) -> (w: Want, ok: bool) {
 	return w, true
 }
 
-base_input :: proc(pie: u32) -> tm.Input {
+base_input :: proc(pie: u32, dash := false) -> tm.Input {
 	return tm.Input {
 		sample = tm.Sample{present = true, spend = uw.Decimal{mag = 25, scale = 1}},
 		budget = tm.OptDecimal{present = true, value = uw.Decimal{mag = 10}},
@@ -88,6 +93,7 @@ base_input :: proc(pie: u32) -> tm.Input {
 		show_cost = true,
 		default_refresh = 60,
 		now = uw.Instant{secs = 2_000},
+		dashboard_open = dash,
 	}
 }
 
@@ -122,6 +128,7 @@ setup :: proc(d: ^Drv) -> bool {
 	}
 	d.base = c.desired.generation
 	d.pie = tm.BUDGET_BIT
+	d.dash = false
 	d.delivered, d.granted, d.ev_gen = 0, false, 0
 	return true
 }
@@ -134,9 +141,9 @@ apply :: proc(d: ^Drv, w: Want, st: ^Stats) -> string {
 	case "update":
 		mask := d.pie
 		if w.arg {
-			mask ~= tm.CHARTS[1].bit
+			mask ~= CLAUDE_5H_BIT
 		}
-		inp := base_input(mask)
+		inp := base_input(mask, d.dash)
 		if e, _ := tm.update(&c.model, &inp, c.scratch[:]); e != .None {
 			return fmt.tprintf("tm.update failed: %v", e)
 		}
@@ -185,7 +192,7 @@ apply :: proc(d: ^Drv, w: Want, st: ^Stats) -> string {
 		d.ev_gen = c.attached ? i64(c.installed.generation - d.base) : 0
 		name := "refresh"
 		if w.arg {
-			name = tm.CHARTS[1].pie
+			name = "open_dashboard" // the one published mutating row
 		}
 		nid, found := find_id(c, name)
 		if !found {
@@ -203,8 +210,8 @@ apply :: proc(d: ^Drv, w: Want, st: ^Stats) -> string {
 			}
 			d.granted = true
 			d.delivered += 1
-			if rep.intent.kind == .SetPieMask {
-				d.pie = rep.intent.mask // the activation changed the model's own mask
+			if w.arg {
+				d.dash = true // the activation opened the dashboard in the model
 			}
 			st.granted += 1
 		} else {

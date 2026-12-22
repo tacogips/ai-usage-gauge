@@ -194,3 +194,36 @@ prefs_replay_rejects_mutations :: proc(t: ^testing.T) {
 		testing.expectf(t, diverged, "mutation %v must be detected", m)
 	}
 }
+
+@(test)
+enable_newly_configured_cases :: proc(t: ^testing.T) {
+	s := Settings{enabled_mask = SRC_CLAUDE_BIT, refresh_secs = 60}
+	// Codex was configured but disabled and stays off; Agy is newly added.
+	r := enable_newly_configured(s, SRC_CLAUDE_BIT | SRC_CODEX_BIT, SRC_CLAUDE_BIT | SRC_CODEX_BIT | SRC_AGY_BIT)
+	testing.expect_value(t, r.enabled_mask, SRC_CLAUDE_BIT | SRC_AGY_BIT)
+	r = enable_newly_configured(s, SRC_CLAUDE_BIT, SRC_CLAUDE_BIT | SRC_CODEX_BIT)
+	testing.expect_value(t, r.enabled_mask, SRC_CLAUDE_BIT | SRC_CODEX_BIT)
+	// Removing a kind changes nothing.
+	r = enable_newly_configured(s, SRC_CLAUDE_BIT | SRC_CODEX_BIT, SRC_CLAUDE_BIT)
+	testing.expect_value(t, r.enabled_mask, SRC_CLAUDE_BIT)
+	// Other fields are preserved and the 10-byte wire format is unchanged.
+	s.show_cost, s.has_budget, s.budget_cents = true, true, 4200
+	r = enable_newly_configured(s, SRC_CLAUDE_BIT, SRC_ALL_BITS)
+	testing.expect(t, r.show_cost && r.has_budget && r.budget_cents == 4200 && r.refresh_secs == 60)
+	buf, err := encode_prefs(r)
+	testing.expect(t, err == .None && len(buf) == 10 && PREFS_LEN == 10 && PREFS_VERSION == 1)
+	back: Settings
+	testing.expect(t, decode_prefs(buf[:], &back) == .None && back.enabled_mask == SRC_ALL_BITS)
+}
+
+@(test)
+panel_reopen_preserves_unapplied_draft :: proc(t: ^testing.T) {
+	p: Panel_State
+	s := Settings{refresh_secs = 60, enabled_mask = SRC_CLAUDE_BIT}
+	testing.expect(t, panel_open_or_refresh(&p, s))
+	p.interval_len = 2
+	p.interval_text[0], p.interval_text[1] = '9', '0'
+	p.interval_edited = true
+	testing.expect(t, !panel_open_or_refresh(&p, s))
+	testing.expect(t, p.active && p.interval_edited && panel_interval_text(&p) == "90")
+}

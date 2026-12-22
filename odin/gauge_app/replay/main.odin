@@ -63,8 +63,11 @@ publish_name :: proc(p: G.Publish_Kind) -> string {
 	return "?"
 }
 
+// Static stand-ins for the worker's heap projection slots.
+replay_slots: [G.SLOT_COUNT]G.Projection
+
 ok_result :: proc(id, epoch: u64) -> G.Result {
-	return G.Result{id = id, epoch = epoch, outcome = .Ok}
+	return G.Result{id = id, epoch = epoch, outcome = .Ok, projection = &replay_slots[0], projection_slot = 0}
 }
 
 err_result :: proc(id, epoch: u64) -> G.Result {
@@ -219,12 +222,19 @@ print_table :: proc() {
 	pie("p3", 2)
 	pie("p4", 1 << 3 | 2)
 	pie("p5", 4)
+	pie("p6", 1 << 12)
+	pie("p7", 1 << 13 | 1 << 3)
+	pie("p8", 1 << 14 | 2)
+	pie("p9", 1 << 14)
 
 	ratio :: proc(id: string, m: u32) { fmt.printfln("ratio.%s=%d", id, G.normalize_ratio_mask(m)) }
 	ratio("r0", 0)
 	ratio("r1", 1 << 3 | 1 << 6)
 	ratio("r2", 1 << 3 | 2)
 	ratio("r3", 1 | 2 | 4)
+	ratio("r4", 1 << 12 | 1 << 13)
+	ratio("r5", 1 << 14 | 1 << 13)
+	ratio("r6", 1 << 20 | 2)
 
 	bud :: proc(id: string, text: string) {
 		c, ok := G.parse_budget_cents(text)

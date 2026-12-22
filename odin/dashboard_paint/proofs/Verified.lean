@@ -117,10 +117,19 @@ theorem view_products (w h s : Nat) (v : ViewOk w h s) :
   obtain ⟨hs, hw, hh, _, _, hws, hhs⟩ := v
   rcases hs with rfl | rfl <;> omega
 
-/-- Exact pixel equality is necessary and sufficient for a metrics match. -/
-theorem metrics_exact (w h s pw ph : Nat) :
-    (pw = w * s ∧ ph = h * s) ↔ (w * s = pw ∧ h * s = ph) := by
-  constructor <;> intro ⟨a, b⟩ <;> exact ⟨a.symm, b.symm⟩
+/-- Admitted logical extents and scale give exact, positive, bounded physical
+pixels; the domain is stated standalone so it does not depend on `ViewOk`. -/
+theorem metrics_exact (w h s pw ph : Nat)
+    (hw1 : 1 ≤ w) (hh1 : 1 ≤ h) (hw2 : w ≤ 16384) (hh2 : h ≤ 16384)
+    (hs : s = 1 ∨ s = 2) (hws : w * s ≤ 16384) (hhs : h * s ≤ 16384)
+    (hpw : pw = w * s) (hph : ph = h * s) :
+    1 ≤ pw ∧ pw ≤ 16384 ∧ 1 ≤ ph ∧ ph ≤ 16384 := by
+  subst hpw hph
+  rcases hs with rfl | rfl <;> omega
+
+/-- Out-of-domain scale 0 is rejected: it would yield zero pixels. -/
+theorem metrics_zero_scale (w h : Nat) : w * 0 = 0 ∧ h * 0 = 0 := by
+  simp
 
 /-- Half-open membership of a pixel center survives scaling by 1 or 2 for
 integral clip endpoints (centers doubled to stay in Nat). -/

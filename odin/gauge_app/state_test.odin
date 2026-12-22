@@ -7,15 +7,18 @@ test_settings :: proc() -> Settings {
 	return Settings{cycle = .Daily, refresh_secs = 60, pie_mask = BUDGET_BIT, ratio_mask = BUDGET_BIT, show_cost = true, enabled_mask = SRC_CLAUDE_BIT}
 }
 
-ok_result :: proc(id, epoch: u64) -> Result {
-	return Result{id = id, epoch = epoch, outcome = .Ok}
+// Shared static slots standing in for the worker's heap Projection slots.
+test_slots: [SLOT_COUNT]Projection
+
+ok_result :: proc(id, epoch: u64, slot: i8 = 0) -> Result {
+	return Result{id = id, epoch = epoch, outcome = .Ok, projection = &test_slots[slot], projection_slot = slot}
 }
 
 err_result :: proc(id, epoch: u64) -> Result {
 	d: Diagnostic
 	d.stage = .Scan
 	set_reason(&d, "test error")
-	return Result{id = id, epoch = epoch, outcome = .Err, diagnostic = d}
+	return Result{id = id, epoch = epoch, outcome = .Err, diagnostic = d, projection_slot = 0}
 }
 
 @(test)
@@ -290,4 +293,107 @@ trace_replay_observables :: proc(t: ^testing.T) {
 	testing.expect_value(t, s.accepted_data_job, u64(2))
 	s, e5 = step(s, Event{kind = .Quit})
 	testing.expect(t, e5.stop)
+}
+
+typed_result :: proc(id, epoch: u64, outcome: Outcome, slot: i8) -> Result {
+	r := Result{id = id, epoch = epoch, outcome = outcome, projection_slot = slot}
+	if outcome == .Ok { r.projection = &test_slots[slot] }
+	return r
+}
+
+// Retain A in slot 0 by completing job 1, then start job 2 (slot 1) and
+// queue a third via Refresh.
+@(private)
+retained_a_running_b_queued_c :: proc() -> (State, Effects) {
+	s := init_state(test_settings())
+	e: Effects
+	s, _ = step(s, Event{kind = .Start, binding_key = 7})
+	s, e = step(s, Event{kind = .Complete, result = ok_result(1, 1, 0), binding_key = 7})
+	s, _ = step(s, Event{kind = .Refresh, binding_key = 7}) // B dispatches
+	s, e = step(s, Event{kind = .Refresh, binding_key = 7}) // C queues
+	return s, e
+}
+
+@(test)
+slot_accepted_ok_retains_new_and_releases_old :: proc(t: ^testing.T) {
+	s := init_state(test_settings())
+	e: Effects
+	s, _ = step(s, Event{kind = .Start, binding_key = 7})
+	testing.expect_value(t, s.retained_slot, SLOT_NONE)
+	s, e = step(s, Event{kind = .Complete, result = ok_result(1, 1, 0), binding_key = 7})
+	testing.expect(t, e.retire_result && e.retain_slot == 0 && e.release_slot == SLOT_NONE)
+	testing.expect(t, s.has_projection && s.retained_slot == 0 && s.last_projection == &test_slots[0])
+	s, _ = step(s, Event{kind = .Refresh, binding_key = 7})
+	s, e = step(s, Event{kind = .Complete, result = ok_result(2, 1, 1), binding_key = 7})
+	testing.expect(t, e.retain_slot == 1 && e.release_slot == 0)
+	testing.expect(t, s.retained_slot == 1 && s.last_projection == &test_slots[1])
+}
+
+@(test)
+slot_rejected_outcomes_release_lent_slot_before_redispatch :: proc(t: ^testing.T) {
+	cases := [3]Outcome{.Canceled, .Err, .Ok}
+	for outcome, ci in cases {
+		s, _ := retained_a_running_b_queued_c()
+		testing.expect(t, s.busy && s.pending && s.retained_slot == 0 && s.issued_job == 2)
+		epoch := s.running_epoch
+		if ci == 2 {
+			// Stale epoch: an accepted-looking Ok after a query edit.
+			s, _ = step(s, Event{kind = .Edit_Query, configured = SRC_CLAUDE_BIT, binding_key = 7, patch = Patch{cycle_set = true, cycle = .Weekly}})
+			testing.expect(t, s.settings_epoch == epoch+1)
+		}
+		keep := s.last_projection
+		e: Effects
+		s, e = step(s, Event{kind = .Complete, result = typed_result(2, epoch, outcome, 1), binding_key = 7})
+		testing.expect(t, e.retire_result)
+		testing.expect_value(t, e.release_slot, i8(1)) // exact lent slot, never the retained one
+		testing.expect_value(t, e.retain_slot, SLOT_NONE)
+		testing.expect(t, e.dispatch && e.dispatch_job.id == 3) // queued C starts after the release
+		testing.expect(t, s.retained_slot == 0 && s.last_projection == keep && keep == &test_slots[0])
+		if ci != 2 { testing.expect(t, s.has_projection) }
+	}
+}
+
+@(test)
+slot_mismatched_and_duplicate_completions_are_inert :: proc(t: ^testing.T) {
+	s, _ := retained_a_running_b_queued_c()
+	before := s
+	e: Effects
+	s, e = step(s, Event{kind = .Complete, result = typed_result(9, 1, .Ok, 1)})
+	testing.expect(t, !e.retire_result && e.release_slot == SLOT_NONE && e.retain_slot == SLOT_NONE && !e.dispatch)
+	testing.expect(t, s.retained_slot == before.retained_slot && s.busy == before.busy)
+	s, e = step(s, Event{kind = .Complete, result = typed_result(2, 1, .Ok, 1), binding_key = 7})
+	testing.expect(t, e.retire_result && e.retain_slot == 1 && e.release_slot == 0)
+	dup := s
+	s, e = step(s, Event{kind = .Complete, result = typed_result(2, 1, .Ok, 1)})
+	testing.expect(t, !e.retire_result && e.release_slot == SLOT_NONE && e.retain_slot == SLOT_NONE)
+	testing.expect(t, s.retained_slot == dup.retained_slot)
+}
+
+@(test)
+slot_quit_retires_matched_completion_without_dispatch :: proc(t: ^testing.T) {
+	outcomes := [3]Outcome{.Ok, .Err, .Canceled}
+	for outcome in outcomes {
+		s, _ := retained_a_running_b_queued_c()
+		e: Effects
+		s, e = step(s, Event{kind = .Quit})
+		testing.expect(t, s.stopping && !s.pending && e.signal_stop && e.stop)
+		s, e = step(s, Event{kind = .Complete, result = typed_result(2, 1, outcome, 1)})
+		testing.expect(t, e.retire_result && !e.dispatch)
+		testing.expect_value(t, e.release_slot, i8(1))
+		testing.expect_value(t, e.retain_slot, SLOT_NONE)
+		testing.expect(t, s.retained_slot == 0 && s.last_projection == &test_slots[0] && s.has_projection)
+		// Retired exactly once.
+		_, e = step(s, Event{kind = .Complete, result = typed_result(2, 1, outcome, 1)})
+		testing.expect(t, !e.retire_result && e.release_slot == SLOT_NONE)
+	}
+}
+
+@(test)
+step_ptr_matches_step :: proc(t: ^testing.T) {
+	a := init_state(test_settings())
+	b := a
+	ev := Event{kind = .Start, binding_key = 7}
+	a2, ea := step(a, ev)
+	eb := step_ptr(&b, &ev)
+	testing.expect(t, a2.busy == b.busy && a2.issued_job == b.issued_job && ea.dispatch == eb.dispatch)
 }

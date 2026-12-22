@@ -9,7 +9,7 @@ package main
 // evaluates the independent Lean definitions, and requires identical results.
 // Result encodings: "n" for none, otherwise a number; geometry 0/1; route is
 // the verdict code ok0 stale_handle1 stale_revision2 foreign3 stale_gen4
-// closed5 unknown6 disabled7. The closed verdict is not exercised here (the
+// closed5 unknown6 disabled7 busy8. The closed verdict is not exercised here (the
 // model cannot be closed without a quit activation); Lean proves it separately.
 
 import "core:fmt"
@@ -185,8 +185,35 @@ verdict_code :: proc(r: p.Outcome, ok: bool) -> int {
 		return 6
 	case .Disabled:
 		return 7
+	case .Busy:
+		return 8
 	}
 	return -1
+}
+
+// One route decision. Inputs: bound token, event, view identity, closed (0),
+// count, id, kind, enabled, pending (nonzero when an operation is pending) and
+// published (the entry's id reaches the native menu).
+route_one :: proc(o: ^Oracle, c: ^p.Core, v: tm.View, ev: p.Event_In, count, id: int, pending: p.Pending) {
+	kind, enabled, published := 0, 0, 0
+	if id >= 1 && id <= count {
+		en := v.entries[id - 1]
+		kind = kind_code(en.kind)
+		enabled = en.enabled ? 1 : 0
+		published = p.published(en.id) ? 1 : 0
+	}
+	c.pending = pending
+	rep: p.Report
+	_, ok := p.route(c, ev, &rep)
+	c.pending = .None
+	b := c.installed
+	inputs := fmt.tprintf(
+		"%d %d %d %d %d %d %d %d %d %d 0 %d %d %d %d %d %d",
+		b.slot, b.lifetime, b.revision, b.instance, b.generation,
+		ev.slot, ev.lifetime, ev.revision, v.instance, v.generation,
+		count, id, kind, enabled, pending == .None ? 0 : 1, published,
+	)
+	emit(o, "route", inputs, fmt.tprintf("%d", verdict_code(rep.outcome, ok)))
 }
 
 route_cases :: proc(o: ^Oracle) {
@@ -213,22 +240,7 @@ route_cases :: proc(o: ^Oracle) {
 								revision = dr == 0 ? 0 : base.revision + u64(dr - 1),
 								id       = u64(id),
 							}
-							kind, enabled := 0, 0
-							if id >= 1 && id <= count {
-								en := v.entries[id - 1]
-								kind = kind_code(en.kind)
-								enabled = en.enabled ? 1 : 0
-							}
-							rep: p.Report
-							_, ok := p.route(c, ev, &rep)
-							b := c.installed
-							inputs := fmt.tprintf(
-								"%d %d %d %d %d %d %d %d %d %d 0 %d %d %d %d",
-								b.slot, b.lifetime, b.revision, b.instance, b.generation,
-								ev.slot, ev.lifetime, ev.revision, v.instance, v.generation,
-								count, id, kind, enabled,
-							)
-							emit(o, "route", inputs, fmt.tprintf("%d", verdict_code(rep.outcome, ok)))
+							route_one(o, c, v, ev, count, id, .None)
 						}
 					}
 				}
@@ -236,6 +248,12 @@ route_cases :: proc(o: ^Oracle) {
 		}
 	}
 	c.installed = base
+	// Pending operation with an otherwise valid event: Busy for every id.
+	for id in 0 ..= count + 2 {
+		ev := p.Event_In{base.slot, base.lifetime, base.revision, u64(id)}
+		route_one(o, c, v, ev, count, id, .Attach)
+		route_one(o, c, v, ev, count, id, .Replace)
+	}
 }
 
 run :: proc() -> int {

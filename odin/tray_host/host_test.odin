@@ -60,6 +60,30 @@ guards_on_main :: proc(t: ^testing.T) {
 	testing.expect_value(t, update(h, nil).outcome, Outcome.Uninitialized)
 }
 
+// B-21: set_defer_display uses the full enter() guard. Before init it is a
+// clean no-op that neither dirties the storage nor poisons a later init.
+@(test)
+set_defer_display_guards :: proc(t: ^testing.T) {
+	set_defer_display(nil, true) // nil host: refused, no crash
+	h := new(Host)
+	defer free(h)
+	set_defer_display(h, true) // zero storage: Uninitialized, nothing mutated
+	for b in h.storage {
+		testing.expect_value(t, b, u8(0))
+	}
+	testing.expect_value(t, init(h, 1).outcome, Outcome.Ok)
+	set_defer_display(h, true)
+	inp := fixture(false)
+	testing.expect_value(t, update(h, &inp).outcome, Outcome.Ok)
+	// Dirty storage with a clear marker stays refused and untouched.
+	h2 := new(Host)
+	defer free(h2)
+	h2.storage[len(h2.storage) - 1] = 1
+	set_defer_display(h2, true)
+	testing.expect_value(t, h2.storage[len(h2.storage) - 1], u8(1))
+	testing.expect_value(t, invalidate(h).outcome, Outcome.Ok)
+}
+
 @(test)
 dirty_storage :: proc(t: ^testing.T) {
 	h := new(Host)
@@ -165,6 +189,75 @@ forced_attach_refusal_and_recovery :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.phase, Phase.Detached)
 	testing.expect_value(t, cnt.calls, 1)
 	testing.expect_value(t, invalidate(h).outcome, Outcome.Ok)
+}
+
+// Rollback: real si.attach succeeds, then p.commit_attach fails because the
+// model generation moved. The host must detach the fresh native handle, so
+// repeating past si.MAX_SLOTS never reaches Capacity.
+@(test)
+commit_attach_failure_detaches_handle :: proc(t: ^testing.T) {
+	app_res := si.begin_accessory()
+	testing.expect(t, app_res == .Ok || app_res == .Existing_App)
+	h := new(Host)
+	defer free(h)
+	testing.expect_value(t, init(h, 1).outcome, Outcome.Ok)
+	inp := fixture(false)
+	testing.expect_value(t, update(h, &inp).outcome, Outcome.Ok)
+	before_call = proc(call: Call, data: rawptr) -> si.Result {
+		if call == .Attach {
+			impl((^Host)(data)).core.prepared.generation += 1
+		}
+		return .Ok
+	}
+	before_data = h
+	defer {
+		before_call = nil
+		before_data = nil
+	}
+	for _ in 0 ..< si.MAX_SLOTS + 1 {
+		r := attach(h)
+		testing.expect_value(t, r.outcome, Outcome.Invalid_View)
+		testing.expect_value(t, r.stage, Stage.Attach)
+		testing.expect_value(t, r.si_result, si.Result.Ok)
+		testing.expect_value(t, r.phase, Phase.Detached)
+		testing.expect(t, !r.has_installed && !r.publication_committed)
+	}
+	before_call = nil
+	before_data = nil
+	r := attach(h)
+	testing.expect_value(t, r.outcome, Outcome.Ok)
+	testing.expect(t, r.publication_committed)
+	testing.expect_value(t, detach(h).outcome, Outcome.Ok)
+	ri := invalidate(h)
+	testing.expect(t, ri.outcome == .Ok && ri.cleanup_complete)
+}
+
+// fixture_perform_id must work on the initial post-attach revision
+// (installed.revision == installed.lifetime) with no intervening update.
+@(test)
+fixture_perform_id_initial_revision :: proc(t: ^testing.T) {
+	app_res := si.begin_accessory()
+	testing.expect(t, app_res == .Ok || app_res == .Existing_App)
+	h := new(Host)
+	defer free(h)
+	testing.expect_value(t, init(h, 1).outcome, Outcome.Ok)
+	inp := fixture(false)
+	testing.expect_value(t, update(h, &inp).outcome, Outcome.Ok)
+	ra := attach(h)
+	testing.expect_value(t, ra.outcome, Outcome.Ok)
+	testing.expect(t, ra.publication_committed)
+	testing.expect(t, ra.installed.lifetime != 0)
+	testing.expect_value(t, ra.installed.revision, ra.installed.lifetime)
+	id := fixture_published_id("Refresh")
+	testing.expect(t, id != 0)
+	testing.expect(t, fixture_perform_id(h, id))
+	pr := poll_one(h)
+	testing.expect_value(t, pr.outcome, Outcome.Ok)
+	testing.expect(t, pr.event_consumed && pr.model_accepted)
+	testing.expect_value(t, pr.intent.kind, tm.Intent_Kind.Refresh)
+	testing.expect_value(t, detach(h).outcome, Outcome.Ok)
+	ri := invalidate(h)
+	testing.expect(t, ri.outcome == .Ok && ri.cleanup_complete)
 }
 
 @(test)
