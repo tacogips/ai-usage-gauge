@@ -2,7 +2,7 @@
 
 - **planId**: `plan-resident-app`
 - **planPath**: `impl-plans/active/plan-resident-app.md`
-- **dependsOn**: `["plan-tray-host", "plan-dashboard-paint"]` *(Wave 1 dependencies `plan-tray-model`, `plan-dashboard-scene`, `plan-dashboard-surface` already committed at `97c1418` and archived under `impl-plans/completed/`)*
+- **dependsOn**: `[]` *(Prior Wave 1 & Wave 2 dependencies `plan-tray-model`, `plan-dashboard-scene`, `plan-dashboard-surface`, `plan-tray-host`, `plan-dashboard-paint`, `plan-gauge-app-core` are already committed at `97c1418`/`6aa1232` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§3.1, §3.2, §3.4, §4, §5.1 item 4)
 - **writePaths**:
   - `odin/resident_app/types.odin`
@@ -24,6 +24,9 @@
   - `odin/resident_app/general_settings_test.odin`
   - `odin/resident_app/lifetime_test.odin`
   - `odin/resident_app/settings_test.odin`
+  - `odin/resident_app/settings_visual_test.odin`
+  - `odin/resident_app/budget_accessibility_test.odin`
+  - `odin/resident_app/neon_contract_test.odin`
   - `odin/resident_app/sources_control_test.odin`
   - `odin/resident_app/tray_routing_test.odin`
   - `odin/resident_app/usage_keyboard_test.odin`
@@ -39,16 +42,16 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 - **Focus, first-mouse & latching (`dashboard.odin`)**: Always forward `h_focus` active state to `ds.on_active` (`dashboard.odin:902`) even when panel is active; always clear `a.usage_pressed` and `a.settings_pressed` on `!active` focus loss (`dashboard.odin:899-907`); pass `a.settings_submitted_panel.sources_available` to `usage_hit` in `h_first_mouse` (`dashboard.odin:718`).
 - **Settings UI & lifecycle**:
   - `app.odin:344`: call `win.request_focus` on `.OpenSettings` under the same guards as `.OpenDashboard`.
-  - `settings.odin:189-193`: remove unconditional label overwrite of `USAGE_BUDGET_ICON` / `USAGE_BUDGET_PERCENT` so `usage_on(p, id)` check state displays properly.
+  - `settings.odin:189-193`: remove unconditional label overwrite of `USAGE_BUDGET_ICON` / `USAGE_BUDGET_PERCENT` so `usage_on(p, id)` check state displays properly (and update `settings_visual_test.odin:32,36` to assert the checked Budget Icon / Budget % labels alongside `"Locked"`).
   - `dashboard.odin:1086-1113`: detach `a.ax_bridge` in `release_attempt` when `a.ax_attached` is true (`B-07`).
   - `usage.odin:125,143-147`: compute `f64(r.left) + f64(r.width)` in `f64`; return `false` for `usage_enabled(p, 0)`.
   - `usage.odin:51` & `dashboard.odin:838`: skip zero-bounds hidden General buttons in keyboard Tab/Space handling.
-  - `settings_layout.odin:22`: raise "Enlarge window" height threshold past 311 pt (e.g., `320` pt) so footer Apply never overlaps Antigravity.
+  - Settings minimum viewport height threshold (`300 -> 320` pt across all 4 production threshold sites: `settings_layout.odin:39,96`, `settings.odin:152`, `usage.odin:39,46,101,120`, and `dashboard.odin:717,729,837` — using shared package-private constants `SETTINGS_MIN_WIDTH :: 300` and `SETTINGS_MIN_HEIGHT :: 320`): raise the `"Enlarge window"` height threshold past 311 pt to `320` pt so footer Apply never overlaps Antigravity, and update `{300,300}` valid-minimum fixtures to `{300,320}` across `settings_visual_test.odin:21`, `budget_accessibility_test.odin:96`, `neon_contract_test.odin:213`, `settings_test.odin:177,209,213,219`, `general_settings_test.odin:36-37`, and `usage_keyboard_test.odin:20,46,73,164,190,216,220,227,241,255,290` (while keeping/adding assertions that `h = 299` and `h = 305` trigger `"Enlarge window"`).
   - `settings.odin:157`: bounds-check `settings_labels` appends against `PANEL_MAX_LABELS`.
   - `app.odin:444-452`: clear `panel_overflow` and `panel_keys` whenever `panel_key_count = 0` on panel state change.
   - `dashboard.odin:834`: queue text-editing keys (digits, dot, backspace) in Settings even while awaiting frame submission.
 - **Dashboard admission, sizing & Kiro (`admit.odin`, `dashboard.odin`)**:
-  - **P-07 / review-dashboard #20**: Transfer the admitted `ds.Source_Data` built in `admit()` directly into `apply_content()` (via a new additive `ds.replace_source_data` entry point in `odin/dashboard_scene/scene.odin`) instead of building and discarding it twice per `.Ready` snapshot, with an explicit fallback to `ds.replace_source` on reopen or grouping switch.
+  - **P-07 / review-dashboard #20 (`W3-SOURCE-LIVE-GROUPING`)**: Transfer the admitted `ds.Source_Data` built in `admit()` directly into `apply_content()` (via a new additive `ds.replace_source_data` entry point in `odin/dashboard_scene/scene.odin`) instead of building and discarding it twice per `.Ready` snapshot: target the live consuming grouping (`a.grouping`) when a Live dashboard attempt owns a grouping (achieving a single build and transfer on steady Ready refreshes even in `Models` or `Machines`, while preserving the opening default `src.grouping` when closed), bind retained `admitted_source` to the accepted revision (`admitted_revision`), and fall back to `ds.replace_source` on reopen or an actual grouping switch.
   - **review-dashboard #9**: Validate/sanitize control characters (`< 0x20`, `0x7F`) in identity keys across ALL three groupings (`Agents`, `Models`, `Machines`) at admission, falling back to `Agents` rather than failing `do_apply` and closing the window.
   - **review-dashboard #18**: Floor fractional half-point viewport dimensions to whole logical points before `ds.on_resize` so fractional bounds never trigger a window-closing fault.
   - **B-19 (`dashboard.odin:959`)**: Clamp Kiro overage (`used > 100`) to `0%` remaining (matching `tray_model/project.odin:815`).
@@ -73,15 +76,17 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
    - Store `next_idle_timeout_ms: u32` on `Scope` (`app.odin:23-36`) from `do_next`'s `ra.Input` (resetting to `0` whenever `sc.s.phase != .Idle` or `inp.command != .None`). In `ordinary_turn` (`app.odin:560-576`), pass `timeout_ms := u32(PUMP_TIMEOUT_MS)` whenever `sc.s.phase != .Idle || sc.next_idle_timeout_ms <= u32(PUMP_TIMEOUT_MS)`, and `min(sc.next_idle_timeout_ms, u32(MAX_IDLE_PUMP_TIMEOUT_MS))` otherwise, directly into existing `si.pump_once(timeout_ms)`.
 2. **Admitted `ds.Source_Data` handoff, `replace_source_data` adoption & control-char safety (`odin/dashboard_scene/scene.odin`, `odin/dashboard_scene/scene_test.odin`, `odin/resident_app/admit.odin`, `odin/resident_app/dashboard.odin`, `odin/resident_app/app.odin`)**:
    - In `odin/dashboard_scene/scene.odin`, refactor the post-`source_build` commit path of `replace_source` so it is shared with a new additive entry point `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error`: on error/rejection, destroy `fresh` cleanly; on commit, move `fresh^` into `s.src` and zero `fresh^` so ownership transfers once without double-free. Add a unit test for `replace_source_data` (both commit and error/rejection cleanup) in `odin/dashboard_scene/scene_test.odin`.
-   - In `resident_app`, `Scope` holds at most one `admitted_source: ds.Source_Data` (with `has_admitted_source: bool`) transferred across `admit()` -> `do_update()` -> `apply_content()`, always destroyed on offer rejection, supersession, or `Scope` teardown.
-   - In `admit()`, validate/sanitize control characters (`< 0x20`, `0x7F`) across all 3 groupings (`Agents`, `Models`, `Machines`) into scratch-sanitized projection inputs and build/retain `admitted_source: ds.Source_Data` without mutating the caller-borrowed `s: ^Snapshot` in place.
-   - In `apply_content()`, consume `admitted_source` via `ds.replace_source_data(a.scene, &sc.admitted_source)` (clearing `sc.has_admitted_source = false`) when `sc.has_admitted_source && sc.admitted_source.grouping == a.grouping`; when already consumed (e.g., window close + reopen in `prepare_attempt`) or after a grouping switch (`admitted_source.grouping != a.grouping`), fall back to `ds.replace_source` using scratch-sanitized `ready_projection` (never mutating the caller-borrowed `Snapshot`).
+   - In `resident_app`, `Scope` holds at most one `admitted_source: ds.Source_Data` bound to the accepted revision (`has_admitted_source: bool`, `admitted_revision: u64`), transferred across `admit()` -> `do_update()` -> `apply_content()`. On a rejected offer (failed `admit()`, invalid revision, or policy rejection), destroy any candidate built for that offer immediately via `ds.source_destroy` and preserve the previously accepted revision's `admitted_source` (if unconsumed) untouched. Always destroy unconsumed `admitted_source` via `ds.source_destroy` on supersession by a newer accepted revision or `Scope` teardown.
+   - In `admit.odin`, keep the existing `admit :: proc(s: ^Snapshot, allocator: mem.Allocator) -> Error` signature intact as a thin wrapper (destroying the built `ds.Source_Data` via `ds.source_destroy`) so existing callers/tests (`executor_test.odin:446`, `neon_contract_test.odin:293-328`, `admit_test.odin`, `admit_ready_test.odin`) continue compiling unchanged, and add package-private `admit_source :: proc(s: ^Snapshot, grouping: ds.Grouping, allocator: mem.Allocator) -> (built: ds.Source_Data, has_built: bool, err: Error)` called by `app.odin` (`offer`). Validate/sanitize control characters (`< 0x20`, `0x7F`) across all 3 groupings (`Agents`, `Models`, `Machines`) into scratch-sanitized projection inputs without mutating the caller-borrowed `s: ^Snapshot` in place, and pass the live consuming grouping (`sc.attempt.grouping` when a Live dashboard attempt owns a grouping; `s.source.grouping` opening default when closed) so consecutive Ready refreshes while left in `Models` or `Machines` build once and transfer cleanly.
+   - Preserve the existing 3-argument package-private signature `apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error` (with a nil-safe `a.scope` guard!) because out-of-scope `odin/resident_app/toolbar_test.odin:25,48,75,81` calls `apply_content` directly and `check.py:389` checks its package-private visibility. Inside `apply_content()`, when `sc := a.scope; sc != nil && sc.has_admitted_source && sc.admitted_revision == sc.accepted.revision && sc.admitted_source.grouping == a.grouping`, consume `admitted_source` via `ds.replace_source_data(&a.sc, &sc.admitted_source)` (`dashboard.odin:323` field is `sc: ds.Scene`, clearing `sc.has_admitted_source = false`, `sc.admitted_revision = 0`); when `a.scope == nil`, `admitted_source` was already consumed (e.g., window close + reopen in `prepare_attempt`), or after an actual grouping switch (`admitted_source.grouping != a.grouping`), destroy any stale unconsumed `sc.admitted_source` via `ds.source_destroy` (clearing `has_admitted_source`/`admitted_revision`) and fall back to `ds.replace_source(&a.sc, ...)` using scratch-sanitized `ready_projection` (never mutating the caller-borrowed `Snapshot`).
    - If switching grouping ever encounters an unadmitted key, fall back to `Agents` rather than returning a window-closing fault.
 3. **Focus, Settings, Hit-Testing, & Cleanup (`dashboard.odin`, `settings.odin`, `settings_layout.odin`, `usage.odin`, `app.odin`)**:
    - Apply all fixes listed in §1 carefully, preserving `tests/settings_gesture.py` and `resident_app/proofs/SettingsGesture.lean` (all 726 gesture cases!).
-   - Pass `MAX_QUADS` into `dashboard_scene` quad budget on attempt setup.
-4. **Wave 4 Drift #4 (`odin/resident_app/proofs/Verified.lean`, `Eval.lean`, `check.py`)**:
-   - Add `deferred_display : Bool` to `Intent` and update `route` to skip setting `modelPrefsDirty = true` when `deferred_display == true`.
+   - Define shared `SETTINGS_MIN_WIDTH :: 300` and `SETTINGS_MIN_HEIGHT :: 320` across all 4 production threshold sites (`settings_layout.odin:39,96`, `settings.odin:152`, `usage.odin:39,46,101,120`, `dashboard.odin:717,729,837`), and update `{300,300}` minimum-size test fixtures to `{300,320}` plus `settings_visual_test.odin:32,36` checked Budget Icon / Budget % label assertions without weakening coverage.
+   - Set `a.sc.quad_budget = MAX_QUADS` after `ds.init_resident` in `prepare_attempt` (matching `odin/dashboard_scene/scene.odin:38` and `odin/dashboard_scene/resident_test.odin:471`; do NOT alter `ds.init_resident`'s signature).
+4. **Wave 4 Drift #4 (`odin/resident_app/proofs/Verified.lean`, `Eval.lean`, `replay/replay_test.odin`, `check.py`)**:
+   - Add `deferred_display : Bool` to `Intent` in `Verified.lean` and update `route` to skip setting `modelPrefsDirty = true` when `deferred_display == true`.
+   - Mirror the added `deferred_display` field in `Eval.lean` (`intentInts`) AND in `odin/resident_app/replay/replay_test.odin:88-90,129-134` by updating BOTH `INPUT_INTS` (`19 -> 20`) and `EFFECT_INTS` (`26 -> 27`) plus `take_intent` (`d := take_b(r)` -> `pol.Intent{kind = k, flag = f, mask = m, deferred_display = d}`) so differential vector replay matches field-for-field.
    - Prove `deferred_display_preserves_dirty` and add differential vector(s) exercising committed `Poll` + `SetPieMask` with `deferred_display = true`.
    - Zero `sorry`, zero `admit`, zero custom axioms.
 
@@ -94,20 +99,20 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 ## 5. Key Pitfalls & Invariants
 
 - **Do NOT break `SettingsGesture.lean` (726 cases)** or `verify:settings-gesture`: keep `Panel_Target` enum and gesture matrix semantics aligned when updating `settings.odin` / `settings_layout.odin` / `usage.odin`.
-- **Single-transfer `ds.Source_Data` ownership & reopen/grouping-switch fallback (`admit` -> `apply_content`)**: `Scope` owns at most one `admitted_source: ds.Source_Data` (`has_admitted_source: bool`). If the offer is rejected, superseded, or `Scope` tears down before `apply_content()`, `admitted_source` MUST be destroyed via `ds.source_data_destroy` (zero memory leak!). When `apply_content()` runs after `admitted_source` was already consumed (e.g., close + reopen in `prepare_attempt`) or with a different grouping (`admitted_source.grouping != a.grouping`), it MUST fall back cleanly to `ds.replace_source` over scratch-sanitized `ready_projection` (never mutating the caller-borrowed `Snapshot` in place).
-- **`h_focus` active sync**: Always forward `ds.on_active(a.scene, active)` regardless of `panel_active_now(a)`, AND always clear `a.usage_pressed` / `a.settings_pressed` when `!active`.
+- **Revision-bound, live-grouping-targeted single-transfer `ds.Source_Data` ownership & reopen/grouping-switch fallback (`admit` -> `apply_content`)**: `Scope` owns at most one `admitted_source: ds.Source_Data` (`has_admitted_source: bool`, `admitted_revision: u64`) bound to the accepted revision. Admission targets `a.grouping` when a Live attempt owns a grouping (single build + transfer on steady Ready refreshes in `Models`/`Machines`) and `src.grouping` when closed. Any candidate from a rejected offer is destroyed immediately via `ds.source_destroy` without disturbing the accepted revision's retained source; unconsumed `admitted_source` is destroyed via `ds.source_destroy` on supersession, grouping-mismatch fallback, or `Scope` teardown (zero memory leak!). When `apply_content()` runs after `admitted_source` was already consumed (e.g., close + reopen in `prepare_attempt`) or after an actual grouping switch (`admitted_source.grouping != a.grouping`), it MUST fall back cleanly to `ds.replace_source` over scratch-sanitized `ready_projection` (never mutating the caller-borrowed `Snapshot` in place).
+- **`h_focus` active sync**: Always forward `ds.on_active(&a.sc, active)` regardless of `panel_active_now(a)`, AND always clear `a.usage_pressed` / `a.settings_pressed` when `!active`.
 
 ## 6. Test Cases to Add
 
 - Unfocused dashboard -> open Settings -> focus window -> click Back -> dashboard toolbar/wheel/keys work immediately.
 - Focus loss while button pressed on Settings panel -> `usage_pressed` & `settings_pressed` cleared.
 - `h_first_mouse` on "Change Sources…" in unfocused Settings window with `sources_available = true` -> hits `SOURCES_CHANGE`.
-- `settings.odin` Budget Icon / Budget % labels -> reflect `usage_on(p, id)` check state (no overwrite).
+- `settings.odin` Budget Icon / Budget % labels -> reflect `usage_on(p, id)` check state (no overwrite), verified in `settings_test.odin` and updated `settings_visual_test.odin:32,36` (at both `{300,320}` and `{960,720}`, preserving `"Locked"` checks).
 - `release_attempt` without prior `h_close` while `ax_attached = true` -> detaches `ax_bridge` cleanly.
-- `usage_enabled(p, 0)` -> `false`; hidden General buttons at height < 354pt -> skipped by Tab/Space; height 305pt -> triggers "Enlarge window" with zero Apply/Antigravity overlap.
+- `usage_enabled(p, 0)` -> `false`; hidden General buttons at height < 354pt -> skipped by Tab/Space; heights `299` pt and `305` pt -> trigger `"Enlarge window"` with zero Apply/Antigravity overlap; `{300,320}` valid-minimum fixtures pass across `settings_visual_test.odin`, `budget_accessibility_test.odin`, `neon_contract_test.odin`, `settings_test.odin`, `general_settings_test.odin`, and `usage_keyboard_test.odin`.
 - `.OpenSettings` on already Live window -> calls `win.request_focus`.
 - `odin/dashboard_scene/scene_test.odin`: `replace_source_data` commit moves `fresh` into `s.src` and zeroes `fresh^`; `replace_source_data` rejection destroys `fresh` cleanly with zero leaks under `ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
-- `admit()` -> `apply_content()` single-transfer + fallback: first live apply consumes `admitted_source` via `ds.replace_source_data`; window close + reopen (`prepare_attempt`) and grouping switch (`Agents -> Models -> Machines`) fall back cleanly to `ds.replace_source` over scratch-sanitized `ready_projection` without mutating caller-borrowed `Snapshot` or leaking memory.
+- `admit()` -> `apply_content()` revision-bound single-transfer + live non-default grouping + fallback: first live apply consumes `admitted_source` via `ds.replace_source_data`; switching Live dashboard to `Models` (or `Machines`) and publishing a consecutive Ready revision with zero-value `Agents` payload builds once for the live grouping and transfers via `ds.replace_source_data` (zero fallback rebuild, zero lingering `admitted_source`); a rejected offer preserves the accepted revision's source; window close + reopen (`prepare_attempt`) and an actual grouping switch (`Agents -> Models -> Machines`) fall back cleanly to `ds.replace_source` over scratch-sanitized `ready_projection` without mutating caller-borrowed `Snapshot` or leaking memory.
 - Model name containing `\n` -> admitted/sanitized without closing window when switching Agents -> Models -> Machines.
 - Half-point resize `960 x 539.5` @ 2x -> floored to `960 x 539`, no window close.
 - Kiro `used = 120%` -> dashboard displays `0%` remaining (not `-1`).
@@ -125,7 +130,7 @@ Run in foreground from repository root:
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 4 commands exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+- All 4 commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground command outcomes and logs in the worker's own progress notes only.
 
 ## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 1)
 

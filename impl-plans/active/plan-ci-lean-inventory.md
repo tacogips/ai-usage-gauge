@@ -2,7 +2,7 @@
 
 - **planId**: `plan-ci-lean-inventory`
 - **planPath**: `impl-plans/active/plan-ci-lean-inventory.md`
-- **dependsOn**: `["plan-gauge-app-core", "plan-tray-host", "plan-dashboard-paint", "plan-resident-app", "plan-gauge-app-host"]` *(Wave 1 plans already committed at `97c1418` and archived under `impl-plans/completed/`)*
+- **dependsOn**: `["plan-resident-app", "plan-gauge-app-host"]` *(Prior Wave 1 & Wave 2 plans are already committed at `97c1418`/`6aa1232` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§5.3)
 - **writePaths**:
   - `mise.toml`
@@ -45,7 +45,7 @@ Final serial convergence plan wiring ALL 28+ tracked `*.lean` proofs and package
    - Parse `mise.toml` (using stdlib `tomllib`) and trace tasks reachable from `[tasks.test]` (both `depends` and `mise run <task>` commands) plus their invoked `check.py` / `verify.py` scripts to collect the proved `.lean` set.
    - Explicitly classify the non-theorem tooling/driver files (`lean-odin/Audit.lean`, `odin/resident_app/proofs/Eval.lean`, `odin/tray_host/proofs/Eval.lean`, `odin/tray_model/proofs/OracleDriver.lean`), asserting each driver is referenced by its parent gated `check.py` / oracle stage.
    - Assert EVERY remaining tracked `*.lean` file is covered by a proof gate reachable from `mise run test`.
-   - Scan every tracked `*.lean` file (excluding `lean-odin/Audit.lean`) and fail if any contains `sorry`, `admit`, or custom `axiom ` declarations (outside comments/strings), or if any tracked `*.lean` file is orphaned/unmapped.
+   - Verify every tracked non-driver `*.lean` file (excluding `lean-odin/Audit.lean`) is free of actual proof placeholders (`sorry` or tactic-position `admit`) and custom `axiom` declarations — reusing the existing Lean axiom audit (`lean-odin/Audit.lean` via `.raven/raven lean prove` where applicable) and syntax-aware detection that preserves valid Lean definitions and identifier references such as `def admit` / `GaugeMenu.admit` in `odin/gauge_app/Menu.lean` (NEVER a naive `\badmit\b` token scan), and fail if any tracked `*.lean` file is orphaned/unmapped.
    - Print a clear inventory summary and exit `0` only on 100% coverage.
 
 ## 4. Existing Patterns to Imitate
@@ -63,13 +63,14 @@ Final serial convergence plan wiring ALL 28+ tracked `*.lean` proofs and package
 
 - `tests/test_lean_inventory.py`:
   - All 28+ tracked `.lean` files from `git ls-files '*.lean'` -> 100% covered by `[tasks.test]` proof gates or verified driver classification.
-  - Negative unit check (internal self-test inside `test_lean_inventory.py` with synthetic unmapped path & synthetic `sorry` line) -> confirms inventory detector catches both orphaned `.lean` files and `sorry`/`admit`/custom `axiom`!
+  - Positive control: `odin/gauge_app/Menu.lean` (containing `def admit` and six valid identifier references) MUST pass the proof-content check cleanly without exemption or edits to `Menu.lean`.
+  - Negative unit controls (internal self-tests inside `tests/test_lean_inventory.py`) verifying each violation fails for its intended reason: (1) synthetic tactic `admit` (e.g., `theorem t : True := by admit`), (2) synthetic `sorry` (e.g., `theorem t : True := by sorry`), (3) synthetic custom `axiom` declaration (e.g., `axiom bogus : False`), and (4) synthetic unmapped/orphaned `.lean` file path!
 
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root:
 1. `python3 -B odin/tray_model/check.py` -> exit `0` (verifies `tray_model` Lean proofs, oracle, Quint + replay, and memory-checked Odin tests directly).
-2. `python3 -B tests/test_lean_inventory.py` -> exit `0`, prints 100% coverage of every `git ls-files '*.lean'` file (28+) and zero `sorry`/`admit`/custom axioms.
+2. `python3 -B tests/test_lean_inventory.py` -> exit `0`, prints 100% coverage of every `git ls-files '*.lean'` file (28+), passes positive control `odin/gauge_app/Menu.lean`, passes all 4 negative controls (tactic `admit`, `sorry`, custom `axiom`, unmapped file), and confirms zero proof placeholders/custom axioms.
 3. `mise run verify:usage-scalar` -> exit `0` (proves `Arithmetic.lean`, `KernelCorrespondence.lean`, `UsageWindowsProofs.lean`, and passes `odin test odin/usage_windows`).
 4. `mise run test` -> exit `0` (full foreground CI gate including all newly wired `verify:tray-model`, `verify:tray-host`, `verify:dashboard-paint`, `verify:login`, `verify:onboarding`, `verify:settings-clarity`, `verify:settings-persistence`, `verify:usage-sources`, `verify:usage-snapshot`, `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-surface`, `verify:codex-quota`, `verify:dashboard-panels`, `verify:menu-usage`, `verify:chart-pan`, and `test_lean_inventory.py`).
 5. `python3 -B tests/gauge_bundle.py` -> exit `0` (verifies `-o:speed` bundle build and contents).
@@ -77,4 +78,4 @@ Run in foreground from repository root:
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 6 verification commands exit `0`; `git diff` touches only `writePaths`; complete logs recorded in worker progress notes; all commits remain local on `migration/odin` (`gitPush = false`).
+- All 6 verification commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground logs in the worker's own progress notes only; all commits remain local on `migration/odin` (`gitPush = false`).

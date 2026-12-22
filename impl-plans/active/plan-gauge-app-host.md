@@ -2,7 +2,7 @@
 
 - **planId**: `plan-gauge-app-host`
 - **planPath**: `impl-plans/active/plan-gauge-app-host.md`
-- **dependsOn**: `["plan-gauge-app-core", "plan-resident-app"]` *(Wave 1 dependencies `plan-onboarding`, `plan-login-and-build` already committed at `97c1418` and archived under `impl-plans/completed/`)*
+- **dependsOn**: `["plan-resident-app"]` *(Prior Wave 1 & Wave 2 dependencies `plan-onboarding`, `plan-login-and-build`, `plan-gauge-app-core` are already committed at `97c1418`/`6aa1232` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§2.5, §2.6, §3.2, §3.4, §3.5, §4)
 - **writePaths**:
   - `odin/gauge_app/app/main.odin`
@@ -43,10 +43,11 @@ Integrate all Wave 1–3 host-level fixes, zero-copy 2-slot `Projection` consump
 - **B-14 (`main.odin:851-911`)**: Add `.CLOEXEC` to all `open`/`openat` in `acquire_lock`, `O_NOFOLLOW` traversal, free `os.File_Info` returned by `os.lstat`, eliminate `make_directory_all` -> `fchmod(0700)` TOCTOU window.
 - **B-03 & F-02 (`sources.odin:43-53`, `prefs.odin`)**: Remove manual `res.session != c.session` workaround and use `ob.destroy_result(&res)` cleanly. Preserve the exact 10-byte `settings-v1` wire format (`PREFS_LEN :: 10`, `PREFS_VERSION :: 1`). In `handle_sources_request` (`.Ready` branch BEFORE `gauge.destroy_config(&res.config)`), compute `next_saved := gauge.enable_newly_configured(c.saved, c.configured_mask, gauge.configured_mask(&res.config))`; when `prefs_differ(c.saved, next_saved)`: if `!c.prefs_blocked && save_prefs(c.state_fd, next_saved)`, update `c.saved = next_saved`; otherwise do not overwrite an unreadable record and flag `durability_uncertain` so `SOURCES_SAVED_UNSURE` is displayed.
 - **Low #6 (`login_darwin.odin:170-178`, `login_test.odin`)**: Fix `sm_real` so paths `>= PATH_MAX` fail closed instead of silently truncating, with regression tests in `login_test.odin` verifying `sm_real` rejects `>= PATH_MAX` and `login_request` returns readback `rb` on `got != rb` mismatch.
-- **Tray > Settings & app lifecycle (`main.odin`)**:
-  - Reset `panel_attempt = 0` when panel becomes inactive and on `.OpenSettings` when no Live window owns it (`main.odin:648-657,812-814`).
-  - Discard panel on `closed_attempt` ONLY when `closed_attempt == panel_attempt` (preventing `.OpenSettings` accepted during `Closing` from being dropped).
-  - When Settings is already active, `.OpenSettings` refreshes login status and focuses without zeroing unapplied edits (`main.odin:453`).
+- **Tray > Settings & app lifecycle (`main.odin`, `intent_test.odin`, `W3-PANEL-CLOSING-ACTIVE`)**:
+  - Pass `v.phase` / `v.attempt` (or `v: ra.View`) into `apply_intent` / `.OpenSettings` handling (matching `Wave3HandoffDesign.lean:256-318`) so `.OpenSettings` ALWAYS sets `c.panel_attempt = v.attempt` when `v.phase == .Live` and resets `c.panel_attempt = 0` when `v.phase != .Live` (including `Closing` and `Idle`) — **even when `c.panel.active` is already `true`** — while preserving unapplied draft edits (never calling `gauge.panel_open` when already active) and refreshing login status (`main.odin:418,444-455,812-814`).
+  - In `app_next` (`main.odin:648-658`), discard panel & draft ONLY when `c.panel.active && c.panel_attempt != 0 && ((v.closed_attempt != 0 && v.closed_attempt == c.panel_attempt) || v.phase == .Idle || (v.phase == .Live && v.attempt != 0 && v.attempt != c.panel_attempt))` — **NOT on bare `v.phase == .Closing` before `windowClosed`** — because the close-discard block runs BEFORE pending intents; leaving bare `v.phase != .Live` would wipe an active draft on `.Closing` before a same-turn or later-turn `.OpenSettings` can detach it! Ordinary owning closes (`v.closed_attempt == c.panel_attempt`, or reaching `.Idle`, or attempt advance on `.Live`) still discard the panel and draft cleanly when no fresh `.OpenSettings` occurred.
+  - Update `odin/gauge_app/app/intent_test.odin:112` to pass `closed_attempt = 7` for the ordinary owning-close discard assertion alongside the new active-draft `Closing` + `.OpenSettings` survival case.
+  - When Settings is already active in `.Live`, `.OpenSettings` refreshes login status, keeps `panel_attempt == v.attempt`, and focuses without zeroing unapplied edits (`main.odin:453`).
   - Reset `history_days = 0` consistently on fresh window reopen (`review-dashboard` #16).
   - Skip zero-bounds hidden General buttons in Tab traversal (`main.odin:504-520`).
   - Store fatal exit reason on `Ctx`, print sanitized error, and exit with status `1` on internal fatal stops (`review-app` B10).
@@ -58,14 +59,14 @@ Integrate all Wave 1–3 host-level fixes, zero-copy 2-slot `Projection` consump
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
-- Do NOT edit `odin/gauge_app/*.odin` (owned by Wave 3 `plan-gauge-app-core`), `odin/resident_app/` (owned by Wave 4 `plan-resident-app`), `tests/login/Login.lean` (owned by Wave 1 `plan-login-and-build`), `vendor/gekko/`, or `mise.toml`.
+- Do NOT edit `odin/gauge_app/*.odin` (completed in Wave 2 `plan-gauge-app-core` at `6aa1232`), `odin/resident_app/` (owned by Wave 3 `plan-resident-app`), `tests/login/Login.lean` (completed in Wave 1 `plan-login-and-build` at `97c1418`), `vendor/gekko/`, or `mise.toml`.
 - Do NOT alter the 10-byte `settings-v1` wire format (`PREFS_LEN :: 10`, `PREFS_VERSION :: 1`).
 - Keep synchronous `fsync` on Settings writes (`review-app` P6 intentional durability contract).
 
 ## 3. Exact File-Level Changes & Contracts
 
 1. **Off-UI Coalesced Limits Reader (`odin/gauge_app/app/limits.odin`, `main.odin`)**:
-   - Define `Limits_Worker` struct owned by `Ctx` with mutex, condvar, `pending: bool`, `running: bool`, `shutdown: bool`, `has_result: bool`, `result: Limits_Result` (decoded `[5]tm.ProviderRecord`, `codex_cache_observed: i64`, `valid: bool`, `read_now_secs: i64`).
+   - Define `Limits_Worker` struct owned by `Ctx` with mutex, condvar, `pending: bool`, `running: bool`, `shutdown: bool`, `has_result: bool`, `result: Limits_Result` (decoded `[5]tm.Provider` matching `main.odin:36` and `limits.odin:39`, `codex_cache_observed: i64`, `valid: bool`, `read_now_secs: i64`).
    - `limits_worker_request(&c.limits_worker)` sets `pending = true` and signals condvar (O(1), coalesced, never blocks UI); `limits_worker_in_flight(&c.limits_worker)` returns `pending || running || has_result`.
    - Worker thread wakes, calls `ob.recheck_limits` (for automatic sessions), opens with `{.NOFOLLOW, .NONBLOCK, .CLOEXEC}`, reads with `EINTR` loop, decodes with freshly sampled wall clock, stores `result`, and sets `has_result = true`.
    - `destroy` joins `limits_worker` cleanly alongside `c.worker` before freeing `Ctx` resources.
@@ -76,7 +77,7 @@ Integrate all Wave 1–3 host-level fixes, zero-copy 2-slot `Projection` consump
    - Update `read_order` / `read_record`: `EINTR`/short-read loop and reject `group_other` permissions (`mode & 0o077 != 0`), preserving exact `PREFS_LEN :: 10` / `PREFS_VERSION :: 1` validation.
    - Update `handle_sources_request` (`sources.odin:45-53`): before `gauge.destroy_config(&res.config)`, call `gauge.enable_newly_configured(c.saved, c.configured_mask, gauge.configured_mask(&res.config))` and persist via `save_prefs` when `prefs_differ` and `!c.prefs_blocked` (flagging `durability_uncertain` on write failure or blocked record).
    - Update `acquire_lock` (`main.odin:851-911`): `.CLOEXEC` on all `open`/`openat`, `O_NOFOLLOW` traversal, `defer os.file_info_delete(fi, a)` on `os.lstat`, atomic `0700` dir creation/verification.
-   - Update `sm_real` (`login_darwin.odin:170-178`): detect paths `>= PATH_MAX` (or `realpath` failure) and fail closed instead of silently truncating.
+   - Update `sm_real` (`odin/gauge_app/app/login_darwin.odin:169-178`): relax `@(private = "file")` to package-private (`@(private = "package")` or package-visible) so `login_test.odin` can unit-test it directly, and detect paths `>= PATH_MAX` (or `realpath` failure) to fail closed instead of silently truncating.
 4. **Full Coordinator & Lifecycle Integration (`odin/gauge_app/app/main.odin`, `sources.odin`)**:
    - Wire `step_ptr`, `worker_release_slot`, `c.worker.recheck`, `limits_worker`, `codex_quota_committed` empty/present cache replacement, source-binding invalidation, `panel_attempt` reset & owning-attempt close guard, fatal exit code `1`, `history_days` supersede-cancel, and `ra.Input.idle_timeout_ms` (`0` while active/busy/limits-in-flight; deadline-bounded `[16, 1000]` when fully idle).
 
@@ -91,6 +92,7 @@ Integrate all Wave 1–3 host-level fixes, zero-copy 2-slot `Projection` consump
 - **Zero main-thread disk I/O**: After this plan, `app_next`, `build_snapshot`, `fill_ready`, and `execute_effects` MUST NOT perform any `open`/`openat`/`stat`/`read` for logs or `rate_limits`! (Only explicit user Settings save commits still perform atomic `write_setting`.)
 - **Same-path rotation with spend `.Err`**: Explicitly test caching Codex quota -> rotating same-path log to quota-free file with unpriced billable row -> spend returns `.Err` with `codex_quota_committed == true` and empty `codex_quota` -> `c.cached_codex_quota` MUST be cleared!
 - **Independent credit expiry**: Test fresh Codex log replacing expired cached windows while cached credit balance is fresh (clears `.Stale` -> `.Ok`) vs while cached credit balance is >300s old (preserves `.Stale`!).
+- **`W3-PANEL-CLOSING-ACTIVE` `app_next` discard ordering (`main.odin:648-670`, `intent_test.odin:112`)**: The close-discard block in `app_next` runs BEFORE pending intents are drained. Do NOT discard on bare `v.phase == .Closing` (before `windowClosed`); discard only when `c.panel.active && c.panel_attempt != 0 && ((v.closed_attempt != 0 && v.closed_attempt == c.panel_attempt) || v.phase == .Idle || (v.phase == .Live && v.attempt != 0 && v.attempt != c.panel_attempt))`, pass `v` (or `v.phase`/`v.attempt`) into `apply_intent` so `.OpenSettings` sets `panel_attempt = v.attempt` on `.Live` and `0` on non-`.Live` even when `c.panel.active` is already `true`, and update `intent_test.odin:112` to pass `closed_attempt = 7` for the ordinary owning-close discard test alongside the new active-draft `Closing` + `.OpenSettings` survival test.
 - **Shutdown order**: Join BOTH `c.worker` and `c.limits_worker` BEFORE releasing banks, config, session, or lock.
 
 ## 6. Test Cases to Add
@@ -104,7 +106,12 @@ Integrate all Wave 1–3 host-level fixes, zero-copy 2-slot `Projection` consump
 - Provider quotas in `.Loading` and `.Error` states -> limits file publishes immediately while spend stays Loading/Error; rewritten limits file observed after display toggle even with 600s spend interval.
 - Committed Codex log quota with no limits file and unpriced spend `.Err` -> Codex quota visible alongside spend error; same-path rotation to quota-free file + spend `.Err` -> clears old Codex quota; failed/rolled-back scan -> preserves prior cache; disabling Codex -> immediately clears cached Codex quota.
 - `merge_codex` -> expired cache window + fresh log + fresh credit = `.Ok`; fresh log + >300s expired credit = `.Stale`; `usedPercent = 120` -> clamped to `100` used / `0` remaining.
-- Tray > Settings: open Settings -> Back -> close window -> Tray > Settings opens Settings (not dashboard); `.OpenSettings` during `Closing` -> opens Settings; `.OpenSettings` while Settings active -> keeps unapplied edits.
+- Tray > Settings (`W3-PANEL-CLOSING-ACTIVE`):
+  - Open Settings -> Back -> close window -> Tray > Settings opens Settings (not dashboard).
+  - Inactive Settings -> `.OpenSettings` during `Closing` -> `windowClosed` -> Settings survives and opens on next Live window.
+  - Active Settings with unapplied draft edits -> `Closing` -> repeated `.OpenSettings` -> `panel_attempt` resets to `0`, draft preserved, `windowClosed` does NOT wipe panel or draft, next Live attempt claims the panel with draft intact.
+  - Ordinary owning close control: active Settings with unapplied draft edits -> `Closing` -> `windowClosed` (NO repeated `.OpenSettings`) -> panel & draft discarded cleanly (`panel.active == false`, `panel_attempt == 0`).
+  - `.OpenSettings` while Settings active in `.Live` -> keeps unapplied edits and refreshes login status.
 - Fatal internal error -> returns exit code `1` with sanitized message.
 
 ## 7. Verification Commands & Expected Evidence
@@ -116,8 +123,10 @@ Run in foreground from repository root (all host gates now run cleanly together!
 4. `mise run verify:login` -> exit `0` (verifies `login_darwin.odin` + `login_test.odin` + Wave 1 `tests/login/Login.lean` in debug & speed modes).
 5. `mise run verify:finder` -> exit `0`.
 6. `mise run verify:dashboard-panels` -> exit `0`.
-7. `mise run verify:menu-usage`, `mise run verify:settings-clarity`, `mise run verify:settings-persistence` -> all exit `0`.
+7. `mise run verify:menu-usage` -> exit `0`.
+8. `mise run verify:settings-clarity` -> exit `0`.
+9. `mise run verify:settings-persistence` -> exit `0`.
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 7 verification commands exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+- All 9 verification commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground command outcomes and logs in the worker's own progress notes only.

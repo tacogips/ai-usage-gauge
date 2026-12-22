@@ -4,7 +4,7 @@
   "implementationBranch": "migration/odin",
   "baseBranch": "migration/odin",
   "remote": "origin",
-  "originalHead": "14c18e819481b8ac9ebc245c947bd478efb86abd",
+  "originalHead": "6a64a83bf420e2439e30fdf19215ccdfe2f00dc6",
   "designDocPaths": [
     "design-docs/specs/design-odin-audit-resolution.md",
     "design-docs/user-qa/codex-quota-policy.md"
@@ -58,87 +58,93 @@
       "planPath": "impl-plans/completed/plan-onboarding.md",
       "commit": "97c1418607a9a708ede68838351653f9821266d9",
       "provides": "Wave 1 onboarding hardening and audit fixes"
+    },
+    {
+      "planId": "plan-gauge-app-core",
+      "planPath": "impl-plans/completed/plan-gauge-app-core.md",
+      "commit": "6aa12321a793875ea5f4b180efd3bfe35c1aa84a",
+      "provides": "Wave 2 gauge_app core: MAX_CELLS=1024 ranked overflow folding, 2-slot 4-owner Projection with step_ptr/worker_release_slot, codex_quota_committed handoff, enable_newly_configured preserving 10-byte settings-v1, DESIGN-CUTOFF-002..005, and Lean/Quint/TLC proofs"
+    },
+    {
+      "planId": "plan-tray-host",
+      "planPath": "impl-plans/completed/plan-tray-host.md",
+      "commit": "6aa12321a793875ea5f4b180efd3bfe35c1aa84a",
+      "provides": "Wave 2 tray_host enter() guards, commit_attach detach rollback, fixture revision fix, TrayHost.lean/Eval.lean/oracle reconciliation, and check.py .raven fix"
+    },
+    {
+      "planId": "plan-dashboard-paint",
+      "planPath": "impl-plans/completed/plan-dashboard-paint.md",
+      "commit": "6aa12321a793875ea5f4b180efd3bfe35c1aa84a",
+      "provides": "Wave 2 dashboard_paint cached text alignment, direct vp read, hooks_test.odin:59 stale c[.Scratch] fix, recovery_test.odin click/pin warm capture, and Verified.lean metrics_exact bounds"
     }
   ],
   "reviewContext": {
     "issueReference": "inline:odin-audit-resolution",
-    "userProblem": "Complete the remaining 6 plans (Wave 2 & 3: gauge_app core/host, tray_host, dashboard_paint, resident_app, CI & Lean inventory) against accepted design-docs/specs/design-odin-audit-resolution.md (Revision 10) after Wave 1 (8 plans) was committed at 97c1418 and archived at 14c18e8.",
+    "userProblem": "Complete the final Wave 3 (3 of 14 plans: plan-resident-app -> plan-gauge-app-host -> plan-ci-lean-inventory) against accepted design-docs/specs/design-odin-audit-resolution.md after Wave 1 (8 plans, committed at 97c1418 and archived at 14c18e8) and Wave 2 (3 plans, committed at 6aa1232 and archived at 6a64a83) were completed.",
     "requiredOutcomes": [
-      "Complete plan-gauge-app-core (H1 growing scratch, H2 quality gate, H4 single bounded retry preserving retry_cache across first warm/cold .Changed, B5 1024-cell ranked overflow folding, B-01/P-04/P-11 2-slot 4-owner heap Projection, committed Codex log quota handoff, DESIGN-CUTOFF-002..005 independent bounded pre-refresh input comparison + separated rollback/reuse cutoffs + fixed-clock regressions, masks/settings/prefs/panel, Lean proofs & check.py).",
-      "Complete plan-tray-host (B-21 enter() guard on set_defer_display, si.detach rollback on commit_attach failure, fixture revision fix, TrayHost.lean/Eval.lean/oracle published+pending guards & Ranked #8 map_spec, check.py .raven symlink fix).",
-      "Complete plan-dashboard-paint (remove redundant observe(s)->layout_compute in paint.submit, align cached text labels, strengthen metrics_exact theorem while preserving test_dashboard_proofs.py prefixes).",
-      "Complete plan-resident-app (MAX_QUADS=32768, MAX_LABELS=1024, focus/first-mouse/settings/ax_bridge/Kiro/fractional-bounds/control-char fixes, admitted ds.Source_Data handoff via additive ds.replace_source_data with reopen/grouping-switch fallback, Gekko-bounded idle_timeout_ms [16,1000], Verified.lean/Eval.lean deferred_display drift fix).",
-      "Complete plan-gauge-app-host (2-slot pointer integration, off-UI recheck_config & coalesced limits-reader thread, independent quota publication & Codex rotation clearing, local reset times, hardened atomic settings persistence & acquire_lock, sm_real PATH_MAX fail-closed, Tray>Settings lifecycle, enable_newly_configured preserving 10-byte settings-v1).",
-      "Complete plan-ci-lean-inventory (wire all 28 tracked *.lean proofs and check gates into mise.toml [tasks.test], run python3 -B odin/tray_model/check.py, add tests/test_lean_inventory.py, and verify mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and odin check across all 18 packages)."
+      "Complete plan-resident-app (MAX_QUADS=32768, MAX_LABELS=1024, MAX_SESSIONS=1024 matching gauge.MAX_CELLS=1024, focus/first-mouse/settings/ax_bridge/Kiro/fractional-bounds/control-char fixes, revision-bound live-grouping-targeted single-transfer admitted_source: ds.Source_Data via additive ds.replace_source_data in odin/dashboard_scene/scene.odin with ds.source_destroy cleanup and reopen/grouping-switch fallback to ds.replace_source, Gekko-bounded idle_timeout_ms [16,1000], and Verified.lean/Eval.lean/replay_test.odin deferred_display Drift #4).",
+      "Complete plan-gauge-app-host (2-slot step_ptr/worker_release_slot integration, off-UI recheck_config & coalesced Limits_Worker thread, independent quota publication & Codex same-path rotation clearing on spend .Err, local reset times, hardened atomic settings persistence & acquire_lock, enable_newly_configured preserving 10-byte settings-v1, sm_real PATH_MAX fail-closed, Tray>Settings Closing active-draft & ordinary-close ownership, fatal exit code 1, release-mode Tracking_Allocator gating, and adaptive idle_timeout_ms wiring).",
+      "Complete plan-ci-lean-inventory (wire verify:usage-scalar with KernelCorrespondence.lean + UsageWindowsProofs.lean + odin test odin/usage_windows, verify:tray-model, verify:tray-host, verify:dashboard-paint, verify:login, verify:onboarding, verify:settings-clarity, verify:settings-persistence, and tests/test_lean_inventory.py into mise.toml [tasks.test], enforcing 100% coverage of all 28 tracked *.lean files with Menu.lean positive control and 4 negative controls for tactic admit, sorry, custom axiom, and unmapped files, and verify python3 -B odin/tray_model/check.py, mise run test, python3 -B tests/gauge_bundle.py, and static odin check across all 18 packages)."
     ],
     "nonGoals": [
-      "Pushing commits or merging to remote branches (gitPush=false; local commits on migration/odin only).",
-      "Re-executing or modifying Wave 1 packages (usage_windows, usage_sources, usage_snapshot, onboarding, tray_model, dashboard_surface, dashboard_scene, login-and-build) already committed at 97c1418.",
-      "Modifying vendor/gekko or vendor/raven to add custom attributes or native wake hooks.",
-      "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1)."
+      "Pushing commits or merging/integrating remote branches (gitPush=false; local commits on migration/odin only).",
+      "Re-executing or modifying Wave 1 (97c1418) or Wave 2 (6aa1232) packages except the authorized additive ds.replace_source_data entry point in odin/dashboard_scene/scene.odin and its unit test in odin/dashboard_scene/scene_test.odin.",
+      "Modifying vendor/gekko or vendor/raven or adding darwin/AppKit imports or local foreign declarations in odin/resident_app.",
+      "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1) or editing/exempting odin/gauge_app/Menu.lean."
     ],
     "constraints": [
-      "Follow AGENTS.md: work from reviewed invariants/theorems, keep runtime code independent of verification tooling, update Lean proofs and Quint models whenever contracts change, and keep generated traces/binaries under .raven.",
-      "All library-package odin check commands MUST include -no-entry-point -vet -vet-shadowing -vet-cast.",
-      "Preserve headless package boundaries (odin-package-design deps.py) and tests/ui_boundary.py (no vendor/gekko or AppKit/Cocoa in headless packages; no darwin/AppKit or local foreign declarations in resident_app).",
-      "Preserve exact theorem prefixes in odin/dashboard_paint/proofs/Verified.lean (metrics_exact, ff_fail, ff_bounds, view_products) required by tests/test_dashboard_proofs.py and trailing 'end GaugeApp' in odin/gauge_app/proofs/Verified.lean required by odin/gauge_app/check.py.",
+      "Follow AGENTS.md: work from reviewed invariants/theorems, keep runtime code independent of verification tooling, keep generated traces/binaries under .raven, and preserve package boundaries (deps.py, tests/ui_boundary.py).",
+      "All 17 library-package odin check commands MUST include -no-entry-point -vet -vet-shadowing -vet-cast (executable package odin/gauge_app/app omits -no-entry-point).",
+      "Preserve SettingsGesture.lean (726 cases), resident_app/ownership.md invariants, and exact 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1).",
+      "odin/dashboard_paint/hooks_test.odin:59 stale c[.Scratch] line is already fixed in 6aa1232 so odin/dashboard_paint/check.py compiles cleanly.",
       "Run all verification commands in the foreground to terminal exit; pass ODIN_TEST_FAIL_ON_BAD_MEMORY=true where specified.",
-      "Keep all 6 active plans disjoint in writePaths with zero sharedPaths and zero artifactRoots."
+      "Keep all 3 active plans disjoint in writePaths with zero sharedPaths and zero artifactRoots, executing serially: plan-resident-app -> plan-gauge-app-host -> plan-ci-lean-inventory."
     ],
     "designDecisionsAndRationale": [
       {
-        "decision": "Single bounded S.refresh(..., max_changed_retries = 2) + owned bounded job-scratch pre-refresh S.view comparison (REUSE_COMPARE_MAX_BYTES = 16 MiB) + separated worker rollback cutoff (w.last_cutoff) vs cached projection reuse state (w.last_ok_scan_gen / w.last_ok_cutoff)",
-        "rationale": "Preserves H4 private retry_cache across the first warm/cold .Changed (zero payload rereads for A), establishes snapshot-input equivalence independently of FileReport.step == .Reuse without amending Wave 1 odin/usage_sources, and keeps pre-scan Stage.Clock code 1 rollback active after Stage.Quality failures."
+        "decision": "Raise resident_app.MAX_SESSIONS from 256 to 1024 (types.odin:30 and api_test/public_test.odin:85)",
+        "rationale": "Matches Wave 2 gauge.MAX_CELLS = 1024 so odin/gauge_app/app/main.odin:29 #assert(gauge.MAX_CELLS == ra.MAX_SESSIONS) compiles and admitted snapshots up to 1024 cells succeed."
       },
       {
-        "decision": "Heap-slotted 2-slot 4-owner Projection ownership machine (Free, WorkerWriting, PendingCompletion, Retained) owned by Worker",
-        "rationale": "Eliminates >326 KiB pthread stack usage on macOS 512 KiB stacks and ~640 KiB copies per gauge.step() while preserving the last successful Retained projection across canceled, stale-epoch, or failed refreshes."
+        "decision": "W3-SOURCE-LIVE-GROUPING: Revision-bound, live-grouping-targeted single-transfer admitted_source: ds.Source_Data via additive ds.replace_source_data and ds.source_destroy",
+        "rationale": "Targeting a.grouping during admit_source() when a Live dashboard attempt owns a grouping yields a single build and transfer on consecutive Ready refreshes even in Models or Machines, preserves the opening default (src.grouping) when closed, preserves the accepted revision across rejected offers, fixes the ds.source_data_destroy typo to ds.source_destroy, and retains safe ds.replace_source fallback on reopen or actual grouping switches."
       },
       {
-        "decision": "Raise IDENTITY_GROUP_LIMIT from 256 to 1024 with deterministic per-(day, machine, agent) ranked overflow folding",
-        "rationale": "Prevents permanent projection errors on multi-model 30-day usage while conserving all five token lanes and exact Decimal cost per bucket and avoiding duplicate (bucket, 'other') rows."
+        "decision": "W3-PANEL-CLOSING-ACTIVE: Reset panel_attempt = 0 on every OpenSettings without a Live owner even when Settings is already active, while preserving unapplied draft edits",
+        "rationale": "Detaches an already-active Settings panel from a closing attempt on repeated Tray > Settings during Closing so windowClosed does not wipe the panel or draft and the next Live attempt claims it, while an ordinary owning close without a fresh OpenSettings still discards the panel and draft."
       },
       {
         "decision": "Gekko-bounded adaptive pump timeout via ra.Input.idle_timeout_ms clamped to [16, 1000] ms",
         "rationale": "Reduces idle CPU wakeups when phase == .Idle && !spend_busy && !limits_in_flight while keeping 16 ms responsiveness whenever a window or worker is active and requiring zero vendor/gekko or AppKit changes."
       },
       {
-        "decision": "Preserve exact 10-byte settings-v1 wire format with pure gauge.enable_newly_configured helper invoked on Change Sources commit",
-        "rationale": "Auto-enables newly configured source kinds while keeping previously disabled configured kinds off and preserving full backwards compatibility with verify:settings-persistence."
+        "decision": "Independent off-UI Limits_Worker thread, committed Codex log quota handoff (codex_quota_committed), and 10-byte settings-v1 preservation via gauge.enable_newly_configured",
+        "rationale": "Eliminates main-thread disk I/O, publishes valid limits and committed present/empty Codex log quota across all spend states (clearing stale quota on same-path rotation with spend .Err or source changes), and auto-enables newly configured source kinds without altering the 10-byte wire format."
       },
       {
-        "decision": "Independent off-UI limits-reader thread and committed Codex log quota handoff (codex_quota_committed) before snapshot/quality checks",
-        "rationale": "Removes all disk I/O from the main UI thread and ensures valid present or empty Codex log quota publishes even when spend is Loading or Error, while clearing stale quota on same-path rotation or source removal."
-      },
-      {
-        "decision": "Amendment 2026-12-22 round 1: Authorize recovery_test.odin and api_test/public_test.odin, clarify plan-gauge-app-core verification scope, and add explicit portable behavioral test for plan-tray-host",
-        "rationale": "Resolves blocked-wave-scope-or-contract gaps for plan-gauge-app-core (full check.py app stages belong to Wave 3 plan-gauge-app-host and must not be reported as verificationGaps once all 19 plan-scoped commands pass), plan-tray-host (added explicit odin test odin/tray_host/portable command and non-zero testsRun reporting), plan-dashboard-paint (added odin/dashboard_paint/recovery_test.odin to writePaths for click/pin+Escape warm capture preserving 28be0f9 stable hover and directed cwd=tree in check.py:458-463 deps-original-example), and plan-resident-app (added odin/resident_app/api_test/public_test.odin to writePaths to raise ra.MAX_SESSIONS to 1024 matching gauge.MAX_CELLS)."
+        "decision": "W3-LEAN-INVENTORY-ADMIT: Syntax-/audit-aware proof-placeholder and custom-axiom detection in tests/test_lean_inventory.py",
+        "rationale": "Reuses lean-odin/Audit.lean / .raven/raven lean prove where applicable and preserves valid Lean identifiers such as GaugeMenu.admit in odin/gauge_app/Menu.lean (positive control) while catching synthetic tactic admit, sorry, custom axiom, and unmapped *.lean files (4 negative controls)."
       }
     ],
     "intentionalTradeoffs": [
-      "Keep odin/usage_sources and odin/usage_snapshot unmodified by proving snapshot-input equivalence via bounded job-scratch pre-refresh S.view comparison inside odin/gauge_app/worker.odin (fail-closed to full snap.finish if 16 MiB cap is exceeded).",
-      "Preserve synchronous fsync on explicit user Settings writes (~0.3-0.6 ms per click) as part of the commit-before-apply durability contract.",
-      "Preserve documented odin/gauge_app/quota.md fail-closed future-filter order (>60s ahead after max) and exact 300/10080 minute window durations unless user QA overrides them (recorded in design-docs/user-qa/codex-quota-policy.md)."
+      "Preserve synchronous fsync on explicit user Settings writes (~0.3-0.6 ms per click) as part of the commit-before-apply durability contract while moving all background reads off the UI thread.",
+      "Preserve documented odin/gauge_app/quota.md fail-closed future-filter order (>60s ahead after max) and exact 300/10080 minute window durations unless user QA in design-docs/user-qa/codex-quota-policy.md overrides them.",
+      "Keep existing admit(s, allocator) wrapper signature intact in odin/resident_app/admit.odin while adding package-private admit_source(s, grouping, allocator) so out-of-scope resident_app tests remain untouched."
     ],
     "supportedEdgeCases": [
-      "5,000+ events through worker_loop without 4 MiB arena exhaustion and Limits.max_scratch_bytes returning .LimitExceeded cleanly.",
-      "Exact 1024 and 1025 daily rows including multi-bucket overflow with literal 'other' rows competing against higher-cost models.",
-      "One-.Changed retry where file A changes 100 -> 250 @ 11:59, B transiently fails path recheck, A is reused from private retry_cache with payload_bytes_read == 0, worker recomputes 300 matching fresh full finish, and subsequent unchanged 12:04 poll skips snap.finish preserving 300.",
-      "12:00 -> 12:04 (Stage.Quality after snap.finish) -> 12:02 (Stage.Clock code 1 before S.refresh, unchanged scanner.generation, codex_quota_committed == false) -> 12:05 (pre_gen != last_ok_scan_gen forces full finish).",
-      "Same-path Codex log rotation to a valid quota-free file followed by spend .Err clearing cached Codex quota; independent credit balance expiry vs fresh log windows.",
-      "Fractional macOS viewport bounds, Kiro >100% overage clamping, control-char identity sanitization across Agents/Models/Machines, and 100% Lean inventory coverage across all 28 tracked *.lean files."
+      "Consecutive Ready refresh with zero-value Agents host payload while Live dashboard stays in Models or Machines -> single source build + transfer via ds.replace_source_data, zero fallback rebuild, zero lingering admitted_source; rejected offer preserves accepted revision; reopen and actual grouping switch fall back safely to ds.replace_source.",
+      "Repeated OpenSettings during Closing while Settings is already active with unapplied draft -> panel_attempt resets to 0, draft survives windowClosed, next Live attempt claims panel; ordinary owning close without fresh OpenSettings discards panel and draft.",
+      "Same-path Codex log rotation to a valid quota-free file followed by spend .Err clearing cached Codex quota; failed/rolled-back scan preserving cache; independent credit balance expiry vs fresh log windows.",
+      "Fractional macOS viewport bounds, Kiro >100% overage clamping, control-char identity sanitization across Agents/Models/Machines, and 100% Lean inventory coverage across all 28 tracked *.lean files with odin/gauge_app/Menu.lean passing as positive control."
     ],
     "outOfScopeEdgeCases": [
-      "Modifying vendor/gekko, vendor/raven, or Wave 1 packages already committed at 97c1418.",
-      "Changing Codex quota future-filter precedence or window-minute tolerance without explicit user sign-off on design-docs/user-qa/codex-quota-policy.md.",
+      "Modifying vendor/gekko, vendor/raven, or completed Wave 1/Wave 2 packages except additive ds.replace_source_data in odin/dashboard_scene/scene.odin and scene_test.odin.",
+      "Editing or exempting odin/gauge_app/Menu.lean to work around a naive token scan.",
       "Remote git push or Homebrew tap release publishing."
     ],
     "sourcePaths": [
       "design-docs/specs/design-odin-audit-resolution.md",
       "design-docs/user-qa/codex-quota-policy.md",
-      "impl-plans/active/plan-gauge-app-core.md",
-      "impl-plans/active/plan-tray-host.md",
-      "impl-plans/active/plan-dashboard-paint.md",
       "impl-plans/active/plan-resident-app.md",
       "impl-plans/active/plan-gauge-app-host.md",
       "impl-plans/active/plan-ci-lean-inventory.md"
@@ -146,128 +152,9 @@
   },
   "plans": [
     {
-      "planId": "plan-gauge-app-core",
-      "planPath": "impl-plans/active/plan-gauge-app-core.md",
-      "dependsOn": [],
-      "writePaths": [
-        "odin/gauge_app/types.odin",
-        "odin/gauge_app/state.odin",
-        "odin/gauge_app/worker.odin",
-        "odin/gauge_app/settings.odin",
-        "odin/gauge_app/prefs.odin",
-        "odin/gauge_app/panel.odin",
-        "odin/gauge_app/quota.odin",
-        "odin/gauge_app/config.odin",
-        "odin/gauge_app/model.qnt",
-        "odin/gauge_app/bounded.qnt",
-        "odin/gauge_app/prefs.qnt",
-        "odin/gauge_app/Prefs.lean",
-        "odin/gauge_app/Usage.lean",
-        "odin/gauge_app/proofs/Verified.lean",
-        "odin/gauge_app/proofs/PackedIdentity.lean",
-        "odin/gauge_app/replay/main.odin",
-        "odin/gauge_app/check.py",
-        "odin/gauge_app/acceptance_test.odin",
-        "odin/gauge_app/alloc_test.odin",
-        "odin/gauge_app/prefs_test.odin",
-        "odin/gauge_app/state_test.odin",
-        "odin/gauge_app/worker_test.odin"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Implement growing worker scratch allocator (H1), estimated-price quality pass-through (H2), single bounded S.refresh(..., max_changed_retries = 2) preserving H4 private retry_cache across first warm/cold .Changed, IDENTITY_GROUP_LIMIT=1024 + deterministic keyed ranked overflow folding (B5), 2-slot 4-owner heap Projection ownership machine (B-01/P-04/P-11, carrying lent projection_slot on every posted completion separately from projection != nil, keeping mismatched/duplicate completions inert, releasing exact slots before live queued redispatch, and retiring matched completions after Quit without dispatching), and committed Codex log quota handoff (codex_quota_committed).",
-        "Implement DESIGN-CUTOFF-002..005: separate worker pre-scan rollback cutoff (w.last_cutoff advanced immediately after snap.finish before quality checks and on fast-path reuse) from cached projection reuse state (w.last_ok_scan_gen / w.last_ok_cutoff advanced only after quality + projection success or fast-path reuse); establish snapshot-input equivalence independently of FileReport.step == .Reuse via an owned, bounded job-scratch pre-refresh S.view copy (REUSE_COMPARE_MAX_BYTES = 16 MiB, fail-closed to full snap.finish); pass fixed-clock real-scanner regressions for both one-.Changed retry (rep[A].step == .Reuse && rep[A].payload_bytes_read == 0, recomputation to 300, 12:04 fast-path reuse) and 12:00 -> 12:04 (Stage.Quality) -> 12:02 (Stage.Clock code 1 before scan, unchanged scanner.generation, codex_quota_committed == false) -> 12:05 (full finish).",
-        "Fix upper-bit mask stripping, dev!=0 duplicate-inode guard, worker shutdown_flag check before queued job, patch_changes_query configured masking, exact 10-byte settings-v1 wire format + pure enable_newly_configured helper, Settings panel live-only refresh, Section_Mask{.Daily}, coarser since with fallback, and worker-side recheck hook.",
-        "Reconcile proofs/Verified.lean, proofs/PackedIdentity.lean (wired into check.py), Prefs.lean, and Usage.lean with zero sorry/admit/custom axioms, preserving check.py:627 mutant anchor and trailing 'end GaugeApp' line.",
-        "All headless verification commands (including odin check -no-entry-point -vet -vet-shadowing -vet-cast), Lean/Quint/TLC checks, and deps.py boundary check exit 0."
-      ],
-      "verification": [
-        "odin check odin/gauge_app -no-entry-point -vet -vet-shadowing -vet-cast",
-        "odin test odin/gauge_app -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ga-none",
-        "odin test odin/gauge_app -o:speed -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ga-speed",
-        "odin build odin/gauge_app/replay -vet -out:.raven/ga-replay && .raven/ga-replay --table",
-        "odin build odin/gauge_app/quota_replay -vet -out:.raven/ga-quota-replay",
-        ".raven/raven lean prove odin/gauge_app/proofs/Verified.lean",
-        ".raven/raven lean prove odin/gauge_app/proofs/PackedIdentity.lean",
-        ".raven/raven lean prove odin/gauge_app/Prefs.lean",
-        ".raven/raven lean prove odin/gauge_app/Usage.lean",
-        ".raven/raven quint check odin/gauge_app/model.qnt",
-        ".raven/raven quint check odin/gauge_app/prefs.qnt",
-        ".raven/raven quint check odin/gauge_app/usage.qnt",
-        "quint test odin/gauge_app/model.qnt --backend rust --match '_run$'",
-        "quint test odin/gauge_app/prefs.qnt --backend rust --match 'Test$'",
-        "python3 -B odin/gauge_app/test_tlc.py",
-        "python3 -B -m py_compile odin/gauge_app/check.py",
-        "python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/gauge_app --forbid odin/resident_app --forbid odin/dashboard_scene --forbid odin/dashboard_paint --forbid odin/tray_model --forbid vendor/gekko --forbid odin/gauge_app/replay --forbid odin/gauge_app/app --forbid odin/gauge_app/onboarding",
-        "test \"$(grep -c 'is_current_live := !was_canceled && r.epoch == s.settings_epoch' odin/gauge_app/state.odin)\" = 1",
-        "test \"$(tail -n 1 odin/gauge_app/proofs/Verified.lean)\" = \"end GaugeApp\""
-      ]
-    },
-    {
-      "planId": "plan-tray-host",
-      "planPath": "impl-plans/active/plan-tray-host.md",
-      "dependsOn": [],
-      "writePaths": [
-        "odin/tray_host/host.odin",
-        "odin/tray_host/host_test.odin",
-        "odin/tray_host/mapping.odin",
-        "odin/tray_host/portable/host.odin",
-        "odin/tray_host/portable/portable_test.odin",
-        "odin/tray_host/model/host.qnt",
-        "odin/tray_host/replay/main.odin",
-        "odin/tray_host/proofs/TrayHost.lean",
-        "odin/tray_host/proofs/Eval.lean",
-        "odin/tray_host/oracle/main.odin",
-        "odin/tray_host/check.py"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Add full enter() guards to set_defer_display, call si.detach(h) on commit_attach failure, and fix fixture_perform_id/fixture_perform_pie_budget initial revision checks.",
-        "Reconcile TrayHost.lean, Eval.lean, oracle/main.odin, and check.py (published(id) and pending==none guards, 64/64 row capacity, map_spec separator-collapse/order/bound proofs, and .raven build root conflict fix) with zero sorry/admit/custom axioms.",
-        "All verification commands including odin check -no-entry-point and python3 -B odin/tray_host/check.py exit 0."
-      ],
-      "verification": [
-        "odin check odin/tray_host -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "odin check odin/tray_host/portable -no-entry-point -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap",
-        "odin test odin/tray_host/portable -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/th-portable-test",
-        "python3 -B odin/tray_host/check.py"
-      ]
-    },
-    {
-      "planId": "plan-dashboard-paint",
-      "planPath": "impl-plans/active/plan-dashboard-paint.md",
-      "dependsOn": [],
-      "writePaths": [
-        "odin/dashboard_paint/paint.odin",
-        "odin/dashboard_paint/decide.odin",
-        "odin/dashboard_paint/paint_test.odin",
-        "odin/dashboard_paint/recovery_test.odin",
-        "odin/dashboard_paint/proofs/Verified.lean",
-        "odin/dashboard_paint/check.py"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Align paint.odin with dashboard_scene's cached shaped-line text path and eliminate redundant layout_compute via observe(s) inside paint.submit by reading vp := s.st.vp directly, and add the paint_test.odin cached-label regression test.",
-        "Update recovery_test.odin:290-310 to drive the warm changed capture via click/pin on day 3 (.Down + .Up then .Escape reset) preserving commit 28be0f9's stable-hover pixels, and fix check.py:458-463 deps-original-example to run deps.py with cwd=tree.",
-        "Replace tautological Eq.symm metrics_exact in odin/dashboard_paint/proofs/Verified.lean with domain-checked non-negative/finite scaled pixel metric bounds using standalone hypotheses (preserving exact theorem prefixes required by tests/test_dashboard_proofs.py and check.py:637-640 control-lean-bound single-theorem {'view_products'} failure set), and update stale check.py:353 suppress-scratch-clear anchor to match paint.odin:237-240 ('for i in 0 ..< n').",
-        "All 3 verification commands including odin check -no-entry-point and python3 -B odin/dashboard_paint/check.py (including negative controls) exit 0 with explicit non-zero testsRun reported."
-      ],
-      "verification": [
-        "odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "python3 -B -m unittest discover -s tests -p test_dashboard_proofs.py",
-        "python3 -B odin/dashboard_paint/check.py"
-      ]
-    },
-    {
       "planId": "plan-resident-app",
       "planPath": "impl-plans/active/plan-resident-app.md",
-      "dependsOn": [
-        "plan-tray-host",
-        "plan-dashboard-paint"
-      ],
+      "dependsOn": [],
       "writePaths": [
         "odin/resident_app/types.odin",
         "odin/resident_app/app.odin",
@@ -288,6 +175,9 @@
         "odin/resident_app/general_settings_test.odin",
         "odin/resident_app/lifetime_test.odin",
         "odin/resident_app/settings_test.odin",
+        "odin/resident_app/settings_visual_test.odin",
+        "odin/resident_app/budget_accessibility_test.odin",
+        "odin/resident_app/neon_contract_test.odin",
         "odin/resident_app/sources_control_test.odin",
         "odin/resident_app/tray_routing_test.odin",
         "odin/resident_app/usage_keyboard_test.odin",
@@ -298,9 +188,10 @@
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Raise MAX_QUADS to 32768, right-size MAX_LABELS to 1024, and raise MAX_SESSIONS to 1024 in types.odin + api_test/public_test.odin (matching gauge.MAX_CELLS = 1024); fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite, ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, Kiro >100% clamping, and single ds.Source_Data transfer from admit() to apply_content() via additive ds.replace_source_data in odin/dashboard_scene/scene.odin (plus unit test in scene_test.odin) with reopen/grouping-switch fallback to ds.replace_source over scratch-sanitized ready_projection.",
-        "Implement Gekko-bounded adaptive idle pump timeout (ra.Input.idle_timeout_ms clamped to [16, 1000] ms only when fully idle; 16 ms whenever window/worker active) with zero AppKit/foreign/vendor/gekko changes, and avoid repainting when in_flight flips with Settings inactive.",
-        "Reconcile resident_app/proofs/Verified.lean and Eval.lean with deferred_display in Intent/route and prove deferred intents leave modelPrefsDirty unchanged.",
+        "Raise MAX_QUADS to 32768, right-size MAX_LABELS to 1024, and raise MAX_SESSIONS to 1024 in types.odin + api_test/public_test.odin (matching gauge.MAX_CELLS = 1024); set a.sc.quad_budget = MAX_QUADS after ds.init_resident; fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite (updating settings_visual_test.odin:32,36), ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold across all 4 production threshold sites (settings_layout.odin:39,96, settings.odin:152, usage.odin:39,46,101,120, dashboard.odin:717,729,837) with {300,320} minimum-size test fixtures, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, and Kiro >100% clamping.",
+        "Implement W3-SOURCE-LIVE-GROUPING: add additive ds.replace_source_data(s: ^Scene, fresh: ^Source_Data) -> Error in odin/dashboard_scene/scene.odin (plus commit/rejection unit tests in scene_test.odin); keep admit() wrapper and 3-arg apply_content(a, s, allocator) signature (nil-safe a.scope, using &a.sc) intact; add admit_source(s, grouping, allocator) targeting live a.grouping when a Live attempt owns a grouping (single build + transfer on consecutive Ready refreshes even in Models/Machines) and src.grouping when closed; bind Scope.admitted_source to accepted.revision (admitted_revision), destroying rejected-offer candidates and unconsumed/stale data via ds.source_destroy, and falling back to ds.replace_source on reopen or actual grouping switch.",
+        "Implement Gekko-bounded adaptive idle pump timeout (ra.Input.idle_timeout_ms clamped to [16, 1000] ms only when phase == .Idle; 16 ms whenever window/worker active) with zero AppKit/foreign/vendor/gekko changes, and avoid repainting when in_flight flips with Settings inactive.",
+        "Reconcile resident_app/proofs/Verified.lean, Eval.lean, and replay/replay_test.odin (INPUT_INTS 19->20, EFFECT_INTS 26->27, take_intent) with deferred_display in Intent/route and prove deferred_display_preserves_dirty with zero sorry/admit/custom axioms.",
         "All 4 verification commands including odin check -no-entry-point and memory-checked odin test for odin/dashboard_scene plus odin check -no-entry-point and mise run verify:resident-app for odin/resident_app exit 0."
       ],
       "verification": [
@@ -314,7 +205,6 @@
       "planId": "plan-gauge-app-host",
       "planPath": "impl-plans/active/plan-gauge-app-host.md",
       "dependsOn": [
-        "plan-gauge-app-core",
         "plan-resident-app"
       ],
       "writePaths": [
@@ -342,9 +232,10 @@
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Integrate 2-slot pointer-pass gauge.step_ptr and worker_release_slot, off-UI limits-reader thread, independent publication of trusted limits and committed Codex log quota across all spend states (including clearing cached Codex quota on same-path rotation with spend .Err and source-binding invalidation), local timezone reset formatting, usedPercent>100 clamping, and independent credit expiry in merge_codex.",
-        "Harden atomic settings persistence (order.odin/prefs.odin/limits.odin), acquire_lock (CLOEXEC/O_NOFOLLOW/File_Info free/0700), sources.odin change_sources cleanup + gauge.enable_newly_configured invocation preserving 10-byte settings-v1, login_darwin.odin PATH_MAX truncation fail-closed, Tray>Settings lifecycle, fatal exit code 1, early worker stop on quitting, release-mode Tracking_Allocator gating, and adaptive idle_timeout_ms wiring.",
-        "All verification gates including odin check odin/gauge_app/app, verify:gauge-app, verify:codex-quota, verify:login, verify:finder, verify:dashboard-panels, verify:menu-usage, verify:settings-clarity, and verify:settings-persistence exit 0."
+        "Integrate 2-slot pointer-pass gauge.step_ptr and worker_release_slot, off-UI recheck_config and coalesced Limits_Worker thread, independent publication of trusted limits and committed Codex log quota across all spend states (including clearing cached Codex quota on same-path rotation with spend .Err and source-binding invalidation), local timezone reset formatting, usedPercent>100 clamping, and independent credit expiry in merge_codex.",
+        "Harden atomic settings persistence (order.odin/prefs.odin/limits.odin), acquire_lock (CLOEXEC/O_NOFOLLOW/File_Info free/0700), sources.odin change_sources cleanup + gauge.enable_newly_configured invocation preserving 10-byte settings-v1, login_darwin.odin PATH_MAX truncation fail-closed, fatal exit code 1, early worker stop on quitting, release-mode Tracking_Allocator gating, and adaptive idle_timeout_ms wiring.",
+        "Implement W3-PANEL-CLOSING-ACTIVE: reset panel_attempt = 0 on every OpenSettings without a Live owner (Closing/Idle) even when Settings is already active while preserving unapplied draft edits and refreshing login status, and clear panel/draft on closed_attempt only when panel_attempt != 0 && closed_attempt == panel_attempt (preserving ordinary owning-close discard when no fresh OpenSettings occurred).",
+        "All 9 verification commands including odin check odin/gauge_app/app (executable, no -no-entry-point), verify:gauge-app, verify:codex-quota, verify:login, verify:finder, verify:dashboard-panels, verify:menu-usage, verify:settings-clarity, and verify:settings-persistence exit 0."
       ],
       "verification": [
         "odin check odin/gauge_app/app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
@@ -362,9 +253,6 @@
       "planId": "plan-ci-lean-inventory",
       "planPath": "impl-plans/active/plan-ci-lean-inventory.md",
       "dependsOn": [
-        "plan-gauge-app-core",
-        "plan-tray-host",
-        "plan-dashboard-paint",
         "plan-resident-app",
         "plan-gauge-app-host"
       ],
@@ -376,7 +264,7 @@
       "artifactRoots": [],
       "acceptanceCriteria": [
         "Wire verify:usage-scalar (KernelCorrespondence.lean + UsageWindowsProofs.lean + odin test odin/usage_windows), verify:tray-model, verify:tray-host, verify:dashboard-paint, verify:login, verify:onboarding, verify:settings-clarity, verify:settings-persistence, and tests/test_lean_inventory.py into mise.toml [tasks.test].",
-        "Ensure tests/test_lean_inventory.py enforces 100% coverage of git ls-files '*.lean' (all 28+ files) and zero sorry/admit/custom axioms.",
+        "Implement W3-LEAN-INVENTORY-ADMIT in tests/test_lean_inventory.py: enforce 100% coverage of git ls-files '*.lean' (all 28 tracked files), detect actual proof placeholders (sorry or tactic-position admit) and custom axiom declarations while recognizing valid Lean identifiers such as GaugeMenu.admit in odin/gauge_app/Menu.lean (reusing lean-odin/Audit.lean / .raven/raven lean prove where applicable), pass positive control Menu.lean without exemption/edits, and pass all 4 negative controls (tactic admit, sorry, custom axiom, unmapped *.lean file).",
         "All verification gates including python3 -B odin/tray_model/check.py, python3 -B tests/test_lean_inventory.py, mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and static odin check across all 18 packages (with -no-entry-point on all 17 library packages) exit 0."
       ],
       "verification": [
@@ -384,7 +272,8 @@
         "python3 -B tests/test_lean_inventory.py",
         "mise run verify:usage-scalar",
         "mise run test",
-        "python3 -B tests/gauge_bundle.py"
+        "python3 -B tests/gauge_bundle.py",
+        "for pkg in odin/dashboard_paint odin/dashboard_scene odin/dashboard_scene/chart_pan odin/dashboard_scene/panel_order odin/dashboard_scene/state odin/dashboard_surface odin/gauge_app odin/gauge_app/onboarding odin/resident_app odin/resident_app/policy odin/tray_host odin/tray_host/portable odin/tray_model odin/usage_snapshot odin/usage_snapshot/windows odin/usage_sources odin/usage_windows; do odin check \"$pkg\" -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap; done && odin check odin/gauge_app/app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap"
       ]
     }
   ]
