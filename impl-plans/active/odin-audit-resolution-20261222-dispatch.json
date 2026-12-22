@@ -109,6 +109,10 @@
       {
         "decision": "Independent off-UI limits-reader thread and committed Codex log quota handoff (codex_quota_committed) before snapshot/quality checks",
         "rationale": "Removes all disk I/O from the main UI thread and ensures valid present or empty Codex log quota publishes even when spend is Loading or Error, while clearing stale quota on same-path rotation or source removal."
+      },
+      {
+        "decision": "Amendment 2026-12-22 round 1: Authorize recovery_test.odin and api_test/public_test.odin, clarify plan-gauge-app-core verification scope, and add explicit portable behavioral test for plan-tray-host",
+        "rationale": "Resolves blocked-wave-scope-or-contract gaps for plan-gauge-app-core (full check.py app stages belong to Wave 3 plan-gauge-app-host and must not be reported as verificationGaps once all 19 plan-scoped commands pass), plan-tray-host (added explicit odin test odin/tray_host/portable command and non-zero testsRun reporting), plan-dashboard-paint (added odin/dashboard_paint/recovery_test.odin to writePaths for click/pin+Escape warm capture preserving 28be0f9 stable hover and directed cwd=tree in check.py:458-463 deps-original-example), and plan-resident-app (added odin/resident_app/api_test/public_test.odin to writePaths to raise ra.MAX_SESSIONS to 1024 matching gauge.MAX_CELLS)."
       }
     ],
     "intentionalTradeoffs": [
@@ -227,6 +231,7 @@
       "verification": [
         "odin check odin/tray_host -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
         "odin check odin/tray_host/portable -no-entry-point -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap",
+        "odin test odin/tray_host/portable -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/th-portable-test",
         "python3 -B odin/tray_host/check.py"
       ]
     },
@@ -238,15 +243,17 @@
         "odin/dashboard_paint/paint.odin",
         "odin/dashboard_paint/decide.odin",
         "odin/dashboard_paint/paint_test.odin",
+        "odin/dashboard_paint/recovery_test.odin",
         "odin/dashboard_paint/proofs/Verified.lean",
         "odin/dashboard_paint/check.py"
       ],
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Align paint.odin with dashboard_scene's cached shaped-line text path and eliminate redundant layout_compute via observe(s) inside paint.submit.",
-        "Replace tautological Eq.symm metrics_exact in odin/dashboard_paint/proofs/Verified.lean with domain-checked non-negative/finite scaled pixel metric bounds while preserving the exact theorem prefixes (metrics_exact, ff_fail, ff_bounds, view_products) required by tests/test_dashboard_proofs.py.",
-        "All 3 verification commands including odin check -no-entry-point and python3 -B odin/dashboard_paint/check.py exit 0."
+        "Align paint.odin with dashboard_scene's cached shaped-line text path and eliminate redundant layout_compute via observe(s) inside paint.submit by reading vp := s.st.vp directly, and add the paint_test.odin cached-label regression test.",
+        "Update recovery_test.odin:290-310 to drive the warm changed capture via click/pin on day 3 (.Down + .Up then .Escape reset) preserving commit 28be0f9's stable-hover pixels, and fix check.py:458-463 deps-original-example to run deps.py with cwd=tree.",
+        "Replace tautological Eq.symm metrics_exact in odin/dashboard_paint/proofs/Verified.lean with domain-checked non-negative/finite scaled pixel metric bounds using standalone hypotheses (preserving exact theorem prefixes required by tests/test_dashboard_proofs.py and check.py:637-640 control-lean-bound single-theorem {'view_products'} failure set), and update stale check.py:353 suppress-scratch-clear anchor to match paint.odin:237-240 ('for i in 0 ..< n').",
+        "All 3 verification commands including odin check -no-entry-point and python3 -B odin/dashboard_paint/check.py (including negative controls) exit 0 with explicit non-zero testsRun reported."
       ],
       "verification": [
         "odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
@@ -284,13 +291,14 @@
         "odin/resident_app/sources_control_test.odin",
         "odin/resident_app/tray_routing_test.odin",
         "odin/resident_app/usage_keyboard_test.odin",
+        "odin/resident_app/api_test/public_test.odin",
         "odin/dashboard_scene/scene.odin",
         "odin/dashboard_scene/scene_test.odin"
       ],
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Raise MAX_QUADS to 32768 and right-size MAX_LABELS to 1024; fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite, ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, Kiro >100% clamping, and single ds.Source_Data transfer from admit() to apply_content() via additive ds.replace_source_data in odin/dashboard_scene/scene.odin (plus unit test in scene_test.odin) with reopen/grouping-switch fallback to ds.replace_source over scratch-sanitized ready_projection.",
+        "Raise MAX_QUADS to 32768, right-size MAX_LABELS to 1024, and raise MAX_SESSIONS to 1024 in types.odin + api_test/public_test.odin (matching gauge.MAX_CELLS = 1024); fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite, ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, Kiro >100% clamping, and single ds.Source_Data transfer from admit() to apply_content() via additive ds.replace_source_data in odin/dashboard_scene/scene.odin (plus unit test in scene_test.odin) with reopen/grouping-switch fallback to ds.replace_source over scratch-sanitized ready_projection.",
         "Implement Gekko-bounded adaptive idle pump timeout (ra.Input.idle_timeout_ms clamped to [16, 1000] ms only when fully idle; 16 ms whenever window/worker active) with zero AppKit/foreign/vendor/gekko changes, and avoid repainting when in_flight flips with Settings inactive.",
         "Reconcile resident_app/proofs/Verified.lean and Eval.lean with deferred_display in Intent/route and prove deferred intents leave modelPrefsDirty unchanged.",
         "All 4 verification commands including odin check -no-entry-point and memory-checked odin test for odin/dashboard_scene plus odin check -no-entry-point and mise run verify:resident-app for odin/resident_app exit 0."

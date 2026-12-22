@@ -27,6 +27,7 @@
   - `odin/resident_app/sources_control_test.odin`
   - `odin/resident_app/tray_routing_test.odin`
   - `odin/resident_app/usage_keyboard_test.odin`
+  - `odin/resident_app/api_test/public_test.odin`
   - `odin/dashboard_scene/scene.odin`
   - `odin/dashboard_scene/scene_test.odin`
 - **sharedPaths**: `[]`
@@ -125,3 +126,10 @@ Run in foreground from repository root:
 ## 8. Completion Criteria & Progress Tracking
 
 - All 4 commands exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+
+## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 1)
+
+Additive contract alignment with Wave 1 `plan-gauge-app-core` (`gauge.MAX_CELLS = 1024`) and progress-gate verification reporting:
+1. **Authorized extra writePath**: Added `odin/resident_app/api_test/public_test.odin` to `writePaths` (zero overlap across all 6 active plans).
+2. **`MAX_SESSIONS` alignment**: Raise `MAX_SESSIONS :: 1024` in `odin/resident_app/types.odin:30` (matching `gauge.MAX_CELLS = 1024` so Wave 3 `odin/gauge_app/app/main.odin:29` `#assert(gauge.MAX_CELLS == ra.MAX_SESSIONS)` compiles and admitted snapshots up to 1024 cells succeed) and update `odin/resident_app/api_test/public_test.odin:85` (`testing.expect_value(t, ra.MAX_SESSIONS, 1024)`).
+3. **Behavioral test reporting**: Report `"kind": "behavioral-test"`, `"exitStatus": 0`, `"testsRun": >0`, `"failureCount": 0` for `odin test odin/dashboard_scene` and `mise run verify:resident-app`, with `authorSelfCheck.verificationGaps: []` once all 4 verification commands pass.

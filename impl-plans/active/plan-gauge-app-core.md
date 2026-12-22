@@ -156,3 +156,20 @@ Run in foreground from repository root (covering all headless `odin/gauge_app` b
 ## 8. Completion Criteria & Progress Tracking
 
 - All 7 verification steps exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+
+## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 1)
+
+Resolves progress-gate blocker (`implementation-materially-unverified`) for `plan-gauge-app-core`:
+1. **Verification scope & `verificationGaps` rule**: Full `odin/gauge_app/check.py` (whose app stages compile downstream `odin/gauge_app/app`) is explicitly owned by Wave 3 `plan-gauge-app-host` (see §2 and §7) and MUST NOT be listed as a `verificationGap` of `plan-gauge-app-core`. Once all 19 plan-scoped commands in §7 exit `0` (including both `odin test odin/gauge_app` runs with `testsRun > 0`, `failureCount == 0`, and zero memory leaks), report `authorSelfCheck.verificationGaps: []` (record downstream Wave 2/3 integration notes under `residualRisks` only).
+2. **Downstream `MAX_SESSIONS` alignment**: Wave 2 `plan-resident-app` has been amended in this same round to raise `ra.MAX_SESSIONS` to `1024` (matching `gauge.MAX_CELLS = 1024`) and update `odin/resident_app/api_test/public_test.odin`.
+
+## 9. Progress Log (Step 6 implementation)
+
+Evidence: `tmp/odin-audit-resolution-20261222/plan-gauge-app-core/` (`final.tsv` lists every command, exit status and log name; `diff.sha256` is `git diff -- odin/gauge_app | shasum -a 256` of the verified tree).
+
+- Done: H1 growing `mem.Dynamic_Arena` scratch (`Worker.scratch_arena`); H2 quality gate (code 2 = token quality only, estimated pricing allowed); H4 single bounded `S.refresh(..., 2)`; B5 `IDENTITY_GROUP_LIMIT = 1024` + ranked keyed overflow folding (`build_cells`); 2-slot 4-owner heap Projection machine (`Slot_Owner`, `dispatch` lends, `take_completion` O(1), `worker_retain_slot` / `worker_release_slot` / `worker_settle`, `State.retained_slot`, `Effects.retain_slot/release_slot`, `step_ptr`); committed Codex quota handoff (`Result.codex_quota_committed/codex_quota/codex_binding_key`); DESIGN-CUTOFF-002..005 (separate `last_cutoff_*` vs `last_ok_*`, bounded pre-refresh capture `REUSE_COMPARE_MAX_BYTES`, fail-closed); masks (`0x3fff`), `identity_duplicate` dev guard, shutdown before queued job, `patch_changes_query` configured masking, `enable_newly_configured`, `panel_open_or_refresh`, `Section_Mask{.Daily}`, coarser month-start `since` with exact fallback, `Worker.recheck` hook.
+- Proofs/models: Verified.lean (14-bit eligible mask, ranked overflow folding, Odin-aligned `applyPatchOdin`), PackedIdentity.lean (1024 / 548864, wired into check.py), Prefs.lean (10-byte codec round-trip, `enableNew_conserves`), Usage.lean (4 hypotheses dropped, `odinEligible`), slot machine `gauge_slots` (in `prefs.qnt`: `model.qnt` must stay single-module for quint's default main).
+- Tests: 64/64 Odin tests (both -o:none/-o:speed, zero leaks), including fast path, cutoff boundary, cap fallback, Quality-rollback, one-.Changed retry cache, 5000 events, 1025-model folding, literal "other" folding, quota commit/rotation, slot lifecycle, shutdown.
+- Differential: replay table vs Python oracle (43 keys) and Lean vs oracle (31 keys) match including bits 12/13/>=14.
+- Downstream (not in this plan): `odin/gauge_app/app` (plan-gauge-app-host) and `resident_app` `#assert(gauge.MAX_CELLS == ra.MAX_SESSIONS)` must adopt the 2-slot pointer API / 1024 cells; `check.py` app stages are not run here. Formal review, commit owned by later steps.
+- Deviation noted: the plan's "transiently move B's parent directory" was realized with the scanner's mutator technique (grow B mid-scan via the `S.Stop` callback) to force exactly one `.Changed`; parity is asserted against a fresh full finish.

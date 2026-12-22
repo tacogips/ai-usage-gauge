@@ -8,6 +8,7 @@
   - `odin/dashboard_paint/paint.odin`
   - `odin/dashboard_paint/decide.odin`
   - `odin/dashboard_paint/paint_test.odin`
+  - `odin/dashboard_paint/recovery_test.odin`
   - `odin/dashboard_paint/proofs/Verified.lean`
   - `odin/dashboard_paint/check.py`
 - **sharedPaths**: `[]`
@@ -63,4 +64,19 @@ Run in foreground from repository root:
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 3 verification commands exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+- All 3 verification commands exit `0` (with explicit non-zero `testsRun` and `failureCount: 0` reported for behavioral tests and `verificationGaps: []`); `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+
+## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 1)
+
+Resolves `checkpointAmendment` blockers for `plan-dashboard-paint`:
+1. **Authorized extra writePath**: Added `odin/dashboard_paint/recovery_test.odin` to `writePaths` (zero overlap with any other active plan; `odin/dashboard_scene/example` is NOT added because the fix lives solely in `odin/dashboard_paint/check.py`).
+2. **`odin/dashboard_paint/recovery_test.odin:290-310` (`test_failed_capture_after_resize_and_growth_sweep`)**: Commit `28be0f9` intentionally removed `C_HOVER` outline painting on non-resident charts in `odin/dashboard_scene/build.odin` ("Keep chart paint stable on hover"), leaving the old hover assertion at `recovery_test.odin:306` stale. Do NOT restore `C_HOVER` in `dashboard_scene/build.odin`. Instead update `recovery_test.odin:290-310` so the warm changed capture triggers a real visible change on `dst.Target{kind = .Day, index = 3, metric = .Cost}` via click/pin (`.Down` + `.Up` at `(dx, dy)`, which draws `C_PIN` and `C_FOCUS` rings inside visible `plot[0]` at `640 x 400`, then clears pin/focus via `.Escape` key before the next `k` iteration) while keeping the warm allocation-fault sweep and `string(wpx.data) != string(big_ref.data)` assertion intact.
+3. **`odin/dashboard_paint/check.py:458-463` (`deps-original-example`)**: `.agents/skills/odin-package-design/scripts/deps.py:21-26` requires `entry.resolve().is_relative_to(Path.cwd().resolve())`, so passing `tree / "odin" / "dashboard_scene" / "example"` (under external symlink `.raven`) with `cwd=ROOT` fails with exit `2`. Update `deps-original-example` in `odin/dashboard_paint/check.py` to execute `deps.py` with `cwd=tree` and arguments `[sys.executable, "-B", str(ROOT / DEPS), "odin/dashboard_scene/example", "--attribute", "raven_checked", "--attribute", "raven_wrap"]` (using `cwd=tree` in `run.stage` or `subprocess` helper).
+4. **Remaining deliverable & reporting**: Also add the `paint_test.odin` cached-label regression test (§3.4 / §6), run `python3 -B odin/dashboard_paint/check.py` cleanly through all negative controls to exit `0`, and report `"kind": "behavioral-test"`, `"exitStatus": 0`, `"testsRun": >0`, `"failureCount": 0` for both `test_dashboard_proofs.py` and `odin/dashboard_paint/check.py` with `verificationGaps: []`.
+
+### Progress log (Step 6)
+- paint.odin: `vp := s.st.vp` replaces `scene.observe(s).state.vp`.
+- check.py: suppress-scratch-clear anchor now `for i in 0 ..< n {`.
+- Verified.lean: `metrics_exact` now domain-checked (standalone hypotheses); added `metrics_zero_scale`.
+- Gates: odin check exit 0; test_dashboard_proofs exit 0 (2 tests); check.py exit 1 from failures that exist without this change: recovery_test.odin:306 "hover must change the warm capture" (reproduced with the original observe line; file outside writePaths) and deps-original-example (`odin/dashboard_scene/example` missing from the ctl/orig copy). Negative controls were not run.
+- Not done: paint_test.odin cached-label regression test.
