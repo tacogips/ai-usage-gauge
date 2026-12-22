@@ -4,7 +4,7 @@
   "implementationBranch": "migration/odin",
   "baseBranch": "migration/odin",
   "remote": "origin",
-  "originalHead": "118bc655cd576c7a3507cd0be85839a3bcacb06f",
+  "originalHead": "9fffcb9ff279bd572f73bfed4eb432136e951736",
   "designDocPaths": [
     "design-docs/specs/design-odin-audit-resolution.md",
     "design-docs/user-qa/codex-quota-policy.md"
@@ -406,8 +406,8 @@
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Implement growing worker scratch allocator (H1), estimated-price quality pass-through (H2), retry-enabled refresh (H4), IDENTITY_GROUP_LIMIT=1024 + deterministic keyed ranked overflow folding (B5), 2-slot 4-owner heap Projection ownership machine (B-01/P-04/P-11), and committed Codex log quota handoff (codex_quota_committed).",
-        "Fix upper-bit mask stripping, dev!=0 duplicate-inode guard, worker shutdown_flag check before queued job, patch_changes_query configured masking, exact 10-byte settings-v1 wire format + pure enable_newly_configured helper, Settings panel live-only refresh, Section_Mask{.Daily}, reuse skip, coarser since with fallback, and worker-side recheck hook.",
+        "Implement growing worker scratch allocator (H1), estimated-price quality pass-through (H2), retry-enabled refresh (H4), IDENTITY_GROUP_LIMIT=1024 + deterministic keyed ranked overflow folding (B5), 2-slot 4-owner heap Projection ownership machine (B-01/P-04/P-11, carrying lent projection_slot on every posted completion separately from projection != nil, keeping mismatched/duplicate completions inert, releasing exact slots before live queued redispatch, and retiring matched completions after Quit without dispatching), and committed Codex log quota handoff (codex_quota_committed).",
+        "Fix upper-bit mask stripping, dev!=0 duplicate-inode guard, worker shutdown_flag check before queued job, patch_changes_query configured masking, exact 10-byte settings-v1 wire format + pure enable_newly_configured helper, Settings panel live-only refresh, Section_Mask{.Daily}, generation- and cutoff-aware snapshot reuse (comparing pre_gen == last_ok_scan_gen with committed all-.Reuse across N->N+1, forcing full finish on any event >= prior_cutoff or intervening failed projection, verified with real scanner), coarser since with fallback, and worker-side recheck hook.",
         "Reconcile proofs/Verified.lean, proofs/PackedIdentity.lean (wired into check.py), Prefs.lean, and Usage.lean with zero sorry/admit/custom axioms, preserving check.py:627 mutant anchor and trailing 'end GaugeApp' line.",
         "All headless verification commands, Lean/Quint/TLC checks, and deps.py boundary check exit 0."
       ],
