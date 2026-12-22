@@ -88,7 +88,7 @@
     ],
     "nonGoals": [
       "Pushing commits or merging/integrating remote branches (gitPush=false; local commits on migration/odin only).",
-      "Re-executing or modifying Wave 1 (97c1418) or Wave 2 (6aa1232) packages except the authorized additive ds.replace_source_data entry point in odin/dashboard_scene/scene.odin and its unit test in odin/dashboard_scene/scene_test.odin.",
+      "Re-executing or modifying Wave 1 (97c1418) or Wave 2 (6aa1232) packages except the authorized additive ds.replace_source_data entry point in odin/dashboard_scene/scene.odin (+ scene_test.odin) and the TI-02 fractional-drawable amendment in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin}.",
       "Modifying vendor/gekko or vendor/raven or adding darwin/AppKit imports or local foreign declarations in odin/resident_app.",
       "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1) or editing/exempting odin/gauge_app/Menu.lean."
     ],
@@ -124,6 +124,10 @@
       {
         "decision": "W3-LEAN-INVENTORY-ADMIT: Syntax-/audit-aware proof-placeholder and custom-axiom detection in tests/test_lean_inventory.py",
         "rationale": "Reuses lean-odin/Audit.lean / .raven/raven lean prove where applicable and preserves valid Lean identifiers such as GaugeMenu.admit in odin/gauge_app/Menu.lean (positive control) while catching synthetic tactic admit, sorry, custom axiom, and unmapped *.lean files (4 negative controls)."
+      },
+      {
+        "decision": "Amendment 2026-12-22 round 1: Authorize odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin} in plan-resident-app for TI-02 fractional 2x drawable painting",
+        "rationale": "plan-resident-app (blocked-wave-scope-or-contract): Allows metrics_match to admit floored logical extents whose real physical pixel dimensions match mw*ms and mh*ms within 1..MAX_AXIS (e.g., 960x539.5@2x -> 1920x1079) and passes f.metrics.width/height to gp.Scene in .Window mode (keeping scale = f64(vp.scale) for check.py's change-scale mutant anchor and zero vendor/gekko changes)."
       }
     ],
     "intentionalTradeoffs": [
@@ -138,7 +142,7 @@
       "Fractional macOS viewport bounds, Kiro >100% overage clamping, control-char identity sanitization across Agents/Models/Machines, and 100% Lean inventory coverage across all 28 tracked *.lean files with odin/gauge_app/Menu.lean passing as positive control."
     ],
     "outOfScopeEdgeCases": [
-      "Modifying vendor/gekko, vendor/raven, or completed Wave 1/Wave 2 packages except additive ds.replace_source_data in odin/dashboard_scene/scene.odin and scene_test.odin.",
+      "Modifying vendor/gekko, vendor/raven, or completed Wave 1/Wave 2 packages except additive ds.replace_source_data in odin/dashboard_scene/{scene.odin,scene_test.odin} and the TI-02 fractional-drawable amendment in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin}.",
       "Editing or exempting odin/gauge_app/Menu.lean to work around a naive token scan.",
       "Remote git push or Homebrew tap release publishing."
     ],
@@ -183,22 +187,27 @@
         "odin/resident_app/usage_keyboard_test.odin",
         "odin/resident_app/api_test/public_test.odin",
         "odin/dashboard_scene/scene.odin",
-        "odin/dashboard_scene/scene_test.odin"
+        "odin/dashboard_scene/scene_test.odin",
+        "odin/dashboard_paint/decide.odin",
+        "odin/dashboard_paint/paint.odin",
+        "odin/dashboard_paint/paint_test.odin"
       ],
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Raise MAX_QUADS to 32768, right-size MAX_LABELS to 1024, and raise MAX_SESSIONS to 1024 in types.odin + api_test/public_test.odin (matching gauge.MAX_CELLS = 1024); set a.sc.quad_budget = MAX_QUADS after ds.init_resident; fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite (updating settings_visual_test.odin:32,36), ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold across all 4 production threshold sites (settings_layout.odin:39,96, settings.odin:152, usage.odin:39,46,101,120, dashboard.odin:717,729,837) with {300,320} minimum-size test fixtures, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, and Kiro >100% clamping.",
+        "Raise MAX_QUADS to 32768, right-size MAX_LABELS to 1024, and raise MAX_SESSIONS to 1024 in types.odin + api_test/public_test.odin (matching gauge.MAX_CELLS = 1024); set a.sc.quad_budget = MAX_QUADS after ds.init_resident; fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite (updating settings_visual_test.odin:32,36), ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold across all 4 production threshold sites (settings_layout.odin:39,96, settings.odin:152, usage.odin:39,46,101,120, dashboard.odin:717,729,837) with {300,320} minimum-size test fixtures, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring + TI-02 fractional 2x drawable painting in odin/dashboard_paint/{decide.odin,paint.odin,paint_test.odin} (preserving check.py mutant anchors and Verified.lean), and Kiro >100% clamping.",
         "Implement W3-SOURCE-LIVE-GROUPING: add additive ds.replace_source_data(s: ^Scene, fresh: ^Source_Data) -> Error in odin/dashboard_scene/scene.odin (plus commit/rejection unit tests in scene_test.odin); keep admit() wrapper and 3-arg apply_content(a, s, allocator) signature (nil-safe a.scope, using &a.sc) intact; add admit_source(s, grouping, allocator) targeting live a.grouping when a Live attempt owns a grouping (single build + transfer on consecutive Ready refreshes even in Models/Machines) and src.grouping when closed; bind Scope.admitted_source to accepted.revision (admitted_revision), destroying rejected-offer candidates and unconsumed/stale data via ds.source_destroy, and falling back to ds.replace_source on reopen or actual grouping switch.",
         "Implement Gekko-bounded adaptive idle pump timeout (ra.Input.idle_timeout_ms clamped to [16, 1000] ms only when phase == .Idle; 16 ms whenever window/worker active) with zero AppKit/foreign/vendor/gekko changes, and avoid repainting when in_flight flips with Settings inactive.",
         "Reconcile resident_app/proofs/Verified.lean, Eval.lean, and replay/replay_test.odin (INPUT_INTS 19->20, EFFECT_INTS 26->27, take_intent) with deferred_display in Intent/route and prove deferred_display_preserves_dirty with zero sorry/admit/custom axioms.",
-        "All 4 verification commands including odin check -no-entry-point and memory-checked odin test for odin/dashboard_scene plus odin check -no-entry-point and mise run verify:resident-app for odin/resident_app exit 0."
+        "All 6 verification commands including odin check -no-entry-point and memory-checked odin test for odin/dashboard_scene, odin check -no-entry-point and mise run verify:resident-app for odin/resident_app, and odin check -no-entry-point and python3 -B odin/dashboard_paint/check.py for odin/dashboard_paint exit 0."
       ],
       "verification": [
         "odin check odin/dashboard_scene -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
         "odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ds-scene",
         "odin check odin/resident_app -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "mise run verify:resident-app"
+        "mise run verify:resident-app",
+        "odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "python3 -B odin/dashboard_paint/check.py"
       ]
     },
     {

@@ -33,6 +33,9 @@
   - `odin/resident_app/api_test/public_test.odin`
   - `odin/dashboard_scene/scene.odin`
   - `odin/dashboard_scene/scene_test.odin`
+  - `odin/dashboard_paint/decide.odin`
+  - `odin/dashboard_paint/paint.odin`
+  - `odin/dashboard_paint/paint_test.odin`
 - **sharedPaths**: `[]`
 
 ## 1. Intent & Context
@@ -63,7 +66,7 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
-- Do NOT edit `odin/gauge_app/app/` (owned by Wave 3 `plan-gauge-app-host`), `odin/tray_host/`, `vendor/gekko/`, or `mise.toml`. Inside `odin/dashboard_scene/`, edit ONLY `odin/dashboard_scene/scene.odin` (solely to add `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error` sharing the post-`source_build` commit path with `replace_source`) and `odin/dashboard_scene/scene_test.odin` (to add its unit test).
+- Do NOT edit `odin/gauge_app/app/` (owned by Wave 3 `plan-gauge-app-host`), `odin/tray_host/`, `vendor/gekko/`, or `mise.toml`. Inside `odin/dashboard_scene/`, edit ONLY `odin/dashboard_scene/scene.odin` (solely to add `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error` sharing the post-`source_build` commit path with `replace_source`) and `odin/dashboard_scene/scene_test.odin` (to add its unit test). Inside `odin/dashboard_paint/` (authorized by the 2026-12-22 Wave 3 TI-02 amendment below), edit ONLY `odin/dashboard_paint/decide.odin`, `odin/dashboard_paint/paint.odin`, and `odin/dashboard_paint/paint_test.odin` (do NOT edit `proofs/Verified.lean`, `check.py`, `hooks.odin`, or `hooks_test.odin`, and preserve all `check.py` mutant anchors).
 - Do NOT import `darwin/AppKit` (`tests/ui_boundary.py`), do NOT add local `foreign` declarations (`odin/resident_app/design.md:112`), and do NOT invent any wake API or return struct (keep `Config.next: proc(view: View, user: rawptr) -> Input`).
 - Keep all new fields on `ra.Input` (`idle_timeout_ms: u32`) zero-value backward-compatible (`idle_timeout_ms == 0` falls back safely to `PUMP_TIMEOUT_MS :: 16` so existing tests and callers continue unchanged).
 - Preserve `resident_app/ownership.md` attempt retirement, loan, and failure-precedence invariants.
@@ -127,10 +130,12 @@ Run in foreground from repository root:
 2. `odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ds-scene` -> exit `0`, zero leaks/bad frees.
 3. `odin check odin/resident_app -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
 4. `mise run verify:resident-app` -> exit `0` (passes `verify:ui-boundary`, `verify:settings-gesture`, tray replay, `test_resident_mirror.py`, and `odin/resident_app/check.py` including Lean `Verified.lean` + `Eval.lean` differential and memory-checked Odin tests).
+5. `odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
+6. `python3 -B odin/dashboard_paint/check.py` -> exit `0` (verifies `dashboard_paint` Lean proofs, Quint, oracle, mutant controls, and memory-checked tests after the TI-02 fractional-drawable amendment).
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 4 commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground command outcomes and logs in the worker's own progress notes only.
+- All 6 commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground command outcomes and logs in the worker's own progress notes only.
 
 ## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 1)
 
@@ -138,3 +143,34 @@ Additive contract alignment with Wave 1 `plan-gauge-app-core` (`gauge.MAX_CELLS 
 1. **Authorized extra writePath**: Added `odin/resident_app/api_test/public_test.odin` to `writePaths` (zero overlap across all 6 active plans).
 2. **`MAX_SESSIONS` alignment**: Raise `MAX_SESSIONS :: 1024` in `odin/resident_app/types.odin:30` (matching `gauge.MAX_CELLS = 1024` so Wave 3 `odin/gauge_app/app/main.odin:29` `#assert(gauge.MAX_CELLS == ra.MAX_SESSIONS)` compiles and admitted snapshots up to 1024 cells succeed) and update `odin/resident_app/api_test/public_test.odin:85` (`testing.expect_value(t, ra.MAX_SESSIONS, 1024)`).
 3. **Behavioral test reporting**: Report `"kind": "behavioral-test"`, `"exitStatus": 0`, `"testsRun": >0`, `"failureCount": 0` for `odin test odin/dashboard_scene` and `mise run verify:resident-app`, with `authorSelfCheck.verificationGaps: []` once all 4 verification commands pass.
+
+## Progress Log (Step 6 implementation, 2026-12-22)
+
+- Implemented all §1/§3 items: `types.odin` (MAX_QUADS 32768, MAX_LABELS 1024, MAX_SESSIONS 1024, `MAX_IDLE_PUMP_TIMEOUT_MS`, `SETTINGS_MIN_WIDTH/HEIGHT`, `Input.idle_timeout_ms`); `dashboard.odin` (h_focus forwarding + pressed clear, first-mouse `sources_available`, 320pt thresholds, `floor_metrics`, text-key queuing before submission, hidden-control Space skip, `release_attempt` ax detach, Kiro overage clamp, `quad_budget`, `apply_content` single-transfer with sanitized fallback and Agents fallback); `admit.odin` (`admit_source`, `sanitized_projection`, `admit` wrapper); `app.odin` (Scope `admitted_source`/`admitted_revision`, revision-bound live-grouping admission, `pump_timeout`, `.OpenSettings` focus, quiet in_flight flip, panel_keys/overflow clear); `usage.odin` (f64 sum, `usage_enabled(p,0)`); `settings.odin` (label overwrite removed, bounds check); `dashboard_scene/scene.odin` (`replace_source_data` + shared `source_commit`); Lean `Verified.lean`/`Eval.lean` + `replay_test.odin` (`deferredDisplay`, INPUT_INTS 20, EFFECT_INTS 27, `deferred_display_preserves_dirty`).
+- Tests: `{300,320}` fixtures; Budget Icon/% label assertions now check the checked state; stale `"$2 / $10"` expectations corrected to `"$2.00 / $10"` (pre-existing, from `usd_short`); f64 boundary tests; new tests in `admit_ready_test.odin`, `usage_keyboard_test.odin`, `scene_test.odin`.
+- Verification (logs under `tmp/odin-audit-resolution-20261222/plan-resident-app/`): v1 check ds, v2 test ds (50 tests, 0 fail), v3 check resident_app, v4 `mise run verify:resident-app` VERDICT PASS - all exit 0.
+- Pending downstream: formal review, commit.
+
+## Progress Log (Step 6 revision, test-integrity TI-01..TI-05)
+
+- TI-01: `.OpenSettings` now fronts a Live window unless request is Close/Quit (`app.odin` do_poll_report); test `open_settings_fronts_a_live_window_unless_closing`.
+- TI-02: removed the pixel-forging `floor_metrics` from `h_draw`; flooring stays only for the scene in `h_resize`; settings page keeps real metrics. Test `fractional_resize_floors_the_scene_without_faulting`. BLOCKER: painting the dashboard at an odd-pixel fractional drawable (960x539.5@2x) still needs `odin/dashboard_paint` (decide.odin metrics_match / paint.odin) to accept floored logical size; outside this plan's writePaths, needs a scope amendment.
+- TI-03: restored {300,320} coverage in `general_settings_test.odin`; added the !usage_open hidden/disabled General Space/Return guard in `h_key`; test `hidden_general_buttons_ignore_space_and_return` (also Apply/Agy non-overlap).
+- TI-04: `clean_key`/`sanitized_projection` propagate scratch OOM; `admission_grouping` package-private; new tests for catalog pointer identity, live-grouping admission, rejected-offer preservation, reopen fallback + live \n-key switching, dirty-key OOM sweep.
+- TI-05: `label_text` guard against saturated slots; P-16 ring-only selected border (`settings_box ring`); tests for Budget labels, saturation, ring, do_next idle/in_flight/overflow clearing, quad_budget, ax_attached release, unfocused->Settings->Back.
+- Verification: r2-v1..r2-v4 logs, all exit 0, verify:resident-app VERDICT PASS.
+
+## Amendment 2026-12-22 (blocked-wave-scope-or-contract, round 1) — Wave 3 TI-02 Fractional Drawable Painting
+
+Resolves the Wave 1 (`plan-resident-app`) blocker where painting a real macOS fractional-bounds `960 × 539.5 @ 2x` (`1920 × 1079` drawable) dashboard window through `dp.draw_with_clear` failed `metrics_match` in `odin/dashboard_paint/decide.odin` and `gp.admit` in `odin/dashboard_paint/paint.odin`:
+1. **Authorized extra `writePaths`** (disjoint across all 3 active Wave 3 plans; zero `sharedPaths`, zero `artifactRoots`):
+   - `odin/dashboard_paint/decide.odin`
+   - `odin/dashboard_paint/paint.odin`
+   - `odin/dashboard_paint/paint_test.odin`
+2. **Additive fractional-drawable contract (`decide.odin:126-131`, `paint.odin:251-259`)**:
+   - In `odin/dashboard_paint/decide.odin` (`metrics_match(w, h, scale, mw, mh, ms, pw, ph)`): require `ms == f64(scale)`, finite floor equality `mw >= f64(w) && mw < f64(w) + 1 && mh >= f64(h) && mh < f64(h) + 1`, bounded physical pixels `pw >= 1 && pw <= MAX_AXIS && ph >= 1 && ph <= MAX_AXIS`, and exact drawable pixel agreement `f64(pw) == mw * ms && f64(ph) == mh * ms` (no extra imports needed; rejects `NaN`, `±Inf`, forged pixel counts, `>= 1 pt` logical drift, non-integral `mw * ms` such as `10.5 @ 1x` or `539.25 @ 2x`, and `> MAX_AXIS` while admitting exact 2x half-point macOS drawables such as `960 × 539.5 @ 2x -> 1920 × 1079`).
+   - In `odin/dashboard_paint/paint.odin` (`submit`, lines 251–259): in `.Window` mode (`has_frame == true`), set `req.width = f.metrics.width` and `req.height = f.metrics.height` (leaving `.Capture` mode using `f64(vp.w)` / `f64(vp.h)` and **preserving the exact line `scale      = f64(vp.scale),` required by `odin/dashboard_paint/check.py:345` `change-scale` mutant anchor**). Because `gp.admit` (`vendor/gekko/scene_paint/paint.odin:375-396`) checks `m.width == req.width && m.height == req.height && m.scale == req.scale` and `txt.scale_for_target(960.0, 539.5, 1920, 1079) == (2.0, 2.0)`, `dp.draw_with_clear` renders the floored `960 × 539` scene into the real `1920 × 1079` drawable at exact 2x scale with zero `vendor/gekko` changes.
+   - Preserve `odin/dashboard_paint/proofs/Verified.lean`, `odin/dashboard_paint/check.py`, `odin/dashboard_paint/hooks.odin`, and `odin/dashboard_paint/hooks_test.odin` untouched.
+3. **Required regression tests & verification**:
+   - In `odin/dashboard_paint/paint_test.odin`: keep all existing `test_arithmetic_boundaries` assertions (`paint_test.odin:901-902`) intact; add assertions verifying `metrics_match` admits `(960, 539, 2, 960.0, 539.5, 2.0, 1920, 1079)` and `(959, 539, 2, 959.5, 539.5, 2.0, 1919, 1079)`, rejects `(960, 539, 2, 960.0, 539.5, 2.0, 1920, 1078)`, `(960, 539, 2, 960.0, 539.25, 2.0, 1920, 1078)`, `(8192, 8192, 2, 8192.0, 8192.5, 2.0, 16384, 16385)`, and `NaN`/`Inf`, plus an end-to-end fractional-drawable `dp.draw_with_clear` / `h_draw` test verifying a `960 × 539.5 @ 2x` (`1920 × 1079` pixel) frame does not fault in `dashboard_paint` or `resident_app`.
+   - Run all 6 verification commands in §7 (including `odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` and `python3 -B odin/dashboard_paint/check.py`) to exit `0` with `verificationGaps: []`.
