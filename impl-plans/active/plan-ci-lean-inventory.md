@@ -2,7 +2,7 @@
 
 - **planId**: `plan-ci-lean-inventory`
 - **planPath**: `impl-plans/active/plan-ci-lean-inventory.md`
-- **dependsOn**: `["plan-usage-windows", "plan-usage-sources", "plan-dashboard-surface", "plan-login-and-build", "plan-usage-snapshot", "plan-tray-model", "plan-dashboard-scene", "plan-onboarding", "plan-gauge-app-core", "plan-tray-host", "plan-dashboard-paint", "plan-resident-app", "plan-gauge-app-host"]`
+- **dependsOn**: `["plan-gauge-app-core", "plan-tray-host", "plan-dashboard-paint", "plan-resident-app", "plan-gauge-app-host"]` *(Wave 1 plans already committed at `97c1418` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§5.3)
 - **writePaths**:
   - `mise.toml`
@@ -68,12 +68,13 @@ Final serial convergence plan wiring ALL 28+ tracked `*.lean` proofs and package
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root:
-1. `python3 -B tests/test_lean_inventory.py` -> exit `0`, prints 100% coverage of every `git ls-files '*.lean'` file and zero `sorry`/`admit`/custom axioms.
-2. `mise run verify:usage-scalar` -> exit `0` (proves `Arithmetic.lean`, `KernelCorrespondence.lean`, `UsageWindowsProofs.lean`, and passes `odin test odin/usage_windows`).
-3. `mise run test` -> exit `0` (full foreground CI gate including all newly wired `verify:tray-model`, `verify:tray-host`, `verify:dashboard-paint`, `verify:login`, `verify:onboarding`, `verify:settings-clarity`, `verify:settings-persistence`, `verify:usage-sources`, `verify:usage-snapshot`, `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-surface`, `verify:codex-quota`, `verify:dashboard-panels`, `verify:menu-usage`, `verify:chart-pan`, and `test_lean_inventory.py`).
-4. `python3 -B tests/gauge_bundle.py` -> exit `0` (verifies `-o:speed` bundle build and contents).
-5. Static check across all 18 Odin packages (`odin check <pkg> -no-entry-point -vet -vet-shadowing -vet-cast ...` for every package under `odin/`) -> exit `0`, zero warnings/errors.
+1. `python3 -B odin/tray_model/check.py` -> exit `0` (verifies `tray_model` Lean proofs, oracle, Quint + replay, and memory-checked Odin tests directly).
+2. `python3 -B tests/test_lean_inventory.py` -> exit `0`, prints 100% coverage of every `git ls-files '*.lean'` file (28+) and zero `sorry`/`admit`/custom axioms.
+3. `mise run verify:usage-scalar` -> exit `0` (proves `Arithmetic.lean`, `KernelCorrespondence.lean`, `UsageWindowsProofs.lean`, and passes `odin test odin/usage_windows`).
+4. `mise run test` -> exit `0` (full foreground CI gate including all newly wired `verify:tray-model`, `verify:tray-host`, `verify:dashboard-paint`, `verify:login`, `verify:onboarding`, `verify:settings-clarity`, `verify:settings-persistence`, `verify:usage-sources`, `verify:usage-snapshot`, `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-surface`, `verify:codex-quota`, `verify:dashboard-panels`, `verify:menu-usage`, `verify:chart-pan`, and `test_lean_inventory.py`).
+5. `python3 -B tests/gauge_bundle.py` -> exit `0` (verifies `-o:speed` bundle build and contents).
+6. Static check across all 18 Odin packages (`odin check <pkg> -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` for the 17 library packages `odin/dashboard_paint`, `odin/dashboard_scene`, `odin/dashboard_scene/chart_pan`, `odin/dashboard_scene/panel_order`, `odin/dashboard_scene/state`, `odin/dashboard_surface`, `odin/gauge_app`, `odin/gauge_app/onboarding`, `odin/resident_app`, `odin/resident_app/policy`, `odin/tray_host`, `odin/tray_host/portable`, `odin/tray_model`, `odin/usage_snapshot`, `odin/usage_snapshot/windows`, `odin/usage_sources`, `odin/usage_windows`, plus `odin check odin/gauge_app/app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` for the executable package) -> exit `0`, zero warnings/errors.
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 5 verification commands exit `0`; `git diff` touches only `writePaths`; complete logs recorded in worker progress notes; all commits remain local on `migration/odin` (`gitPush = false`).
+- All 6 verification commands exit `0`; `git diff` touches only `writePaths`; complete logs recorded in worker progress notes; all commits remain local on `migration/odin` (`gitPush = false`).

@@ -2,7 +2,7 @@
 
 - **planId**: `plan-tray-host`
 - **planPath**: `impl-plans/active/plan-tray-host.md`
-- **dependsOn**: `["plan-tray-model"]`
+- **dependsOn**: `[]` *(Wave 1 dependency `plan-tray-model` already committed at `97c1418` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§3.5, §5.1 item 1, §5.2)
 - **writePaths**:
   - `odin/tray_host/host.odin`

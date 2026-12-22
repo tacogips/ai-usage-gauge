@@ -2,7 +2,7 @@
 
 - **planId**: `plan-gauge-app-host`
 - **planPath**: `impl-plans/active/plan-gauge-app-host.md`
-- **dependsOn**: `["plan-gauge-app-core", "plan-resident-app", "plan-onboarding", "plan-login-and-build"]`
+- **dependsOn**: `["plan-gauge-app-core", "plan-resident-app"]` *(Wave 1 dependencies `plan-onboarding`, `plan-login-and-build` already committed at `97c1418` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§2.5, §2.6, §3.2, §3.4, §3.5, §4)
 - **writePaths**:
   - `odin/gauge_app/app/main.odin`

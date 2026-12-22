@@ -2,7 +2,7 @@
 
 - **planId**: `plan-resident-app`
 - **planPath**: `impl-plans/active/plan-resident-app.md`
-- **dependsOn**: `["plan-tray-model", "plan-tray-host", "plan-dashboard-scene", "plan-dashboard-paint", "plan-dashboard-surface"]`
+- **dependsOn**: `["plan-tray-host", "plan-dashboard-paint"]` *(Wave 1 dependencies `plan-tray-model`, `plan-dashboard-scene`, `plan-dashboard-surface` already committed at `97c1418` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§3.1, §3.2, §3.4, §4, §5.1 item 4)
 - **writePaths**:
   - `odin/resident_app/types.odin`
@@ -27,6 +27,8 @@
   - `odin/resident_app/sources_control_test.odin`
   - `odin/resident_app/tray_routing_test.odin`
   - `odin/resident_app/usage_keyboard_test.odin`
+  - `odin/dashboard_scene/scene.odin`
+  - `odin/dashboard_scene/scene_test.odin`
 - **sharedPaths**: `[]`
 
 ## 1. Intent & Context
@@ -45,7 +47,7 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
   - `app.odin:444-452`: clear `panel_overflow` and `panel_keys` whenever `panel_key_count = 0` on panel state change.
   - `dashboard.odin:834`: queue text-editing keys (digits, dot, backspace) in Settings even while awaiting frame submission.
 - **Dashboard admission, sizing & Kiro (`admit.odin`, `dashboard.odin`)**:
-  - **P-07 / review-dashboard #20**: Transfer the admitted `ds.Source` built in `admit()` directly into `do_apply()` instead of building and discarding it twice per `.Ready` snapshot.
+  - **P-07 / review-dashboard #20**: Transfer the admitted `ds.Source_Data` built in `admit()` directly into `apply_content()` (via a new additive `ds.replace_source_data` entry point in `odin/dashboard_scene/scene.odin`) instead of building and discarding it twice per `.Ready` snapshot, with an explicit fallback to `ds.replace_source` on reopen or grouping switch.
   - **review-dashboard #9**: Validate/sanitize control characters (`< 0x20`, `0x7F`) in identity keys across ALL three groupings (`Agents`, `Models`, `Machines`) at admission, falling back to `Agents` rather than failing `do_apply` and closing the window.
   - **review-dashboard #18**: Floor fractional half-point viewport dimensions to whole logical points before `ds.on_resize` so fractional bounds never trigger a window-closing fault.
   - **B-19 (`dashboard.odin:959`)**: Clamp Kiro overage (`used > 100`) to `0%` remaining (matching `tray_model/project.odin:815`).
@@ -57,7 +59,7 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
-- Do NOT edit `odin/gauge_app/app/` (owned by Wave 5 `plan-gauge-app-host`), `odin/dashboard_scene/`, `odin/tray_host/`, `vendor/gekko/`, or `mise.toml`.
+- Do NOT edit `odin/gauge_app/app/` (owned by Wave 3 `plan-gauge-app-host`), `odin/tray_host/`, `vendor/gekko/`, or `mise.toml`. Inside `odin/dashboard_scene/`, edit ONLY `odin/dashboard_scene/scene.odin` (solely to add `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error` sharing the post-`source_build` commit path with `replace_source`) and `odin/dashboard_scene/scene_test.odin` (to add its unit test).
 - Do NOT import `darwin/AppKit` (`tests/ui_boundary.py`), do NOT add local `foreign` declarations (`odin/resident_app/design.md:112`), and do NOT invent any wake API or return struct (keep `Config.next: proc(view: View, user: rawptr) -> Input`).
 - Keep all new fields on `ra.Input` (`idle_timeout_ms: u32`) zero-value backward-compatible (`idle_timeout_ms == 0` falls back safely to `PUMP_TIMEOUT_MS :: 16` so existing tests and callers continue unchanged).
 - Preserve `resident_app/ownership.md` attempt retirement, loan, and failure-precedence invariants.
@@ -68,8 +70,11 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
    - Update `MAX_QUADS :: 32768`, `MAX_LABELS :: 1024`, `MAX_IDLE_PUMP_TIMEOUT_MS :: 1000` (matching `vendor/gekko/status_item/state/state.odin:23` `MAX_TIMEOUT_MS :: 1000`).
    - Add `idle_timeout_ms: u32` to `ra.Input` (`odin/resident_app/types.odin:190-196`, zero-valued default = `PUMP_TIMEOUT_MS :: 16`).
    - Store `next_idle_timeout_ms: u32` on `Scope` (`app.odin:23-36`) from `do_next`'s `ra.Input` (resetting to `0` whenever `sc.s.phase != .Idle` or `inp.command != .None`). In `ordinary_turn` (`app.odin:560-576`), pass `timeout_ms := u32(PUMP_TIMEOUT_MS)` whenever `sc.s.phase != .Idle || sc.next_idle_timeout_ms <= u32(PUMP_TIMEOUT_MS)`, and `min(sc.next_idle_timeout_ms, u32(MAX_IDLE_PUMP_TIMEOUT_MS))` otherwise, directly into existing `si.pump_once(timeout_ms)`.
-2. **Admitted `ds.Source` handoff & control-char safety (`odin/resident_app/admit.odin`, `dashboard.odin`)**:
-   - In `admit()`, validate/sanitize control characters across all 3 groupings (`Agents`, `Models`, `Machines`) and retain the built `ds.Source` for ownership transfer into `do_apply()` (freeing cleanly on rollback/rejection/scope teardown so `ODIN_TEST_FAIL_ON_BAD_MEMORY=true` stays spotless).
+2. **Admitted `ds.Source_Data` handoff, `replace_source_data` adoption & control-char safety (`odin/dashboard_scene/scene.odin`, `odin/dashboard_scene/scene_test.odin`, `odin/resident_app/admit.odin`, `odin/resident_app/dashboard.odin`, `odin/resident_app/app.odin`)**:
+   - In `odin/dashboard_scene/scene.odin`, refactor the post-`source_build` commit path of `replace_source` so it is shared with a new additive entry point `replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error`: on error/rejection, destroy `fresh` cleanly; on commit, move `fresh^` into `s.src` and zero `fresh^` so ownership transfers once without double-free. Add a unit test for `replace_source_data` (both commit and error/rejection cleanup) in `odin/dashboard_scene/scene_test.odin`.
+   - In `resident_app`, `Scope` holds at most one `admitted_source: ds.Source_Data` (with `has_admitted_source: bool`) transferred across `admit()` -> `do_update()` -> `apply_content()`, always destroyed on offer rejection, supersession, or `Scope` teardown.
+   - In `admit()`, validate/sanitize control characters (`< 0x20`, `0x7F`) across all 3 groupings (`Agents`, `Models`, `Machines`) into scratch-sanitized projection inputs and build/retain `admitted_source: ds.Source_Data` without mutating the caller-borrowed `s: ^Snapshot` in place.
+   - In `apply_content()`, consume `admitted_source` via `ds.replace_source_data(a.scene, &sc.admitted_source)` (clearing `sc.has_admitted_source = false`) when `sc.has_admitted_source && sc.admitted_source.grouping == a.grouping`; when already consumed (e.g., window close + reopen in `prepare_attempt`) or after a grouping switch (`admitted_source.grouping != a.grouping`), fall back to `ds.replace_source` using scratch-sanitized `ready_projection` (never mutating the caller-borrowed `Snapshot`).
    - If switching grouping ever encounters an unadmitted key, fall back to `Agents` rather than returning a window-closing fault.
 3. **Focus, Settings, Hit-Testing, & Cleanup (`dashboard.odin`, `settings.odin`, `settings_layout.odin`, `usage.odin`, `app.odin`)**:
    - Apply all fixes listed in §1 carefully, preserving `tests/settings_gesture.py` and `resident_app/proofs/SettingsGesture.lean` (all 726 gesture cases!).
@@ -88,7 +93,7 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 ## 5. Key Pitfalls & Invariants
 
 - **Do NOT break `SettingsGesture.lean` (726 cases)** or `verify:settings-gesture`: keep `Panel_Target` enum and gesture matrix semantics aligned when updating `settings.odin` / `settings_layout.odin` / `usage.odin`.
-- **Single-attempt ownership on `admit` -> `do_apply`**: If `admit` builds `ds.Source` and the offer is later rejected or `Scope` shuts down before `do_apply`, `ds.Source` MUST be destroyed (zero memory leak!).
+- **Single-transfer `ds.Source_Data` ownership & reopen/grouping-switch fallback (`admit` -> `apply_content`)**: `Scope` owns at most one `admitted_source: ds.Source_Data` (`has_admitted_source: bool`). If the offer is rejected, superseded, or `Scope` tears down before `apply_content()`, `admitted_source` MUST be destroyed via `ds.source_data_destroy` (zero memory leak!). When `apply_content()` runs after `admitted_source` was already consumed (e.g., close + reopen in `prepare_attempt`) or with a different grouping (`admitted_source.grouping != a.grouping`), it MUST fall back cleanly to `ds.replace_source` over scratch-sanitized `ready_projection` (never mutating the caller-borrowed `Snapshot` in place).
 - **`h_focus` active sync**: Always forward `ds.on_active(a.scene, active)` regardless of `panel_active_now(a)`, AND always clear `a.usage_pressed` / `a.settings_pressed` when `!active`.
 
 ## 6. Test Cases to Add
@@ -100,6 +105,8 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 - `release_attempt` without prior `h_close` while `ax_attached = true` -> detaches `ax_bridge` cleanly.
 - `usage_enabled(p, 0)` -> `false`; hidden General buttons at height < 354pt -> skipped by Tab/Space; height 305pt -> triggers "Enlarge window" with zero Apply/Antigravity overlap.
 - `.OpenSettings` on already Live window -> calls `win.request_focus`.
+- `odin/dashboard_scene/scene_test.odin`: `replace_source_data` commit moves `fresh` into `s.src` and zeroes `fresh^`; `replace_source_data` rejection destroys `fresh` cleanly with zero leaks under `ODIN_TEST_FAIL_ON_BAD_MEMORY=true`.
+- `admit()` -> `apply_content()` single-transfer + fallback: first live apply consumes `admitted_source` via `ds.replace_source_data`; window close + reopen (`prepare_attempt`) and grouping switch (`Agents -> Models -> Machines`) fall back cleanly to `ds.replace_source` over scratch-sanitized `ready_projection` without mutating caller-borrowed `Snapshot` or leaking memory.
 - Model name containing `\n` -> admitted/sanitized without closing window when switching Agents -> Models -> Machines.
 - Half-point resize `960 x 539.5` @ 2x -> floored to `960 x 539`, no window close.
 - Kiro `used = 120%` -> dashboard displays `0%` remaining (not `-1`).
@@ -110,9 +117,11 @@ Resolve all Wave 2 UI/lifecycle bugs, Wave 3 performance optimizations, and Wave
 ## 7. Verification Commands & Expected Evidence
 
 Run in foreground from repository root:
-1. `odin check odin/resident_app -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
-2. `mise run verify:resident-app` -> exit `0` (passes `verify:ui-boundary`, `verify:settings-gesture`, tray replay, `test_resident_mirror.py`, and `odin/resident_app/check.py` including Lean `Verified.lean` + `Eval.lean` differential and memory-checked Odin tests).
+1. `odin check odin/dashboard_scene -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
+2. `odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ds-scene` -> exit `0`, zero leaks/bad frees.
+3. `odin check odin/resident_app -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` -> exit `0`, zero warnings.
+4. `mise run verify:resident-app` -> exit `0` (passes `verify:ui-boundary`, `verify:settings-gesture`, tray replay, `test_resident_mirror.py`, and `odin/resident_app/check.py` including Lean `Verified.lean` + `Eval.lean` differential and memory-checked Odin tests).
 
 ## 8. Completion Criteria & Progress Tracking
 
-- Both commands exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.
+- All 4 commands exit `0`; `git diff` touches only `writePaths`; logs recorded in worker progress notes.

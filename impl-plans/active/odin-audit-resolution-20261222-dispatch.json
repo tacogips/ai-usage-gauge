@@ -4,41 +4,95 @@
   "implementationBranch": "migration/odin",
   "baseBranch": "migration/odin",
   "remote": "origin",
-  "originalHead": "9fffcb9ff279bd572f73bfed4eb432136e951736",
+  "originalHead": "14c18e819481b8ac9ebc245c947bd478efb86abd",
   "designDocPaths": [
     "design-docs/specs/design-odin-audit-resolution.md",
     "design-docs/user-qa/codex-quota-policy.md"
   ],
   "evidenceRoot": "tmp/odin-audit-resolution-20261222",
+  "acceptedDependencies": [
+    {
+      "planId": "plan-usage-windows",
+      "planPath": "impl-plans/completed/plan-usage-windows.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 usage_windows audit fixes and Lean proofs"
+    },
+    {
+      "planId": "plan-usage-sources",
+      "planPath": "impl-plans/completed/plan-usage-sources.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 usage_sources scanner, retry_cache, metadata recheck, and Lean proofs"
+    },
+    {
+      "planId": "plan-dashboard-surface",
+      "planPath": "impl-plans/completed/plan-dashboard-surface.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 dashboard_surface audit fixes and proofs"
+    },
+    {
+      "planId": "plan-login-and-build",
+      "planPath": "impl-plans/completed/plan-login-and-build.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 login_item and release-build (-o:speed) fixes"
+    },
+    {
+      "planId": "plan-usage-snapshot",
+      "planPath": "impl-plans/completed/plan-usage-snapshot.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 usage_snapshot projection, synthetic $0 normalization, and Lean proofs"
+    },
+    {
+      "planId": "plan-tray-model",
+      "planPath": "impl-plans/completed/plan-tray-model.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 tray_model audit fixes and Lean proofs"
+    },
+    {
+      "planId": "plan-dashboard-scene",
+      "planPath": "impl-plans/completed/plan-dashboard-scene.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 dashboard_scene cached shaped-line text path and audit fixes"
+    },
+    {
+      "planId": "plan-onboarding",
+      "planPath": "impl-plans/completed/plan-onboarding.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 onboarding hardening and audit fixes"
+    }
+  ],
   "reviewContext": {
     "issueReference": "inline:odin-audit-resolution",
-    "userProblem": "Resolve all verified bugs, performance bottlenecks, and Lean verification/CI gaps across two independent audits of the Odinized ai-usage-gauge codebase (18 Odin packages, 28 tracked Lean files, release staging script, and mise.toml CI tasks).",
+    "userProblem": "Complete the remaining 6 plans (Wave 2 & 3: gauge_app core/host, tray_host, dashboard_paint, resident_app, CI & Lean inventory) against accepted design-docs/specs/design-odin-audit-resolution.md (Revision 10) after Wave 1 (8 plans) was committed at 97c1418 and archived at 14c18e8.",
     "requiredOutcomes": [
-      "Fix Wave 1 critical data-loss, crash, durability, security, and release-build bugs (H1 growing scratch + enforced max_scratch_bytes, H2 estimated-price pass-through, H3 zero-token <synthetic> $0 normalization, H4 metadata-recheck + private retry_cache + opt-in append-only growth, B5 1024-cell cap + deterministic keyed overflow folding, B-01 2-slot 4-owner heap Projection, B-02/B-03/B-04/B-12/B-14 onboarding and lock/settings hardening, P1 -o:speed release build).",
-      "Fix Wave 2 UI, dashboard, resident_app, tray_model, tray_host, onboarding, prefs, local reset times, independent off-UI provider quota publication with committed Codex log quota handoff, and scanner/snapshot/windows correctness bugs.",
-      "Deliver Wave 3 performance optimizations across usage_sources, usage_snapshot, usage_windows, gauge_app, gauge_app/app, resident_app, tray_model, dashboard_scene, and dashboard_paint without breaking package boundaries or memory-safety invariants.",
-      "Reconcile all 8 Lean-vs-Odin drifts, strengthen weak theorems and cover all 12 ranked missing proofs with zero sorry/admit/custom axioms, wire all Lean proof gates into mise.toml [tasks.test], and enforce 100% tracked *.lean coverage via tests/test_lean_inventory.py."
+      "Complete plan-gauge-app-core (H1 growing scratch, H2 quality gate, H4 single bounded retry preserving retry_cache across first warm/cold .Changed, B5 1024-cell ranked overflow folding, B-01/P-04/P-11 2-slot 4-owner heap Projection, committed Codex log quota handoff, DESIGN-CUTOFF-002..005 independent bounded pre-refresh input comparison + separated rollback/reuse cutoffs + fixed-clock regressions, masks/settings/prefs/panel, Lean proofs & check.py).",
+      "Complete plan-tray-host (B-21 enter() guard on set_defer_display, si.detach rollback on commit_attach failure, fixture revision fix, TrayHost.lean/Eval.lean/oracle published+pending guards & Ranked #8 map_spec, check.py .raven symlink fix).",
+      "Complete plan-dashboard-paint (remove redundant observe(s)->layout_compute in paint.submit, align cached text labels, strengthen metrics_exact theorem while preserving test_dashboard_proofs.py prefixes).",
+      "Complete plan-resident-app (MAX_QUADS=32768, MAX_LABELS=1024, focus/first-mouse/settings/ax_bridge/Kiro/fractional-bounds/control-char fixes, admitted ds.Source_Data handoff via additive ds.replace_source_data with reopen/grouping-switch fallback, Gekko-bounded idle_timeout_ms [16,1000], Verified.lean/Eval.lean deferred_display drift fix).",
+      "Complete plan-gauge-app-host (2-slot pointer integration, off-UI recheck_config & coalesced limits-reader thread, independent quota publication & Codex rotation clearing, local reset times, hardened atomic settings persistence & acquire_lock, sm_real PATH_MAX fail-closed, Tray>Settings lifecycle, enable_newly_configured preserving 10-byte settings-v1).",
+      "Complete plan-ci-lean-inventory (wire all 28 tracked *.lean proofs and check gates into mise.toml [tasks.test], run python3 -B odin/tray_model/check.py, add tests/test_lean_inventory.py, and verify mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and odin check across all 18 packages)."
     ],
     "nonGoals": [
       "Pushing commits or merging to remote branches (gitPush=false; local commits on migration/odin only).",
+      "Re-executing or modifying Wave 1 packages (usage_windows, usage_sources, usage_snapshot, onboarding, tray_model, dashboard_surface, dashboard_scene, login-and-build) already committed at 97c1418.",
       "Modifying vendor/gekko or vendor/raven to add custom attributes or native wake hooks.",
-      "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1).",
-      "Deleting vendored odin/usage_snapshot/windows (remains textually synchronized with odin/usage_windows via drift audit)."
+      "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1)."
     ],
     "constraints": [
       "Follow AGENTS.md: work from reviewed invariants/theorems, keep runtime code independent of verification tooling, update Lean proofs and Quint models whenever contracts change, and keep generated traces/binaries under .raven.",
+      "All library-package odin check commands MUST include -no-entry-point -vet -vet-shadowing -vet-cast.",
       "Preserve headless package boundaries (odin-package-design deps.py) and tests/ui_boundary.py (no vendor/gekko or AppKit/Cocoa in headless packages; no darwin/AppKit or local foreign declarations in resident_app).",
-      "Run all verification commands in the foreground to terminal exit; pass ODIN_TEST_FAIL_ON_BAD_MEMORY=true in debug and speed builds where specified.",
-      "Keep all 14 plans disjoint in writePaths with zero sharedPaths and zero artifactRoots."
+      "Preserve exact theorem prefixes in odin/dashboard_paint/proofs/Verified.lean (metrics_exact, ff_fail, ff_bounds, view_products) required by tests/test_dashboard_proofs.py and trailing 'end GaugeApp' in odin/gauge_app/proofs/Verified.lean required by odin/gauge_app/check.py.",
+      "Run all verification commands in the foreground to terminal exit; pass ODIN_TEST_FAIL_ON_BAD_MEMORY=true where specified.",
+      "Keep all 6 active plans disjoint in writePaths with zero sharedPaths and zero artifactRoots."
     ],
     "designDecisionsAndRationale": [
       {
-        "decision": "Heap-slotted 2-slot 4-owner Projection ownership machine (Free, WorkerWriting, PendingCompletion, Retained) owned by Worker",
-        "rationale": "Eliminates >326 KiB pthread stack usage on macOS 512 KiB stacks and ~640 KiB copies per gauge.step() while preserving the last successful Retained projection across canceled, stale-epoch, or failed refreshes."
+        "decision": "Single bounded S.refresh(..., max_changed_retries = 2) + owned bounded job-scratch pre-refresh S.view comparison (REUSE_COMPARE_MAX_BYTES = 16 MiB) + separated worker rollback cutoff (w.last_cutoff) vs cached projection reuse state (w.last_ok_scan_gen / w.last_ok_cutoff)",
+        "rationale": "Preserves H4 private retry_cache across the first warm/cold .Changed (zero payload rereads for A), establishes snapshot-input equivalence independently of FileReport.step == .Reuse without amending Wave 1 odin/usage_sources, and keeps pre-scan Stage.Clock code 1 rollback active after Stage.Quality failures."
       },
       {
-        "decision": "Opt-in append_only_eligible (default false) with attempt-private retry_cache inside usage_sources.Scanner",
-        "rationale": "Matching tail bytes alone cannot certify interior prefix immutability; default-false rejects unqualified growth while retry_cache avoids re-reading already-completed stable files during bounded retries (MAX_CHANGED_RETRIES = 2) with atomic commit-or-rollback."
+        "decision": "Heap-slotted 2-slot 4-owner Projection ownership machine (Free, WorkerWriting, PendingCompletion, Retained) owned by Worker",
+        "rationale": "Eliminates >326 KiB pthread stack usage on macOS 512 KiB stacks and ~640 KiB copies per gauge.step() while preserving the last successful Retained projection across canceled, stale-epoch, or failed refreshes."
       },
       {
         "decision": "Raise IDENTITY_GROUP_LIMIT from 256 to 1024 with deterministic per-(day, machine, agent) ranked overflow folding",
@@ -55,40 +109,29 @@
       {
         "decision": "Independent off-UI limits-reader thread and committed Codex log quota handoff (codex_quota_committed) before snapshot/quality checks",
         "rationale": "Removes all disk I/O from the main UI thread and ensures valid present or empty Codex log quota publishes even when spend is Loading or Error, while clearing stale quota on same-path rotation or source removal."
-      },
-      {
-        "decision": "Keep odin/usage_snapshot/windows textually synchronized with odin/usage_windows via usage_snapshot/check.py drift audit",
-        "rationale": "Avoids modifying stock vendor/raven plain-build runners while verify:usage-scalar proves KernelCorrespondence.lean and UsageWindowsProofs.lean against fresh scalar.odin extraction."
       }
     ],
     "intentionalTradeoffs": [
+      "Keep odin/usage_sources and odin/usage_snapshot unmodified by proving snapshot-input equivalence via bounded job-scratch pre-refresh S.view comparison inside odin/gauge_app/worker.odin (fail-closed to full snap.finish if 16 MiB cap is exceeded).",
       "Preserve synchronous fsync on explicit user Settings writes (~0.3-0.6 ms per click) as part of the commit-before-apply durability contract.",
-      "Preserve documented odin/gauge_app/quota.md fail-closed future-filter order (>60s ahead after max) and exact 300/10080 minute window durations unless user QA overrides them (recorded in design-docs/user-qa/codex-quota-policy.md).",
-      "Keep odin/usage_snapshot/windows as a synchronized vendored copy rather than patching vendor/raven."
+      "Preserve documented odin/gauge_app/quota.md fail-closed future-filter order (>60s ahead after max) and exact 300/10080 minute window durations unless user QA overrides them (recorded in design-docs/user-qa/codex-quota-policy.md)."
     ],
     "supportedEdgeCases": [
       "5,000+ events through worker_loop without 4 MiB arena exhaustion and Limits.max_scratch_bytes returning .LimitExceeded cleanly.",
-      "All-zero-token <synthetic> rows normalized to exact $0 while non-zero-token <synthetic> rows remain unpriced (Quality code 3).",
       "Exact 1024 and 1025 daily rows including multi-bucket overflow with literal 'other' rows competing against higher-cost models.",
+      "One-.Changed retry where file A changes 100 -> 250 @ 11:59, B transiently fails path recheck, A is reused from private retry_cache with payload_bytes_read == 0, worker recomputes 300 matching fresh full finish, and subsequent unchanged 12:04 poll skips snap.finish preserving 300.",
+      "12:00 -> 12:04 (Stage.Quality after snap.finish) -> 12:02 (Stage.Clock code 1 before S.refresh, unchanged scanner.generation, codex_quota_committed == false) -> 12:05 (pre_gen != last_ok_scan_gen forces full finish).",
       "Same-path Codex log rotation to a valid quota-free file followed by spend .Err clearing cached Codex quota; independent credit balance expiry vs fresh log windows.",
-      "Scrolled off-viewport document-space layout hit-testing, hidden .Subscription panel drag-and-drop pairing, fractional macOS viewport bounds, Kiro >100% overage clamping, and 129th onboarding file .Count notice."
+      "Fractional macOS viewport bounds, Kiro >100% overage clamping, control-char identity sanitization across Agents/Models/Machines, and 100% Lean inventory coverage across all 28 tracked *.lean files."
     ],
     "outOfScopeEdgeCases": [
-      "Modifying vendor/gekko or vendor/raven source trees.",
+      "Modifying vendor/gekko, vendor/raven, or Wave 1 packages already committed at 97c1418.",
       "Changing Codex quota future-filter precedence or window-minute tolerance without explicit user sign-off on design-docs/user-qa/codex-quota-policy.md.",
       "Remote git push or Homebrew tap release publishing."
     ],
     "sourcePaths": [
       "design-docs/specs/design-odin-audit-resolution.md",
       "design-docs/user-qa/codex-quota-policy.md",
-      "impl-plans/active/plan-usage-windows.md",
-      "impl-plans/active/plan-usage-sources.md",
-      "impl-plans/active/plan-dashboard-surface.md",
-      "impl-plans/active/plan-login-and-build.md",
-      "impl-plans/active/plan-usage-snapshot.md",
-      "impl-plans/active/plan-tray-model.md",
-      "impl-plans/active/plan-dashboard-scene.md",
-      "impl-plans/active/plan-onboarding.md",
       "impl-plans/active/plan-gauge-app-core.md",
       "impl-plans/active/plan-tray-host.md",
       "impl-plans/active/plan-dashboard-paint.md",
@@ -99,286 +142,9 @@
   },
   "plans": [
     {
-      "planId": "plan-usage-windows",
-      "planPath": "impl-plans/active/plan-usage-windows.md",
-      "dependsOn": [],
-      "writePaths": [
-        "odin/usage_windows/blocks.odin",
-        "odin/usage_windows/buckets.odin",
-        "odin/usage_windows/calendar.odin",
-        "odin/usage_windows/dashboard.odin",
-        "odin/usage_windows/decimal.odin",
-        "odin/usage_windows/rolling.odin",
-        "odin/usage_windows/calendar_test.odin",
-        "odin/usage_windows/dashboard_test.odin",
-        "odin/usage_windows/decimal_test.odin",
-        "odin/usage_windows/rolling_test.odin",
-        "odin/usage_windows/proofs/UsageWindowsProofs.lean",
-        "odin/usage_snapshot/windows/blocks.odin",
-        "odin/usage_snapshot/windows/buckets.odin",
-        "odin/usage_snapshot/windows/calendar.odin",
-        "odin/usage_snapshot/windows/dashboard.odin",
-        "odin/usage_snapshot/windows/decimal.odin",
-        "odin/usage_snapshot/windows/rolling.odin"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Fix i128 overflow boundary in blocks.odin, allocate machine_filter_build sort buffer from scratch, add decimal_cmp same-scale u128 fast path preserving +0/-0 equality, O(Z) calendar validation, per-partition scratch sizing in rolling.odin, and single comparator call in buckets.odin.",
-        "Mirror all 6 production files identically into odin/usage_snapshot/windows/ modulo package clause so usage_snapshot/check.py drift audit passes.",
-        "Strengthen odin/usage_windows/proofs/UsageWindowsProofs.lean (n-way partition_cost_set conservation and exact vs InexactCost characterization) with zero sorry/admit/custom axioms.",
-        "All 6 verification commands exit 0 with zero memory leaks in -o:none and -o:speed."
-      ],
-      "verification": [
-        "odin test odin/usage_windows -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/uw-none",
-        "odin test odin/usage_windows -o:speed -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/uw-speed",
-        "odin check odin/usage_windows -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap",
-        "odin check odin/usage_snapshot/windows -vet -vet-shadowing -vet-cast",
-        "mise run verify:usage-scalar",
-        ".raven/raven lean prove odin/usage_windows/proofs/UsageWindowsProofs.lean",
-        "python3 -B odin/usage_windows/check.py"
-      ]
-    },
-    {
-      "planId": "plan-usage-sources",
-      "planPath": "impl-plans/active/plan-usage-sources.md",
-      "dependsOn": [],
-      "writePaths": [
-        "odin/usage_sources/scanner.odin",
-        "odin/usage_sources/framer.odin",
-        "odin/usage_sources/json_fields.odin",
-        "odin/usage_sources/json_integer.odin",
-        "odin/usage_sources/claude.odin",
-        "odin/usage_sources/codex.odin",
-        "odin/usage_sources/codex_quota.odin",
-        "odin/usage_sources/file_adapter_posix.odin",
-        "odin/usage_sources/text.odin",
-        "odin/usage_sources/timestamp.odin",
-        "odin/usage_sources/model.qnt",
-        "odin/usage_sources/replay/main.odin",
-        "odin/usage_sources/check.py",
-        "odin/usage_sources/proofs/Verified.lean",
-        "odin/usage_sources/scanner_test.odin",
-        "odin/usage_sources/framer_test.odin",
-        "odin/usage_sources/json_fields_test.odin",
-        "odin/usage_sources/text_test.odin",
-        "odin/usage_sources/timestamp_test.odin"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Implement H4 opt-in append_only_eligible (default false), attempt-private retry_cache counted against max_total_bytes with atomic commit/rollback, symlink canonical deduplication, live in-progress capacity accounting, tv_sec*1e9/st_dev guards, and filename_stem('..') fix.",
-        "Implement Wave 3 single-pass validating json_extract_fields (preserving duplicate-key rejection including \\uXXXX escapes), .Reuse zero-clone ownership move at commit swap only, running bank_capacity_bytes counter, stat-first syscalls, bulk newline framing, index sort, and json_integer byte loop.",
-        "Prove identity index lookup/rehash, order-independent merge, two-bank rollback/swap, H4 soundness, and RFC3339/JSON integer bounds in odin/usage_sources/proofs/Verified.lean with zero sorry/admit/custom axioms.",
-        "All verification commands including mise run verify:usage-sources exit 0 with zero leaks in -o:none and -o:speed."
-      ],
-      "verification": [
-        "odin check odin/usage_sources -vet -vet-shadowing -vet-cast",
-        "odin test odin/usage_sources -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/us-none",
-        "odin test odin/usage_sources -o:speed -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/us-speed",
-        "mise run verify:usage-sources"
-      ]
-    },
-    {
-      "planId": "plan-dashboard-surface",
-      "planPath": "impl-plans/active/plan-dashboard-surface.md",
-      "dependsOn": [],
-      "writePaths": [
-        "odin/dashboard_surface/surface.odin",
-        "odin/dashboard_surface/surface_test.odin"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Reject forged alpha_pct == 0 Plan in straight() in odin/dashboard_surface/surface.odin with unit test coverage in surface_test.odin.",
-        "Both verification commands including mise run verify:dashboard-surface exit 0."
-      ],
-      "verification": [
-        "odin check odin/dashboard_surface -vet -vet-shadowing -vet-cast",
-        "mise run verify:dashboard-surface"
-      ]
-    },
-    {
-      "planId": "plan-login-and-build",
-      "planPath": "impl-plans/active/plan-login-and-build.md",
-      "dependsOn": [],
-      "writePaths": [
-        "scripts/gauge_native_stage.py",
-        "tests/login/Login.lean"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Add -o:speed to the production macOS app bundle odin build command in scripts/gauge_native_stage.py.",
-        "Reconcile tests/login/Login.lean with login_darwin.odin by decoupling got and rb, returning readback rb on error/unconfirmed, and modeling signed Int status codes including -1, with zero sorry/admit/custom axioms.",
-        "All 4 scoped verification commands exit 0."
-      ],
-      "verification": [
-        ".raven/raven lean prove tests/login/Login.lean",
-        ".raven/raven quint check tests/login/login.qnt",
-        "quint test tests/login/login.qnt --backend rust --match 'Test$'",
-        "python3 -B tests/login/guard.py",
-        "python3 -B -m py_compile scripts/gauge_native_stage.py",
-        "grep -q -- '-o:speed' scripts/gauge_native_stage.py"
-      ]
-    },
-    {
-      "planId": "plan-usage-snapshot",
-      "planPath": "impl-plans/active/plan-usage-snapshot.md",
-      "dependsOn": [
-        "plan-usage-windows",
-        "plan-usage-sources"
-      ],
-      "writePaths": [
-        "odin/usage_snapshot/types.odin",
-        "odin/usage_snapshot/owner.odin",
-        "odin/usage_snapshot/build.odin",
-        "odin/usage_snapshot/pricing.odin",
-        "odin/usage_snapshot/snapshot_test.odin",
-        "odin/usage_snapshot/model.qnt",
-        "odin/usage_snapshot/proofs/Verified.lean",
-        "odin/usage_snapshot/replay/main.odin",
-        "odin/usage_snapshot/check.py"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Enforce Limits.max_scratch_bytes via byte-counting scratch allocator adapter returning .LimitExceeded; normalize all-zero billable-token events (including <synthetic>) to $0 while keeping non-zero <synthetic> unpriced; add missing current models in pricing.odin.",
-        "Fix validate_calendar contiguity skip, charge dynamic capacity in max_bank_bytes, add Request.sections Section_Mask (default all sections), gate debug exact_event_cost re-sum, eliminate duplicate sorts/GraphItem copies, and optimize ASCII lowercase + compile-time sorted fallback_data.",
-        "Reconcile odin/usage_snapshot/proofs/Verified.lean and check.py (N4 has_fresh/fresh_observed monotonicity, .stale equal_same_bounds, M4 live-ticket supersession and equal-revision rate-book equality, direct differential calls to proved functions) with zero sorry/admit/custom axioms.",
-        "All verification commands including mise run verify:usage-snapshot exit 0 with zero leaks."
-      ],
-      "verification": [
-        "odin check odin/usage_snapshot -vet -vet-shadowing -vet-cast",
-        "odin test odin/usage_snapshot -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/snap-none",
-        "odin test odin/usage_snapshot -o:speed -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/snap-speed",
-        "mise run verify:usage-snapshot"
-      ]
-    },
-    {
-      "planId": "plan-tray-model",
-      "planPath": "impl-plans/active/plan-tray-model.md",
-      "dependsOn": [
-        "plan-usage-windows"
-      ],
-      "writePaths": [
-        "odin/tray_model/model.odin",
-        "odin/tray_model/pixels.odin",
-        "odin/tray_model/project.odin",
-        "odin/tray_model/masks.gen.odin",
-        "odin/tray_model/tools/gen_masks.py",
-        "odin/tray_model/tools/lean_oracle.py",
-        "odin/tray_model/model/tray_model.qnt",
-        "odin/tray_model/replay/main.odin",
-        "odin/tray_model/proofs/TrayModel.lean",
-        "odin/tray_model/proofs/OracleDriver.lean",
-        "odin/tray_model/model_test.odin",
-        "odin/tray_model/model_more_test.odin",
-        "odin/tray_model/model_edge_test.odin",
-        "odin/tray_model/oracle_lean_test.odin",
-        "odin/tray_model/check.py"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Cache/reuse bar and strip pixels byte-identically across tm.update calls, precompute artwork_build erosion tables in masks.gen.odin via gen_masks.py, and skip generation bumps when only unpublished entries differ while preserving activate('open_dashboard') dashboard_focus=true and +1 generation invalidation.",
-        "Reconcile TrayModel.lean and tools/lean_oracle.py (10->12 charts 0x3FFF, +Inf/NaN colorOfBits class 0, unpublished-diff theorem, and U192->binary64 nearest-even budget_fraction proof) with zero sorry/admit/custom axioms.",
-        "All verification commands including python3 -B odin/tray_model/check.py exit 0."
-      ],
-      "verification": [
-        "odin check odin/tray_model -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap",
-        "python3 -B odin/tray_model/check.py"
-      ]
-    },
-    {
-      "planId": "plan-dashboard-scene",
-      "planPath": "impl-plans/active/plan-dashboard-scene.md",
-      "dependsOn": [
-        "plan-usage-windows"
-      ],
-      "writePaths": [
-        "odin/dashboard_scene/panel_order/order.odin",
-        "odin/dashboard_scene/panel_order/order.qnt",
-        "odin/dashboard_scene/panel_order/Order.lean",
-        "odin/dashboard_scene/panel_order/replay/main.odin",
-        "odin/dashboard_scene/chart_pan/pan.odin",
-        "odin/dashboard_scene/chart_pan/Chart.lean",
-        "odin/dashboard_scene/chart_pan/replay/main.odin",
-        "odin/dashboard_scene/state/layout.odin",
-        "odin/dashboard_scene/state/reducer.odin",
-        "odin/dashboard_scene/state/state_test.odin",
-        "odin/dashboard_scene/model/dashboard_scene.qnt",
-        "odin/dashboard_scene/replay/state/main.odin",
-        "odin/dashboard_scene/replay_test.odin",
-        "odin/dashboard_scene/panels.odin",
-        "odin/dashboard_scene/build.odin",
-        "odin/dashboard_scene/toolbar.odin",
-        "odin/dashboard_scene/scene.odin",
-        "odin/dashboard_scene/source.odin",
-        "odin/dashboard_scene/scene_test.odin",
-        "odin/dashboard_scene/resident_test.odin",
-        "odin/dashboard_scene/drag_test.odin",
-        "odin/dashboard_scene/chart_input_test.odin",
-        "odin/dashboard_scene/input_boundary_test.odin",
-        "odin/dashboard_scene/check.py"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Implement quad-count reduction and graceful degradation, hidden .Subscription panel visibility alignment in panel_order.step, interactive toolbar navigation in .Error, preserved range/provider/scroll and date-ordinal pin/cursor remapping, Escape clearing chart.held, away_from_end mx==0 fix, history_days>=0 validation, formatting/clipping fixes, and chart_pan limit<0 clamping.",
-        "Implement per-scene CoreText shaped-line cache, render-key diffing, reusable ops/labels buffers, O(P) single-provider source_build, O(1) reg_id/target_of_id with replace_source pruning, and layout_compute deduplication with zero memory leaks.",
-        "Reconcile panel_order/Order.lean (actual reducer + visibility + document-space layout_compute & panel_hit contracts), order.qnt, and chart_pan/Chart.lean (limit<0, pointerDrag, period triggers) with zero sorry/admit/custom axioms.",
-        "All 6 verification steps including check.py, verify:chart-pan, and panel_order ITF replay exit 0."
-      ],
-      "verification": [
-        "odin check odin/dashboard_scene -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ds-scene",
-        "python3 -B odin/dashboard_scene/check.py",
-        "mise run verify:chart-pan",
-        ".raven/raven lean prove odin/dashboard_scene/panel_order/Order.lean",
-        ".raven/raven quint check odin/dashboard_scene/panel_order/order.qnt",
-        "quint test odin/dashboard_scene/panel_order/order.qnt --backend rust --match 'Test$' --out-itf '.raven/po-itf/{test}.itf.json'",
-        "odin build odin/dashboard_scene/panel_order/replay -vet -out:.raven/po-replay",
-        ".raven/po-replay .raven/po-itf/forwardTest.itf.json .raven/po-itf/backwardTest.itf.json .raven/po-itf/cancelTest.itf.json .raven/po-itf/restartTest.itf.json .raven/po-itf/twoPairsTest.itf.json .raven/po-itf/scrollTest.itf.json",
-        "RAVEN_RUNNER=odin/dashboard_scene/panel_order/replay .raven/raven quint test odin/dashboard_scene/panel_order/order.qnt safe 100 50 12345"
-      ]
-    },
-    {
-      "planId": "plan-onboarding",
-      "planPath": "impl-plans/active/plan-onboarding.md",
-      "dependsOn": [
-        "plan-usage-sources"
-      ],
-      "writePaths": [
-        "odin/gauge_app/onboarding/model.odin",
-        "odin/gauge_app/onboarding/paths.odin",
-        "odin/gauge_app/onboarding/recheck.odin",
-        "odin/gauge_app/onboarding/resolve.odin",
-        "odin/gauge_app/onboarding/store.odin",
-        "tests/onboarding/flow_test.odin",
-        "tests/onboarding/persist_test.odin",
-        "tests/onboarding/recheck_test.odin",
-        "tests/onboarding/validate_test.odin"
-      ],
-      "sharedPaths": [],
-      "artifactRoots": [],
-      "acceptanceCriteria": [
-        "Fix recheck_config/build_config OOM fail-closed (.Allocation), change_sources shared Session ownership (r.session = nil), atomic temp_counter, unlinkat cleanup, CLOEXEC/O_NOFOLLOW/0700 directory hardening, corrupt-vs-missing separation, missing optional rate_limits tolerance, 129th file .Count notice, max-revision 0xFFFFFFFF Start Fresh reset, and context.temp_allocator leak.",
-        "Both verification commands including mise run verify:onboarding exit 0 with zero leaks or double-frees."
-      ],
-      "verification": [
-        "odin check odin/gauge_app/onboarding -vet -vet-shadowing -vet-cast",
-        "mise run verify:onboarding"
-      ]
-    },
-    {
       "planId": "plan-gauge-app-core",
       "planPath": "impl-plans/active/plan-gauge-app-core.md",
-      "dependsOn": [
-        "plan-usage-sources",
-        "plan-usage-snapshot",
-        "plan-onboarding"
-      ],
+      "dependsOn": [],
       "writePaths": [
         "odin/gauge_app/types.odin",
         "odin/gauge_app/state.odin",
@@ -406,13 +172,14 @@
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Implement growing worker scratch allocator (H1), estimated-price quality pass-through (H2), retry-enabled refresh (H4), IDENTITY_GROUP_LIMIT=1024 + deterministic keyed ranked overflow folding (B5), 2-slot 4-owner heap Projection ownership machine (B-01/P-04/P-11, carrying lent projection_slot on every posted completion separately from projection != nil, keeping mismatched/duplicate completions inert, releasing exact slots before live queued redispatch, and retiring matched completions after Quit without dispatching), and committed Codex log quota handoff (codex_quota_committed).",
-        "Fix upper-bit mask stripping, dev!=0 duplicate-inode guard, worker shutdown_flag check before queued job, patch_changes_query configured masking, exact 10-byte settings-v1 wire format + pure enable_newly_configured helper, Settings panel live-only refresh, Section_Mask{.Daily}, generation- and cutoff-aware snapshot reuse (comparing pre_gen == last_ok_scan_gen with committed all-.Reuse across N->N+1, forcing full finish on any event >= prior_cutoff or intervening failed projection, verified with real scanner), coarser since with fallback, and worker-side recheck hook.",
+        "Implement growing worker scratch allocator (H1), estimated-price quality pass-through (H2), single bounded S.refresh(..., max_changed_retries = 2) preserving H4 private retry_cache across first warm/cold .Changed, IDENTITY_GROUP_LIMIT=1024 + deterministic keyed ranked overflow folding (B5), 2-slot 4-owner heap Projection ownership machine (B-01/P-04/P-11, carrying lent projection_slot on every posted completion separately from projection != nil, keeping mismatched/duplicate completions inert, releasing exact slots before live queued redispatch, and retiring matched completions after Quit without dispatching), and committed Codex log quota handoff (codex_quota_committed).",
+        "Implement DESIGN-CUTOFF-002..005: separate worker pre-scan rollback cutoff (w.last_cutoff advanced immediately after snap.finish before quality checks and on fast-path reuse) from cached projection reuse state (w.last_ok_scan_gen / w.last_ok_cutoff advanced only after quality + projection success or fast-path reuse); establish snapshot-input equivalence independently of FileReport.step == .Reuse via an owned, bounded job-scratch pre-refresh S.view copy (REUSE_COMPARE_MAX_BYTES = 16 MiB, fail-closed to full snap.finish); pass fixed-clock real-scanner regressions for both one-.Changed retry (rep[A].step == .Reuse && rep[A].payload_bytes_read == 0, recomputation to 300, 12:04 fast-path reuse) and 12:00 -> 12:04 (Stage.Quality) -> 12:02 (Stage.Clock code 1 before scan, unchanged scanner.generation, codex_quota_committed == false) -> 12:05 (full finish).",
+        "Fix upper-bit mask stripping, dev!=0 duplicate-inode guard, worker shutdown_flag check before queued job, patch_changes_query configured masking, exact 10-byte settings-v1 wire format + pure enable_newly_configured helper, Settings panel live-only refresh, Section_Mask{.Daily}, coarser since with fallback, and worker-side recheck hook.",
         "Reconcile proofs/Verified.lean, proofs/PackedIdentity.lean (wired into check.py), Prefs.lean, and Usage.lean with zero sorry/admit/custom axioms, preserving check.py:627 mutant anchor and trailing 'end GaugeApp' line.",
-        "All headless verification commands, Lean/Quint/TLC checks, and deps.py boundary check exit 0."
+        "All headless verification commands (including odin check -no-entry-point -vet -vet-shadowing -vet-cast), Lean/Quint/TLC checks, and deps.py boundary check exit 0."
       ],
       "verification": [
-        "odin check odin/gauge_app -vet -vet-shadowing -vet-cast",
+        "odin check odin/gauge_app -no-entry-point -vet -vet-shadowing -vet-cast",
         "odin test odin/gauge_app -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ga-none",
         "odin test odin/gauge_app -o:speed -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ga-speed",
         "odin build odin/gauge_app/replay -vet -out:.raven/ga-replay && .raven/ga-replay --table",
@@ -436,9 +203,7 @@
     {
       "planId": "plan-tray-host",
       "planPath": "impl-plans/active/plan-tray-host.md",
-      "dependsOn": [
-        "plan-tray-model"
-      ],
+      "dependsOn": [],
       "writePaths": [
         "odin/tray_host/host.odin",
         "odin/tray_host/host_test.odin",
@@ -457,21 +222,18 @@
       "acceptanceCriteria": [
         "Add full enter() guards to set_defer_display, call si.detach(h) on commit_attach failure, and fix fixture_perform_id/fixture_perform_pie_budget initial revision checks.",
         "Reconcile TrayHost.lean, Eval.lean, oracle/main.odin, and check.py (published(id) and pending==none guards, 64/64 row capacity, map_spec separator-collapse/order/bound proofs, and .raven build root conflict fix) with zero sorry/admit/custom axioms.",
-        "All verification commands including python3 -B odin/tray_host/check.py exit 0."
+        "All verification commands including odin check -no-entry-point and python3 -B odin/tray_host/check.py exit 0."
       ],
       "verification": [
-        "odin check odin/tray_host -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "odin check odin/tray_host/portable -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap",
+        "odin check odin/tray_host -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "odin check odin/tray_host/portable -no-entry-point -vet -vet-shadowing -vet-cast -custom-attribute:raven_checked,raven_wrap",
         "python3 -B odin/tray_host/check.py"
       ]
     },
     {
       "planId": "plan-dashboard-paint",
       "planPath": "impl-plans/active/plan-dashboard-paint.md",
-      "dependsOn": [
-        "plan-dashboard-scene",
-        "plan-dashboard-surface"
-      ],
+      "dependsOn": [],
       "writePaths": [
         "odin/dashboard_paint/paint.odin",
         "odin/dashboard_paint/decide.odin",
@@ -483,11 +245,11 @@
       "artifactRoots": [],
       "acceptanceCriteria": [
         "Align paint.odin with dashboard_scene's cached shaped-line text path and eliminate redundant layout_compute via observe(s) inside paint.submit.",
-        "Replace tautological Eq.symm metrics_exact in odin/dashboard_paint/proofs/Verified.lean with domain-checked non-negative/finite scaled pixel metric bounds while preserving the theorem name and tests/test_dashboard_proofs.py compatibility.",
-        "All 3 verification commands including python3 -B odin/dashboard_paint/check.py exit 0."
+        "Replace tautological Eq.symm metrics_exact in odin/dashboard_paint/proofs/Verified.lean with domain-checked non-negative/finite scaled pixel metric bounds while preserving the exact theorem prefixes (metrics_exact, ff_fail, ff_bounds, view_products) required by tests/test_dashboard_proofs.py.",
+        "All 3 verification commands including odin check -no-entry-point and python3 -B odin/dashboard_paint/check.py exit 0."
       ],
       "verification": [
-        "odin check odin/dashboard_paint -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "odin check odin/dashboard_paint -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
         "python3 -B -m unittest discover -s tests -p test_dashboard_proofs.py",
         "python3 -B odin/dashboard_paint/check.py"
       ]
@@ -496,11 +258,8 @@
       "planId": "plan-resident-app",
       "planPath": "impl-plans/active/plan-resident-app.md",
       "dependsOn": [
-        "plan-tray-model",
         "plan-tray-host",
-        "plan-dashboard-scene",
-        "plan-dashboard-paint",
-        "plan-dashboard-surface"
+        "plan-dashboard-paint"
       ],
       "writePaths": [
         "odin/resident_app/types.odin",
@@ -524,18 +283,22 @@
         "odin/resident_app/settings_test.odin",
         "odin/resident_app/sources_control_test.odin",
         "odin/resident_app/tray_routing_test.odin",
-        "odin/resident_app/usage_keyboard_test.odin"
+        "odin/resident_app/usage_keyboard_test.odin",
+        "odin/dashboard_scene/scene.odin",
+        "odin/dashboard_scene/scene_test.odin"
       ],
       "sharedPaths": [],
       "artifactRoots": [],
       "acceptanceCriteria": [
-        "Raise MAX_QUADS to 32768 and right-size MAX_LABELS to 1024; fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite, ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, Kiro >100% clamping, and single ds.Source transfer from admit to do_apply.",
+        "Raise MAX_QUADS to 32768 and right-size MAX_LABELS to 1024; fix h_focus forwarding and pressed-state clearing on focus loss, h_first_mouse sources_available, .OpenSettings focus, Budget Icon/Percent label overwrite, ax_bridge detach in release_attempt, usage_hit f64 sum, usage_enabled(p, 0), zero-bounds keyboard skipping, 320pt settings height threshold, settings_labels bounds check, panel_overflow clearing, Settings text-key queuing, control-char sanitization, fractional viewport flooring, Kiro >100% clamping, and single ds.Source_Data transfer from admit() to apply_content() via additive ds.replace_source_data in odin/dashboard_scene/scene.odin (plus unit test in scene_test.odin) with reopen/grouping-switch fallback to ds.replace_source over scratch-sanitized ready_projection.",
         "Implement Gekko-bounded adaptive idle pump timeout (ra.Input.idle_timeout_ms clamped to [16, 1000] ms only when fully idle; 16 ms whenever window/worker active) with zero AppKit/foreign/vendor/gekko changes, and avoid repainting when in_flight flips with Settings inactive.",
         "Reconcile resident_app/proofs/Verified.lean and Eval.lean with deferred_display in Intent/route and prove deferred intents leave modelPrefsDirty unchanged.",
-        "Both verification commands including mise run verify:resident-app exit 0."
+        "All 4 verification commands including odin check -no-entry-point and memory-checked odin test for odin/dashboard_scene plus odin check -no-entry-point and mise run verify:resident-app for odin/resident_app exit 0."
       ],
       "verification": [
-        "odin check odin/resident_app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "odin check odin/dashboard_scene -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "odin test odin/dashboard_scene -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/ds-scene",
+        "odin check odin/resident_app -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
         "mise run verify:resident-app"
       ]
     },
@@ -544,9 +307,7 @@
       "planPath": "impl-plans/active/plan-gauge-app-host.md",
       "dependsOn": [
         "plan-gauge-app-core",
-        "plan-resident-app",
-        "plan-onboarding",
-        "plan-login-and-build"
+        "plan-resident-app"
       ],
       "writePaths": [
         "odin/gauge_app/app/main.odin",
@@ -575,7 +336,7 @@
       "acceptanceCriteria": [
         "Integrate 2-slot pointer-pass gauge.step_ptr and worker_release_slot, off-UI limits-reader thread, independent publication of trusted limits and committed Codex log quota across all spend states (including clearing cached Codex quota on same-path rotation with spend .Err and source-binding invalidation), local timezone reset formatting, usedPercent>100 clamping, and independent credit expiry in merge_codex.",
         "Harden atomic settings persistence (order.odin/prefs.odin/limits.odin), acquire_lock (CLOEXEC/O_NOFOLLOW/File_Info free/0700), sources.odin change_sources cleanup + gauge.enable_newly_configured invocation preserving 10-byte settings-v1, login_darwin.odin PATH_MAX truncation fail-closed, Tray>Settings lifecycle, fatal exit code 1, early worker stop on quitting, release-mode Tracking_Allocator gating, and adaptive idle_timeout_ms wiring.",
-        "All 7 verification gates including verify:gauge-app, verify:codex-quota, verify:login, verify:finder, verify:dashboard-panels, verify:menu-usage, verify:settings-clarity, and verify:settings-persistence exit 0."
+        "All verification gates including odin check odin/gauge_app/app, verify:gauge-app, verify:codex-quota, verify:login, verify:finder, verify:dashboard-panels, verify:menu-usage, verify:settings-clarity, and verify:settings-persistence exit 0."
       ],
       "verification": [
         "odin check odin/gauge_app/app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
@@ -593,14 +354,6 @@
       "planId": "plan-ci-lean-inventory",
       "planPath": "impl-plans/active/plan-ci-lean-inventory.md",
       "dependsOn": [
-        "plan-usage-windows",
-        "plan-usage-sources",
-        "plan-dashboard-surface",
-        "plan-login-and-build",
-        "plan-usage-snapshot",
-        "plan-tray-model",
-        "plan-dashboard-scene",
-        "plan-onboarding",
         "plan-gauge-app-core",
         "plan-tray-host",
         "plan-dashboard-paint",
@@ -615,10 +368,11 @@
       "artifactRoots": [],
       "acceptanceCriteria": [
         "Wire verify:usage-scalar (KernelCorrespondence.lean + UsageWindowsProofs.lean + odin test odin/usage_windows), verify:tray-model, verify:tray-host, verify:dashboard-paint, verify:login, verify:onboarding, verify:settings-clarity, verify:settings-persistence, and tests/test_lean_inventory.py into mise.toml [tasks.test].",
-        "Ensure tests/test_lean_inventory.py enforces 100% coverage of git ls-files '*.lean' and zero sorry/admit/custom axioms.",
-        "All verification gates including python3 -B tests/test_lean_inventory.py, mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and static odin check across all 18 packages exit 0."
+        "Ensure tests/test_lean_inventory.py enforces 100% coverage of git ls-files '*.lean' (all 28+ files) and zero sorry/admit/custom axioms.",
+        "All verification gates including python3 -B odin/tray_model/check.py, python3 -B tests/test_lean_inventory.py, mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and static odin check across all 18 packages (with -no-entry-point on all 17 library packages) exit 0."
       ],
       "verification": [
+        "python3 -B odin/tray_model/check.py",
         "python3 -B tests/test_lean_inventory.py",
         "mise run verify:usage-scalar",
         "mise run test",
