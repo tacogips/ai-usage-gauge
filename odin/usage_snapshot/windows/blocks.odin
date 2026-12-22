@@ -15,6 +15,20 @@ import "core:mem"
 
 BLOCK_SECONDS :: i64(5 * 3600)
 
+// later >= earlier + secs, evaluated with an i128 difference so no i64 domain
+// instant can overflow.
+@(private)
+block_elapsed_at_least :: proc(later, earlier: Instant, secs: i64) -> bool {
+	dsecs := i128(later.secs) - i128(earlier.secs)
+	if dsecs > i128(secs) {
+		return true
+	}
+	if dsecs == i128(secs) {
+		return later.nanos >= earlier.nanos
+	}
+	return false
+}
+
 @(private)
 Block_Acc :: struct {
 	start:  Instant,
@@ -108,12 +122,7 @@ build_blocks :: proc(
 		opens := len(blocks) == 0
 		if !opens {
 			cur := &blocks[len(blocks) - 1]
-			limit_start, ok1 := instant_add_seconds(cur.start, BLOCK_SECONDS)
-			limit_last, ok2 := instant_add_seconds(cur.last, BLOCK_SECONDS)
-			if !ok1 || !ok2 {
-				return nil, .InvalidTimestamp
-			}
-			opens = !instant_less(ts, limit_start) || !instant_less(ts, limit_last)
+			opens = block_elapsed_at_least(ts, cur.start, BLOCK_SECONDS) || block_elapsed_at_least(ts, cur.last, BLOCK_SECONDS)
 		}
 		if opens {
 			if !floor_multiple_fits(ts.secs, HOUR_SECONDS) {

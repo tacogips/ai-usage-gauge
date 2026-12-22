@@ -75,6 +75,11 @@ straight_guards_and_values :: proc(t: ^testing.T) {
 	testing.expect_value(t, straight(rejected), [4]f32{})
 	testing.expect_value(t, straight(Plan{ok = true, page = .Dashboard, alpha_pct = 200}), [4]f32{})
 	testing.expect_value(t, straight(Plan{ok = true, page = Page(7), alpha_pct = 100}), [4]f32{})
+	// Forged accepted plans with a zero (transparent) or inconsistent alpha.
+	testing.expect_value(t, straight(Plan{ok = true, next = State{.Blur}, page = .Dashboard, alpha_pct = 0}), [4]f32{})
+	testing.expect_value(t, straight(Plan{ok = true, next = State{.Invalid}, page = .Dashboard, alpha_pct = 0}), [4]f32{})
+	testing.expect_value(t, straight(Plan{ok = true, next = State{.Blur}, page = .Dashboard, alpha_pct = 100}), [4]f32{})
+	testing.expect_value(t, straight(Plan{ok = true, next = State{Sample(9)}, page = .Dashboard, alpha_pct = 44}), [4]f32{})
 }
 
 @(test)

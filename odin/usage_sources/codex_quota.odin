@@ -37,13 +37,29 @@ codex_quota :: proc(s: ^Scanner) -> (best: Codex_Quota) {
 
 @(private)
 decode_quota :: proc(payload: string, at: Instant, keys: []u8, depth: int) -> (q: Codex_Quota) {
-	limits,found,valid := json_field(payload,"rate_limits",keys,depth)
-	if !valid || !found || !json_object_valid(limits,depth) {return}
-	for key in ([2]string{"primary","secondary"}) {
-		w,present,ok := json_field(limits,key,keys,depth)
-		if !ok || !present || !json_object_valid(w,depth) {continue}
-		span,has_span,span_ok := json_field(w,"window_minutes",keys,depth)
-		raw,has_used,used_ok := json_field(w,"used_percent",keys,depth)
+	slot: [1]Field_Slot
+	names := [1]string{"rate_limits"}
+	if !json_extract_fields(payload,names[:],slot[:],keys,depth) {return}
+	return decode_quota_limits(slot[0],at,keys,depth)
+}
+
+// rate_limits already extracted from a validated payload: one walk of the
+// limits object finds both windows and one walk per window finds its fields.
+@(private)
+decode_quota_limits :: proc(limits_slot: Field_Slot, at: Instant, keys: []u8, depth: int) -> (q: Codex_Quota) {
+	limits,found,valid := slot_get(limits_slot)
+	if !valid || !found || !json_is_object(limits) {return}
+	win_keys := [2]string{"primary","secondary"}
+	win_slots: [2]Field_Slot
+	if !json_extract_fields(limits,win_keys[:],win_slots[:],keys,depth) {return}
+	for i in 0..<2 {
+		w,present,ok := slot_get(win_slots[i])
+		if !ok || !present || !json_is_object(w) {continue}
+		field_names := [4]string{"window_minutes","used_percent","resets_at","resets_in_seconds"}
+		f: [4]Field_Slot
+		if !json_extract_fields(w,field_names[:],f[:],keys,depth) {continue}
+		span,has_span,span_ok := slot_get(f[0])
+		raw,has_used,used_ok := slot_get(f[1])
 		if !has_span || !span_ok || !has_used || !used_ok {continue}
 		minutes,integer := json_unsigned_integer(span)
 		if !integer || minutes != 300 && minutes != 10080 {continue}
@@ -53,10 +69,10 @@ decode_quota :: proc(payload: string, at: Instant, keys: []u8, depth: int) -> (q
 		slot := &q.weekly if minutes == 10080 else &q.five_hour
 		if slot.present {return {}}
 		slot^ = {present=true,used=min(used,100)}
-		reset,has_reset,reset_ok := json_field(w,"resets_at",keys,depth)
+		reset,has_reset,reset_ok := slot_get(f[2])
 		if has_reset && reset_ok {slot.reset,slot.has_reset = json_signed_integer(reset)}
 		if !slot.has_reset {
-			rel,has_rel,rel_ok := json_field(w,"resets_in_seconds",keys,depth)
+			rel,has_rel,rel_ok := slot_get(f[3])
 			if has_rel && rel_ok {
 				seconds,parsed := json_signed_integer(rel)
 				if parsed && seconds >= 0 && at.secs <= max(i64)-seconds {

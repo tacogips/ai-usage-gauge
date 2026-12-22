@@ -83,10 +83,14 @@ def frac_inputs():
 
 
 def bar_inputs():
-    xs = list(ov.bar_inputs())
+    xs = list(ov.bar_inputs())  # bits() below keys every case by its exact pattern
     for edge in (15.0, 35.0, 65.0):
         xs += [math.nextafter(edge, 0.0), edge, math.nextafter(edge, 1e9)]
     xs += [0.0, 5e-324, 1.7976931348623157e308, 100.0, 50.0]
+    # Non-finite values: +Inf, -Inf, quiet/signalling/negative NaN (class 0).
+    xs += [math.inf, -math.inf]
+    xs += [struct.unpack("<d", struct.pack("<Q", b))[0]
+           for b in (0x7FF8000000000000, 0x7FF0000000000001, 0xFFF8000000000000, 0x7FFFFFFFFFFFFFFF)]
     seen, res = set(), []
     for x in xs:
         b = ov.bits(x)
@@ -121,10 +125,11 @@ def reduce_inputs():
 
 def pie_inputs():
     out = []
-    for n in range(1024):
-        out.append((n, (n * 7 + 3) % 10))
-    for n in (0, 1, 2, 512, 513, 1023, 3, 341):
-        for i in range(10):
+    for n in range(4096):
+        out.append((n, (n * 7 + 3) % 12))
+    # Chart indices 10 and 11 are the hardware bits 12 and 13.
+    for n in (0, 1, 2, 512, 513, 1023, 3, 341, 1024, 2048, 1025, 3072, 4095, 2049):
+        for i in range(12):
             out.append((n, i))
     seen, res = set(), []
     for t in out:
@@ -135,6 +140,13 @@ def pie_inputs():
 
 
 # ---------------------------------------------------------------- expected
+def bar_class(x):
+    """Class of the Odin `bar_color`: every non-finite value is class 0."""
+    if math.isnan(x) or math.isinf(x):
+        return 0
+    return rgb_class(ov.bar_expected(x))
+
+
 def rgb_class(rgb):
     return {(239, 68, 68): 0, (234, 179, 8): 1, (132, 204, 22): 2, (34, 197, 94): 3}[tuple(rgb)]
 
@@ -168,7 +180,7 @@ def cases():
         yield f"frac {neg} {sm} {ss} {bm} {bs}", r
     for b in bar_inputs():
         x = struct.unpack("<d", struct.pack("<Q", b))[0]
-        yield f"bar {b}", str(rgb_class(ov.bar_expected(x)))
+        yield f"bar {b}", str(bar_class(x))
     for blk in reduce_inputs():
         flat = [v for px in blk for v in px]
         s = sum(px[3] for px in blk)
@@ -179,7 +191,7 @@ def cases():
             ch = [(sum(px[c] * px[3] for px in blk) + s // 2) // s for c in range(3)]
             res = f"{ch[0]} {ch[1]} {ch[2]} {a}"
         yield "reduce " + " ".join(map(str, flat)), res
-    for n in range(1024):
+    for n in range(4096):
         cnt = bin(n).count("1")
         yield f"norm {n}", str(n if cnt > 0 else 1)
     for n, i in pie_inputs():

@@ -22,6 +22,16 @@ obligations of `odin/usage_sources/design.md`:
 6. I3/I5 (Publication & rollback): failed refresh attempts leave the committed
    bank and generation untouched; removing a winning file restores shadowed
    local winners.
+7. Order-independent merge: `pickWinner`/`mergeWinner` commute for distinct
+   stream positions, so swapping file order never changes the winner.
+8. Identity index: rebuild/rehash and incremental admission produce the same
+   probe-visible entries; lookups are sound and complete for unique keys.
+9. Two-bank commit: rollback frees only attempt-owned heap; commit moves
+   borrowed `.Reuse` heap with no double free and no leak.
+10. H4: unqualified growth is always rejected; an accepted append-only growth
+   keeps the scanned prefix; a matching tail alone does not certify it.
+11. RFC3339 leap/second/offset acceptance, `i64` range of the civil-to-Unix
+   computation, and exact u64 acceptance of JSON unsigned integers.
 
 Run with:
   `mise exec -- .raven/raven lean prove odin/usage_sources/proofs/Verified.lean`
@@ -1234,5 +1244,427 @@ theorem shadow_restoration (src : Source) (c1 c2 : Candidate α)
     mergeWinner src (reduceCandidates src [c1]) (reduceCandidates src [c2]) = some c2 ∧
       reduceCandidates src [c1] = some c1 := by
   simp [reduceCandidates, mergeWinner, pickWinner, hShadow]
+
+/-! ### 7. Order-independent merge
+
+`pickWinner` is commutative once two distinct candidates never share a stream
+position, so reducing the files in either order yields the same winner. -/
+
+private theorem rankLe_antisym_pos (src : Source) (x y : Candidate α)
+    (hxy : rankLe src x y = true) (hyx : rankLe src y x = true) :
+    posLe x y = true ∧ posLe y x = true := by
+  cases src with
+  | claude =>
+    unfold rankLe at hxy hyx
+    by_cases h1 : instLt x.ts y.ts = true
+    · have h2 : instLt y.ts x.ts = false := by
+        unfold instLt at h1 ⊢
+        simp only [decide_eq_true_eq] at h1
+        simp only [decide_eq_false_iff_not]
+        omega
+      simp [h1, h2] at hyx
+    · by_cases h2 : instLt y.ts x.ts = true
+      · simp [h1, h2] at hxy
+      · simp [h1, h2] at hxy hyx
+        exact ⟨hxy, hyx⟩
+  | codex => exact ⟨hxy, hyx⟩
+  | antigravity => exact ⟨hxy, hyx⟩
+
+theorem pickWinner_comm (src : Source) (a b : Candidate α)
+    (hd : posLe a b = true → posLe b a = true → a = b) :
+    pickWinner src a b = pickWinner src b a := by
+  unfold pickWinner
+  by_cases hab : rankLe src a b = true
+  · by_cases hba : rankLe src b a = true
+    · obtain ⟨h1, h2⟩ := rankLe_antisym_pos src a b hab hba
+      have := hd h1 h2
+      subst this
+      rfl
+    · simp [hab, hba]
+  · have hba : rankLe src b a = true := by
+      rcases rankLe_total src a b with h | h
+      · exact absurd h hab
+      · exact h
+    simp [hab, hba]
+
+theorem mergeWinner_comm (src : Source) (o1 o2 : Option (Candidate α))
+    (hd : ∀ a b, o1 = some a → o2 = some b →
+      posLe a b = true → posLe b a = true → a = b) :
+    mergeWinner src o1 o2 = mergeWinner src o2 o1 := by
+  cases o1 with
+  | none => cases o2 <;> simp [mergeWinner]
+  | some a =>
+    cases o2 with
+    | none => simp [mergeWinner]
+    | some b =>
+      simp only [mergeWinner]
+      rw [pickWinner_comm src a b (hd a b rfl rfl)]
+
+/-- Swapping the two halves of a stream with distinct positions does not change
+the winner: merge order never matters. -/
+theorem reduceCandidates_swap (src : Source) (xs ys : List (Candidate α))
+    (hDistinct : DistinctPositions (xs ++ ys)) :
+    reduceCandidates src (xs ++ ys) = reduceCandidates src (ys ++ xs) := by
+  have hSwap : DistinctPositions (ys ++ xs) := by
+    intro x hx y hy
+    apply hDistinct x _ y _
+    · simp only [List.mem_append] at hx ⊢; exact hx.symm
+    · simp only [List.mem_append] at hy ⊢; exact hy.symm
+  rw [reduceCandidates_append src xs ys hDistinct, reduceCandidates_append src ys xs hSwap]
+  apply mergeWinner_comm
+  intro a b ha hb
+  have ha' : a ∈ xs := reduceCandidates_mem src xs a ha
+  have hb' : b ∈ ys := reduceCandidates_mem src ys b hb
+  exact hDistinct a (List.mem_append_left ys ha') b (List.mem_append_right xs hb')
+
+/-! ### 8. Identity index lookup and rehash
+
+The open-addressed table is modelled by its probe-visible content: ordered
+`(identity, localIdx)` entries. Every probe hit is confirmed by full identity
+equality, so only entries (never slot positions) are observable. -/
+
+abbrev Index := List (Nat × Nat)
+
+def idxLookup : Index → Nat → Option Nat
+  | [], _ => none
+  | (k', i) :: rest, k => if k' = k then some i else idxLookup rest k
+
+/-- `index_rehash`/`index_rebuild`: re-insert every local in order. -/
+def idxBuild : Nat → List Nat → Index
+  | _, [] => []
+  | n, k :: ks => (k, n) :: idxBuild (n + 1) ks
+
+/-- Insertion of a fresh identity (the scanner's local-winner admission): one
+new entry for the appended local. -/
+def idxInsert (t : Index) (k idx : Nat) : Index := t ++ [(k, idx)]
+
+theorem idxLookup_append_none (t u : Index) (k : Nat) (h : idxLookup t k = none) :
+    idxLookup (t ++ u) k = idxLookup u k := by
+  induction t with
+  | nil => rfl
+  | cons e rest ih =>
+    obtain ⟨k', i⟩ := e
+    simp only [List.cons_append, idxLookup] at h ⊢
+    by_cases hk : k' = k
+    · simp [hk] at h
+    · simp only [hk, ite_false] at h ⊢
+      exact ih h
+
+theorem idxLookup_append_some (t u : Index) (k i : Nat) (h : idxLookup t k = some i) :
+    idxLookup (t ++ u) k = some i := by
+  induction t with
+  | nil => simp [idxLookup] at h
+  | cons e rest ih =>
+    obtain ⟨k', j⟩ := e
+    simp only [List.cons_append, idxLookup] at h ⊢
+    by_cases hk : k' = k
+    · simpa [hk] using h
+    · simp only [hk, ite_false] at h ⊢
+      exact ih h
+
+theorem idxLookup_insert_new (t : Index) (k idx : Nat) (h : idxLookup t k = none) :
+    idxLookup (idxInsert t k idx) k = some idx := by
+  unfold idxInsert
+  rw [idxLookup_append_none t _ k h]
+  simp [idxLookup]
+
+theorem idxLookup_insert_other (t : Index) (k idx k' : Nat) (hne : k' ≠ k) :
+    idxLookup (idxInsert t k idx) k' = idxLookup t k' := by
+  unfold idxInsert
+  cases hl : idxLookup t k' with
+  | none =>
+    rw [idxLookup_append_none t _ k' hl]
+    simp [idxLookup, Ne.symm hne]
+  | some i => exact idxLookup_append_some t _ k' i hl
+
+theorem idxBuild_append (n : Nat) (xs : List Nat) (k : Nat) :
+    idxBuild n (xs ++ [k]) = idxBuild n xs ++ [(k, n + xs.length)] := by
+  induction xs generalizing n with
+  | nil => simp [idxBuild]
+  | cons x rest ih =>
+    simp only [List.cons_append, idxBuild]
+    rw [ih (n + 1)]
+    have h : n + 1 + rest.length = n + (x :: rest).length := by simp; omega
+    simp [h]
+
+/-- Growth then rehash is content-identical to inserting incrementally, so a
+rehash preserves every lookup. -/
+theorem idxRehash_matches_insert (keys : List Nat) (k : Nat) :
+    idxInsert (idxBuild 0 keys) k keys.length = idxBuild 0 (keys ++ [k]) := by
+  unfold idxInsert
+  rw [idxBuild_append]
+  simp
+
+theorem idxBuild_sound (keys : List Nat) (n k i : Nat)
+    (h : idxLookup (idxBuild n keys) k = some i) :
+    ∃ j, keys[j]? = some k ∧ i = n + j := by
+  induction keys generalizing n i with
+  | nil => simp [idxBuild, idxLookup] at h
+  | cons x rest ih =>
+    simp only [idxBuild, idxLookup] at h
+    by_cases hx : x = k
+    · simp only [hx, ite_true, Option.some.injEq] at h
+      exact ⟨0, by simp [hx], by omega⟩
+    · simp only [hx, ite_false] at h
+      obtain ⟨j, hj, hi⟩ := ih (n + 1) i h
+      exact ⟨j + 1, by simpa using hj, by omega⟩
+
+theorem idxBuild_complete (keys : List Nat) (hnd : keys.Nodup) (n j k : Nat)
+    (h : keys[j]? = some k) : idxLookup (idxBuild n keys) k = some (n + j) := by
+  induction keys generalizing n j with
+  | nil => simp at h
+  | cons x rest ih =>
+    simp only [idxBuild, idxLookup]
+    cases j with
+    | zero =>
+      simp only [List.getElem?_cons_zero, Option.some.injEq] at h
+      simp [h]
+    | succ j =>
+      simp only [List.getElem?_cons_succ] at h
+      have hmem : k ∈ rest := List.mem_of_getElem? h
+      have hnx : x ≠ k := fun hxk => (List.nodup_cons.mp hnd).1 (hxk ▸ hmem)
+      simp only [hnx, ite_false]
+      have := ih (List.nodup_cons.mp hnd).2 (n + 1) j h
+      rw [this]
+      congr 1
+      omega
+
+/-! ### 9. Two-bank commit with zero-clone `.Reuse` ownership move
+
+A staged slot either owns a fresh heap token or borrows one from the published
+bank. Ownership of borrowed tokens moves only at the commit swap. -/
+
+inductive Slot where
+  | owned (h : Nat)
+  | borrowed (h : Nat)
+  deriving DecidableEq, Repr
+
+def Slot.tok : Slot → Nat
+  | .owned h => h
+  | .borrowed h => h
+
+def ownedTokens : List Slot → List Nat
+  | [] => []
+  | .owned h :: r => h :: ownedTokens r
+  | .borrowed _ :: r => ownedTokens r
+
+def borrowedTokens : List Slot → List Nat
+  | [] => []
+  | .owned _ :: r => borrowedTokens r
+  | .borrowed h :: r => h :: borrowedTokens r
+
+def stagingTokens (st : List Slot) : List Nat := st.map Slot.tok
+
+theorem mem_stagingTokens (st : List Slot) (h : Nat) :
+    h ∈ stagingTokens st ↔ h ∈ ownedTokens st ∨ h ∈ borrowedTokens st := by
+  induction st with
+  | nil => simp [stagingTokens, ownedTokens, borrowedTokens]
+  | cons s r ih =>
+    have ih' : h ∈ r.map Slot.tok ↔ h ∈ ownedTokens r ∨ h ∈ borrowedTokens r := ih
+    cases s with
+    | owned h0 =>
+      simp only [stagingTokens, List.map_cons, List.mem_cons, ownedTokens, borrowedTokens, Slot.tok]
+      rw [ih']; exact or_assoc.symm
+    | borrowed h0 =>
+      simp only [stagingTokens, List.map_cons, List.mem_cons, ownedTokens, borrowedTokens, Slot.tok]
+      rw [ih']; exact or_left_comm
+
+/-- Well-formedness of a refresh attempt: borrowed tokens belong to the
+published bank, freshly owned tokens do not. -/
+structure BankWF (cur : List Nat) (st : List Slot) : Prop where
+  borrowed_in_cur : ∀ h ∈ borrowedTokens st, h ∈ cur
+  owned_fresh     : ∀ h ∈ ownedTokens st, h ∉ cur
+
+/-- Failure: staging is freed (borrowed slots only drop their alias). The
+published bank is returned unchanged. -/
+def rollbackBanks (cur : List Nat) (st : List Slot) : List Nat × List Nat :=
+  (cur, ownedTokens st)
+
+/-- Commit: the staging tokens become the published bank; the old bank frees
+every token that was not moved into it. -/
+def commitBanks (cur : List Nat) (st : List Slot) : List Nat × List Nat :=
+  (stagingTokens st, cur.filter (fun h => decide (h ∉ borrowedTokens st)))
+
+theorem rollback_keeps_current_and_never_frees_it (cur : List Nat) (st : List Slot)
+    (wf : BankWF cur st) :
+    (rollbackBanks cur st).1 = cur ∧ ∀ h ∈ (rollbackBanks cur st).2, h ∉ cur := by
+  exact ⟨rfl, wf.owned_fresh⟩
+
+theorem commit_no_double_free (cur : List Nat) (st : List Slot) (wf : BankWF cur st) :
+    ∀ h ∈ (commitBanks cur st).2, h ∉ (commitBanks cur st).1 := by
+  intro h hf hn
+  simp only [commitBanks, List.mem_filter, decide_eq_true_eq] at hf hn
+  rcases (mem_stagingTokens st h).mp hn with ho | hb
+  · exact wf.owned_fresh h ho hf.1
+  · exact hf.2 hb
+
+theorem commit_no_leak (cur : List Nat) (st : List Slot) :
+    ∀ h ∈ cur, h ∈ (commitBanks cur st).2 ∨ h ∈ (commitBanks cur st).1 := by
+  intro h hc
+  simp only [commitBanks, List.mem_filter, decide_eq_true_eq]
+  by_cases hb : h ∈ borrowedTokens st
+  · right; exact (mem_stagingTokens st h).mpr (Or.inr hb)
+  · left; exact ⟨hc, hb⟩
+
+/-- Sequences of failed attempts never change the published bank (two-bank
+form of `rollback_sequence_preserves_state`). -/
+theorem rollback_sequence_banks (cur : List Nat) (sts : List (List Slot)) :
+    sts.foldl (fun c st => (rollbackBanks c st).1) cur = cur := by
+  induction sts with
+  | nil => rfl
+  | cons st rest ih => simpa [rollbackBanks] using ih
+
+/-! ### 10. H4 post-read recheck soundness -/
+
+def tailMatches (old new : List UInt8) (k : Nat) : Bool :=
+  (new.drop (old.length - k)).take k == old.drop (old.length - k)
+
+/-- Strict-growth acceptance: only an opted-in append-only file, strictly
+larger, with a matching retained tail. -/
+def acceptGrowth (eligible : Bool) (old new : List UInt8) (k : Nat) : Bool :=
+  eligible && decide (old.length < new.length) && tailMatches old new k
+
+def AppendOnly (old new : List UInt8) : Prop := ∃ extra, new = old ++ extra
+
+theorem unqualified_growth_rejected (old new : List UInt8) (k : Nat) :
+    acceptGrowth false old new k = false := by
+  simp [acceptGrowth]
+
+theorem accepted_append_only_keeps_scanned_prefix (old new : List UInt8)
+    (hp : AppendOnly old new) : new.take old.length = old := by
+  obtain ⟨extra, rfl⟩ := hp
+  simp
+
+/-- The opt-in is load-bearing: a matching tail does not certify the prefix. -/
+theorem tail_match_does_not_imply_prefix :
+    ∃ (old new : List UInt8) (k : Nat),
+      acceptGrowth true old new k = true ∧ new.take old.length ≠ old :=
+  ⟨[1, 2], [9, 2, 3], 1, by decide, by decide⟩
+
+inductive RecheckDecision where
+  | accept
+  | changed
+  | verifyTail
+  deriving DecidableEq, Repr
+
+/-- Pure post-read recheck decision, mirroring `recheck_decision` in
+scanner.odin and `recheck` in model.qnt. -/
+def recheckDecision (sameFile : Bool) (oldSize newSize : Nat)
+    (stampsMatch eligible : Bool) : RecheckDecision :=
+  if !sameFile || decide (newSize < oldSize) then .changed
+  else if newSize = oldSize then (if stampsMatch then .accept else .changed)
+  else if eligible then .verifyTail else .changed
+
+theorem recheck_unqualified_growth_changed (sameFile : Bool) (o n : Nat) (st : Bool)
+    (h : o < n) : recheckDecision sameFile o n st false = .changed := by
+  have h1 : ¬ (n < o) := by omega
+  have h2 : n ≠ o := by omega
+  unfold recheckDecision
+  simp [h1, h2]
+
+theorem recheck_shrink_or_replacement_changed (sameFile : Bool) (o n : Nat) (st el : Bool)
+    (h : !sameFile || decide (n < o)) : recheckDecision sameFile o n st el = .changed := by
+  unfold recheckDecision
+  simp [h]
+
+theorem recheck_equal_size_needs_stamps (o : Nat) (el : Bool) :
+    recheckDecision true o o true el = .accept ∧ recheckDecision true o o false el = .changed := by
+  simp [recheckDecision]
+
+theorem recheck_eligible_growth_verifies_tail (o n : Nat) (st : Bool) (h : o < n) :
+    recheckDecision true o n st true = .verifyTail := by
+  have h1 : ¬ (n < o) := by omega
+  have h2 : n ≠ o := by omega
+  unfold recheckDecision
+  simp [h1, h2]
+
+/-! ### 11. RFC3339 profile and JSON integer bounds -/
+
+def isLeap (y : Nat) : Bool := y % 4 == 0 && (y % 100 != 0 || y % 400 == 0)
+
+def daysInMonth (y m : Nat) : Nat :=
+  if m == 2 then (if isLeap y then 29 else 28)
+  else if m == 4 || m == 6 || m == 9 || m == 11 then 30 else 31
+
+def validCivil (y m d h mi s oh om : Nat) : Bool :=
+  decide (1 ≤ m ∧ m ≤ 12 ∧ 1 ≤ d ∧ d ≤ daysInMonth y m ∧
+    h ≤ 23 ∧ mi ≤ 59 ∧ s ≤ 59 ∧ oh ≤ 23 ∧ om ≤ 59)
+
+theorem rfc3339_leap_vectors :
+    validCivil 2024 2 29 23 59 59 23 59 = true ∧
+    validCivil 2023 2 29 0 0 0 0 0 = false ∧
+    validCivil 1900 2 29 0 0 0 0 0 = false ∧
+    validCivil 2000 2 29 0 0 0 0 0 = true ∧
+    validCivil 2024 1 1 23 59 60 0 0 = false ∧
+    validCivil 2024 1 1 0 0 0 24 0 = false ∧
+    validCivil 2024 1 1 0 0 0 0 60 = false := by
+  decide
+
+/-- Civil date to Unix seconds exactly as `parse_timestamp` computes it. -/
+def civilDays (y m d : Int) : Int :=
+  let year := if m ≤ 2 then y - 1 else y
+  let era := year / 400
+  let yoe := year - era * 400
+  let mp := if m ≤ 2 then m + 9 else m - 3
+  let doy := (153 * mp + 2) / 5 + d - 1
+  let doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+  era * 146097 + doe - 719468
+
+def unixSecs (y m d h mi s off : Int) : Int :=
+  civilDays y m d * 86400 + (h * 3600 + mi * 60 + s - off)
+
+/-- Four-digit years with any accepted offset stay far inside `i64`. -/
+theorem unixSecs_fits_i64 (y m d h mi s off : Int)
+    (hy0 : 0 ≤ y) (hy1 : y ≤ 9999) (hm0 : 1 ≤ m) (hm1 : m ≤ 12)
+    (hd0 : 1 ≤ d) (hd1 : d ≤ 31) (hh0 : 0 ≤ h) (hh1 : h ≤ 23)
+    (hmi0 : 0 ≤ mi) (hmi1 : mi ≤ 59) (hs0 : 0 ≤ s) (hs1 : s ≤ 59)
+    (ho0 : -86340 ≤ off) (ho1 : off ≤ 86340) :
+    -9223372036854775808 ≤ unixSecs y m d h mi s off ∧
+      unixSecs y m d h mi s off < 9223372036854775808 := by
+  unfold unixSecs civilDays
+  by_cases hm : m ≤ 2 <;> simp only [hm, ite_true, ite_false] <;> omega
+
+def u64Max : Nat := 18446744073709551615
+
+/-- The checked accumulate step of `json_unsigned_integer`. -/
+def accumDigit (v d : Nat) : Option Nat :=
+  if v > (u64Max - d) / 10 then none else some (v * 10 + d)
+
+theorem accumDigit_some_iff (v d r : Nat) (hd : d < 10) :
+    accumDigit v d = some r ↔ r = v * 10 + d ∧ v * 10 + d ≤ u64Max := by
+  unfold accumDigit u64Max
+  split <;> simp <;> omega
+
+def parseDigits : Nat → List Nat → Option Nat
+  | v, [] => some v
+  | v, d :: ds => (accumDigit v d).bind (fun v' => parseDigits v' ds)
+
+theorem parseDigits_le_max (ds : List Nat) (hd : ∀ d ∈ ds, d < 10) :
+    ∀ v r, v ≤ u64Max → parseDigits v ds = some r → r ≤ u64Max := by
+  induction ds with
+  | nil => intro v r hv h; simp [parseDigits] at h; omega
+  | cons d rest ih =>
+    intro v r hv h
+    simp only [parseDigits, Option.bind_eq_some_iff] at h
+    obtain ⟨v', hv', hr⟩ := h
+    have := (accumDigit_some_iff v d v' (hd d (List.mem_cons_self))).mp hv'
+    exact ih (fun x hx => hd x (List.mem_cons_of_mem _ hx)) v' r (by rw [this.1]; exact this.2) hr
+
+def digitsOf (s : String) : Option (List Nat) :=
+  s.toList.mapM (fun c => if c.isDigit then some (c.toNat - 48) else none)
+
+/-- `json_unsigned_integer`: nonempty, no leading zero, digits only (so no
+sign, fraction or exponent), checked against the u64 maximum. -/
+def jsonUnsigned (s : String) : Option Nat :=
+  if s.isEmpty then none
+  else if s.length > 1 && s.front == '0' then none
+  else (digitsOf s).bind (parseDigits 0)
+
+theorem json_unsigned_vectors :
+    jsonUnsigned "18446744073709551615" = some u64Max ∧
+    jsonUnsigned "18446744073709551616" = none ∧
+    jsonUnsigned "1e3" = none ∧ jsonUnsigned "01" = none ∧
+    jsonUnsigned "-1" = none ∧ jsonUnsigned "" = none ∧ jsonUnsigned "0" = some 0 := by
+  decide
 
 end UsageSources

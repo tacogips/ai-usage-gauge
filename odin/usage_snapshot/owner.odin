@@ -397,11 +397,10 @@ validate_calendar :: proc(owner: ^Owner, req: Request) -> Error {
 	{
 		cursor := table_start
 		for seg in req.offsets {
-			if !W.instant_less(seg.end, table_end) || W.instant_less(cursor, seg.end) {
-				if W.instant_less(cursor, seg.start) && W.instant_less(cursor, table_end) &&
-				   W.instant_less(seg.start, table_end) {
-					return .InvalidCalendar
-				}
+			// A gap before this segment is fatal even when the segment itself
+			// starts at or beyond table_end (B-22a).
+			if W.instant_less(cursor, seg.start) && W.instant_less(cursor, table_end) {
+				return .InvalidCalendar
 			}
 			if W.instant_less(cursor, seg.end) {
 				cursor = seg.end

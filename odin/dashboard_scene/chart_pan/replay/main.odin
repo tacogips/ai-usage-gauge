@@ -43,8 +43,28 @@ matches :: proc(s: ^State,row: q.Row) -> bool {
 	       s.pan.held==held && s.pan.last==last && s.pan.edge==edge
 }
 
+// Vectors mirrored by Chart.lean negative_vectors: a negative limit is
+// clamped to zero, so every move pins the position at zero.
+negative_limit_vectors :: proc() -> bool {
+	st: p.State
+	pos,period := p.step(&st,100,-5,.Wheel,-50)
+	if pos != 0 {return false}
+	pos,_ = p.step(&st,0,-5,.Wheel,3)
+	if pos != 0 {return false}
+	pos,_ = p.step(&st,100,0,.Wheel,7)
+	if pos != 0 {return false}
+	st = {}
+	_,_ = p.step(&st,0,-5,.Down,0)
+	pos,period = p.step(&st,0,-5,.Drag,-50000)
+	return pos == 0 && period == 1
+}
+
 main :: proc() {
 	if len(os.args)<2 {os.exit(2)}
+	if !negative_limit_vectors() {
+		fmt.eprintln("negative limit vectors failed")
+		os.exit(1)
+	}
 	model := q.Model(State){selector="op",matches=matches}
 	model.actions = make(type_of(model.actions))
 	defer delete(model.actions)

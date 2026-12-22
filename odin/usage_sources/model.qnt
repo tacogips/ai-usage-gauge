@@ -43,6 +43,15 @@ module usage_sources {
     else if (stamps) "Reuse"
     else "Rescan"
 
+  // H4: post-read recheck. Equal size needs matching stamps; replacement or
+  // shrink always rejects; strict growth rejects unless the host declared the
+  // file append-only, in which case the retained tail is verified next.
+  pure def recheck(same_file: bool, old_size: int, new_size: int, stamps: bool, eligible: bool): str =
+    if (not(same_file) or new_size < old_size) "Changed"
+    else if (new_size == old_size) (if (stamps) "Accept" else "Changed")
+    else if (eligible) "Verify_Tail"
+    else "Changed"
+
   // I2: bytes before LF count against the limit (CR included); at limit+1 the
   // row discards through LF and is counted oversized once.
   pure def frame_step(len: int, disc: bool, byte: str): str =
@@ -314,7 +323,15 @@ module usage_sources {
   // NOTE: u64-max conservation cases live in boundaries_run (Rust simulator
   // only); TLC rejects integers above its native range, so `safe` keeps
   // only TLC-representable bounds.
-  val safe = offsetsOk and genOk and sessionOk and winnerOk and
+  val recheckOk =
+    recheck(true, 8, 8, true, false) == "Accept" and
+    recheck(true, 8, 8, false, true) == "Changed" and
+    recheck(false, 8, 8, true, true) == "Changed" and
+    recheck(true, 8, 7, true, true) == "Changed" and
+    recheck(true, 8, 9, true, false) == "Changed" and
+    recheck(true, 8, 9, false, true) == "Verify_Tail" and
+    recheck(false, 8, 9, true, true) == "Changed"
+  val safe = offsetsOk and genOk and sessionOk and winnerOk and recheckOk and
     conservation(0, 0) and conservation(10, 3) and conservation(3, 10) and
     conservation(1000000, 999999) and uncached(1000000, 0) == 1000000 and
     checkpoint(true, true, true, true, 5, 8, 8, true) == "Reuse" and
@@ -399,4 +416,17 @@ module usage_sources {
     init.then(doOverflow(9, 5))
       .expect(st.res == "Overflow" and st.complete == 0 and st.observed == 0 and st.gen == 0 and
         checkpoint(true, true, true, true, 9, 5, 5, true) == "Rescan")
+
+  // H4: attempt-private retry cache publishes nothing; a failed attempt is a
+  // rollback and only the final commit changes committed state.
+  run recheck_run =
+    init.then(doFrame("a")).then(doFrame("\n")).then(doPublish).then(doRollback)
+      .expect(recheck(true, 8, 8, true, false) == "Accept" and
+        recheck(true, 8, 8, false, true) == "Changed" and
+        recheck(false, 8, 8, true, true) == "Changed" and
+        recheck(true, 8, 7, true, true) == "Changed" and
+        recheck(true, 8, 9, true, false) == "Changed" and
+        recheck(true, 8, 9, false, true) == "Verify_Tail" and
+        recheck(false, 8, 9, true, true) == "Changed" and
+        st.gen == 1 and st.committed_gen == 1)
 }

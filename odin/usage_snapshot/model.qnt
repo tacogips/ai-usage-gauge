@@ -284,6 +284,30 @@ module usage_snapshot {
       pending_rate: s.pending_rate, op_status: status, op_kind: 0 },
   }
 
+  // Fresh supply whose observed_through regresses below the mark's cutoff
+  // (gen > mark) or differs at an equal generation: mark_ok with
+  // regressing = true / equal_same = false rejects it (N4 fence). The replay
+  // driver supplies observed_through = now - 1h for op_kind == 1.
+  action doSupplyRejectCutoff(machine: str, gen: int): bool = all {
+    not(st.destroyed),
+    st.pending != 0,
+    machine == "a" or machine == "b",
+    val tmark = if (machine == "a") st.gen_a else st.gen_b
+    all {
+      tmark != 0,
+      gen >= tmark,
+      not(mark_ok(tmark != 0, tmark, gen, true, true, false)),
+      val s = st
+      st' = {
+        next_serial: s.next_serial, pending: 0, published: s.published,
+        destroyed: s.destroyed, gen_a: s.gen_a, gen_b: s.gen_b, res: "FinishFail",
+        op_serial: s.pending, op_machine: machine, op_gen: gen,
+        status_a: s.status_a, status_b: s.status_b, disp: s.disp,
+        pending_disp: s.pending_disp, rate_rev: s.rate_rev,
+        pending_rate: s.pending_rate, op_status: "Fresh", op_kind: 1 },
+    },
+  }
+
   action doDestroy: bool = all {
     not(st.destroyed),
     val s = st
@@ -330,6 +354,10 @@ module usage_snapshot {
     doSupplyPublish("a", 1, "Fresh"),
     doSupplyNoData("a", 1, "Fresh"),
     doSupplyReject("a", 1, "Fresh"),
+    doSupplyRejectCutoff("a", 1),
+    doSupplyRejectCutoff("a", 2),
+    doSupplyRejectCutoff("b", 1),
+    doSupplyRejectCutoff("b", 2),
     doSupplyPublish("a", 2, "Fresh"),
     doSupplyNoData("a", 2, "Fresh"),
     doSupplyReject("a", 2, "Fresh"),
@@ -420,6 +448,16 @@ module usage_snapshot {
       .then(doBegin).then(doSupplyPublish("a", 2, "Fresh"))
       .then(doBegin).then(doSupplyReject("a", 1, "Fresh"))
       .expect(st.gen_a == 2 and st.res == "FinishFail" and st.published == 2)
+
+  run cutoff_regress_run =
+    init.then(doBegin).then(doSupplyPublish("a", 1, "Fresh"))
+      .then(doBegin).then(doSupplyRejectCutoff("a", 2))
+      .expect(st.res == "FinishFail" and st.gen_a == 1 and st.published == 1 and st.op_kind == 1)
+
+  run cutoff_equal_gen_run =
+    init.then(doBegin).then(doSupplyPublish("a", 1, "Fresh"))
+      .then(doBegin).then(doSupplyRejectCutoff("a", 1))
+      .expect(st.res == "FinishFail" and st.gen_a == 1 and st.published == 1 and st.op_kind == 1)
 
   run recovery_run =
     init.then(doBegin).then(doSupplyPublish("a", 1, "Stale"))

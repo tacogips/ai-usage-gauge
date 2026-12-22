@@ -335,6 +335,11 @@ same_identity_s :: proc(a, b: S.Event) -> bool {
 // ---- bank builder with byte charging ----
 
 @(private)
+section_wanted :: #force_inline proc(m: Section_Mask, f: Section_Flag) -> bool {
+	return m == {} || f in m
+}
+
+@(private)
 Builder :: struct {
 	a:     mem.Allocator,
 	cap:   u64,
@@ -525,6 +530,7 @@ build_summary :: proc(
 	refs: []int,
 	req_start, req_end, eff_start, eff_end: W.Instant,
 	required_machines: []string,
+	want_details: bool,
 	scratch: mem.Allocator,
 	stop: S.Stop,
 ) -> (Summary, Error) {
@@ -613,10 +619,12 @@ build_summary :: proc(
 			free_totals_rows(&out, b.a)
 			return {}, perr
 		}
-		out.details, perr = build_partition_details(b, priced, refs, scratch, stop)
-		if perr != .None {
-			free_totals_rows(&out, b.a)
-			return {}, perr
+		if want_details {
+			out.details, perr = build_partition_details(b, priced, refs, scratch, stop)
+			if perr != .None {
+				free_totals_rows(&out, b.a)
+				return {}, perr
+			}
 		}
 	}
 	if berr := builder_error(b); berr != .None {
@@ -996,12 +1004,8 @@ build_graph :: proc(
 	if len(items_in) == 0 {
 		return nil, .None
 	}
-	items, err := make([]GraphItem, len(items_in), scratch)
-	if err != nil {
-		return nil, .AllocationFailure
-	}
-	defer delete(items, scratch)
-	copy(items, items_in)
+	// items_in is read-only here: no per-call copy of the GraphItem slice.
+	items := items_in
 	pos, e := W.make_indices(len(items), scratch)
 	if e != .None {
 		return nil, .AllocationFailure
@@ -1175,6 +1179,70 @@ free_detail_dyn :: proc(dyn: ^[dynamic]DetailRow, a: mem.Allocator) {
 		delete(dyn^)
 	}
 	dyn^ = {}
+}
+
+// ---- scratch byte budget (H1) ----
+
+@(private)
+Scratch_Meter :: struct {
+	inner:    mem.Allocator,
+	live:     u64,
+	cap:      u64,
+	exceeded: bool,
+}
+
+@(private)
+scratch_meter_allocator :: proc(m: ^Scratch_Meter) -> mem.Allocator {
+	return mem.Allocator{procedure = scratch_meter_proc, data = m}
+}
+
+@(private)
+scratch_meter_proc :: proc(
+	allocator_data: rawptr, mode: mem.Allocator_Mode,
+	size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location,
+) -> ([]byte, mem.Allocator_Error) {
+	m := cast(^Scratch_Meter)allocator_data
+	switch mode {
+	case .Alloc, .Alloc_Non_Zeroed:
+		if size > 0 && (u64(size) > m.cap || m.live > m.cap - u64(size)) {
+			m.exceeded = true
+			return nil, .Out_Of_Memory
+		}
+		p, err := m.inner.procedure(m.inner.data, mode, size, alignment, old_memory, old_size, loc)
+		if err == .None {
+			m.live += u64(size)
+		}
+		return p, err
+	case .Resize, .Resize_Non_Zeroed:
+		old := u64(old_size) if old_memory != nil else 0
+		if u64(size) > old {
+			grow := u64(size) - old
+			if grow > m.cap || m.live > m.cap - grow {
+				m.exceeded = true
+				return nil, .Out_Of_Memory
+			}
+		}
+		p, err := m.inner.procedure(m.inner.data, mode, size, alignment, old_memory, old_size, loc)
+		if err == .None {
+			m.live = m.live - min(m.live, old) + u64(size)
+		}
+		return p, err
+	case .Free:
+		p, err := m.inner.procedure(m.inner.data, mode, size, alignment, old_memory, old_size, loc)
+		if err == .None && old_memory != nil {
+			m.live -= min(m.live, u64(old_size))
+		}
+		return p, err
+	case .Free_All:
+		p, err := m.inner.procedure(m.inner.data, mode, size, alignment, old_memory, old_size, loc)
+		if err == .None {
+			m.live = 0
+		}
+		return p, err
+	case .Query_Features, .Query_Info:
+		return m.inner.procedure(m.inner.data, mode, size, alignment, old_memory, old_size, loc)
+	}
+	return nil, .Mode_Not_Implemented
 }
 
 @(private)
@@ -1387,18 +1455,17 @@ finish_inner :: proc(
 			for m in owner.marks {
 				if m.machine == inp.machine && m.epoch == inp.epoch {
 					is_fresh := inp.status == .Fresh
-					basis := m.fresh_observed if (is_fresh && m.has_fresh) else m.observed
 					since_now := binding.coverage.has_since
 					// B3: equal-generation identity is against the mark's
 					// last observed_through (m.observed), which a
-					// Historical Stale may have lowered; basis (Fresh
-					// high-water) still bounds increasing Fresh gens.
+					// Historical Stale may have lowered; the Fresh-only
+					// high-water (N4) still bounds increasing Fresh gens.
 					same_bounds := since_now == m.has_since &&
 						(!since_now || w_instant(binding.coverage.since) == m.since) &&
 						obs_w == m.observed
-					if !mark_accepts(true, m.generation, basis.secs, basis.nanos,
-						inp.view.generation, obs_w.secs, obs_w.nanos,
-						is_fresh, same_bounds) {
+					hw := Mark_HW{has_mark = true, gen = m.generation, obs = m.observed,
+						has_fresh = m.has_fresh, fresh_obs = m.fresh_observed}
+					if !hw_accepts(hw, is_fresh, inp.view.generation, obs_w, same_bounds) {
 						return {}, {}, {}, .InvalidInput
 					}
 					break
@@ -1496,13 +1563,7 @@ finish_inner :: proc(
 	defer if len(book_idx) > 0 {
 		delete(book_idx, scratch)
 	}
-	fb_idx, fbidx_err := sorted_rate_indices(fallback_table(), scratch)
-	if fbidx_err != .None {
-		return {}, {}, {}, fbidx_err
-	}
-	defer if len(fb_idx) > 0 {
-		delete(fb_idx, scratch)
-	}
+	fb_idx: []int // nil: fallback_data is pre-sorted at compile time
 	// Price history events for required admitted machines, in machine and
 	// supplied-event order.
 	priced_all: [dynamic]PricedEv
@@ -1714,10 +1775,14 @@ finish_inner :: proc(
 		// exact_event_cost cross-checks (selected, then active).
 		cfgs := [2][2]W.Instant{{sel_eff_start, sel_eff_end}, {act_eff_start, act_eff_end}}
 		for cfg in cfgs {
-			we, werr := W.exact_event_cost(hist_w, cfg[0], cfg[1], nil, scratch)
-			if werr != .None {
-				proj_err = map_w_error(werr)
-				break
+			when ODIN_TEST || ODIN_DEBUG {
+				// Debug/test-only cross-check against the W kernel; the
+				// release path keeps only the direct bounded re-sum below.
+				we, werr := W.exact_event_cost(hist_w, cfg[0], cfg[1], nil, scratch)
+				if werr != .None {
+					proj_err = map_w_error(werr)
+					break
+				}
 			}
 			direct: W.Decimal
 			for r in mi.history_dyn[:] {
@@ -1738,9 +1803,11 @@ finish_inner :: proc(
 			if proj_err != .None {
 				break
 			}
-			if direct != we {
-				proj_err = .InvalidInput
-				break
+			when ODIN_TEST || ODIN_DEBUG {
+				if direct != we {
+					proj_err = .InvalidInput
+					break
+				}
 			}
 		}
 		if proj_err != .None {
@@ -1894,6 +1961,9 @@ finish_inner :: proc(
 				break
 			}
 			for row, i in agg.daily {
+				if !section_wanted(req.sections, .Daily) {
+					break
+				}
 				if i % 1024 == 0 && stop_requested(stop) {
 					proj_err = .Cancelled
 					break
@@ -1920,7 +1990,7 @@ finish_inner :: proc(
 				}
 				bcharge(&b, u64(size_of(DailyRow)))
 			}
-			if proj_err == .None {
+			if proj_err == .None && section_wanted(req.sections, .Sessions) {
 				for row, i in agg.sessions {
 					if i % 1024 == 0 && stop_requested(stop) {
 						proj_err = .Cancelled
@@ -1964,7 +2034,7 @@ finish_inner :: proc(
 			}
 		}
 		// Blocks (review note 2: skip entirely for empty selection).
-		if W.instant_less(sel_eff_start, sel_eff_end) && len(mi.history_dyn[:]) > 0 {
+		if section_wanted(req.sections, .Blocks) && W.instant_less(sel_eff_start, sel_eff_end) && len(mi.history_dyn[:]) > 0 {
 			recs, berr := W.build_blocks(hist_w, sel_eff_start, sel_eff_end, scratch, scratch)
 			if berr != .None {
 				proj_err = map_w_error(berr)
@@ -2186,6 +2256,27 @@ finish_inner :: proc(
 	// Transfer ownership first, then sort in place: a sort scratch failure
 	// propagates as AllocationFailure with the whole bank freed (B2),
 	// never as silently unsorted rows.
+	// B-22b: charge unused [dynamic] capacity against max_bank_bytes.
+	bcharge(&b, u64(cap(daily_dyn) - len(daily_dyn)) * u64(size_of(DailyRow)))
+	bcharge(&b, u64(cap(sess_dyn) - len(sess_dyn)) * u64(size_of(SessionRow)))
+	bcharge(&b, u64(cap(blocks_dyn) - len(blocks_dyn)) * u64(size_of(BlockRow)))
+	if berr0 := builder_error(&b); berr0 != .None {
+		free_view(&out, a)
+		for r in daily_dyn { free_str_a(r.machine, a); free_str_a(r.agent, a); free_str_a(r.model, a) }
+		delete(daily_dyn)
+		for r in sess_dyn {
+			free_str_a(r.machine, a); free_str_a(r.agent, a); free_str_a(r.model, a)
+			free_opt(r.directory, a); free_opt(r.effort, a)
+		}
+		delete(sess_dyn)
+		for r in blocks_dyn {
+			free_str_a(r.machine, a)
+			for m in r.models { free_str_a(m, a) }
+			if len(r.models) > 0 { delete(r.models, a) }
+		}
+		delete(blocks_dyn)
+		return {}, {}, {}, berr0
+	}
 	out.daily = daily_dyn[:]
 	daily_dyn = {}
 	out.sessions = sess_dyn[:]
@@ -2210,7 +2301,11 @@ finish_inner :: proc(
 	graph_items.allocator = scratch
 	defer delete(graph_items)
 	graph_err: Error
+	want_graph := section_wanted(req.sections, .Hourly) || section_wanted(req.sections, .Six_Hour)
 	for r, gi in sel_all {
+		if !want_graph {
+			break
+		}
 		if gi % 1024 == 0 && stop_requested(stop) {
 			graph_err = .Cancelled
 			break
@@ -2255,7 +2350,11 @@ finish_inner :: proc(
 		free_view(&out, a)
 		return {}, {}, {}, graph_err
 	}
-	hourly_rows, gerr := build_graph(&b, graph_items[:], 3600, scratch, stop)
+	hourly_rows: []GraphRow
+	gerr: Error
+	if section_wanted(req.sections, .Hourly) {
+		hourly_rows, gerr = build_graph(&b, graph_items[:], 3600, scratch, stop)
+	}
 	if gerr != .None {
 		free_view(&out, a)
 		return {}, {}, {}, gerr
@@ -2265,7 +2364,11 @@ finish_inner :: proc(
 	// wall, but GraphRow.bucket must be day_start + floored6. build_graph
 	// stores item.bucket (hour bucket). Fix up after build by recomputing
 	// from date: find day start+ (wall_secs).
-	six_rows, gerr2 := build_graph(&b, graph_items[:], 21600, scratch, stop)
+	six_rows: []GraphRow
+	gerr2: Error
+	if section_wanted(req.sections, .Six_Hour) {
+		six_rows, gerr2 = build_graph(&b, graph_items[:], 21600, scratch, stop)
+	}
 	if gerr2 != .None {
 		free_view(&out, a)
 		return {}, {}, {}, gerr2
@@ -2283,21 +2386,25 @@ finish_inner :: proc(
 	// Summaries.
 	required_list := required_machines_dyn[:]
 	sel_sum, serr2 := build_summary(&b, machs, priced_all[:], sel_all[:],
-		req.sel_start, req.sel_end, sel_eff_start, sel_eff_end, required_list, scratch, stop)
+		req.sel_start, req.sel_end, sel_eff_start, sel_eff_end, required_list,
+		section_wanted(req.sections, .Details), scratch, stop)
 	if serr2 != .None {
 		free_view(&out, a)
 		return {}, {}, {}, serr2
 	}
 	out.selected = sel_sum
 	act_sum, serr3 := build_summary(&b, machs, priced_all[:], act_all[:],
-		act_sched_start, act_sched_end, act_eff_start, act_eff_end, required_list, scratch, stop)
+		act_sched_start, act_sched_end, act_eff_start, act_eff_end, required_list,
+		section_wanted(req.sections, .Details), scratch, stop)
 	if serr3 != .None {
 		// selected rows now owned by out; free_view handles both.
 		free_view(&out, a)
 		return {}, {}, {}, serr3
 	}
 	out.active = act_sum
-	out.budget = build_budget(req, out.active)
+	if section_wanted(req.sections, .Budget) {
+		out.budget = build_budget(req, out.active)
+	}
 	// Machine reasons: blank sessions in either summary set.
 	for &mi in machs {
 		blank := false
@@ -2384,15 +2491,16 @@ finish_inner :: proc(
 			}
 		}
 		if found_i >= 0 {
-			new_marks[found_i].generation = mi.input.view.generation
-			new_marks[found_i].observed = obs
+			hw := hw_update(Mark_HW{has_mark = true, gen = new_marks[found_i].generation,
+				obs = new_marks[found_i].observed, has_fresh = new_marks[found_i].has_fresh,
+				fresh_obs = new_marks[found_i].fresh_observed},
+				mi.input.status == .Fresh, mi.input.view.generation, obs)
+			new_marks[found_i].generation = hw.gen
+			new_marks[found_i].observed = hw.obs
 			new_marks[found_i].has_since = has_s
 			new_marks[found_i].since = since_v
-			// N4: only Fresh inputs advance the Fresh high-water cutoff.
-			if mi.input.status == .Fresh {
-				new_marks[found_i].fresh_observed = obs
-				new_marks[found_i].has_fresh = true
-			}
+			new_marks[found_i].fresh_observed = hw.fresh_obs
+			new_marks[found_i].has_fresh = hw.has_fresh
 		} else {
 			cloned_m, _ := clone_str_a(mi.binding.machine, a)
 			nm := mark{
@@ -2535,8 +2643,13 @@ finish :: proc(owner: ^Owner, ticket: Ticket, inputs: []Input, stop: S.Stop, scr
 	if sc.procedure == nil {
 		sc = owner.allocator
 	}
-	new_view, new_marks, new_book, err := finish_inner(owner, ticket, sr.req, inputs, sc, stop)
+	// H1 / B-10: enforce Limits.max_scratch_bytes with a byte-counting adapter.
+	meter := Scratch_Meter{inner = sc, cap = owner.limits.max_scratch_bytes}
+	new_view, new_marks, new_book, err := finish_inner(owner, ticket, sr.req, inputs, scratch_meter_allocator(&meter), stop)
 	if err != .None {
+		if meter.exceeded && err == .AllocationFailure {
+			return .LimitExceeded
+		}
 		return err
 	}
 	if stop_requested(stop) {

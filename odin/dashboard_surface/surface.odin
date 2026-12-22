@@ -86,7 +86,8 @@ decide :: proc(previous: State, sample: Sample, page: Page) -> Plan {
 // Straight-alpha clear for an accepted plan. Rejected or inconsistent
 // plans return the zero sentinel and are never submitted.
 straight :: proc(plan: Plan) -> [4]f32 {
-	if !plan.ok || !page_valid(plan.page) || plan.alpha_pct > 100 {
+	if !plan.ok || !page_valid(plan.page) || !sample_valid(plan.next.last) ||
+	   plan.alpha_pct == 0 || plan.alpha_pct > 100 || plan.alpha_pct != alpha_of(plan.next.last) {
 		return {}
 	}
 	rgb := DASHBOARD_RGB

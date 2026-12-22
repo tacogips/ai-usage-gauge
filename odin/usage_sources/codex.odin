@@ -19,28 +19,34 @@ CodexRow :: struct {
 @(private)
 decode_codex :: proc(line: string, scratch: []u8, depth: int) -> CodexRow {
  bad := CodexRow{kind = .Malformed}
- if len(scratch)/2 < len(line) || !json_object_valid(line, depth) { return bad }
+ if len(scratch)/2 < len(line) { return bad }
  keys := scratch[:len(line)]
  values := scratch[len(line):]
  used := 0
- raw, found, ok := json_field(line, "type", keys, depth)
+ line_names := [3]string{"type", "payload", "timestamp"}
+ line_slots: [3]Field_Slot
+ if !json_extract_fields(line, line_names[:], line_slots[:], keys, depth) { return bad }
+ raw, found, ok := slot_get(line_slots[0])
  if !ok || !found { return bad }
  kind, valid := json_decode_string(raw, values[used:])
  if !valid { return bad }
  used += len(kind)
  if kind != "session_meta" && kind != "turn_context" && kind != "event_msg" { return {kind = .Unrelated} }
  row: CodexRow
- payload, present, good := json_field(line, "payload", keys, depth)
- if !good || !present || !json_object_valid(payload, depth) { return bad }
+ payload, present, good := slot_get(line_slots[1])
+ if !good || !present || !json_is_object(payload) { return bad }
+ payload_names := [7]string{"type", "id", "cwd", "model", "effort", "rate_limits", "info"}
+ payload_slots: [7]Field_Slot
+ if !json_extract_fields(payload, payload_names[:], payload_slots[:], keys, depth) { return bad }
  if kind == "event_msg" {
-  raw, found, ok = json_field(payload, "type", keys, depth)
+  raw, found, ok = slot_get(payload_slots[0])
   if !ok { return bad }
   if !found || raw == "null" { return {kind = .Unrelated} }
   subtype, subtype_valid := json_decode_string(raw, values[used:])
   if !subtype_valid { return bad }
   if subtype != "token_count" { return {kind = .Unrelated} }
  }
- raw, found, ok = json_field(line, "timestamp", keys, depth)
+ raw, found, ok = slot_get(line_slots[2])
  if !ok || !found { return bad }
  stamp: string
  stamp, valid = json_decode_string(raw, values[used:])
@@ -49,13 +55,13 @@ decode_codex :: proc(line: string, scratch: []u8, depth: int) -> CodexRow {
  if !valid { return bad }
  used += len(stamp)
  if kind == "session_meta" {
-  raw, found, ok = json_field(payload, "id", keys, depth)
+  raw, found, ok = slot_get(payload_slots[1])
   if !ok { return bad }
   if found && raw != "null" {
    row.session, valid = json_decode_string(raw, values[used:]); if !valid { return bad }
    used += len(row.session)
   }
-  raw, found, ok = json_field(payload, "cwd", keys, depth)
+  raw, found, ok = slot_get(payload_slots[2])
   if !ok { return bad }
   if found && raw != "null" {
    row.directory, valid = json_decode_string(raw, values[used:]); if !valid { return bad }
@@ -66,13 +72,13 @@ decode_codex :: proc(line: string, scratch: []u8, depth: int) -> CodexRow {
   return row
  }
  if kind == "turn_context" {
-  raw, found, ok = json_field(payload, "model", keys, depth)
+  raw, found, ok = slot_get(payload_slots[3])
   if !ok { return bad }
   if found && raw != "null" {
    row.model, valid = json_decode_string(raw, values[used:]); if !valid { return bad }
    used += len(row.model)
   }
-  raw, found, ok = json_field(payload, "effort", keys, depth)
+  raw, found, ok = slot_get(payload_slots[4])
   if !ok { return bad }
   if found && len(raw) > 0 && raw[0] == '"' {
    effort: string
@@ -91,22 +97,28 @@ decode_codex :: proc(line: string, scratch: []u8, depth: int) -> CodexRow {
   row.kind = .Turn
   return row
  }
- row.quota = decode_quota(payload,row.timestamp,keys,depth)
- info, has_info, info_ok := json_field(payload, "info", keys, depth)
+ row.quota = decode_quota_limits(payload_slots[5],row.timestamp,keys,depth)
+ info, has_info, info_ok := slot_get(payload_slots[6])
  if !info_ok { return bad }
  if !has_info || info == "null" { return row }
- if !json_object_valid(info, depth) { return bad }
- last, has_last, last_ok := json_field(info, "last_token_usage", keys, depth)
- total, has_total, total_ok := json_field(info, "total_token_usage", keys, depth)
+ if !json_is_object(info) { return bad }
+ info_names := [2]string{"last_token_usage", "total_token_usage"}
+ info_slots: [2]Field_Slot
+ if !json_extract_fields(info, info_names[:], info_slots[:], keys, depth) { return bad }
+ last, has_last, last_ok := slot_get(info_slots[0])
+ total, has_total, total_ok := slot_get(info_slots[1])
  if !last_ok || !total_ok { return bad }
  if !has_last || last == "null" || !has_total || total == "null" { return row }
- if !json_object_valid(last, depth) || !json_object_valid(total, depth) { return bad }
+ if !json_is_object(last) || !json_is_object(total) { return bad }
  names := [5]string{"input_tokens", "cached_input_tokens", "output_tokens", "reasoning_output_tokens", "total_tokens"}
- for name, i in names {
-  raw, found, ok = json_field(last, name, keys, depth)
+ last_slots, total_slots: [5]Field_Slot
+ if !json_extract_fields(last, names[:], last_slots[:], keys, depth) { return bad }
+ if !json_extract_fields(total, names[:], total_slots[:], keys, depth) { return bad }
+ for i in 0..<5 {
+  raw, found, ok = slot_get(last_slots[i])
   if !ok { return bad }
   if found { row.last[i], valid = json_unsigned_integer(raw); if !valid { return bad } }
-  raw, found, ok = json_field(total, name, keys, depth)
+  raw, found, ok = slot_get(total_slots[i])
   if !ok { return bad }
   if found { row.total[i], valid = json_unsigned_integer(raw); if !valid { return bad } }
  }

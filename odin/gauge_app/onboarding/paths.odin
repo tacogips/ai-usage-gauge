@@ -38,6 +38,16 @@ stat_identity :: proc(st: p.stat_t) -> Identity {
 	return Identity{dev = u64(st.st_dev), ino = u64(st.st_ino)}
 }
 
+// Copy a path component into a caller-owned stack buffer as a C string, so
+// repeated checks never grow context.temp_allocator. False when it cannot fit
+// (longer than NAME_MAX).
+name_cstring :: proc(buf: []u8, s: string) -> (cstring, bool) {
+	if len(s) >= len(buf) { return nil, false }
+	copy(buf, s)
+	buf[len(s)] = 0
+	return cstring(raw_data(buf)), true
+}
+
 // Walk the canonical absolute path component by component. Directories are
 // opened with NOFOLLOW; the final component is examined with fstatat and
 // AT_SYMLINK_NOFOLLOW and is not opened.
@@ -59,7 +69,12 @@ check_regular_file :: proc(path: string, anchor: ^Anchor) -> (id: Identity, err:
 			_ = p.close(cur)
 			return {}, .Syntax
 		}
-		name := strings.clone_to_cstring(comp, context.temp_allocator)
+		name_buf: [256]u8
+		name, nok := name_cstring(name_buf[:], comp)
+		if !nok {
+			_ = p.close(cur)
+			return {}, .Syntax
+		}
 		if last {
 			st: p.stat_t
 			rc := p.fstatat(cur, name, &st, {.SYMLINK_NOFOLLOW})

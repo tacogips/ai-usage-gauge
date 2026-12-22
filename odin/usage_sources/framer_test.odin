@@ -117,3 +117,59 @@ test_buffered_framer_sample_all_lengths :: proc(t: ^testing.T) {
   }
  }
 }
+
+@(test)
+test_framer_span_matches_bytewise :: proc(t: ^testing.T) {
+ inputs := [?]string{"abc\ndef\n", "abcdefgh\nxy\n\n", "ab\r\ncd", "0123456789abcdef", "x\n"}
+ for limit in 1..=6 {
+  for input in inputs {
+   sb: [8]u8
+   sf: [8]u8
+   a := LineFramer{buffer = sb[:limit]}
+   b := LineFramer{buffer = sf[:limit]}
+   data := transmute([]u8)input
+   // Reference: one byte at a time.
+   ref_actions: [dynamic]FrameAction
+   ref_rows: [dynamic]string
+   defer delete(ref_actions)
+   defer delete(ref_rows)
+   for c in data {
+    act, row := framer_byte(&a, c)
+    if act == .Complete || act == .Oversized { append(&ref_actions, act); append(&ref_rows, fmt_clone(row)) }
+   }
+   got_actions: [dynamic]FrameAction
+   got_rows: [dynamic]string
+   defer delete(got_actions)
+   defer delete(got_rows)
+   i := 0
+   for i < len(data) {
+    if k := framer_span(&b, data[i:]); k > 0 { i += k; continue }
+    act, row := framer_byte(&b, data[i])
+    i += 1
+    if act == .Complete || act == .Oversized { append(&got_actions, act); append(&got_rows, fmt_clone(row)) }
+   }
+   testing.expect(t, len(ref_actions) == len(got_actions))
+   if len(ref_actions) == len(got_actions) {
+    for k in 0..<len(ref_actions) {
+     testing.expect(t, ref_actions[k] == got_actions[k] && ref_rows[k] == got_rows[k])
+    }
+   }
+   testing.expect(t, a.state == b.state && a.sample_count == b.sample_count && a.sample_next == b.sample_next && a.sample == b.sample)
+   for k in 0..<int(a.state.length) { testing.expect(t, a.buffer[k] == b.buffer[k]) }
+   for s in ref_rows { delete(s) }
+   for s in got_rows { delete(s) }
+  }
+ }
+}
+
+@(private)
+fmt_clone :: proc(row: []u8) -> string {
+ return string(append_bytes_clone(row))
+}
+
+@(private)
+append_bytes_clone :: proc(row: []u8) -> []u8 {
+ out := make([]u8, len(row))
+ copy(out, row)
+ return out
+}

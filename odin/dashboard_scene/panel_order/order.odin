@@ -7,6 +7,9 @@ Order :: struct {
 }
 Side :: enum u8 { Before, After, Left, Right }
 DEFAULT :: [4]Panel{.Overview, .Subscription, .Charts, .Detail}
+// Panels laid out right now. A pair that touches a hidden panel is not a
+// visible row, so gestures must ignore it exactly as layout_compute does.
+ALL_PANELS :: bit_set[Panel]{.Overview, .Subscription, .Charts, .Detail}
 Gesture :: struct { source, over: Panel, dragged: bool, side: Side }
 Action :: enum u8 { Down, Drag, Up, Cancel, Scroll }
 
@@ -25,8 +28,17 @@ resolve :: proc(o: Order) -> Order {
 	return o if valid(o) else Order{items=DEFAULT}
 }
 
-// The zero order is the default until the first successful drop.
-step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel, side := Side.Before) -> bool {
+// Item i shares a visible row with item i+1 (both among the first `live`
+// items and in `visible`).
+@(private)
+paired :: proc(o: Order, i, live: int, visible: bit_set[Panel]) -> bool {
+	return i >= 0 && i+1 < live && o.items[i] in o.left && o.items[i] in visible && o.items[i+1] in visible
+}
+
+// The zero order is the default until the first successful drop. `visible`
+// names the panels that layout currently shows; pairing with any other panel
+// is ignored when choosing the insertion point.
+step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel, side := Side.Before, visible := ALL_PANELS) -> bool {
 	switch action {
 	case .Down:
 		g^ = {source = target}
@@ -60,9 +72,13 @@ step :: proc(order: ^Order, g: ^Gesture, action: Action, target: Panel, side := 
 		if at < 0 || anchor < 0 {return false}
 		for i in at..<3 {o.items[i] = o.items[i+1]}
 		if at < anchor {anchor -= 1}
-		if anchor > 0 && o.items[anchor-1] in o.left {anchor -= 1}
-		full := o.items[anchor] in o.left
+		if paired(o, anchor-1, 3, visible) {anchor -= 1}
+		full := paired(o, anchor, 3, visible)
 		if !full {
+			// Drop pairing that only touched a hidden panel so the new
+			// neighbour never inherits it.
+			o.left -= {o.items[anchor]}
+			if anchor > 0 {o.left -= {o.items[anchor-1]}}
 			if side == .Left {o.left += {src}}
 			if side == .Right {o.left += {target}}
 		}

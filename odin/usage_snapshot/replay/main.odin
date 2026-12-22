@@ -10,6 +10,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:os"
 import "core:strconv"
+import "core:strings"
 import snap ".."
 import S "../../usage_sources"
 import W "../windows"
@@ -168,6 +169,110 @@ print_table :: proc() {
 	fin("f1", true, true, 2, 1)
 	fin("f2", false, false, 0, 1)
 	fin("f3", true, false, 0, 1)
+	print_hw_cases()
+	print_owner_cases()
+}
+
+// N4 sequences through the production Mark_HW rules (hw_accepts/hw_update).
+// Each step is (fresh, gen, obs, same_bounds); output is the accept bits then
+// the final Fresh-only cutoff ("-" when none).
+HW_Step :: struct { fresh: bool, gen: u64, obs: i64, same: bool }
+
+print_hw_cases :: proc() {
+	run :: proc(id: string, steps: []HW_Step) {
+		m: snap.Mark_HW
+		bits: [16]u8
+		n := 0
+		for s in steps {
+			obs := W.Instant{secs = s.obs}
+			// First accepted input creates the mark (no mark_accepts call in
+			// finish when no mark exists).
+			ok := true
+			if m.has_mark {
+				ok = snap.hw_accepts(m, s.fresh, s.gen, obs, s.same)
+			} else {
+				ok = s.gen > 0
+			}
+			bits[n] = '1' if ok else '0'
+			n += 1
+			if ok {
+				m = snap.hw_update(m, s.fresh, s.gen, obs)
+			}
+		}
+		fo := "-"
+		if m.has_fresh {
+			fo = fmt.tprintf("%d", m.fresh_obs.secs)
+		}
+		fmt.printfln("n4.%s=%s/%s/%d", id, string(bits[:n]), fo, m.obs.secs)
+	}
+	run("s0", []HW_Step{{true, 5, 100, true}, {false, 6, 50, true}, {true, 7, 60, true}})
+	run("s1", []HW_Step{{true, 5, 100, true}, {false, 6, 50, true}, {true, 7, 100, true}})
+	run("s2", []HW_Step{{true, 5, 100, true}, {false, 6, 50, true}, {true, 6, 50, true}, {true, 7, 60, true}})
+	run("s3", []HW_Step{{true, 5, 100, true}, {false, 5, 90, false}, {false, 5, 100, true}})
+	run("s4", []HW_Step{{false, 3, 40, true}, {true, 4, 30, true}, {true, 5, 29, true}})
+}
+
+Own_Op :: struct { finish: bool, a, b: int } // begin(rev=a, book=b) | finish(ticket idx = a)
+
+print_owner_cases :: proc() {
+	replay_tables()
+	book_entries := [2][]snap.RateEntry{
+		nil,
+		[]snap.RateEntry{{model = "m", input = 5}},
+	}
+	run :: proc(id: string, ops: []Own_Op, start_serial: u64, book_entries: [2][]snap.RateEntry) {
+		o: snap.Owner
+		if snap.init(&o, snap.default_limits(), context.allocator) != .None {
+			fmt.printfln("own.%s=init-failed", id)
+			return
+		}
+		defer snap.destroy(&o)
+		if start_serial != 0 {
+			o.next_serial = start_serial
+		}
+		tickets: [8]u64
+		nt := 0
+		out: [dynamic]string
+		out.allocator = context.temp_allocator
+		for op in ops {
+			if !op.finish {
+				req := make_req(i64(op.a), "Current")
+				req.rates.entries = book_entries[op.b]
+				tk, e := snap.begin(&o, req)
+				tickets[nt] = tk.serial
+				nt += 1
+				append(&out, "ok" if e == .None else "rejected")
+			} else {
+				inputs := []snap.Input{supply_input("a", "Fresh", 1), supply_input("b", "Fresh", 1)}
+				e := snap.finish(&o, snap.Ticket{serial = tickets[op.a]}, inputs, {}, context.temp_allocator)
+				res := "ok"
+				#partial switch e {
+				case .None: res = "ok"
+				case .StaleTicket: res = "staleTicket"
+				case .InvalidInput: res = "invalidInput"
+				case .InvalidRate: res = "invalidRate"
+				case: res = "other"
+				}
+				append(&out, res)
+			}
+		}
+		pub: u64 = 0
+		if v, verr := snap.view(&o); verr == .None {
+			pub = v.serial
+		}
+		fmt.printfln("own.%s=%s|pub=%d", id, strings.join(out[:], ",", context.temp_allocator), pub)
+	}
+	// Live-ticket supersession by a LOWER revision; stale finish leaves the
+	// replacement; the lower-rev finish rejects and preserves published.
+	run("s0", []Own_Op{{false, 5, 0}, {true, 0, 0}, {false, 6, 0}, {false, 4, 0}, {true, 1, 0}, {true, 2, 0}}, 0, book_entries)
+	// Equal revision, changed book: InvalidRate, published preserved.
+	run("s1", []Own_Op{{false, 5, 0}, {true, 0, 0}, {false, 5, 1}, {true, 1, 0}}, 0, book_entries)
+	// Equal revision, identical book: publishes.
+	run("s2", []Own_Op{{false, 5, 0}, {true, 0, 0}, {false, 5, 0}, {true, 1, 0}}, 0, book_entries)
+	// Superseded ticket cannot publish; replacement can.
+	run("s3", []Own_Op{{false, 1, 0}, {false, 1, 0}, {true, 0, 0}, {true, 1, 0}}, 0, book_entries)
+	// u64 serial exhaustion: the last serial is issued once, then refused.
+	run("s4", []Own_Op{{false, 1, 0}, {false, 1, 0}}, max(u64), book_entries)
 }
 
 // --- ITF trace replay through a real snap.Owner ---
@@ -295,13 +400,13 @@ parse_status :: proc(s: string) -> snap.InputStatus {
 	return .Fresh
 }
 
-supply_input :: proc(machine: string, status: string, gen: i64) -> snap.Input {
+supply_input :: proc(machine: string, status: string, gen: i64, obs_back_secs: i64 = 0) -> snap.Input {
 	if status == "Missing" {
 		return snap.Input{machine = machine, epoch = 1, status = .Missing}
 	}
 	return snap.Input{
 		machine = machine, epoch = 1, status = parse_status(status),
-		observed_through = S.Instant{secs = RNOW}, has_observed = true,
+		observed_through = S.Instant{secs = RNOW - obs_back_secs}, has_observed = true,
 		view = S.View{generation = u64(gen)},
 	}
 }
@@ -351,7 +456,8 @@ compare_after :: proc(owner: ^snap.Owner, cur: TState, path: string, idx: int) {
 }
 
 drive_supply :: proc(owner: ^snap.Owner, prev, cur: TState) -> snap.Error {
-	target := supply_input(cur.op_machine, cur.op_status, cur.op_gen)
+	// op_kind == 1: regressing/different observed_through (N4 cutoff fence).
+	target := supply_input(cur.op_machine, cur.op_status, cur.op_gen, 3600 if cur.op_kind == 1 else 0)
 	other_name := "b" if cur.op_machine == "a" else "a"
 	other_raw := prev.status_b if other_name == "b" else prev.status_a
 	other_status := "Fresh" if other_raw == "None" else other_raw

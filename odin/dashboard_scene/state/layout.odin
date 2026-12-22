@@ -149,6 +149,16 @@ shown :: proc(id: po.Panel, subscriptions: int, empty: bool) -> bool {
 	return !empty || id == .Overview
 }
 
+// Panels that layout_compute lays out for these inputs. Gesture reducers use
+// it so a drop commits exactly the row the preview showed.
+visible_panels :: proc(subscriptions: int, empty: bool) -> bit_set[po.Panel] {
+	v: bit_set[po.Panel]
+	for id in po.DEFAULT {
+		if shown(id, subscriptions, empty) {v += {id}}
+	}
+	return v
+}
+
 @(private)
 place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int) -> i64 {
 	left, cw := x+16, width-32

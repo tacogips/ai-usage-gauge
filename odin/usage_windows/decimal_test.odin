@@ -205,3 +205,26 @@ test_bigint_basics :: proc(t: ^testing.T) {
 	testing.expect(t, ok3, "2^200 fits")
 	testing.expect(t, !big_is_zero(prod), "nonzero")
 }
+
+@(test)
+test_decimal_cmp_same_scale_fast_path :: proc(t: ^testing.T) {
+	max96 := Decimal{mag = (u128(1) << 96) - 1}
+	cases := []struct {
+		a, b: Decimal,
+		want: int,
+	} {
+		{Decimal{}, Decimal{neg = true}, 0},
+		{Decimal{mag = 5, scale = 2}, Decimal{mag = 5, scale = 2}, 0},
+		{Decimal{mag = 5, scale = 2, neg = true}, Decimal{mag = 2, scale = 2, neg = true}, -1},
+		{Decimal{mag = 2, scale = 2, neg = true}, Decimal{mag = 5, scale = 2, neg = true}, 1},
+		{Decimal{mag = 2, scale = 2}, Decimal{mag = 5, scale = 2}, -1},
+		{Decimal{mag = 5, scale = 2}, Decimal{mag = 2, scale = 2}, 1},
+		{max96, Decimal{mag = max96.mag - 1}, 1},
+		{Decimal{mag = max96.mag - 1}, max96, -1},
+		{Decimal{mag = 5, scale = 2, neg = true}, Decimal{mag = 2, scale = 2}, -1},
+		{Decimal{mag = 50, scale = 1}, Decimal{mag = 5, scale = 0}, 0},
+	}
+	for c, i in cases {
+		testing.expectf(t, decimal_cmp(c.a, c.b) == c.want, "case %d: got %d want %d", i, decimal_cmp(c.a, c.b), c.want)
+	}
+}

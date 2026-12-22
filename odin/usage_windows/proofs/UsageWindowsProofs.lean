@@ -265,9 +265,124 @@ theorem zero_weight_all_on_final (c : Int) (n : Nat) :
 
 /-- Summing a projection by groups equals summing the input: partition the
 costs into groups and add group totals. Stated for a two-way split, which
-the induction above extends to any number of groups. -/
+the n-way theorem `group_conservation_nway` below generalizes. -/
 theorem group_conservation (xs : List Int) (p : Int → Bool) :
     (splitSel p xs).1.sum + (splitSel p xs).2.sum = xs.sum :=
   splitSel_conserves p xs
+
+/-- Total of the rows whose key is `g`. Rows are `(key, cost)` pairs. -/
+def groupTotal (g : Nat) : List (Nat × Int) → Int
+  | [] => 0
+  | (k, v) :: rest => (if k = g then v else 0) + groupTotal g rest
+
+/-- Total of all costs, ignoring keys. -/
+def rowsTotal : List (Nat × Int) → Int
+  | [] => 0
+  | (_, v) :: rest => v + rowsTotal rest
+
+theorem sum_map_zero_of_ge (n k : Nat) (v : Int) (h : n ≤ k) :
+    ((List.range n).map (fun g => if k = g then v else 0)).sum = 0 := by
+  induction n with
+  | zero => simp
+  | succ n ih =>
+    rw [List.range_succ, List.map_append, List.sum_append]
+    have h1 := ih (by omega)
+    have h2 : ¬ k = n := by omega
+    simp [h1, h2]
+
+theorem sum_ite_range (n k : Nat) (v : Int) (h : k < n) :
+    ((List.range n).map (fun g => if k = g then v else 0)).sum = v := by
+  induction n with
+  | zero => omega
+  | succ n ih =>
+    rw [List.range_succ, List.map_append, List.sum_append]
+    by_cases hk : k < n
+    · have h1 := ih hk
+      have h2 : ¬ k = n := by omega
+      simp [h1, h2]
+    · have hkn : k = n := by omega
+      subst hkn
+      have h1 := sum_map_zero_of_ge k k v (Nat.le_refl k)
+      rw [h1]; simp
+
+/-- n-way key-partition conservation: when every key is below `n`, adding
+the totals of the `n` key groups recovers the total of all rows. -/
+theorem group_conservation_nway (n : Nat) (rows : List (Nat × Int))
+    (hk : ∀ r ∈ rows, r.1 < n) :
+    ((List.range n).map (fun g => groupTotal g rows)).sum = rowsTotal rows := by
+  induction rows with
+  | nil =>
+    simp [groupTotal, rowsTotal]
+    induction n with
+    | zero => simp
+    | succ m ihm =>
+      rw [List.range_succ, List.map_append, List.sum_append]
+      simp [ihm]
+  | cons r rest ih =>
+    obtain ⟨k, v⟩ := r
+    have hk' : ∀ r ∈ rest, r.1 < n := fun r hr => hk r (List.mem_cons_of_mem _ hr)
+    have hkn : k < n := hk (k, v) (List.mem_cons_self ..)
+    have ih' := ih hk'
+    have step : ∀ m : Nat,
+        ((List.range m).map (fun g => groupTotal g ((k, v) :: rest))).sum =
+          ((List.range m).map (fun g => if k = g then v else 0)).sum +
+            ((List.range m).map (fun g => groupTotal g rest)).sum := by
+      intro m
+      induction m with
+      | zero => simp
+      | succ m ihm =>
+        rw [List.range_succ, List.map_append, List.sum_append, ihm]
+        simp only [List.map_append, List.sum_append, List.map_cons, List.map_nil,
+          List.sum_cons, List.sum_nil, groupTotal]
+        omega
+    rw [step, sum_ite_range n k v hkn, ih']
+    simp [rowsTotal]
+
+/-- A fully conserved allocation leaves a zero residual. -/
+theorem residual_zero_of_conserved (c : Int) (prev : List Int) (h : prev.sum = c) :
+    residual c prev = 0 := by
+  unfold residual; omega
+
+/-- Any share function over any weight list, closed by the residual row,
+recovers the cached cost exactly (n-way allocation conservation). -/
+theorem allocation_nway_conserves (c : Int) (ws : List Int) (f : Int → Int) :
+    ((ws.map f) ++ [residual c (ws.map f)]).sum = c :=
+  allocation_sums_to_cached c (ws.map f)
+
+/-! ### Exact versus InexactCost quotients
+
+`decimal_mul_div c w r` is `c * w / r` as a finite decimal. It succeeds
+exactly when some power of ten makes `r` divide `c * w`; otherwise the
+Odin code returns `InexactCost`. -/
+
+/-- `c * w / r` has a finite decimal expansion. -/
+def FiniteQuotient (c w r : Nat) : Prop := ∃ k : Nat, r ∣ c * w * 10 ^ k
+
+/-- Divisible quotients are exact (with zero extra decimal places). -/
+theorem exact_of_dvd (c w r : Nat) (h : r ∣ c * w) : FiniteQuotient c w r :=
+  ⟨0, by simpa using h⟩
+
+/-- Dividing by a power of ten is always exact. -/
+theorem exact_pow_ten (c w k : Nat) : FiniteQuotient c w (10 ^ k) :=
+  ⟨k, ⟨c * w, Nat.mul_comm _ _⟩⟩
+
+theorem pow_ten_mod_three (k : Nat) : 10 ^ k % 3 = 1 := by
+  induction k with
+  | zero => decide
+  | succ k ih => rw [Nat.pow_succ]; omega
+
+/-- Share `1/3` of any unit cost is inexact: no power of ten is divisible
+by three, so the Odin kernel must report `InexactCost`. -/
+theorem one_third_inexact : ¬ FiniteQuotient 1 1 3 := by
+  rintro ⟨k, hk⟩
+  have h := pow_ten_mod_three k
+  have := Nat.mod_eq_zero_of_dvd (by simpa using hk)
+  omega
+
+/-- Exact (`FiniteQuotient`) shares of a cached cost that sum to the cost
+leave nothing for the residual, so exact division conserves cached cost. -/
+theorem exact_shares_conserve (c : Int) (shares : List Int) (h : shares.sum = c) :
+    (shares ++ [residual c shares]).sum = c ∧ residual c shares = 0 :=
+  ⟨allocation_sums_to_cached c shares, residual_zero_of_conserved c shares h⟩
 
 end UsageWindows

@@ -1844,8 +1844,8 @@ test_ag1_present_empty_duplicate_and_full_conservation :: proc(t: ^testing.T) {
 
 @(test)
 test_pr1_all_fallback_pairs_and_revision_repricing :: proc(t: ^testing.T) {
-	// All 52 compiled fallback pairs, input and output lanes at 1M tokens.
-	testing.expect_value(t, len(fallback_data), 52)
+	// All 55 compiled fallback pairs, input and output lanes at 1M tokens.
+	testing.expect_value(t, len(fallback_data), 55)
 	empty := RateBook{revision = 1}
 	for entry in fallback_data {
 		pin, _ := price_event(.Claude, entry.model, 0, 1_000_000, 0, 0, 0, 0, 0, empty, context.temp_allocator)
@@ -2856,4 +2856,110 @@ test_b3_block_carries_incomplete_coverage_reason :: proc(t: ^testing.T) {
 		testing.expect(t, v.blocks[0].quality == .Partial, "b3 block downgraded partial")
 		testing.expect(t, (v.blocks[0].reasons & Reason_IncompleteCoverage) != 0, "b3 block carries incomplete reason")
 	}
+}
+
+
+// ---- odin-audit-resolution additions ----
+
+@(test)
+test_fallback_table_sorted_and_current_models :: proc(t: ^testing.T) {
+	for i in 1 ..< len(fallback_data) {
+		testing.expect(t, fallback_data[i - 1].model < fallback_data[i].model, "fallback_data strictly byte-sorted")
+	}
+	empty := RateBook{revision = 1}
+	for m in ([]string{"claude-opus-5-6", "claude-sonnet-5-6", "claude-3-5-sonnet-20241022", "Claude-Opus-5-6"}) {
+		p, e := price_event(.Claude, m, 0, 1000, 0, 0, 0, 0, 0, empty, context.temp_allocator)
+		testing.expect(t, e == .None && !p.unpriced && !p.estimated && p.cost.mag != 0, "current model priced exactly")
+	}
+}
+
+@(test)
+test_zero_token_events_are_exact_zero :: proc(t: ^testing.T) {
+	empty := RateBook{revision = 1}
+	for m in ([]string{"<synthetic>", "unknown", "no-such-model", "claude-sonnet-4"}) {
+		p, e := price_event(.Claude, m, 0, 0, 0, 0, 0, 0, 0, empty, context.temp_allocator)
+		testing.expect(t, e == .None && !p.unpriced && !p.estimated && p.cost.mag == 0, "all-zero tokens exact $0")
+	}
+	p, _ := price_event(.Claude, "<synthetic>", 0, 10, 0, 0, 0, 0, 0, empty, context.temp_allocator)
+	testing.expect(t, p.unpriced, "non-zero synthetic stays unpriced")
+	p2, _ := price_event(.Claude, "<synthetic>", 0, 0, 0, 0, 1, 0, 0, empty, context.temp_allocator)
+	testing.expect(t, p2.unpriced, "read-only synthetic stays unpriced")
+}
+
+@(test)
+test_calendar_gap_with_segment_beyond_table_rejected :: proc(t: ^testing.T) {
+	o := setup_owner(t)
+	defer destroy(&o)
+	days := utc_days(t, W.Date{year = 2024, month = 1, day = 1}, 3)
+	full := utc_offsets(days)
+	req := base_request(days, full, W.Instant{secs = jan1 + 36 * 3600}, {"m1"})
+	// Segment 0 covers only day 0; segment 1 starts past table_end.
+	last_end := days[len(days) - 1].end
+	segs := []W.OffsetSegment{
+		{start = days[0].start, end = days[0].end, offset_seconds = 0},
+		{start = W.Instant{secs = last_end.secs + 3600}, end = W.Instant{secs = last_end.secs + 7200}, offset_seconds = 0},
+	}
+	req.offsets = segs
+	_, err := begin(&o, req)
+	testing.expect(t, err == .InvalidCalendar, "gap before beyond-table segment rejected")
+}
+
+@(test)
+test_max_scratch_bytes_enforced :: proc(t: ^testing.T) {
+	lim := default_limits()
+	lim.max_scratch_bytes = 16 * 1024
+	o: Owner
+	testing.expect(t, init(&o, lim, context.allocator) == .None, "init")
+	defer destroy(&o)
+	days := utc_days(t, W.Date{year = 2024, month = 1, day = 1}, 3)
+	offs := utc_offsets(days)
+	now := jan1 + 36 * 3600
+	req := base_request(days, offs, W.Instant{secs = now}, {"m1"})
+	evs := make([]S.Event, 600, context.temp_allocator)
+	for i in 0 ..< len(evs) {
+		evs[i] = ev(.Claude, jan1 + 3600 + i64(i), "s", fmt_int(i), "", "claude-sonnet-4", 10, 1, 0, 0, 0, 0)
+	}
+	tk, berr := begin(&o, req)
+	testing.expect(t, berr == .None, "begin")
+	ferr := finish(&o, tk, []Input{fresh_input("m1", 1, 1, now, evs)}, {}, context.allocator)
+	testing.expect(t, ferr == .LimitExceeded, "tight scratch -> LimitExceeded")
+	_, verr := view(&o)
+	testing.expect(t, verr == .NoSnapshot, "nothing published")
+
+	// The same batch succeeds under a roomy budget.
+	o2 := setup_owner(t)
+	defer destroy(&o2)
+	tk2, _ := begin(&o2, req)
+	testing.expect(t, finish(&o2, tk2, []Input{fresh_input("m1", 1, 1, now, evs)}, {}, context.allocator) == .None, "roomy scratch ok")
+}
+
+@(test)
+test_section_mask_daily_only_matches_full :: proc(t: ^testing.T) {
+	days := utc_days(t, W.Date{year = 2024, month = 1, day = 1}, 3)
+	offs := utc_offsets(days)
+	now := jan1 + 36 * 3600
+	evs := []S.Event{
+		ev(.Claude, jan1 + 3600, "s1", "r1", "", "claude-sonnet-4", 100, 10, 0, 0, 0, 0),
+		ev(.Claude, jan1 + 7200, "s2", "r2", "", "claude-opus-4", 50, 5, 0, 0, 0, 0),
+	}
+	req := base_request(days, offs, W.Instant{secs = now}, {"m1"})
+	of := setup_owner(t)
+	defer destroy(&of)
+	tf, _ := begin(&of, req)
+	testing.expect(t, finish(&of, tf, []Input{fresh_input("m1", 1, 1, now, evs)}, {}, context.temp_allocator) == .None, "full")
+	vf, _ := view(&of)
+	req.sections = {.Daily}
+	od := setup_owner(t)
+	defer destroy(&od)
+	td, _ := begin(&od, req)
+	testing.expect(t, finish(&od, td, []Input{fresh_input("m1", 1, 1, now, evs)}, {}, context.temp_allocator) == .None, "daily")
+	vd, _ := view(&od)
+	testing.expect(t, len(vf.daily) > 0 && len(vf.sessions) > 0 && len(vf.hourly) > 0, "full has sections")
+	testing.expect_value(t, len(vd.daily), len(vf.daily))
+	for r, i in vf.daily {
+		testing.expect(t, r.date == vd.daily[i].date && r.model == vd.daily[i].model && r.totals == vd.daily[i].totals, "daily rows identical")
+	}
+	testing.expect(t, vd.selected.totals == vf.selected.totals && vd.active.totals == vf.active.totals, "totals identical")
+	testing.expect(t, len(vd.sessions) == 0 && len(vd.hourly) == 0 && len(vd.six_hour) == 0 && len(vd.blocks) == 0, "excluded sections empty")
+	testing.expect(t, len(vd.selected.details) == 0, "details excluded")
 }

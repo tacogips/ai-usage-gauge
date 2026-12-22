@@ -144,6 +144,24 @@ Binding :: struct {
 	coverage:     S.Coverage,
 }
 
+// Optional projection sections. The zero value of Request.sections means
+// ALL sections (existing callers are unaffected); a non-empty mask builds
+// only the named sections plus the mandatory machine rows, totals and
+// summaries.
+Section_Flag :: enum u8 {
+	Daily,
+	Sessions,
+	Hourly,
+	Six_Hour,
+	Blocks,
+	Budget,
+	Details,
+}
+
+Section_Mask :: bit_set[Section_Flag;u16]
+
+ALL_SECTIONS :: Section_Mask{.Daily, .Sessions, .Hourly, .Six_Hour, .Blocks, .Budget, .Details}
+
 Request :: struct {
 	now:           W.Instant,
 	cycle:         W.Cycle,
@@ -159,6 +177,7 @@ Request :: struct {
 	disposition:   Disposition,
 	bindings:      []Binding,
 	selectors:     []W.MachineSelector,
+	sections:      Section_Mask, // {} == ALL_SECTIONS
 }
 
 Ticket :: struct {
@@ -372,6 +391,40 @@ mark_accepts :: proc(
 		return new_observed_nanos >= mark_observed_nanos
 	}
 	return true
+}
+
+// High-water state of one (machine, epoch) mark as seen by the pure rules
+// (mirrors Verified.lean HighWaterMark). Production finish builds this from
+// its stored mark and calls hw_accepts / hw_update, so the differential
+// oracle exercises the very code that publishes.
+Mark_HW :: struct {
+	has_mark:  bool,
+	gen:       u64,
+	obs:       W.Instant, // last accepted observed_through
+	has_fresh: bool,
+	fresh_obs: W.Instant, // Fresh-only high-water cutoff (N4)
+}
+
+// N4: Fresh inputs are fenced against the Fresh-only cutoff when one exists.
+hw_accepts :: proc(m: Mark_HW, fresh: bool, gen: u64, obs: W.Instant, same_bounds: bool) -> bool {
+	basis := m.fresh_obs if (fresh && m.has_fresh) else m.obs
+	return mark_accepts(m.has_mark, m.gen, basis.secs, basis.nanos, gen, obs.secs, obs.nanos, fresh, same_bounds)
+}
+
+// Update after an accepted non-Missing input: only Fresh advances the Fresh
+// cutoff and it never lowers it.
+hw_update :: proc(m: Mark_HW, fresh: bool, gen: u64, obs: W.Instant) -> Mark_HW {
+	out := m
+	out.has_mark = true
+	out.gen = gen
+	out.obs = obs
+	if fresh {
+		if !out.has_fresh || W.instant_less(out.fresh_obs, obs) {
+			out.fresh_obs = obs
+		}
+		out.has_fresh = true
+	}
+	return out
 }
 
 gcd_u128 :: proc(a, b: u128) -> u128 {

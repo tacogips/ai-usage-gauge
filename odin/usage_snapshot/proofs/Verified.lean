@@ -741,21 +741,19 @@ theorem antigravity_cutoff_equiv (t : Instant) (cutoff : Int) :
   · simp [h]
   · simp [h]
 
-/-- Interval clipping to `now` (in flat nanoseconds). -/
+/-- Interval clipping to `now` (in flat nanoseconds). Mirrors Odin
+`clip_interval`: `end' = min end now`, raised to `start` when below it, so a
+reversed input (`end_ < start`) collapses to `(start, start)` (audit L4). -/
 def clipInterval (start end_ now : Int) : Int × Int :=
-  if now ≤ start then (start, start)
-  else (start, min end_ now)
+  (start, max start (min end_ now))
 
-theorem clipInterval_valid (start end_ now : Int) (h : start ≤ end_) :
+theorem clipInterval_valid (start end_ now : Int) :
     (clipInterval start end_ now).1 ≤ (clipInterval start end_ now).2 ∧
-    (start ≤ now → (clipInterval start end_ now).2 ≤ now) ∧
-    (now ≤ start → (clipInterval start end_ now).1 = (clipInterval start end_ now).2) := by
+    (start ≤ now → start ≤ end_ → (clipInterval start end_ now).2 ≤ now) ∧
+    (now ≤ start → (clipInterval start end_ now).1 = (clipInterval start end_ now).2) ∧
+    (end_ < start → (clipInterval start end_ now).2 = start) := by
   unfold clipInterval
-  split
-  · rename_i hns
-    exact ⟨by omega, fun _ => by omega, fun _ => rfl⟩
-  · rename_i hns
-    exact ⟨by omega, fun _ => by omega, fun hcontra => absurd hcontra hns⟩
+  refine ⟨?_, ?_, ?_, ?_⟩ <;> simp only [Int.max_def, Int.min_def] <;> split <;> split <;> omega
 
 /-- Abstract 5-hour block state over flat nanosecond timestamps. -/
 structure BlockAcc where
@@ -892,15 +890,26 @@ theorem costQuality_preserves_unavailable (u e : Nat) :
 
 /-! ### 5. I1 / PF1 — Ticket fencing, high-water marks, rate revisions & rollback -/
 
+/-- Per `(machine, epoch)` mark. `obs` is the last accepted `observed_through`
+(a Historical `Stale` input may lower it); `freshObserved` is the high-water
+cutoff of accepted `Fresh` inputs only (N4), valid when `hasFresh`. -/
 structure HighWaterMark where
-  hasMark : Bool
-  gen     : Nat
-  obs     : Int
+  hasMark       : Bool
+  gen           : Nat
+  obs           : Int
+  hasFresh      : Bool
+  freshObserved : Int
   deriving DecidableEq, Repr
 
+def HighWaterMark.empty : HighWaterMark :=
+  { hasMark := false, gen := 0, obs := 0, hasFresh := false, freshObserved := 0 }
+
+/-- `rateBook` is an abstract content identity: two books are equal iff their
+identities are equal (Odin `books_equal`). -/
 structure PendingReq where
-  serial  : Nat
-  rateVer : Nat
+  serial   : Nat
+  rateVer  : Nat
+  rateBook : Nat
   deriving DecidableEq, Repr
 
 structure PublishedBank (B : Type) where
@@ -909,34 +918,45 @@ structure PublishedBank (B : Type) where
   payload : B
   deriving DecidableEq, Repr
 
+def U64_MAX : Nat := 18446744073709551615
+
 structure OwnerState (K B : Type) where
-  initialized : Bool
-  nextSerial  : Nat
-  pending     : Option PendingReq
-  published   : Option (PublishedBank B)
-  marks       : K → HighWaterMark
-  lastRateVer : Nat
+  initialized  : Bool
+  exhausted    : Bool
+  nextSerial   : Nat
+  pending      : Option PendingReq
+  published    : Option (PublishedBank B)
+  marks        : K → HighWaterMark
+  lastRateVer  : Nat
+  lastRateBook : Nat
 
 inductive OpResult where
   | ok
   | invalidState
   | staleTicket
   | rejected
+  | invalidInput
+  | invalidRate
   deriving DecidableEq, Repr
 
-/-- `begin`: validate rate version monotonicity, supersede pending ticket, and
-allocate a strictly increasing nonzero serial. Failed `begin` mutates nothing. -/
-def beginOp (st : OwnerState K B) (rateVer : Nat) (valid : Bool) :
+/-- `begin`: refuse after serial exhaustion, validate shapes (`valid`) and a
+nonzero rate revision, supersede ANY live pending ticket (even one carrying a
+lower revision or a different book -- revision ordering is enforced only at
+`finish`), and allocate a strictly increasing nonzero serial. The last serial
+`U64_MAX` is issued once and marks the owner exhausted. Failed `begin`
+mutates nothing. -/
+def beginOp (st : OwnerState K B) (rateVer rateBook : Nat) (valid : Bool) :
     OwnerState K B × Option Nat × OpResult :=
   if !st.initialized then
     (st, none, .invalidState)
-  else if !valid || rateVer == 0 || rateVer < st.lastRateVer then
+  else if st.exhausted || !valid || rateVer == 0 then
     (st, none, .rejected)
   else
     let s := st.nextSerial + 1
     ({ st with
         nextSerial := s
-        pending := some { serial := s, rateVer := rateVer } },
+        exhausted := decide (s = U64_MAX)
+        pending := some { serial := s, rateVer := rateVer, rateBook := rateBook } },
      some s, .ok)
 
 /-- `cancel`: consume only the matching pending ticket. -/
@@ -952,32 +972,45 @@ def cancelOp (st : OwnerState K B) (ticket : Nat) : OwnerState K B × OpResult :
         (st, .staleTicket)
     | none => (st, .staleTicket)
 
-/-- High-water mark validity predicate for one `(machine, epoch)` input. -/
-def markAccepts (old : HighWaterMark) (st : InputStatus) (gen : Nat) (obs : Int) : Bool :=
+/-- Odin `mark_accepts` with the N4 fence: a `Fresh` input at a strictly
+higher generation is compared against the Fresh-only cutoff when one exists,
+otherwise against the last observed cutoff; equal generations (Fresh or
+Stale) require identical bounds (`sameBounds`); lower generations reject;
+strictly higher `Stale` generations are accepted. -/
+def markAccepts (old : HighWaterMark) (st : InputStatus) (gen : Nat) (obs : Int)
+    (sameBounds : Bool) : Bool :=
   match st with
   | .missing => true
   | .fresh =>
     gen > 0 &&
     (!old.hasMark ||
-      (gen > old.gen && obs ≥ old.obs) ||
-      (gen == old.gen && obs == old.obs))
+      (gen > old.gen &&
+        obs ≥ (if old.hasFresh then old.freshObserved else old.obs)) ||
+      (gen == old.gen && sameBounds))
   | .stale =>
-    gen > 0 && (!old.hasMark || gen ≥ old.gen)
+    gen > 0 &&
+    (!old.hasMark || gen > old.gen || (gen == old.gen && sameBounds))
 
+/-- Odin new-mark construction: any non-missing accepted input sets generation
+and last observed cutoff; only `Fresh` advances the Fresh high-water cutoff,
+and it never lowers it (`max`). -/
 def markUpdate (old : HighWaterMark) (st : InputStatus) (gen : Nat) (obs : Int) :
     HighWaterMark :=
   match st with
   | .missing => old
-  | .fresh => { hasMark := true, gen := gen, obs := obs }
+  | .fresh =>
+    { hasMark := true, gen := gen, obs := obs, hasFresh := true,
+      freshObserved := if old.hasFresh then max old.freshObserved obs else obs }
   | .stale =>
-    if !old.hasMark || gen > old.gen then
-      { hasMark := true, gen := gen, obs := obs }
-    else
-      old
+    { old with hasMark := true, gen := gen, obs := obs }
 
-/-- `finish` on a successful build: checks lifecycle and matching ticket first;
-only a live matching ticket can publish and advance marks/rate revision. -/
-def finishSuccess (st : OwnerState K B) (ticket : Nat) (payload : B)
+/-- `finish` on a successful build. The ticket is checked FIRST (a stale
+ticket leaves the replacement pending ticket and every other field intact).
+For the live ticket: a lower rate revision is `invalidInput` and an equal
+revision with a changed book is `invalidRate`; both consume the ticket while
+preserving published bank, marks and the last revision/book. Otherwise the
+bank, marks, revision and book are published. -/
+def finishOp (st : OwnerState K B) (ticket : Nat) (payload : B)
     (nextMarks : K → HighWaterMark) : OwnerState K B × OpResult :=
   if !st.initialized then
     (st, .invalidState)
@@ -985,17 +1018,24 @@ def finishSuccess (st : OwnerState K B) (ticket : Nat) (payload : B)
     match st.pending with
     | some p =>
       if p.serial == ticket then
-        ({ st with
-            pending := none
-            published := some { serial := ticket, rateVer := p.rateVer, payload := payload }
-            marks := nextMarks
-            lastRateVer := p.rateVer }, .ok)
+        if p.rateVer < st.lastRateVer then
+          ({ st with pending := none }, .invalidInput)
+        else if p.rateVer == st.lastRateVer && p.rateBook != st.lastRateBook then
+          ({ st with pending := none }, .invalidRate)
+        else
+          ({ st with
+              pending := none
+              published := some { serial := ticket, rateVer := p.rateVer, payload := payload }
+              marks := nextMarks
+              lastRateVer := p.rateVer
+              lastRateBook := p.rateBook }, .ok)
       else
         (st, .staleTicket)
     | none => (st, .staleTicket)
 
-/-- `finish` on any terminal failure (validation, stop, NoData, overflow, alloc):
-closes the matching ticket while preserving published bank, marks and rate version. -/
+/-- `finish` on any other terminal failure (validation, stop, NoData, overflow,
+alloc): closes the matching ticket while preserving published bank, marks and
+rate version. -/
 def finishFailure (st : OwnerState K B) (ticket : Nat) : OwnerState K B × OpResult :=
   if !st.initialized then
     (st, .invalidState)
@@ -1009,21 +1049,23 @@ def finishFailure (st : OwnerState K B) (ticket : Nat) : OwnerState K B × OpRes
     | none => (st, .staleTicket)
 
 def destroyOp (_st : OwnerState K B) (emptyMarks : K → HighWaterMark) : OwnerState K B :=
-  { initialized := false
-    nextSerial  := 0
-    pending     := none
-    published   := none
-    marks       := emptyMarks
-    lastRateVer := 0 }
+  { initialized  := false
+    exhausted    := false
+    nextSerial   := 0
+    pending      := none
+    published    := none
+    marks        := emptyMarks
+    lastRateVer  := 0
+    lastRateBook := 0 }
 
 /-- Core ticket-fencing theorem (I1 / PF1):
 a mismatched ticket can never publish or mutate state. -/
-theorem finishSuccess_mismatched_cannot_publish (st : OwnerState K B)
+theorem finishOp_mismatched_cannot_publish (st : OwnerState K B)
     (ticket : Nat) (payload : B) (nextMarks : K → HighWaterMark)
     (hMis : ∀ p, st.pending = some p → p.serial ≠ ticket) :
-    finishSuccess st ticket payload nextMarks =
+    finishOp st ticket payload nextMarks =
       (st, if st.initialized then .staleTicket else .invalidState) := by
-  unfold finishSuccess
+  unfold finishOp
   cases hinit : st.initialized with
   | false => simp
   | true =>
@@ -1036,76 +1078,131 @@ theorem finishSuccess_mismatched_cannot_publish (st : OwnerState K B)
       simp [hbeq]
 
 /-- Failed `begin` preserves both pending and published state untouched. -/
-theorem beginOp_failed_preserves_state (st : OwnerState K B) (rateVer : Nat)
-    (hFail : valid = false ∨ rateVer = 0 ∨ rateVer < st.lastRateVer) :
-    (beginOp st rateVer valid).1 = st := by
+theorem beginOp_failed_preserves_state (st : OwnerState K B) (rateVer rateBook : Nat)
+    (hFail : valid = false ∨ rateVer = 0 ∨ st.exhausted = true) :
+    (beginOp st rateVer rateBook valid).1 = st := by
   unfold beginOp
   cases hinit : st.initialized with
   | false => simp
   | true =>
     simp only [Bool.not_true, Bool.false_eq_true, ite_false]
-    rcases hFail with rfl | rfl | hlt
+    rcases hFail with rfl | rfl | hex
     · simp
     · simp
-    · have hcond : (!valid || rateVer == 0 || decide (rateVer < st.lastRateVer)) = true := by
-        simp [hlt]
-      simp [hcond]
+    · simp [hex]
 
-/-- Superseding `begin`: starting B after A strictly increases the serial and
-permanently prevents A from committing or clearing B. -/
+/-- Serial exhaustion: once the owner is exhausted `begin` refuses without
+mutating anything, and the last issued serial `U64_MAX` exhausts the owner. -/
+theorem beginOp_exhausted_refuses (st : OwnerState K B) (rv rb : Nat) (valid : Bool)
+    (hinit : st.initialized = true) (hex : st.exhausted = true) :
+    beginOp st rv rb valid = (st, none, .rejected) := by
+  simp [beginOp, hinit, hex]
+
+theorem beginOp_last_serial_exhausts (st : OwnerState K B) (rv rb : Nat)
+    (hinit : st.initialized = true) (hex : st.exhausted = false) (hrv : rv ≠ 0)
+    (hlast : st.nextSerial + 1 = U64_MAX) :
+    (beginOp st rv rb true).1.exhausted = true := by
+  have hrv' : (rv == 0) = false := by simpa using hrv
+  simp [beginOp, hinit, hex, hrv', hlast]
+
+/-- Superseding `begin`: starting B after A (whatever revision or book B
+carries, including a LOWER revision or a changed book) strictly increases the
+serial, replaces the live pending ticket and permanently prevents A from
+committing or clearing B. -/
 theorem superseded_ticket_cannot_publish (st0 : OwnerState K B)
-    (rv1 rv2 : Nat) (payload : B) (nextMarks : K → HighWaterMark)
-    (hinit : st0.initialized = true)
-    (hrv1 : rv1 > 0 ∧ st0.lastRateVer ≤ rv1)
-    (hrv2 : rv2 > 0 ∧ st0.lastRateVer ≤ rv2) :
-    let (st1, t1Opt, _) := beginOp st0 rv1 true
-    let (st2, t2Opt, _) := beginOp st1 rv2 true
+    (rv1 rv2 rb1 rb2 : Nat) (payload : B) (nextMarks : K → HighWaterMark)
+    (hinit : st0.initialized = true) (hex : st0.exhausted = false)
+    (hroom : st0.nextSerial + 2 < U64_MAX)
+    (hrv1 : rv1 ≠ 0) (hrv2 : rv2 ≠ 0) :
+    let (st1, t1Opt, _) := beginOp st0 rv1 rb1 true
+    let (st2, t2Opt, _) := beginOp st1 rv2 rb2 true
     ∃ t1 t2, t1Opt = some t1 ∧ t2Opt = some t2 ∧ t1 < t2 ∧
-      finishSuccess st2 t1 payload nextMarks = (st2, .staleTicket) ∧
+      st2.pending = some { serial := t2, rateVer := rv2, rateBook := rb2 } ∧
+      finishOp st2 t1 payload nextMarks = (st2, .staleTicket) ∧
       finishFailure st2 t1 = (st2, .staleTicket) := by
-  have h1z : (rv1 == 0) = false := by simp; omega
-  have h1lt : decide (rv1 < st0.lastRateVer) = false := by simp; omega
-  have h2z : (rv2 == 0) = false := by simp; omega
-  have h2lt : decide (rv2 < st0.lastRateVer) = false := by simp; omega
-  simp only [beginOp, hinit, h1z, h1lt, h2z, h2lt,
-             Bool.not_true, Bool.false_or, Bool.false_eq_true, ite_false]
-  refine ⟨st0.nextSerial + 1, st0.nextSerial + 2, rfl, rfl, by omega, ?_, ?_⟩
-  · unfold finishSuccess
-    have hne : ((st0.nextSerial + 2) == (st0.nextSerial + 1)) = false := by simp
+  have h1z : (rv1 == 0) = false := by simpa using hrv1
+  have h2z : (rv2 == 0) = false := by simpa using hrv2
+  have hne1 : ¬ (st0.nextSerial + 1 = U64_MAX) := by omega
+  simp only [beginOp, hinit, hex, h1z, h2z, hne1,
+             Bool.not_true, Bool.false_eq_true, ite_false, decide_false, Bool.or_self]
+  refine ⟨st0.nextSerial + 1, st0.nextSerial + 1 + 1, rfl, rfl, by omega, rfl, ?_, ?_⟩
+  · unfold finishOp
+    have hne : ((st0.nextSerial + 1 + 1) == (st0.nextSerial + 1)) = false := by simp
     simp [hne]
   · unfold finishFailure
-    have hne : ((st0.nextSerial + 2) == (st0.nextSerial + 1)) = false := by simp
+    have hne : ((st0.nextSerial + 1 + 1) == (st0.nextSerial + 1)) = false := by simp
     simp [hne]
+
+/-- Stale-ticket finish leaves the replacement ticket (and everything else)
+intact; the replacement ticket can still finish afterwards. -/
+theorem stale_finish_preserves_replacement (st : OwnerState K B) (p : PendingReq)
+    (ticket : Nat) (payload : B) (nextMarks : K → HighWaterMark)
+    (hinit : st.initialized = true) (hp : st.pending = some p) (hne : p.serial ≠ ticket) :
+    (finishOp st ticket payload nextMarks).1.pending = some p := by
+  have hb : (p.serial == ticket) = false := beq_false_of_ne hne
+  simp [finishOp, hinit, hp, hb]
+
+/-- Lower rate revision at finish: `invalidInput`, ticket consumed, published
+bank / marks / last revision / last book preserved. -/
+theorem finishOp_lower_rev_rejects (st : OwnerState K B) (p : PendingReq)
+    (payload : B) (nextMarks : K → HighWaterMark)
+    (hinit : st.initialized = true) (hp : st.pending = some p)
+    (hlt : p.rateVer < st.lastRateVer) :
+    finishOp st p.serial payload nextMarks = ({ st with pending := none }, .invalidInput) := by
+  simp [finishOp, hinit, hp, hlt]
+
+/-- Equal revision with a changed rate book: `invalidRate`, ticket consumed,
+published state preserved. -/
+theorem finishOp_equal_rev_changed_book_rejects (st : OwnerState K B) (p : PendingReq)
+    (payload : B) (nextMarks : K → HighWaterMark)
+    (hinit : st.initialized = true) (hp : st.pending = some p)
+    (heq : p.rateVer = st.lastRateVer) (hbook : p.rateBook ≠ st.lastRateBook) :
+    finishOp st p.serial payload nextMarks = ({ st with pending := none }, .invalidRate) := by
+  have hb : (p.rateBook != st.lastRateBook) = true := by simpa using hbook
+  simp [finishOp, hinit, hp, heq, hb]
+
+/-- Equal revision with the identical book publishes. -/
+theorem finishOp_equal_rev_same_book_publishes (st : OwnerState K B) (p : PendingReq)
+    (payload : B) (nextMarks : K → HighWaterMark)
+    (hinit : st.initialized = true) (hp : st.pending = some p)
+    (heq : p.rateVer = st.lastRateVer) (hbook : p.rateBook = st.lastRateBook) :
+    (finishOp st p.serial payload nextMarks).2 = .ok := by
+  simp [finishOp, hinit, hp, heq, hbook]
 
 /-- Cancelled ticket cannot publish. -/
 theorem cancel_prevents_commit (st : OwnerState K B) (ticket : Nat)
     (payload : B) (nextMarks : K → HighWaterMark)
     (hinit : st.initialized = true) :
     let (st1, _) := cancelOp st ticket
-    finishSuccess st1 ticket payload nextMarks = (st1, .staleTicket) := by
+    finishOp st1 ticket payload nextMarks = (st1, .staleTicket) := by
   unfold cancelOp
   simp only [hinit, Bool.not_true, Bool.false_eq_true, ite_false]
   cases hpend : st.pending with
   | none =>
-    simp [finishSuccess, hinit, hpend]
+    simp [finishOp, hinit, hpend]
   | some p =>
     by_cases heq : (p.serial == ticket) = true
-    · simp [heq, finishSuccess]
-    · simp [heq, finishSuccess, hinit, hpend]
+    · simp [heq, finishOp]
+    · simp [heq, finishOp, hinit, hpend]
 
-/-- One-shot consumption: after a matching `finishSuccess`, a duplicate
-completion on the same ticket returns `staleTicket` and cannot republish. -/
-theorem finishSuccess_one_shot (st : OwnerState K B) (ticket : Nat)
+/-- One-shot consumption: after any finish that matched the live ticket
+(publish or rate rejection) a duplicate completion on the same ticket returns
+`staleTicket` and cannot republish. -/
+theorem finishOp_one_shot (st : OwnerState K B) (ticket : Nat)
     (p1 p2 : B) (m1 m2 : K → HighWaterMark) (hinit : st.initialized = true) :
-    let (st1, _) := finishSuccess st ticket p1 m1
-    finishSuccess st1 ticket p2 m2 = (st1, .staleTicket) := by
-  unfold finishSuccess
+    let (st1, _) := finishOp st ticket p1 m1
+    finishOp st1 ticket p2 m2 = (st1, .staleTicket) := by
+  unfold finishOp
   simp only [hinit, Bool.not_true, Bool.false_eq_true, ite_false]
   cases hpend : st.pending with
   | none => simp [hinit, hpend]
   | some p =>
     by_cases heq : (p.serial == ticket) = true
-    · simp [heq]
+    · by_cases h1 : p.rateVer < st.lastRateVer
+      · simp [heq, h1]
+      · by_cases h2 : (p.rateVer == st.lastRateVer && p.rateBook != st.lastRateBook) = true
+        · simp [heq, h1, h2]
+        · simp [heq, h1, h2]
     · simp [heq, hinit, hpend]
 
 /-- Any failed `finish` leaves the published bank, high-water marks and rate
@@ -1124,18 +1221,45 @@ theorem finishFailure_preserves_published (st : OwnerState K B) (ticket : Nat) :
     | some p =>
       by_cases heq : (p.serial == ticket) = true <;> simp [heq]
 
-/-- High-water mark monotonicity: whenever `markAccepts` accepts an input,
-`markUpdate` never decreases the accepted generation, never decreases a `Fresh`
-observation cutoff, and retains the prior mark across `Missing`. -/
+/-- Rate rejections at finish also preserve published bank, marks, last
+revision and last book. -/
+theorem finishOp_rate_reject_preserves (st : OwnerState K B) (ticket : Nat) (payload : B)
+    (nextMarks : K → HighWaterMark)
+    (hrej : (finishOp st ticket payload nextMarks).2 = .invalidInput ∨
+            (finishOp st ticket payload nextMarks).2 = .invalidRate) :
+    let st1 := (finishOp st ticket payload nextMarks).1
+    st1.published = st.published ∧ st1.marks = st.marks ∧
+      st1.lastRateVer = st.lastRateVer ∧ st1.lastRateBook = st.lastRateBook := by
+  unfold finishOp at hrej ⊢
+  cases hinit : st.initialized with
+  | false => simp [hinit] at hrej
+  | true =>
+    simp only [hinit, Bool.not_true, Bool.false_eq_true, ite_false] at hrej ⊢
+    cases hpend : st.pending with
+    | none => simp [hpend] at hrej
+    | some p =>
+      simp only [hpend] at hrej ⊢
+      by_cases heq : (p.serial == ticket) = true
+      · by_cases h1 : p.rateVer < st.lastRateVer
+        · simp [heq, h1]
+        · by_cases h2 : (p.rateVer == st.lastRateVer && p.rateBook != st.lastRateBook) = true
+          · simp [heq, h1, h2]
+          · simp [heq, h1, h2] at hrej
+      · simp [heq]
+
+/-- Odin accepts mark transitions deterministically from the mark state; the
+accepted update never decreases the generation, never lowers a Fresh-only
+high-water cutoff (`freshObserved`, N4), and retains the prior mark across
+`Missing`. -/
 theorem markUpdate_monotone (old : HighWaterMark) (st : InputStatus)
-    (gen : Nat) (obs : Int) (hAcc : markAccepts old st gen obs = true) :
+    (gen : Nat) (obs : Int) (sb : Bool)
+    (hAcc : markAccepts old st gen obs sb = true) :
     let nxt := markUpdate old st gen obs
     (st = .missing → nxt = old) ∧
     (old.hasMark = true → nxt.hasMark = true ∧ old.gen ≤ nxt.gen) ∧
-    (st = .fresh ∧ old.hasMark = true → old.obs ≤ nxt.obs) := by
+    (old.hasFresh = true → nxt.hasFresh = true ∧ old.freshObserved ≤ nxt.freshObserved) := by
   cases st with
-  | missing =>
-    simp [markUpdate]
+  | missing => simp [markUpdate]
   | fresh =>
     simp only [markAccepts, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
                decide_eq_true_eq, beq_iff_eq] at hAcc
@@ -1146,32 +1270,70 @@ theorem markUpdate_monotone (old : HighWaterMark) (st : InputStatus)
       rcases hAcc.2 with ⟨hgt, _⟩ | ⟨heq, _⟩
       · omega
       · omega
-    · intro ⟨_, hold⟩
-      simp only [hold, Bool.true_eq_false, false_or] at hAcc
-      simp only [markUpdate]
-      rcases hAcc.2 with ⟨_, hobs⟩ | ⟨_, hobs⟩
-      · exact hobs
-      · omega
+    · intro hf
+      simp only [markUpdate, hf, ite_true, true_and]
+      exact Int.le_max_left _ _
   | stale =>
     simp only [markAccepts, Bool.and_eq_true, Bool.or_eq_true, Bool.not_eq_true',
-               decide_eq_true_eq] at hAcc
-    refine ⟨(fun h => by cases h), ?_, (fun ⟨h, _⟩ => by cases h)⟩
-    intro hold
-    simp only [hold, Bool.true_eq_false, false_or] at hAcc
-    simp only [markUpdate]
-    by_cases hgt : gen > old.gen
-    · simp [hold, hgt]; omega
-    · simp [hold, hgt]
+               decide_eq_true_eq, beq_iff_eq] at hAcc
+    refine ⟨(fun h => by cases h), ?_, ?_⟩
+    · intro hold
+      simp only [hold, Bool.true_eq_false, false_or] at hAcc
+      simp only [markUpdate, true_and]
+      rcases hAcc.2 with hgt | ⟨heq, _⟩
+      · omega
+      · omega
+    · intro hf
+      simp [markUpdate, hf]
 
-/-- Destroyed owner cannot publish through `finishSuccess` or open work via `beginOp`. -/
+/-- Sequence monotonicity: over ANY list of inputs each accepted in turn, the
+Fresh-only high-water cutoff never decreases once set, and `hasFresh` never
+clears. Rejected inputs leave the mark unchanged. -/
+def stepMark (m : HighWaterMark) (x : InputStatus × Nat × Int × Bool) : HighWaterMark :=
+  if markAccepts m x.1 x.2.1 x.2.2.1 x.2.2.2 then markUpdate m x.1 x.2.1 x.2.2.1 else m
+
+theorem stepMark_fresh_monotone (m : HighWaterMark) (x : InputStatus × Nat × Int × Bool) :
+    m.hasFresh = true →
+      (stepMark m x).hasFresh = true ∧ m.freshObserved ≤ (stepMark m x).freshObserved := by
+  intro hf
+  unfold stepMark
+  by_cases h : markAccepts m x.1 x.2.1 x.2.2.1 x.2.2.2 = true
+  · simp only [h, ite_true]
+    exact (markUpdate_monotone m x.1 x.2.1 x.2.2.1 x.2.2.2 h).2.2 hf
+  · simp [h, hf]
+
+theorem foldMark_fresh_monotone (xs : List (InputStatus × Nat × Int × Bool))
+    (m : HighWaterMark) (hf : m.hasFresh = true) :
+    (xs.foldl stepMark m).hasFresh = true ∧
+      m.freshObserved ≤ (xs.foldl stepMark m).freshObserved := by
+  induction xs generalizing m with
+  | nil => simp [hf]
+  | cons x rest ih =>
+    obtain ⟨h1, h2⟩ := stepMark_fresh_monotone m x hf
+    obtain ⟨h3, h4⟩ := ih (stepMark m x) h1
+    exact ⟨h3, by simp only [List.foldl_cons]; omega⟩
+
+/-- N4 fence: `Fresh(5,100) -> Stale(6,50) -> Fresh(7,60)` -- the final Fresh
+input regresses the Fresh-only cutoff (60 < 100) and is rejected even though
+the last observed cutoff (50) would have allowed it. -/
+theorem n4_fence_example :
+    let m0 := HighWaterMark.empty
+    let m1 := markUpdate m0 .fresh 5 100
+    let m2 := markUpdate m1 .stale 6 50
+    markAccepts m1 .stale 6 50 false = true ∧
+    markAccepts m2 .fresh 7 60 false = false ∧
+    m2.freshObserved = 100 ∧ m2.obs = 50 := by
+  decide
+
+/-- Destroyed owner cannot publish through `finishOp` or open work via `beginOp`. -/
 theorem destroyOp_prevents_publish (st : OwnerState K B)
-    (emptyMarks : K → HighWaterMark) (ticket rateVer : Nat) (payload : B)
+    (emptyMarks : K → HighWaterMark) (ticket rateVer rateBook : Nat) (payload : B)
     (nextMarks : K → HighWaterMark) :
     let d := destroyOp st emptyMarks
     d.published = none ∧
     d.pending = none ∧
-    finishSuccess d ticket payload nextMarks = (d, .invalidState) ∧
-    beginOp d rateVer true = (d, none, .invalidState) := by
-  simp [destroyOp, finishSuccess, beginOp]
+    finishOp d ticket payload nextMarks = (d, .invalidState) ∧
+    beginOp d rateVer rateBook true = (d, none, .invalidState) := by
+  simp [destroyOp, finishOp, beginOp]
 
 end UsageSnapshot

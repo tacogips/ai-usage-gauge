@@ -14,13 +14,20 @@ toolbar_slot :: proc(width: i64, action: Toolbar) -> dst.Rect_I {
 toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
 	if s == nil || !s.resident || !s.st.active || !inside(s,x,y) { return .None }
 	v := observe(s)
-	if v.mode != .Normal && v.mode != .Empty { return .None }
-	l, ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(v.providers),true)
+	// Period navigation and Refresh stay live in Error so the user can
+	// retry; Loading and Undersized have no toolbar, and the grouping
+	// button needs a catalog.
+	scrolls := v.mode == .Normal || v.mode == .Empty
+	if !scrolls && v.mode != .Error { return .None }
+	l, ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(v.providers),true,0,{},false)
 	if !ok || !l.sidebar { return .None }
+	sy := s.st.sy if scrolls else 0
+	history := s.src.history_days if scrolls else s.held.history_days
 	for action in ([6]Toolbar{.Settings,.Refresh,.Group,.Previous,.Next,.Latest}) {
-		if (action == .Latest || action == .Next) && s.src.history_days == 0 {continue}
+		if action == .Group && !scrolls {continue}
+		if (action == .Latest || action == .Next) && history == 0 {continue}
 		r := toolbar_slot(l.w,action)
-		if x >= f64(r.x) && x < f64(r.x+r.w) && y >= f64(r.y-s.st.sy) && y < f64(r.y+r.h-s.st.sy) {
+		if x >= f64(r.x) && x < f64(r.x+r.w) && y >= f64(r.y-sy) && y < f64(r.y+r.h-sy) {
 			return action
 		}
 	}

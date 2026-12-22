@@ -6,6 +6,7 @@ import "core:mem"
 import "core:os"
 import "core:strings"
 import "core:testing"
+import "core:sys/posix"
 import "core:time"
 
 @(private)
@@ -1206,4 +1207,476 @@ scanner_nonregular_and_symlink_inputs :: proc(t: ^testing.T) {
 	testing.expect(t, refresh(&s, dup, coverage_all(), {}) == .InvalidInput)
 	v2, ve := view(&s)
 	testing.expect(t, ve == .None && v2.generation == v.generation)
+}
+
+// ---- H4: post-read recheck, opt-in append-only growth, private retry cache ----
+
+@(private)
+Mutator :: struct {
+	scanner: ^Scanner,
+	// Called once per mutation opportunity while the second file is open.
+	mutate:  proc(m: ^Mutator),
+	path_a:  string,
+	path_b:  string,
+	times:   int,
+	max_times: int,
+	count:   int,
+	armed:   bool,
+	t:       ^testing.T,
+	path_c:  string,
+	staged_at: int, // staged files when firing (0 means 1)
+	min_locals: int, // fire only once the file under construction holds this many rows
+}
+
+@(private)
+mutating_stop :: proc(ctx: rawptr) -> bool {
+	m := cast(^Mutator)ctx
+	m.count += 1
+	// Mid-way through the second file: one file staged, one under construction.
+	// Arm at the start of every attempt so each attempt mutates at most once.
+	if len(m.scanner.staging.files) == 0 && m.scanner.active == nil { m.armed = true }
+	if m.armed && m.times < m.max_times && len(m.scanner.staging.files) == (m.staged_at if m.staged_at > 0 else 1) && m.scanner.active != nil &&
+	   len(m.scanner.active.locals) >= m.min_locals {
+		m.armed = false
+		m.times += 1
+		m.mutate(m)
+	}
+	return false
+}
+
+@(private)
+append_row_to_b :: proc(m: ^Mutator) {
+	f, err := os.open(m.path_b, {.Write, .Append})
+	if err != nil || f == nil { return }
+	extra := strings.concatenate({claude_row1_variant("mx", m.times)}, context.temp_allocator)
+	os.write(f, transmute([]u8)extra)
+	os.close(f)
+}
+
+@(private)
+claude_row1_variant :: proc(id: string, n: int) -> string {
+	return fmt.tprintf(`{{"type":"assistant","timestamp":"2024-01-0%dT00:00:00Z","sessionId":"cs","requestId":"%s%d","cwd":"/work","message":{{"role":"assistant","id":"%s%d","model":"claude-x","usage":{{"input_tokens":1,"output_tokens":1}}}}}}`+"\n", 1 + n % 8, id, n, id, n)
+}
+
+@(private)
+h4_setup :: proc(t: ^testing.T, name: string, eligible: bool) -> (dir, pa, pb: string, locs: [2]Location) {
+	dir = test_dir(t, name)
+	pa = fmt.tprintf("%s/a.jsonl", dir)
+	pb = fmt.tprintf("%s/b.jsonl", dir)
+	write_test_file(t, pa, claude_row1)
+	write_test_file(t, pb, claude_row1_variant("b", 0))
+	locs = [2]Location{
+		{path = pa, source = .Claude},
+		{path = pb, source = .Claude, append_only_eligible = eligible},
+	}
+	return
+}
+
+@(test)
+scanner_h4_unqualified_growth_rejected_then_retry_reuses_cache :: proc(t: ^testing.T) {
+	dir, pa, pb, locs := h4_setup(t, "h4-retry", false)
+	defer os.remove_all(dir)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+
+	// No retries: growth of an unqualified file mid-scan is .Changed and
+	// nothing is published.
+	m := Mutator{scanner = &s, mutate = append_row_to_b, path_a = pa, path_b = pb, max_times = 1}
+	stop := Stop{should_stop = mutating_stop, ctx = &m}
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), stop, 0) == .Changed)
+	_, verr := view(&s)
+	testing.expect(t, verr == .NoSnapshot)
+	testing.expect(t, len(s.retry.files) == 0 && len(s.staging.files) == 0)
+
+	// Fresh scanner state for the retry run: b grew by one row already (the
+	// failed run appended), so re-arm with another growth mid-scan.
+	m2 := Mutator{scanner = &s, mutate = append_row_to_b, path_a = pa, path_b = pb, max_times = 1}
+	stop2 := Stop{should_stop = mutating_stop, ctx = &m2}
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), stop2, 2) == .None)
+	v, ve := view(&s)
+	testing.expect(t, ve == .None && v.generation == 1)
+	testing.expect(t, len(v.reports) == 2)
+	if len(v.reports) == 2 {
+		// a was completed in the failed attempt and revalidated from the
+		// private cache; b was rescanned from disk.
+		testing.expect(t, v.reports[0].step == .Reuse)
+		testing.expect(t, v.reports[1].step == .Rescan)
+	}
+	testing.expect(t, len(s.retry.files) == 0)
+	// Cold parity with an independent scanner.
+	c: Scanner
+	testing.expect(t, init(&c, test_limits(), context.allocator) == .None)
+	defer destroy(&c)
+	testing.expect(t, refresh(&c, locs[:], coverage_all(), {}) == .None)
+	cv, _ := view(&c)
+	testing.expect(t, events_equal(v.events, cv.events))
+}
+
+@(private)
+rewrite_a_and_append_b :: proc(m: ^Mutator) {
+	write_test_file(m.t, m.path_a, claude_row1_variant("a2", 3))
+	append_row_to_b(m)
+}
+
+@(test)
+scanner_h4_cache_entry_rescanned_when_file_changed_before_retry :: proc(t: ^testing.T) {
+	dir, pa, pb, locs := h4_setup(t, "h4-stale-cache", false)
+	defer os.remove_all(dir)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	m := Mutator{t = t, scanner = &s, mutate = rewrite_a_and_append_b, path_a = pa, path_b = pb, max_times = 1}
+	stop := Stop{should_stop = mutating_stop, ctx = &m}
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), stop, 2) == .None)
+	v, _ := view(&s)
+	testing.expect(t, len(v.reports) == 2)
+	if len(v.reports) == 2 {
+		// a changed after being cached: the stale entry is discarded.
+		testing.expect(t, v.reports[0].step == .Rescan)
+	}
+	testing.expect(t, len(v.events) == 3)
+	testing.expect(t, len(s.retry.files) == 0)
+}
+
+@(test)
+scanner_h4_retry_exhaustion_keeps_published_snapshot :: proc(t: ^testing.T) {
+	dir, pa, pb, locs := h4_setup(t, "h4-exhaust", false)
+	defer os.remove_all(dir)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), {}) == .None)
+	before, _ := view(&s)
+	before_events := make([]Event, len(before.events))
+	defer delete(before_events)
+	copy(before_events, before.events)
+	gen := before.generation
+	// b grows between refreshes so the next refresh must read it (reuse never
+	// reads, so it would give the mutator no window); a stays a borrowed
+	// reuse that travels through the private cache across attempts.
+	append_row_to_b(&Mutator{path_b = pb, times = 7})
+	m := Mutator{scanner = &s, mutate = append_row_to_b, path_a = pa, path_b = pb, max_times = 99}
+	stop := Stop{should_stop = mutating_stop, ctx = &m}
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), stop, 2) == .Changed)
+	after, ve := view(&s)
+	testing.expect(t, ve == .None && after.generation == gen)
+	testing.expect(t, events_equal(before_events, after.events))
+	testing.expect(t, len(s.retry.files) == 0 && len(s.staging.files) == 0)
+	testing.expect(t, m.times == 3) // three attempts each saw one growth
+}
+
+@(private)
+two_row_b :: proc(t: ^testing.T, pb: string) -> int {
+	// Two rows (> 256 bytes): row 0 lies wholly before the trailing 256-byte
+	// boundary window that a recheck would verify.
+	data := strings.concatenate({claude_row1_variant("b", 0), claude_row1_variant("c", 1)}, context.temp_allocator)
+	write_test_file(t, pb, data)
+	return len(data)
+}
+
+// Rewrites bytes inside row 0 (offset < len-256) keeping the length and the
+// trailing 256 bytes verbatim, then optionally appends a row.
+@(private)
+rewrite_row0_interior :: proc(m: ^Mutator, append_row: bool) {
+	data, err := os.read_entire_file(m.path_b, context.temp_allocator)
+	if err != nil { return }
+	patched := make([]u8, len(data), context.temp_allocator)
+	copy(patched, data)
+	needle := transmute([]u8)string(`"b0"`)
+	for i in 0..<len(patched) - len(needle) {
+		if string(patched[i:i+len(needle)]) == `"b0"` && i < len(patched) - 256 {
+			patched[i+1] = 'q'
+			break
+		}
+	}
+	out := string(patched)
+	if append_row { out = strings.concatenate({out, claude_row1_variant("tail", 2)}, context.temp_allocator) }
+	write_test_file(m.t, m.path_b, out)
+}
+
+@(private)
+interior_rewrite_and_append_b :: proc(m: ^Mutator) { rewrite_row0_interior(m, true) }
+
+@(private)
+equal_size_mtime_rewrite_b :: proc(m: ^Mutator) {
+	rewrite_row0_interior(m, false)
+	ts := time.unix(1893456000, 0)
+	os.change_times(m.path_b, ts, ts)
+}
+
+@(test)
+scanner_h4_interior_rewrite_with_matching_tail_rejected :: proc(t: ^testing.T) {
+	// Unqualified: an interior rewrite before an untouched trailing 256
+	// bytes, plus an append, mid-scan after row 0 was read, is .Changed.
+	dir, pa, pb, locs := h4_setup(t, "h4-interior", false)
+	defer os.remove_all(dir)
+	size := two_row_b(t, pb)
+	testing.expect(t, size > 256)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	m := Mutator{t = t, scanner = &s, mutate = interior_rewrite_and_append_b, path_a = pa, path_b = pb, max_times = 1, min_locals = 1}
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), Stop{should_stop = mutating_stop, ctx = &m}, 0) == .Changed)
+	testing.expect(t, m.times == 1)
+	_, verr := view(&s)
+	testing.expect(t, verr == .NoSnapshot)
+}
+
+@(test)
+scanner_h4_midscan_equal_size_mtime_rewrite_rejected :: proc(t: ^testing.T) {
+	for eligible in ([2]bool{false, true}) {
+		dir, pa, pb, locs := h4_setup(t, "h4-eqsize", eligible)
+		defer os.remove_all(dir)
+		two_row_b(t, pb)
+		s: Scanner
+		testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+		defer destroy(&s)
+		// A published snapshot must survive the rejected refresh untouched.
+		testing.expect(t, refresh(&s, locs[:], coverage_all(), {}) == .None)
+		gen := s.generation
+		// Make b need a real read again (changed content, same inode).
+		write_test_file(t, pb, strings.concatenate({claude_row1_variant("b", 0), claude_row1_variant("d", 5)}, context.temp_allocator))
+		m := Mutator{t = t, scanner = &s, mutate = equal_size_mtime_rewrite_b, path_a = pa, path_b = pb, max_times = 1, min_locals = 1}
+		testing.expect(t, refresh(&s, locs[:], coverage_all(), Stop{should_stop = mutating_stop, ctx = &m}, 0) == .Changed)
+		testing.expect(t, m.times == 1)
+		v, ve := view(&s)
+		testing.expect(t, ve == .None && v.generation == gen)
+	}
+}
+
+@(test)
+scanner_h4_eligible_append_accepted_and_resumes_to_cold_parity :: proc(t: ^testing.T) {
+	dir, pa, pb, locs := h4_setup(t, "h4-eligible", true)
+	defer os.remove_all(dir)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	info, _ := os.stat(pb, context.temp_allocator)
+	scanned := u64(info.size)
+	m := Mutator{scanner = &s, mutate = append_row_to_b, path_a = pa, path_b = pb, max_times = 1}
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), Stop{should_stop = mutating_stop, ctx = &m}, 0) == .None)
+	v, _ := view(&s)
+	testing.expect(t, len(v.reports) == 2)
+	if len(v.reports) == 2 {
+		// observed stays at the scanned size: the end is never chased.
+		testing.expect(t, v.reports[1].observed_size == scanned)
+	}
+	// Next refresh resumes over the grown suffix and matches a cold scan.
+	testing.expect(t, refresh(&s, locs[:], coverage_all(), {}, 0) == .None)
+	v2, _ := view(&s)
+	if len(v2.reports) == 2 { testing.expect(t, v2.reports[1].step == .Resume) }
+	c: Scanner
+	testing.expect(t, init(&c, test_limits(), context.allocator) == .None)
+	defer destroy(&c)
+	testing.expect(t, refresh(&c, locs[:], coverage_all(), {}) == .None)
+	cv, _ := view(&c)
+	testing.expect(t, events_equal(v2.events, cv.events))
+}
+
+@(private)
+Peak_Allocator :: struct {
+	backing: mem.Allocator,
+	current: int,
+	peak:    int,
+}
+
+@(private)
+peak_alloc :: proc(data: rawptr, mode: mem.Allocator_Mode, size, alignment: int, old_memory: rawptr, old_size: int, loc := #caller_location) -> ([]byte, mem.Allocator_Error) {
+	a := cast(^Peak_Allocator)data
+	out, err := a.backing.procedure(a.backing.data, mode, size, alignment, old_memory, old_size, loc)
+	if err != nil { return out, err }
+	#partial switch mode {
+	case .Alloc, .Alloc_Non_Zeroed: a.current += size
+	case .Resize, .Resize_Non_Zeroed: a.current += size - old_size
+	case .Free: a.current -= old_size
+	}
+	if a.current > a.peak { a.peak = a.current }
+	return out, err
+}
+
+@(test)
+scanner_live_in_progress_file_counts_against_max_total_bytes :: proc(t: ^testing.T) {
+	dir := test_dir(t, "b09")
+	defer os.remove_all(dir)
+	p := fmt.tprintf("%s/big.jsonl", dir)
+	sb := strings.builder_make(context.temp_allocator)
+	for i in 0..<400 { strings.write_string(&sb, claude_row1_variant("k", i)) }
+	write_test_file(t, p, strings.to_string(sb))
+	lim := test_limits()
+	lim.max_line_bytes = 4096
+	scratch := lim.chunk_bytes + lim.max_line_bytes * 3
+	lim.max_total_bytes = scratch + 16 * 1024
+	pa := Peak_Allocator{backing = context.allocator}
+	s: Scanner
+	testing.expect(t, init(&s, lim, mem.Allocator{procedure = peak_alloc, data = &pa}) == .None)
+	defer destroy(&s)
+	testing.expect(t, refresh(&s, []Location{{path = p, source = .Claude}}, coverage_all(), {}) == .LimitExceeded)
+	_, verr := view(&s)
+	testing.expect(t, verr == .NoSnapshot)
+	testing.expect(t, s.retry.variable == 0 && s.staging.files == nil)
+	// The in-progress file's locals/index growth must be refused during
+	// admission, before the budget is overrun (not caught by the post-scan
+	// merge check): peak live bytes stay within the budget plus small
+	// transient path/stat allocations.
+	testing.expectf(t, u64(pa.peak) <= lim.max_total_bytes + 4096, "peak %d exceeds budget %d", pa.peak, lim.max_total_bytes)
+}
+
+@(test)
+test_posix_timespec_and_device_normalization :: proc(t: ^testing.T) {
+	when ODIN_OS == .Darwin || ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .NetBSD || ODIN_OS == .OpenBSD {
+		testing.expect_value(t, timespec_nanos(1704067200, 500), i64(1704067200_000_000_500))
+		testing.expect_value(t, timespec_nanos(10_000_000_000, 0), max(i64))
+		testing.expect_value(t, timespec_nanos(max(i64), 999_999_999), max(i64))
+		testing.expect_value(t, timespec_nanos(-10_000_000_000, 0), min(i64))
+		testing.expect_value(t, timespec_nanos(min(i64), 0), min(i64))
+		testing.expect_value(t, timespec_nanos(-1, 999_999_999), i64(-1))
+	}
+	when ODIN_OS == .Darwin || ODIN_OS == .OpenBSD {
+		testing.expect_value(t, normalize_device(transmute(u64)i64(-1)), u64(0xffff_ffff))
+		testing.expect_value(t, normalize_device(0xffff_ffff_8000_0001), u64(0x8000_0001))
+		testing.expect_value(t, normalize_device(0x0100_0004), u64(0x0100_0004))
+	} else {
+		testing.expect_value(t, normalize_device(0xffff_ffff_8000_0001), u64(0xffff_ffff_8000_0001))
+	}
+}
+
+@(test)
+scanner_hard_link_alias_is_deduplicated :: proc(t: ^testing.T) {
+	dir := test_dir(t, "alias")
+	defer os.remove_all(dir)
+	cp := fmt.tprintf("%s/claude.jsonl", dir)
+	hp := fmt.tprintf("%s/hard.jsonl", dir)
+	write_test_file(t, cp, claude_row1)
+	testing.expect(t, os.link(cp, hp) == nil)
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	two := []Location{{path = cp, source = .Claude}, {path = hp, source = .Claude}}
+	testing.expect(t, refresh(&s, two, coverage_all(), {}) == .InvalidInput)
+	_, verr := view(&s)
+	testing.expect(t, verr == .NoSnapshot)
+}
+
+@(test)
+scanner_reuse_borrow_survives_failed_refresh_and_commit :: proc(t: ^testing.T) {
+	dir := test_dir(t, "borrow")
+	defer os.remove_all(dir)
+	pa := fmt.tprintf("%s/a.jsonl", dir)
+	pb := fmt.tprintf("%s/b.jsonl", dir)
+	write_test_file(t, pa, claude_row1)
+	write_test_file(t, pb, claude_row1_variant("b", 0))
+	locs := []Location{{path = pa, source = .Claude}, {path = pb, source = .Claude}}
+	s: Scanner
+	testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+	defer destroy(&s)
+	testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+	// Both files reuse; a later cancellation must leave s.current intact.
+	n := 0
+	testing.expect(t, refresh(&s, locs, coverage_all(), Stop{should_stop = counting_stop, ctx = &n}) == .Cancelled)
+	v, ve := view(&s)
+	testing.expect(t, ve == .None && v.generation == 1 && len(v.events) == 2 && len(v.reports) == 2)
+	// A successful all-reuse refresh moves ownership at commit.
+	testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+	v2, _ := view(&s)
+	testing.expect(t, v2.generation == 2 && len(v2.events) == 2)
+	for r in v2.reports { testing.expect(t, r.step == .Reuse) }
+	// And again, to prove the moved heap is owned exactly once.
+	testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+}
+
+// ---- Limit enforcement on borrowed / moved / cloned state (US-AR-01) ----
+
+@(private)
+append_text :: proc(path, text: string) {
+	f, err := os.open(path, {.Write, .Append})
+	if err != nil || f == nil { return }
+	os.write(f, transmute([]u8)text)
+	os.close(f)
+}
+
+@(private)
+grow_a_and_c :: proc(m: ^Mutator) {
+	append_text(m.path_a, claude_row1_variant("ga", 4))
+	append_text(m.path_c, "\n")
+}
+
+@(test)
+scanner_retry_take_enforces_max_local_entries :: proc(t: ^testing.T) {
+	dir := test_dir(t, "limits-retry")
+	defer os.remove_all(dir)
+	pa := fmt.tprintf("%s/a.jsonl", dir)
+	pb := fmt.tprintf("%s/b.jsonl", dir)
+	pc := fmt.tprintf("%s/c.jsonl", dir)
+	write_test_file(t, pa, claude_row1)
+	write_test_file(t, pb, claude_row1_variant("b", 0))
+	write_test_file(t, pc, "\n\n")
+	locs := []Location{{path = pa, source = .Claude}, {path = pb, source = .Claude}, {path = pc, source = .Claude}}
+	lim := test_limits()
+	lim.max_local_entries = 2
+	s: Scanner
+	testing.expect(t, init(&s, lim, context.allocator) == .None)
+	defer destroy(&s)
+	// a and b are cached after c changes; a then grows to two entries, so
+	// moving b out of the cache would exceed max_local_entries.
+	m := Mutator{t = t, scanner = &s, mutate = grow_a_and_c, path_a = pa, path_b = pb, path_c = pc, max_times = 1, staged_at = 2}
+	testing.expect(t, refresh(&s, locs, coverage_all(), Stop{should_stop = mutating_stop, ctx = &m}, 2) == .LimitExceeded)
+	testing.expect(t, m.times == 1)
+	_, verr := view(&s)
+	testing.expect(t, verr == .NoSnapshot)
+	testing.expect(t, len(s.retry.files) == 0 && len(s.staging.files) == 0)
+}
+
+@(test)
+scanner_reuse_and_resume_enforce_max_local_entries :: proc(t: ^testing.T) {
+	for resume in ([2]bool{false, true}) {
+		dir := test_dir(t, "limits-reuse")
+		defer os.remove_all(dir)
+		pa := fmt.tprintf("%s/a.jsonl", dir)
+		pb := fmt.tprintf("%s/b.jsonl", dir)
+		write_test_file(t, pa, claude_row1)
+		write_test_file(t, pb, claude_row1_variant("b", 0))
+		locs := []Location{{path = pa, source = .Claude}, {path = pb, source = .Claude}}
+		lim := test_limits()
+		lim.max_local_entries = 2
+		s: Scanner
+		testing.expect(t, init(&s, lim, context.allocator) == .None)
+		defer destroy(&s)
+		testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+		gen := s.generation
+		append_text(pa, claude_row1_variant("ga", 4)) // a now needs two entries
+		if resume { append_text(pb, "\n") } // b resumes (clone path) instead of reusing
+		testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .LimitExceeded)
+		v, ve := view(&s)
+		testing.expect(t, ve == .None && v.generation == gen && len(v.events) == 2)
+	}
+}
+
+@(test)
+scanner_far_future_mtime_is_stable_across_fd_and_path_snapshots :: proc(t: ^testing.T) {
+	when ODIN_OS == .Darwin || ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .NetBSD || ODIN_OS == .OpenBSD {
+		dir := test_dir(t, "farfuture")
+		defer os.remove_all(dir)
+		p := fmt.tprintf("%s/a.jsonl", dir)
+		write_test_file(t, p, claude_row1)
+		cp := strings.clone_to_cstring(p, context.temp_allocator)
+		times := [2]posix.timespec{{tv_sec = 10_000_000_000, tv_nsec = 0}, {tv_sec = 10_000_000_000, tv_nsec = 0}}
+		if posix.utimensat(posix.AT_FDCWD, cp, &times, {}) != .OK { return } // filesystem rejects it
+		s: Scanner
+		testing.expect(t, init(&s, test_limits(), context.allocator) == .None)
+		defer destroy(&s)
+		fh, oerr := os.open(p, {.Read})
+		testing.expect(t, oerr == nil)
+		fs, fe := fd_snapshot(&s, fh)
+		os.close(fh)
+		ps, pe := path_snapshot(p, context.allocator)
+		testing.expect(t, fe == .None && pe == .None)
+		testing.expect(t, fs.mtime == ps.mtime && fs.ctime == ps.ctime && fs.device == ps.device)
+		testing.expect(t, ps.mtime._nsec == max(i64))
+		locs := []Location{{path = p, source = .Claude}}
+		testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+		testing.expect(t, refresh(&s, locs, coverage_all(), {}) == .None)
+		v, _ := view(&s)
+		testing.expect(t, len(v.reports) == 1 && v.reports[0].step == .Reuse)
+	}
 }

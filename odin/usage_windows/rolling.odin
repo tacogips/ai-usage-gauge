@@ -527,15 +527,11 @@ selected_period_cost :: proc(
 	}
 	defer delete(items, scratch)
 	count := 0
-	n_raw := 0
-	n_daily := 0
-	n_sess := 0
 	for row, i in inputs.local_raw_events {
 		day, ok := day_index_for_instant(table, row.timestamp)
 		if ok && day >= start_day && day <= end_day {
 			items[count] = Item{day = day, src = .Raw, idx = i}
 			count += 1
-			n_raw += 1
 		}
 	}
 	for row, i in inputs.daily_metrics {
@@ -546,7 +542,6 @@ selected_period_cost :: proc(
 		if ok && day >= start_day && day <= end_day {
 			items[count] = Item{day = day, src = .Daily, idx = i}
 			count += 1
-			n_daily += 1
 		}
 	}
 	for row, i in inputs.session_metrics {
@@ -557,7 +552,6 @@ selected_period_cost :: proc(
 		if ok && day >= start_day && day <= end_day {
 			items[count] = Item{day = day, src = .Session, idx = i}
 			count += 1
-			n_sess += 1
 		}
 	}
 
@@ -576,17 +570,48 @@ selected_period_cost :: proc(
 		return Decimal{}, e
 	}
 
-	raw_buf, e1 := make([]PricedEvent, n_raw, scratch)
+	// Per-partition buffers only need the largest single partition, not the
+	// span-wide totals.
+	max_raw := 0
+	max_daily := 0
+	max_sess := 0
+	{
+		gp := 0
+		for gp < count {
+			gq := gp + 1
+			gfirst := ctx.items[order[gp]]
+			for gq < count && item_key_cmp(&ctx, gfirst, ctx.items[order[gq]]) == 0 {
+				gq += 1
+			}
+			gr, gd, gs := 0, 0, 0
+			for k in gp ..< gq {
+				switch ctx.items[order[k]].src {
+				case .Raw:
+					gr += 1
+				case .Daily:
+					gd += 1
+				case .Session:
+					gs += 1
+				}
+			}
+			max_raw = max(max_raw, gr)
+			max_daily = max(max_daily, gd)
+			max_sess = max(max_sess, gs)
+			gp = gq
+		}
+	}
+
+	raw_buf, e1 := make([]PricedEvent, max_raw, scratch)
 	if e1 != nil {
 		return Decimal{}, .AllocationFailure
 	}
 	defer delete(raw_buf, scratch)
-	daily_buf, e2 := make([]DailyRecord, n_daily, scratch)
+	daily_buf, e2 := make([]DailyRecord, max_daily, scratch)
 	if e2 != nil {
 		return Decimal{}, .AllocationFailure
 	}
 	defer delete(daily_buf, scratch)
-	sess_buf, e3 := make([]SessionRecord, n_sess, scratch)
+	sess_buf, e3 := make([]SessionRecord, max_sess, scratch)
 	if e3 != nil {
 		return Decimal{}, .AllocationFailure
 	}

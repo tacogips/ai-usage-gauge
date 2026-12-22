@@ -108,16 +108,20 @@ draft_clear_limits :: proc(d: ^Draft) {
 	d.limits_decided = false
 }
 
-draft_add :: proc(d: ^Draft, provider: Provider, path: string) -> bool {
-	if len(d.entries) >= gauge.MAX_FILES { return false }
+Draft_Add :: enum u8 { Ok, Count, Allocation }
+
+// .Count (the draft already holds gauge.MAX_FILES files) leaves the draft
+// untouched and is distinct from an allocation failure.
+draft_add :: proc(d: ^Draft, provider: Provider, path: string) -> Draft_Add {
+	if len(d.entries) >= gauge.MAX_FILES { return .Count }
 	owned, err := strings.clone(path, d.allocator)
-	if err != nil { return false }
+	if err != nil { return .Allocation }
 	_, aerr := append(&d.entries, Entry{provider = provider, path = owned})
 	if aerr != nil {
 		delete(owned, d.allocator)
-		return false
+		return .Allocation
 	}
-	return true
+	return .Ok
 }
 
 draft_pop_log :: proc(d: ^Draft) {
@@ -141,7 +145,7 @@ draft_set_limits :: proc(d: ^Draft, path: string) -> bool {
 draft_from :: proc(sel: Selection, a: mem.Allocator) -> (d: Draft, ok: bool) {
 	d = draft_init(a)
 	for e in sel.entries {
-		if !draft_add(&d, e.provider, e.path) {
+		if draft_add(&d, e.provider, e.path) != .Ok {
 			draft_destroy(&d)
 			return {}, false
 		}

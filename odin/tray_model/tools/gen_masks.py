@@ -153,6 +153,44 @@ def generate():
     return masks, provenance
 
 
+def erosion_tables(solid):
+    """Mirror of `artwork_build` in pixels.odin: 3x3 minimum interior with a
+    zero border, outline = solid - min(solid, interior) and the bottom-up
+    cumulative interior mass fraction (sequential IEEE double sums)."""
+    interior = [0] * (N * N)
+    for y in range(1, N - 1):
+        for x in range(1, N - 1):
+            interior[y * N + x] = min(
+                solid[yy * N + xx] for yy in range(y - 1, y + 2) for xx in range(x - 1, x + 2)
+            )
+    outline = [solid[i] - min(solid[i], interior[i]) for i in range(N * N)]
+    cum = []
+    total = 0.0
+    for k in range(N):
+        y = N - 1 - k
+        s = 0.0
+        for x in range(N):
+            s += float(interior[y * N + x])
+        cum.append(s)
+        total += s
+    run = 0.0
+    out = []
+    for k in range(N):
+        run += cum[k]
+        out.append(run / total if total > 0 else 0.0)
+    return interior, outline, out
+
+
+def odin_f64(v):
+    text = repr(float(v))
+    if "e" in text:
+        mant, exp = text.split("e")
+        text = mant + "e" + str(int(exp))
+    if "." not in text and "e" not in text:
+        text += ".0"
+    return text
+
+
 def render(masks, provenance):
     lines = [
         "package tray_model",
@@ -170,6 +208,20 @@ def render(masks, provenance):
         v = masks[k]
         for i in range(0, N * N, 36):
             lines.append("\t" + ", ".join(str(x) for x in v[i:i + 36]) + ",")
+        lines.append("}")
+        lines.append("")
+        interior, outline, cum = erosion_tables(v)
+        for tag, table in (("INTERIOR", interior), ("OUTLINE", outline)):
+            lines.append("@(private)")
+            lines.append(f"{tag}_{k} := [{N * N}]u8 {{")
+            for i in range(0, N * N, 36):
+                lines.append("\t" + ", ".join(str(x) for x in table[i:i + 36]) + ",")
+            lines.append("}")
+            lines.append("")
+        lines.append("@(private)")
+        lines.append(f"CUM_{k} := [{N}]f64 {{")
+        for i in range(0, N, 4):
+            lines.append("\t" + ", ".join(odin_f64(x) for x in cum[i:i + 4]) + ",")
         lines.append("}")
         lines.append("")
     return "\n".join(lines)

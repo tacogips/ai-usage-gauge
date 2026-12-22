@@ -86,7 +86,8 @@ Summary :: struct {
 View_Data :: struct {
 	days:  [DAYS]Summary, // displayed days 0..N-1 (oldest first)
 	total: Summary,
-	rows:  []Summary, // catalog order; present only for active contributions
+	rows:  []Summary, // catalog order; All views hold every provider, a provider view holds only its own row
+	row_base: int, // catalog index of rows[0]
 	empty: bool,
 }
 
@@ -348,6 +349,7 @@ source_build :: proc(
 	// has overwritten the named result.
 	res: Source_Data
 	res.allocator = allocator
+	if in_.history_days < 0 {return {}, .Malformed}
 	res.history_days = in_.history_days
 	res.grouping = in_.grouping
 	res.budget = in_.budget
@@ -420,11 +422,14 @@ source_build :: proc(
 	for r in dst.Range {
 		for p in 0 ..= i64(P) {
 			vi := view_index(P, r, p)
-			rows, rerr := make([]Summary, P, allocator)
+			// A provider view contributes one row, so admission stays O(P).
+			nrows := P if p == 0 else 1
+			rows, rerr := make([]Summary, nrows, allocator)
 			if rerr != nil {
 				return {}, .Alloc
 			}
 			res.views[vi].rows = rows
+			res.views[vi].row_base = 0 if p == 0 else int(p) - 1
 			if e := fold_view(&res.views[vi], cells, P, r, p); e != .None {
 				return {}, e
 			}
@@ -474,12 +479,10 @@ fold_view :: proc(v: ^View_Data, cells: []Summary, P: int, r: dst.Range, p: i64)
 		}
 	}
 	// Providers across ascending dates.
-	for j in 0 ..< P {
-		if p != 0 && int(p) - 1 != j {
-			continue
-		}
+	for k in 0 ..< len(v.rows) {
+		j := v.row_base + k
 		for d in d0 ..< DAYS {
-			if e := summary_merge(&v.rows[j], cells[d * P + j]); e != .None {
+			if e := summary_merge(&v.rows[k], cells[d * P + j]); e != .None {
 				return e
 			}
 		}
@@ -492,8 +495,8 @@ fold_view :: proc(v: ^View_Data, cells: []Summary, P: int, r: dst.Range, p: i64)
 		}
 	}
 	by_rows: Summary
-	for j in 0 ..< P {
-		if e := summary_merge(&by_rows, v.rows[j]); e != .None {
+	for k in 0 ..< len(v.rows) {
+		if e := summary_merge(&by_rows, v.rows[k]); e != .None {
 			return e
 		}
 	}
@@ -502,5 +505,22 @@ fold_view :: proc(v: ^View_Data, cells: []Summary, P: int, r: dst.Range, p: i64)
 	}
 	v.total = by_days
 	v.empty = !by_days.present
+	return .None
+}
+
+// Admit `in_` under every grouping and discard the results. A host calls this
+// once at admission so that a later regroup (which rebuilds the source with a
+// different key) cannot fail on data the first grouping accepted, such as a
+// model or machine name with control characters.
+source_validate_all_groupings :: proc(in_: Source_Input, allocator := context.allocator, scratch := context.temp_allocator) -> Error {
+	for g in Grouping {
+		candidate := in_
+		candidate.grouping = g
+		built, e := source_build(candidate, allocator, scratch)
+		if e != .None {
+			return e
+		}
+		source_destroy(&built)
+	}
 	return .None
 }

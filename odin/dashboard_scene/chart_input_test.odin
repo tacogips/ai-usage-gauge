@@ -3,6 +3,7 @@ package dashboard_scene
 
 import "core:testing"
 import dst "state"
+import cp "chart_pan"
 
 @(test)
 chart_resident_input :: proc(t: ^testing.T) {
@@ -104,4 +105,13 @@ resident_refresh_clamps_vertical_offset :: proc(t: ^testing.T) {
  v := observe(&s)
  testing.expect(t, v.max_sy > 0 && old > v.max_sy)
  testing.expect_value(t, v.state.sy, v.max_sy)
+}
+
+@(test)
+negative_pan_limit_is_zero :: proc(t: ^testing.T) {
+	st: cp.State
+	pos, _ := cp.step(&st, 100, -5, .Wheel, -50)
+	testing.expect_value(t, pos, i64(0))
+	pos, _ = cp.step(&st, 0, -5, .Wheel, 3)
+	testing.expect_value(t, pos, i64(0))
 }

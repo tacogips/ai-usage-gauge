@@ -149,11 +149,23 @@ assign_groups :: proc(order: []int, group_of: []int, first_of: []int, same: proc
 }
 
 agg_session_same :: proc(ctx: rawptr, a, b: int) -> bool {
-	return !agg_session_less(ctx, a, b) && !agg_session_less(ctx, b, a)
+	c := cast(^Agg_Ctx)ctx
+	ea := c.events[a]
+	eb := c.events[b]
+	return(
+		c.bucket[a] == c.bucket[b] &&
+		ea.agent == eb.agent &&
+		ea.model == eb.model &&
+		opt_string_cmp(ea.directory, eb.directory) == 0 &&
+		opt_string_cmp(ea.effort, eb.effort) == 0 \
+	)
 }
 
 agg_daily_same :: proc(ctx: rawptr, a, b: int) -> bool {
-	return !agg_daily_less(ctx, a, b) && !agg_daily_less(ctx, b, a)
+	c := cast(^Agg_Ctx)ctx
+	ea := c.events[a]
+	eb := c.events[b]
+	return c.day[a] == c.day[b] && ea.agent == eb.agent && ea.model == eb.model
 }
 
 // Aggregate priced events into the daily and session projections. `table`

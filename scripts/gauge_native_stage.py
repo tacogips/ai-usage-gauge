@@ -102,7 +102,8 @@ def assemble(checkout, namespace_stat, stage_fd, compiler):
         INFO.write_bytes(plistlib.dumps(bundle_plist(checkout, namespace_stat, APP.lstat())))
         subprocess.run([compiler, "build", checkout / "odin/gauge_app/app",
                         f"-collection:gekko={checkout / 'vendor/gekko'}",
-                        "-custom-attribute:raven_checked,raven_wrap", f"-out:{BINARY}"],
+                        "-custom-attribute:raven_checked,raven_wrap", "-o:speed",
+                        f"-out:{BINARY}"],
                        check=True, timeout=600)
         check_tree(APP)
         check_binary()

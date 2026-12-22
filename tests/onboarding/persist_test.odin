@@ -294,7 +294,7 @@ approved_change_publishes_once_and_reload_sees_it :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.status, onb.Status.Ready)
 	testing.expect_value(t, c.revision, u32(2))
 	testing.expect_value(t, len(c.config.files), 2)
-	testing.expect(t, c.session == r.session) // lease reused, not reopened
+	testing.expect(t, c.session == nil) // lease stays solely with the caller
 	testing.expect(t, bytes_of_state(t, f) != before)
 
 	// A second approved change continues from the new revision.
@@ -492,4 +492,136 @@ allocation_failure_while_loading_saved_state_leaks_nothing :: proc(t: ^testing.T
 		testing.expect(t, status != .Ready)
 	}
 	testing.expect(t, completed)
+}
+
+// ---- audit resolution: ownership, recovery, hardening ----------------------------------------
+
+@(test)
+change_sources_never_hands_the_session_to_destroy_result :: proc(t: ^testing.T) {
+	f := fixture(t)
+	a := make_log(t, f, "a.jsonl")
+	b := make_log(t, f, "b.jsonl")
+	r := save_claude(t, f, a)
+	defer onb.destroy_result(&r)
+
+	s := Script{
+		choices = []int{ADD_ANOTHER, PROV_CODEX, ADD_CONTINUE, REV_SAVE},
+		files = []Reply{picked(b)},
+	}
+	c := onb.change_sources(r.session, context.allocator, dialogs_of(&s))
+	testing.expect_value(t, c.status, onb.Status.Ready)
+	testing.expect(t, c.session == nil)
+	onb.destroy_result(&c) // must not close r.session
+
+	// The session is still open and usable.
+	rl := onb.reload(r.session, context.allocator)
+	defer gauge.destroy_config(&rl.config)
+	testing.expect_value(t, rl.status, onb.Status.Ready)
+	testing.expect_value(t, len(rl.config.files), 2)
+
+	cancel := Script{choices = []int{ADD_CANCEL}}
+	c = onb.change_sources(r.session, context.allocator, dialogs_of(&cancel))
+	testing.expect_value(t, c.status, onb.Status.Cancelled)
+	onb.destroy_result(&c)
+}
+
+@(test)
+vanished_saved_file_is_repairable_in_change_sources :: proc(t: ^testing.T) {
+	f := fixture(t)
+	a := make_log(t, f, "a.jsonl")
+	b := make_log(t, f, "b.jsonl")
+	r := save_claude(t, f, a)
+	defer onb.destroy_result(&r)
+	s := Script{
+		choices = []int{ADD_ANOTHER, PROV_CODEX, ADD_CONTINUE, REV_SAVE},
+		files = []Reply{picked(b)},
+	}
+	c := onb.change_sources(r.session, context.allocator, dialogs_of(&s))
+	gauge.destroy_config(&c.config)
+	testing.expect_value(t, c.status, onb.Status.Ready)
+	testing.expect_value(t, c.revision, u32(2))
+
+	testing.expect(t, p.unlink(cstr(b)) == .OK)
+	// The draft is seeded with the surviving file only; limits are re-asked.
+	fix := Script{choices = []int{ADD_CONTINUE, LIM_SKIP, REV_SAVE}}
+	n := onb.change_sources(r.session, context.allocator, dialogs_of(&fix))
+	defer gauge.destroy_config(&n.config)
+	testing.expect_value(t, n.status, onb.Status.Ready)
+	testing.expect_value(t, n.revision, u32(3))
+	testing.expect_value(t, len(n.config.files), 1)
+	testing.expect_value(t, n.config.files[0].path, a)
+}
+
+@(test)
+other_damage_is_still_refused_by_change_sources :: proc(t: ^testing.T) {
+	f := fixture(t)
+	a := make_log(t, f, "a.jsonl")
+	r := save_claude(t, f, a)
+	defer onb.destroy_result(&r)
+	other := make_log(t, f, "other.jsonl")
+	testing.expect(t, p.unlink(cstr(a)) == .OK)
+	testing.expect(t, p.symlink(cstr(other), cstr(a)) == .OK)
+	s := Script{}
+	c := onb.change_sources(r.session, context.allocator, dialogs_of(&s))
+	testing.expect_value(t, c.status, onb.Status.Invalid)
+	testing.expect_value(t, c.reason, onb.Reason.Damaged_State)
+	testing.expect_value(t, s.choose_calls, 0)
+}
+
+@(test)
+start_fresh_resets_a_damaged_record_at_the_maximum_revision :: proc(t: ^testing.T) {
+	f := fixture(t)
+	log := make_log(t, f, "claude.jsonl")
+	testing.expect(t, mkdirs(f.state_dir))
+	_ = p.chmod(cstr(f.state_dir), p.mode_t{.IRUSR, .IWUSR, .IXUSR})
+	damaged := []u8{'G', 'A', 'U', 'G', 'E', 'S', 'R', 'C', 1, 0xFF, 0xFF, 0xFF, 0xFF, 0, 3, 99}
+	testing.expect(t, write_file(state_file(f), damaged))
+
+	fresh := Script{
+		choices = []int{DMG_FRESH, CONSENT_CONTINUE, PROV_CLAUDE, ADD_CONTINUE, LIM_SKIP, REV_SAVE},
+		files = []Reply{picked(log)},
+	}
+	r := launch(f, &fresh)
+	testing.expect_value(t, r.status, onb.Status.Ready)
+	testing.expect_value(t, r.revision, u32(1))
+	onb.destroy_result(&r)
+	q := Script{}
+	again := launch(f, &q)
+	defer onb.destroy_result(&again)
+	testing.expect_value(t, again.status, onb.Status.Ready)
+	testing.expect_value(t, again.revision, u32(1))
+}
+
+@(test)
+failed_removal_of_the_temporary_name_withdraws_the_first_publication :: proc(t: ^testing.T) {
+	f := fixture(t)
+	log := make_log(t, f, "a.jsonl")
+	f.te.fault = .Unlink_Temp
+	f.te.armed = true
+	s := claude_only(log)
+	r := launch(f, &s)
+	testing.expect_value(t, r.status, onb.Status.IO)
+	testing.expect(t, f.te.hits > 0)
+	testing.expect(t, !exists(state_file(f)))
+	testing.expect(t, only_managed_entries(f))
+}
+
+@(test)
+state_directory_is_created_private_and_never_through_a_symlink :: proc(t: ^testing.T) {
+	f := fixture(t)
+	log := make_log(t, f, "a.jsonl")
+	r := save_claude(t, f, log)
+	onb.destroy_result(&r)
+	testing.expect(t, mode_of(f.state_dir) & p.mode_t{.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH} == {})
+
+	// A symlink in place of the state directory is refused.
+	g := fixture(t)
+	elsewhere := fmt_path(g, "elsewhere")
+	testing.expect(t, mkdirs(elsewhere))
+	testing.expect(t, p.symlink(cstr(elsewhere), cstr(g.state_dir)) == .OK)
+	s := Script{}
+	r2 := launch(g, &s)
+	testing.expect(t, r2.status != .Ready)
+	testing.expect_value(t, s.choose_calls, 0)
+	onb.destroy_result(&r2)
 }

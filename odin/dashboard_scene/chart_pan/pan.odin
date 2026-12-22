@@ -9,7 +9,8 @@ State :: struct {
 
 Action :: enum {Down, Drag, Up, Cancel, Wheel}
 
-step :: proc(s: ^State, pos, limit: i64, op: Action, x: i64, y: i64 = 0, shift := false) -> (next, period: i64) {
+step :: proc(s: ^State, pos, limit_in: i64, op: Action, x: i64, y: i64 = 0, shift := false) -> (next, period: i64) {
+	limit := max(limit_in, 0)
 	switch op {
 	case .Down:
 		s^ = {held=true,last=x}

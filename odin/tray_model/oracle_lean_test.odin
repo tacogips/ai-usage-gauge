@@ -353,11 +353,16 @@ lean_oracle_normalization :: proc(t: ^testing.T) {
 		testing.expectf(t, err == .None, "%s: update %v", raw, err)
 		v, _ := view(f.m)
 		got: u128
-		for i in 0 ..< 10 {
-			e, found := find_view_entry(v, CHARTS[i].pie)
-			testing.expectf(t, found, "%s: row %s", raw, CHARTS[i].pie)
-			if e.checked {
+		// Credit charts (indices 10 and 11) have no menu row: they are Settings
+		// only and visible through the normalized `pie_mask`.
+		for i in 0 ..< CHART_COUNT {
+			if v.pie_mask & CHARTS[i].bit != 0 {
 				got |= u128(1) << uint(i)
+			}
+			if i < 10 {
+				e, found := find_view_entry(v, CHARTS[i].pie)
+				testing.expectf(t, found, "%s: row %s", raw, CHARTS[i].pie)
+				testing.expectf(t, e.checked == (v.pie_mask & CHARTS[i].bit != 0), "%s: row %s checked", raw, CHARTS[i].pie)
 			}
 		}
 		testing.expectf(t, got == num_u(t, l.f[l.arrow + 1]), "%s: got %v", raw, got)
@@ -377,8 +382,8 @@ lean_oracle_pie_clicks :: proc(t: ^testing.T) {
 	for next_case(t, &text, "pie", &raw, &l) {
 		set := num_u(t, l.f[1])
 		i := int(num_u(t, l.f[2]))
-		if set == 0 || i < 0 || i >= CHART_COUNT {
-			continue // the empty set is normalized before any click can happen
+		if set == 0 || i < 0 || i >= 10 {
+			continue // empty sets normalize first; credit charts (10, 11) have no menu row
 		}
 		inp := oinput()
 		inp.pie_mask = idx_mask(set)

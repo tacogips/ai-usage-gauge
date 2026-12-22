@@ -113,6 +113,7 @@ machine_filter_build :: proc(
 			q += 1
 		}
 		merged: []string
+		set: DirSet
 		if total > 0 {
 			buf, aerr := make([]string, total, scratch)
 			if aerr != nil {
@@ -128,13 +129,33 @@ machine_filter_build :: proc(
 				}
 			}
 		}
-		set, e := dirset_build(merged, allocator)
 		if total > 0 {
+			// Sort and deduplicate on scratch; only the final backing slice
+			// comes from the long-lived allocator.
+			if e := sort_strings(merged, scratch); e != .None {
+				delete(merged, scratch)
+				machine_filter_destroy(&out, allocator)
+				return MachineFilter{}, e
+			}
+			unique := 0
+			for i in 0 ..< total {
+				if i == 0 || merged[i] != merged[unique - 1] {
+					merged[unique] = merged[i]
+					unique += 1
+				}
+			}
+			backing, berr := make([]string, unique, allocator)
+			if berr != nil {
+				delete(merged, scratch)
+				machine_filter_destroy(&out, allocator)
+				return MachineFilter{}, .AllocationFailure
+			}
+			copy(backing, merged[:unique])
 			delete(merged, scratch)
-		}
-		if e != .None {
-			machine_filter_destroy(&out, allocator)
-			return MachineFilter{}, e
+			set = DirSet {
+				items   = backing,
+				backing = backing,
+			}
 		}
 		out.machines[g] = selectors[order[pos]].machine
 		out.sets[g] = set

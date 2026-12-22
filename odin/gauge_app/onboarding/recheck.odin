@@ -22,15 +22,26 @@ provider_of :: proc(src: S.Source) -> Provider {
 
 // .None also when no file is enabled for the mask: nothing will be read.
 recheck_config :: proc(s: ^Session, cfg: ^gauge.Config, enabled_mask: u32, a: mem.Allocator) -> File_Error {
-	entries := make([dynamic]Entry, 0, len(cfg.files), a)
+	entries, merr := make([dynamic]Entry, 0, len(cfg.files), a)
+	if merr != nil { return .Allocation }
 	defer delete(entries)
 	for f in cfg.files {
 		if !gauge.source_enabled(enabled_mask, f.source) { continue }
-		append(&entries, Entry{provider = provider_of(f.source), path = f.path})
+		if _, aerr := append(&entries, Entry{provider = provider_of(f.source), path = f.path}); aerr != nil {
+			return .Allocation
+		}
 	}
 	if len(entries) == 0 { return .None }
 	limits := ""
-	if cfg.limits_explicit { limits = cfg.rate_limits }
+	if cfg.limits_explicit {
+		// The limits file is optional: a vanished one means "no limits",
+		// anything else wrong with it fails closed.
+		switch err := recheck_limits(s, cfg.rate_limits, a); err {
+		case .None: limits = cfg.rate_limits
+		case .Missing:
+		case .Syntax, .Unsafe, .Excluded, .Duplicate, .Conversation, .Count, .IO, .Allocation: return err
+		}
+	}
 	anchor := s.anchor
 	return validate_selection(Selection{entries = entries[:], limits = limits}, &anchor, a)
 }

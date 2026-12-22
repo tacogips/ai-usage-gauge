@@ -23,3 +23,11 @@ test_distinct_blank_rules :: proc(t: ^testing.T) {
 	testing.expect(t, cwd_blank(" \t\u00a0\u2003"))
 	testing.expect(t, !cwd_blank(" \u00a0/work "))
 }
+
+@(test)
+test_filename_stem_dot_dot :: proc(t: ^testing.T) {
+	testing.expect_value(t, filename_stem("/a/.."), "..")
+	testing.expect_value(t, filename_stem(".."), "..")
+	testing.expect_value(t, filename_stem("/a/."), ".")
+	testing.expect_value(t, filename_stem("/a/..x"), ".")
+}

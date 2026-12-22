@@ -10,7 +10,6 @@ package onboarding
 import "core:c"
 import "core:fmt"
 import "core:mem"
-import "core:os"
 import "core:strings"
 import "core:sync"
 import p "core:sys/posix"
@@ -25,7 +24,7 @@ foreign libc {
 }
 
 // Steps at which tests may inject a failure.
-Step :: enum u8 { Create_Temp, Write, Sync_File, Publish, Sync_Dir, Unlink }
+Step :: enum u8 { Create_Temp, Write, Sync_File, Publish, Sync_Dir, Unlink, Unlink_Temp }
 
 // Injected environment: where Application Support lives and, for tests
 // only, failure points. There is deliberately no flag or environment
@@ -116,23 +115,41 @@ group_other :: proc() -> p.mode_t {
 // be owned by the user, private and writable.
 @(private)
 open_state_dir :: proc(path: string) -> (fd: p.FD, ok: bool) {
-	_, pre_err := os.lstat(path, context.temp_allocator)
-	existed := pre_err == nil
-	if err := os.make_directory_all(path); err != nil && err != .Exist { return -1, false }
+	if len(path) < 2 || path[0] != '/' { return -1, false }
 	cur := p.open("/", {.DIRECTORY, .CLOEXEC})
 	if cur < 0 { return -1, false }
 	rest := path[1:]
+	created := false
 	for len(rest) > 0 {
 		comp: string
+		last := false
 		if i := strings.index_byte(rest, '/'); i >= 0 {
 			comp = rest[:i]
 			rest = rest[i + 1:]
 		} else {
 			comp = rest
 			rest = ""
+			last = true
 		}
-		name := strings.clone_to_cstring(comp, context.temp_allocator)
+		name_buf: [256]u8
+		name, nok := name_cstring(name_buf[:], comp)
+		if !nok || len(comp) == 0 {
+			_ = p.close(cur)
+			return -1, false
+		}
 		next := p.openat(cur, name, {.DIRECTORY, .NOFOLLOW, .CLOEXEC})
+		if next < 0 && p.get_errno() == .ENOENT {
+			// Created private from the start: no window with looser modes.
+			mode := p.mode_t{.IRUSR, .IWUSR, .IXUSR}
+			if !last { mode += p.mode_t{.IRGRP, .IXGRP, .IROTH, .IXOTH} }
+			if p.mkdirat(cur, name, mode) == .OK {
+				if last { created = true }
+			} else if p.get_errno() != .EEXIST {
+				_ = p.close(cur)
+				return -1, false
+			}
+			next = p.openat(cur, name, {.DIRECTORY, .NOFOLLOW, .CLOEXEC})
+		}
 		_ = p.close(cur)
 		if next < 0 { return -1, false }
 		cur = next
@@ -142,7 +159,7 @@ open_state_dir :: proc(path: string) -> (fd: p.FD, ok: bool) {
 		_ = p.close(cur)
 		return -1, false
 	}
-	if !existed {
+	if created {
 		if p.fchmod(cur, p.mode_t{.IRUSR, .IWUSR, .IXUSR}) != .OK {
 			_ = p.close(cur)
 			return -1, false
@@ -295,9 +312,9 @@ publish :: proc(s: ^Session, data: []u8) -> Publish_Status {
 	fd: p.FD = -1
 	if faulted(s, .Create_Temp) { return .IO }
 	for _ in 0 ..< 8 {
-		temp_counter += 1
+		counter := sync.atomic_add(&temp_counter, 1) + 1
 		name = {}
-		_ = fmt.bprintf(name[:95], ".%s.%d.%d", STATE_FILE, p.getpid(), temp_counter)
+		_ = fmt.bprintf(name[:95], ".%s.%d.%d", STATE_FILE, p.getpid(), counter)
 		temp = cstring(raw_data(name[:]))
 		fd = p.openat(s.dir_fd, temp, {.WRONLY, .CREAT, .EXCL, .NOFOLLOW, .CLOEXEC}, p.mode_t{.IRUSR, .IWUSR})
 		if fd >= 0 { break }
@@ -333,8 +350,22 @@ publish :: proc(s: ^Session, data: []u8) -> Publish_Status {
 			if p.get_errno() == .EEXIST { return .Stale }
 			return .IO
 		}
-		// The temporary name is now just a second name: remove it.
-		_ = p.unlinkat(s.dir_fd, temp, {})
+		// The temporary name is now just a second name: remove it. A record
+		// left with two links is rejected by read_snapshot, so when the
+		// removal keeps failing the new name is withdrawn again and the
+		// publication reports failure instead of abandoning st_nlink == 2.
+		unlinked := false
+		for _ in 0 ..< 3 {
+			if faulted(s, .Unlink_Temp) { continue }
+			if p.unlinkat(s.dir_fd, temp, {}) == .OK || p.get_errno() == .ENOENT {
+				unlinked = true
+				break
+			}
+		}
+		if !unlinked {
+			_ = p.unlinkat(s.dir_fd, STATE_FILE, {})
+			return .IO
+		}
 	} else {
 		if p.renameat(s.dir_fd, temp, s.dir_fd, STATE_FILE) != .OK { return .IO }
 	}

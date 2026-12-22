@@ -127,6 +127,25 @@ artwork_build :: proc(solid: []u8, interior, outline: []u8) -> Artwork {
 	return a
 }
 
+// Precomputed artwork for a static mask (tables in masks.gen.odin); identical
+// to `artwork_build` of the same solid.
+@(private)
+artwork_static :: proc(a: Art) -> Artwork {
+	switch a {
+	case .Claude:
+		return Artwork{solid = MASK_CLAUDE[:], interior = INTERIOR_CLAUDE[:], outline = OUTLINE_CLAUDE[:], cum = CUM_CLAUDE}
+	case .Codex:
+		return Artwork{solid = MASK_CODEX[:], interior = INTERIOR_CODEX[:], outline = OUTLINE_CODEX[:], cum = CUM_CODEX}
+	case .Gemini:
+		return Artwork{solid = MASK_GEMINI[:], interior = INTERIOR_GEMINI[:], outline = OUTLINE_GEMINI[:], cum = CUM_GEMINI}
+	case .Kiro:
+		return Artwork{solid = MASK_KIRO[:], interior = INTERIOR_KIRO[:], outline = OUTLINE_KIRO[:], cum = CUM_KIRO}
+	case .Muse:
+		return Artwork{solid = MASK_MUSE[:], interior = INTERIOR_MUSE[:], outline = OUTLINE_MUSE[:], cum = CUM_MUSE}
+	}
+	return Artwork{}
+}
+
 @(private)
 fill_height_fraction :: proc(a: ^Artwork, fraction: f64) -> f64 {
 	f := normalize01(fraction)
@@ -371,8 +390,6 @@ render_strip :: proc(key: ^StripKey, planes: []u8, out2, out1: []u8) -> int {
 		rgba[i] = 0
 	}
 	alpha := planes[0:1296]
-	interior := planes[1296:2592]
-	outline := planes[2592:3888]
 	x := 0
 	first := true
 	// Draw in chart order (PieChartId::ALL), stable for equal charts, like
@@ -405,7 +422,7 @@ render_strip :: proc(key: ^StripKey, planes: []u8, out2, out1: []u8) -> int {
 				}
 			} else {
 				kind, provider := provider_art(it.chart)
-				art := artwork_build(art_solid(kind)[:], interior, outline)
+				art := artwork_static(kind)
 				artwork_render(&art, it.has_frac, transmute(f64)it.frac, alpha)
 				if provider >= 0 {
 					for c in 0 ..< int(key.ncmd) {

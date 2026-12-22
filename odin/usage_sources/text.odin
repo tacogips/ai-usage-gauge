@@ -11,6 +11,7 @@ filename_stem :: proc(path: string) -> string {
 		if path[i] == '/' { start = i + 1 }
 	}
 	name := path[start:]
+	if name == ".." { return name }
 	last_dot := -1
 	for i in 0..<len(name) {
 		if name[i] == '.' { last_dot = i }

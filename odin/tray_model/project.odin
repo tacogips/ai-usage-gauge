@@ -584,9 +584,10 @@ build_key :: proc(inp: ^Input) -> StripKey {
 
 @(private)
 Builder :: struct {
-	s:  ^Slot,
-	p:  Pool,
-	ok: bool,
+	s:    ^Slot,
+	prev: ^Slot, // published slot whose identical bar/strip pixels may be reused
+	p:    Pool,
+	ok:   bool,
 }
 
 @(private)
@@ -629,13 +630,27 @@ set_bar :: proc(b: ^Builder, idx, bar: int, has: bool, rem: f64) {
 		return
 	}
 	s := b.s
+	// Reuse the published slot's identical bar: the pixels are a pure function
+	// of (has, rem) and `rem` is compared by exact IEEE bits.
+	if p := b.prev; p != nil {
+		for i in 0 ..< p.n {
+			pm := p.meta[i]
+			pb := int(p.entries[i].bar)
+			if pb >= 0 && pm.comp == .Vendor && pm.rem_present == has && (!has || pm.rem_bits == transmute(u64)rem) {
+				s.bar2[bar] = p.bar2[pb]
+				s.bar1[bar] = p.bar1[pb]
+				s.entries[idx].bar = i8(bar)
+				return
+			}
+		}
+	}
 	render_usage_bar(has, rem, s.bar2[bar][:], s.bar1[bar][:])
 	s.entries[idx].bar = i8(bar)
 }
 
 // Renders the bank into `slot`. `planes` is caller scratch of PLANES_BYTES.
 @(private)
-render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
+render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 	live: Live
 	bank_live(bk, &live)
 	inp := &live.inp
@@ -644,6 +659,7 @@ render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
 	slot.key = build_key(inp)
 	b := Builder {
 		s  = slot,
+		prev = prev,
 		p  = Pool{buf = slot.pool[:], ok = true},
 		ok = true,
 	}
@@ -889,6 +905,12 @@ render :: proc(bk: ^Bank, slot: ^Slot, planes: []u8) -> Error {
 	}
 
 	// Strip.
+	if prev != nil && prev.key == slot.key {
+		slot.strip_w = prev.strip_w
+		copy(slot.strip2[:prev.strip_w * STRIP_H * 4], prev.strip2[:prev.strip_w * STRIP_H * 4])
+		copy(slot.strip1[:prev.strip_w * STRIP_H], prev.strip1[:prev.strip_w * STRIP_H])
+		return .None
+	}
 	slot.strip_w = render_strip(&slot.key, planes, slot.strip2[:], slot.strip1[:])
 	return .None
 }

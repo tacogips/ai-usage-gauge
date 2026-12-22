@@ -15,8 +15,10 @@ structure Outcome where
   kind : Kind
   login : Login
   writes : Nat
+  deriving DecidableEq
 
-def mapStatus : Nat → Login
+-- Raw OS status is signed: negative values (e.g. -1) are unavailable.
+def mapStatus : Int → Login
   | 0 => .off
   | 1 => .on
   | 2 => .approval
@@ -38,22 +40,26 @@ def verdict (on : Bool) (got rb : Login) : Kind :=
   else if on = true ∧ rb = .approval then .pending
   else .unconfirmed
 
--- `eligible`/`callbacks`/`stopping` fold the host guards; `apiOk` is the
--- result of the single mutation (false for a NO return or an NSError);
--- `after` is the independent status read after the attempt.
+-- `eligible`/`callbacks`/`stopping` fold the host guards; `got` is the result
+-- of the single mutation (`.unavailable` for a NO return or an NSError) and
+-- `rb` is the independent status read after the attempt. They are independent
+-- inputs, so `got ≠ rb` (.unconfirmed) is reachable. As in login_darwin.odin,
+-- a write returns the readback `rb` for every verdict.
 def request (eligible callbacks stopping : Bool) (pre : Login) (on : Bool)
-    (apiOk : Bool) (after : Login) : Outcome :=
+    (got rb : Login) : Outcome :=
   if eligible = false ∨ callbacks = false ∨ stopping = true then ⟨.unavailable, .unavailable, 0⟩
   else match plan pre on with
     | .reject => if pre = .approval then ⟨.pending, .approval, 0⟩ else ⟨.unavailable, .unavailable, 0⟩
     | .observe => ⟨.confirmed, pre, 0⟩
-    | .write =>
-      let got := if apiOk then after else .unavailable
-      let k := verdict on got after
-      ⟨k, if k = .confirmed ∨ k = .pending then after else .unavailable, 1⟩
+    | .write => ⟨verdict on got rb, rb, 1⟩
 
 -- Raw statuses beyond NotFound (3) are unavailable.
-theorem status_unknown (n : Nat) : mapStatus (n + 3) = .unavailable := rfl
+theorem status_unknown (n : Int) : n < 0 ∨ 3 ≤ n → mapStatus n = .unavailable := by
+  intro h
+  unfold mapStatus
+  split <;> first | rfl | omega
+
+theorem status_negative_one : mapStatus (-1) = .unavailable := by decide
 
 -- Writes are planned only for Off->On and On->Off.
 theorem plan_write_iff : ∀ (p : Login) (on : Bool),
@@ -67,63 +73,74 @@ theorem approval_unavailable_never_write : ∀ (on : Bool),
   cases on <;> decide
 
 -- Every host guard rejects without a write, for every status.
-theorem rejected_guard_no_write : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
+theorem rejected_guard_no_write : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
     (e = false ∨ c = false ∨ s = true) →
-    (request e c s pre on ok after).writes = 0 ∧
-    (request e c s pre on ok after).kind = Kind.unavailable := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+    (request e c s pre on got rb).writes = 0 ∧
+    (request e c s pre on got rb).kind = Kind.unavailable := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
 -- At most one write per request.
-theorem writes_le_one : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
-    (request e c s pre on ok after).writes ≤ 1 := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+theorem writes_le_one : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    (request e c s pre on got rb).writes ≤ 1 := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
 -- A write happens only on a valid transition.
-theorem write_implies_valid : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
-    (request e c s pre on ok after).writes = 1 →
+theorem write_implies_valid : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    (request e c s pre on got rb).writes = 1 →
     (pre = .off ∧ on = true) ∨ (pre = .on ∧ on = false) := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
 -- Confirmation after a write implies the API reported success and the
 -- independent status equals the request.
-theorem confirmed_implies_matching : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
-    (request e c s pre on ok after).kind = Kind.confirmed →
-    (request e c s pre on ok after).writes = 1 →
-    after = want on ∧ ok = true := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+theorem confirmed_implies_matching : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    (request e c s pre on got rb).kind = Kind.confirmed →
+    (request e c s pre on got rb).writes = 1 →
+    rb = want on ∧ got = rb ∧ got ≠ .unavailable := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
 -- Pending after a write only follows an opt-in that observes Requires_Approval.
-theorem pending_only_after_optin : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
-    (request e c s pre on ok after).kind = Kind.pending →
-    (request e c s pre on ok after).writes = 1 →
-    on = true ∧ after = .approval := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+theorem pending_only_after_optin : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    (request e c s pre on got rb).kind = Kind.pending →
+    (request e c s pre on got rb).writes = 1 →
+    on = true ∧ rb = .approval ∧ got = rb := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
--- A failed API call is never success, even when the readback matches.
-theorem failure_never_success : ∀ (e c s : Bool) (pre : Login) (on : Bool) (after : Login),
-    (request e c s pre on false after).writes = 1 →
-    (request e c s pre on false after).kind = Kind.unavailable := by
-  intro e c s pre on after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases after <;> decide
+-- A failed API call (got = unavailable) is never success, even when the readback matches.
+theorem failure_never_success : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    got = .unavailable →
+    (request e c s pre on got rb).writes = 1 →
+    (request e c s pre on got rb).kind = Kind.unavailable := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
--- Rejection preserves the display: unavailable/unconfirmed carry no login,
--- so the host keeps its prior value.
-theorem rejection_preserves : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
-    ((request e c s pre on ok after).kind = Kind.unavailable ∨
-     (request e c s pre on ok after).kind = Kind.unconfirmed) →
-    (request e c s pre on ok after).login = .unavailable := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+-- Unconfirmed is never reported as success and carries the readback `rb`
+-- (as login_darwin.odin returns it); it is reachable with got ≠ rb.
+theorem unconfirmed_returns_readback : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    (request e c s pre on got rb).kind = Kind.unconfirmed →
+    (request e c s pre on got rb).login = rb ∧ (request e c s pre on got rb).writes = 1 := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
+
+-- Reachable .unconfirmed witness: write succeeded (got = on) but readback differs.
+theorem unconfirmed_reachable :
+    request true true false .off true .on .off = ⟨.unconfirmed, .off, 1⟩ := by decide
+
+-- Guard rejections and plain failures keep no login value.
+theorem rejected_guard_login : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    (e = false ∨ c = false ∨ s = true) →
+    (request e c s pre on got rb).login = .unavailable := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
 -- Observation and approval/unavailable states never write, with or without guards.
-theorem no_write_without_plan : ∀ (e c s : Bool) (pre : Login) (on ok : Bool) (after : Login),
-    plan pre on ≠ .write → (request e c s pre on ok after).writes = 0 := by
-  intro e c s pre on ok after
-  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases ok <;> cases after <;> decide
+theorem no_write_without_plan : ∀ (e c s : Bool) (pre : Login) (on : Bool) (got rb : Login),
+    plan pre on ≠ .write → (request e c s pre on got rb).writes = 0 := by
+  intro e c s pre on got rb
+  cases e <;> cases c <;> cases s <;> cases pre <;> cases on <;> cases got <;> cases rb <;> decide
 
 end GaugeLogin

@@ -1308,3 +1308,75 @@ all_ratio_glyphs_have_smooth_edges :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+static_artwork_tables_match_artwork_build :: proc(t: ^testing.T) {
+	interior, outline: [ART_N * ART_N]u8
+	for kind in Art {
+		built := artwork_build(art_solid(kind)[:], interior[:], outline[:])
+		st := artwork_static(kind)
+		testing.expectf(t, slice_equal_u8(st.interior, interior[:]), "%v interior", kind)
+		testing.expectf(t, slice_equal_u8(st.outline, outline[:]), "%v outline", kind)
+		for i in 0 ..< ART_N {
+			testing.expectf(t, transmute(u64)st.cum[i] == transmute(u64)built.cum[i], "%v cum[%d]", kind, i)
+		}
+	}
+}
+
+@(private = "file")
+slice_equal_u8 :: proc(a, b: []u8) -> bool {
+	if len(a) != len(b) {return false}
+	for i in 0 ..< len(a) {
+		if a[i] != b[i] {return false}
+	}
+	return true
+}
+
+@(test)
+cached_bar_and_strip_pixels_equal_fresh_render :: proc(t: ^testing.T) {
+	provs := [2]Provider {
+		{key = .Claude, weekly = Window{present = true, used = OptF64{true, 10}, remaining = OptF64{true, 90}}, five_hour = Window{present = true, remaining = OptF64{true, 33.5}}},
+		{key = .Codex, weekly = Window{present = true, remaining = OptF64{true, 12}}},
+	}
+	mk := proc(provs: []Provider) -> Input {
+		inp := mk_input()
+		inp.menu_mask = CHART_ELIGIBLE_MASK &~ BUDGET_BIT
+		inp.pie_mask = BUDGET_BIT | CHARTS[1].bit
+		inp.providers = provs
+		inp.response_present = true
+		return inp
+	}
+	f := mk_fixture(9)
+	defer free_fixture(f)
+	inp := mk(provs[:])
+	update(f.m, &inp, scr(f))
+	// A visible change that keeps strip and bars: only the title text moves.
+	inp.sample.spend = uw.Decimal{mag = 35, scale = 1}
+	err, ch := update(f.m, &inp, scr(f))
+	testing.expect_value(t, err, Error.None)
+	testing.expect(t, ch != Changes{})
+	// Change one bar only; the others are reused from the published slot.
+	provs[1].weekly.remaining = OptF64{true, 80}
+	err, ch = update(f.m, &inp, scr(f))
+	testing.expect_value(t, err, Error.None)
+	got, _ := view(f.m)
+	// A fresh model renders the same logical input without any cache.
+	g := mk_fixture(10)
+	defer free_fixture(g)
+	update(g.m, &inp, scr(g))
+	want, _ := view(g.m)
+	testing.expect_value(t, len(got.entries), len(want.entries))
+	for i in 0 ..< min(len(got.entries), len(want.entries)) {
+		testing.expect(t, slice_equal_u8(got.entries[i].image.px2, want.entries[i].image.px2))
+		testing.expect(t, slice_equal_u8(got.entries[i].image.px1, want.entries[i].image.px1))
+	}
+	testing.expect(t, slice_equal_u8(got.strip.px2, want.strip.px2))
+	testing.expect(t, slice_equal_u8(got.strip.px1, want.strip.px1))
+	testing.expect(t, got.strip.w2 > 0)
+	// An identical update changes nothing and keeps the generation.
+	gen := got.generation
+	err, ch = update(f.m, &inp, scr(f))
+	testing.expect_value(t, ch, Changes{})
+	again, _ := view(f.m)
+	testing.expect_value(t, again.generation, gen)
+}

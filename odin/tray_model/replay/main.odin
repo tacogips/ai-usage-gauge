@@ -380,7 +380,7 @@ apply :: proc(m: ^tm.Model, scratch: []u8, r: Rec) -> (out: Outcome, ok: bool) {
 		return out, true
 	case "Toggle":
 		id := "pie_unknown"
-		if idx, ok := toggle_chart_index(r.c); ok {
+		if idx, found := toggle_chart_index(r.c); found {
 			id = PIE_ID[idx]
 		}
 		e, ch, in_ := tm.activate(m, u64(r.a), BASE + u64(r.b), id, scratch)
@@ -395,7 +395,7 @@ apply :: proc(m: ^tm.Model, scratch: []u8, r: Rec) -> (out: Outcome, ok: bool) {
 		id := "no_such_row"
 		if r.c >= 0 && r.c < len(CLICK_ID) {
 			id = CLICK_ID[r.c]
-		} else if idx, ok := click_ratio_index(r.c); ok {
+		} else if idx, found := click_ratio_index(r.c); found {
 			id = RATIO_ID[idx]
 		}
 		e, ch, in_ := tm.activate(m, u64(r.a), BASE + u64(r.b), id, scratch)

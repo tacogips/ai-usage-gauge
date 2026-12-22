@@ -15,20 +15,31 @@ fallback_entry :: proc(model: string, input_pair, output_pair: u64) -> RateEntry
 	return RateEntry{model = model, input = input_pair * 10_000, output = output_pair * 10_000}
 }
 
+// Pre-sorted in byte order of model (verified by test_fallback_table_sorted);
+// lookups binary-search the table directly, no per-finish index sort.
 @(private)
 fallback_data: []RateEntry = {
+		RateEntry{model = "claude-3-5-haiku", input = 1000000, output = 5000000},
+		RateEntry{model = "claude-3-5-sonnet-20241022", input = 3000000, output = 15000000},
+		RateEntry{model = "claude-3-7-sonnet", input = 3000000, output = 15000000},
+		RateEntry{model = "claude-fable-5-1", input = 8000000, output = 40000000},
+		RateEntry{model = "claude-fable-5-2", input = 8000000, output = 40000000},
+		RateEntry{model = "claude-haiku-4-5", input = 1000000, output = 5000000},
+		RateEntry{model = "claude-haiku-4.5", input = 1000000, output = 5000000},
+		RateEntry{model = "claude-haiku-5", input = 1000000, output = 5000000},
+		RateEntry{model = "claude-haiku-5-5", input = 1000000, output = 5000000},
+		RateEntry{model = "claude-haiku-5.5", input = 1000000, output = 5000000},
 		RateEntry{model = "claude-opus-4", input = 15000000, output = 75000000},
 		RateEntry{model = "claude-opus-4-1", input = 15000000, output = 75000000},
-		RateEntry{model = "claude-opus-4.1", input = 15000000, output = 75000000},
 		RateEntry{model = "claude-opus-4-5", input = 5000000, output = 25000000},
 		RateEntry{model = "claude-opus-4-6", input = 5000000, output = 25000000},
+		RateEntry{model = "claude-opus-4.1", input = 15000000, output = 75000000},
 		RateEntry{model = "claude-opus-4.5", input = 5000000, output = 25000000},
 		RateEntry{model = "claude-opus-4.6", input = 5000000, output = 25000000},
 		RateEntry{model = "claude-opus-5", input = 4000000, output = 20000000},
 		RateEntry{model = "claude-opus-5-5", input = 4000000, output = 20000000},
+		RateEntry{model = "claude-opus-5-6", input = 4000000, output = 20000000},
 		RateEntry{model = "claude-opus-5.5", input = 4000000, output = 20000000},
-		RateEntry{model = "claude-fable-5-1", input = 8000000, output = 40000000},
-		RateEntry{model = "claude-fable-5-2", input = 8000000, output = 40000000},
 		RateEntry{model = "claude-sonnet-4", input = 3000000, output = 15000000},
 		RateEntry{model = "claude-sonnet-4-5", input = 3000000, output = 15000000},
 		RateEntry{model = "claude-sonnet-4-6", input = 3000000, output = 15000000},
@@ -36,23 +47,20 @@ fallback_data: []RateEntry = {
 		RateEntry{model = "claude-sonnet-4.6", input = 3000000, output = 15000000},
 		RateEntry{model = "claude-sonnet-5", input = 3000000, output = 15000000},
 		RateEntry{model = "claude-sonnet-5-5", input = 3000000, output = 15000000},
+		RateEntry{model = "claude-sonnet-5-6", input = 3000000, output = 15000000},
 		RateEntry{model = "claude-sonnet-5.5", input = 3000000, output = 15000000},
-		RateEntry{model = "claude-3-7-sonnet", input = 3000000, output = 15000000},
-		RateEntry{model = "claude-3-5-haiku", input = 1000000, output = 5000000},
-		RateEntry{model = "claude-haiku-4-5", input = 1000000, output = 5000000},
-		RateEntry{model = "claude-haiku-4.5", input = 1000000, output = 5000000},
-		RateEntry{model = "claude-haiku-5", input = 1000000, output = 5000000},
-		RateEntry{model = "claude-haiku-5-5", input = 1000000, output = 5000000},
-		RateEntry{model = "claude-haiku-5.5", input = 1000000, output = 5000000},
+		RateEntry{model = "gemini-2.0-flash", input = 100000, output = 400000},
+		RateEntry{model = "gemini-2.5-flash", input = 300000, output = 2500000},
+		RateEntry{model = "gemini-2.5-pro", input = 1250000, output = 10000000},
+		RateEntry{model = "gemini-4-neon", input = 3000000, output = 15000000},
+		RateEntry{model = "gpt-4.1", input = 2000000, output = 8000000},
 		RateEntry{model = "gpt-5", input = 1250000, output = 10000000},
 		RateEntry{model = "gpt-5-codex", input = 1250000, output = 10000000},
 		RateEntry{model = "gpt-5.1", input = 1250000, output = 10000000},
 		RateEntry{model = "gpt-5.1-codex", input = 1250000, output = 10000000},
-		RateEntry{model = "gpt-5.2-codex", input = 1250000, output = 10000000},
 		RateEntry{model = "gpt-5.2", input = 1750000, output = 14000000},
+		RateEntry{model = "gpt-5.2-codex", input = 1250000, output = 10000000},
 		RateEntry{model = "gpt-5.3-codex", input = 1750000, output = 14000000},
-		RateEntry{model = "gpt-6.1-terra", input = 1000000, output = 5000000},
-		RateEntry{model = "gpt-6.2-sol", input = 2000000, output = 10000000},
 		RateEntry{model = "gpt-5.4", input = 2500000, output = 15000000},
 		RateEntry{model = "gpt-5.5", input = 2500000, output = 15000000},
 		RateEntry{model = "gpt-5.6", input = 2500000, output = 15000000},
@@ -60,15 +68,12 @@ fallback_data: []RateEntry = {
 		RateEntry{model = "gpt-6-luna", input = 2500000, output = 15000000},
 		RateEntry{model = "gpt-6.1", input = 2500000, output = 15000000},
 		RateEntry{model = "gpt-6.1-sol", input = 2500000, output = 15000000},
+		RateEntry{model = "gpt-6.1-terra", input = 1000000, output = 5000000},
 		RateEntry{model = "gpt-6.2", input = 2500000, output = 15000000},
 		RateEntry{model = "gpt-6.2-astra", input = 2500000, output = 15000000},
-		RateEntry{model = "gpt-4.1", input = 2000000, output = 8000000},
+		RateEntry{model = "gpt-6.2-sol", input = 2000000, output = 10000000},
 		RateEntry{model = "o3", input = 2000000, output = 8000000},
 		RateEntry{model = "o4-mini", input = 1100000, output = 4400000},
-		RateEntry{model = "gemini-4-neon", input = 3000000, output = 15000000},
-		RateEntry{model = "gemini-2.5-pro", input = 1250000, output = 10000000},
-		RateEntry{model = "gemini-2.5-flash", input = 300000, output = 2500000},
-		RateEntry{model = "gemini-2.0-flash", input = 100000, output = 400000},
 	}
 
 @(private)
@@ -80,6 +85,17 @@ fallback_table :: proc() -> []RateEntry {
 lower_ascii :: proc(s: string, scratch: mem.Allocator) -> (string, bool) {
 	if len(s) == 0 {
 		return "", true
+	}
+	// Fast path: already lowercase, return the input without allocating.
+	has_upper := false
+	for i in 0 ..< len(s) {
+		if s[i] >= 'A' && s[i] <= 'Z' {
+			has_upper = true
+			break
+		}
+	}
+	if !has_upper {
+		return s, true
 	}
 	buf, err := make([]u8, len(s), scratch)
 	if err != nil {
@@ -180,12 +196,14 @@ try_key_in_table :: proc(table: []RateEntry, idx: []int, key: string) -> (RateEn
 	// Binary search idx (sorted by model) for an exact model == target,
 	// where target is key (prefix "") or prefix+key for each prefix.
 	search :: proc(table: []RateEntry, idx: []int, prefix: string, key: string) -> (RateEntry, bool) {
-		lo, hi := 0, len(idx)
+		// idx == nil means the table itself is already sorted (fallback).
+		lo, hi := 0, len(idx) if idx != nil else len(table)
 		for lo < hi {
 			mid := lo + (hi - lo) / 2
-			c := cmp_virtual(table[idx[mid]].model, prefix, key)
+			at := idx[mid] if idx != nil else mid
+			c := cmp_virtual(table[at].model, prefix, key)
 			if c == 0 {
-				return table[idx[mid]], true
+				return table[at], true
 			} else if c < 0 {
 				lo = mid + 1
 			} else {
@@ -398,13 +416,7 @@ price_event :: proc(
 	defer if len(book_idx) > 0 {
 		delete(book_idx, sc)
 	}
-	fb_idx, ferr := sorted_rate_indices(fallback_table(), sc)
-	if ferr != .None {
-		return Priced{}, ferr
-	}
-	defer if len(fb_idx) > 0 {
-		delete(fb_idx, sc)
-	}
+	fb_idx: []int // nil: fallback table is pre-sorted
 	return price_event_idx(
 		source, model, unix_secs,
 		input_tokens, output_tokens, creation_tokens, read_tokens, five_tokens, oneh_tokens,
@@ -431,8 +443,17 @@ price_event_idx :: proc(
 	if !lok {
 		return Priced{}, .AllocationFailure
 	}
-	defer if len(lower) > 0 {
+	defer if len(lower) > 0 && raw_data(lower) != raw_data(model) {
 		delete(transmute([]u8)lower, scratch)
+	}
+	// H3: an all-zero billable-token event is exact $0 regardless of model
+	// (including <synthetic>); non-zero <synthetic> stays unpriced below.
+	if input_tokens == 0 && output_tokens == 0 && creation_tokens == 0 && read_tokens == 0 {
+		zero, zok := pico_to_decimal(0)
+		if !zok {
+			return Priced{}, .CostOverflow
+		}
+		return Priced{cost = zero}, .None
 	}
 	if is_reserved_model(lower) || is_reserved_model(bare_name(lower)) {
 		return Priced{unpriced = true}, .None

@@ -49,3 +49,31 @@ test_timestamp_all_numeric_offsets :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+@(test)
+test_timestamp_and_integer_boundaries :: proc(t: ^testing.T) {
+	v, ok := parse_timestamp("2024-02-29T23:59:59.999999999+23:59")
+	testing.expect(t, ok && v.nanos == 999_999_999)
+	_, ok = parse_timestamp("2023-02-29T00:00:00Z")
+	testing.expect(t, !ok)
+	_, ok = parse_timestamp("2024-01-01T23:59:60Z")
+	testing.expect(t, !ok)
+	// Extreme four-digit years stay inside i64 without wrapping.
+	lo, lok := parse_timestamp("0000-01-01T00:00:00+23:59")
+	hi, hok := parse_timestamp("9999-12-31T23:59:59-23:59")
+	testing.expect(t, lok && hok && lo.secs < 0 && hi.secs > 253_402_300_799)
+	u, uok := json_unsigned_integer("18446744073709551615")
+	testing.expect(t, uok && u == max(u64))
+	_, uok = json_unsigned_integer("18446744073709551616")
+	testing.expect(t, !uok)
+	for bad in ([]string{"1e3", "01", "-1", "1.0", "", "+1", "1 "}) {
+		_, bok := json_unsigned_integer(bad)
+		testing.expect(t, !bok, bad)
+	}
+	i, iok := json_signed_integer("-9223372036854775808")
+	testing.expect(t, iok && i == min(i64))
+	_, iok = json_signed_integer("-9223372036854775809")
+	testing.expect(t, !iok)
+	_, iok = json_signed_integer("9223372036854775808")
+	testing.expect(t, !iok)
+}

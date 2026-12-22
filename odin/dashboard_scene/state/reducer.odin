@@ -345,6 +345,9 @@ target_well_formed :: proc(src: Source, t: Target) -> bool {
 
 @(private)
 clamp_offsets :: proc(n: ^State, src: Source) {
+	// Without a source there is no document to clamp against; keep the
+	// remembered offsets for the view that returns after Loading or Error.
+	if n.resident && n.status != .Ready && size_ok(n.vp.w, n.vp.h) {return}
 	mx, my := max_offsets(n^, src)
 	n.sx = mx if n.resident && !n.away_from_end else clamp(n.sx, 0, mx)
 	n.sy = clamp(n.sy, 0, my)
@@ -523,8 +526,15 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 			return
 		}
 		n.status = ev.status
-		defaults(n, src)
-		n.sx, n.sy = 0, 0
+		if n.resident {
+			// Loading and Error keep the user's range, provider, scroll and
+			// pin so a refresh that recovers returns to the same view.
+			n.focus, n.hover, n.press = {}, {}, {}
+			n.rx, n.ry = 0, 0
+		} else {
+			defaults(n, src)
+			n.sx, n.sy = 0, 0
+		}
 	case .Source:
 		if src.providers < 0 || src.providers > MAX_PROVIDERS || i64(len(src.empty)) != RANGES * (src.providers + 1) {
 			r.reject = .Invalid
@@ -566,7 +576,7 @@ apply :: proc(n: ^State, src: Source, ev: Event) -> (r: Result) {
 				switch ev.pk {
 				case .Drag: po.step(&n.order, &n.drag, .Drag, ev.panel, ev.side)
 				case .Up:
-					if po.step(&n.order, &n.drag, .Up, ev.panel, ev.side) {clamp_offsets(n,src)}
+					if po.step(&n.order, &n.drag, .Up, ev.panel, ev.side, visible_panels(n.subscriptions, mode_of(n^,src) == .Empty)) {clamp_offsets(n,src)}
 				case .Leave:
 					// AppKit continues tracking the button outside the view.
 					// Discard only the old destination until the next hit test.
@@ -726,6 +736,7 @@ apply_key :: proc(n: ^State, src: Source, act: Key_Action) -> (r: Result) {
 		n.hover = {}
 		n.press = {}
 		n.pin = -1
+		n.chart = {}
 	case .Page_Up, .Page_Down:
 		_, my := max_offsets(n^, src)
 		d := -n.vp.h if act == .Page_Up else n.vp.h

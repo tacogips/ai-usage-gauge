@@ -119,6 +119,28 @@ def codex_oracle(ops):
     return f'{ctx["session"]}|{ctx["model"]}|{ctx["effort"]}|{ctx["directory"]}'
 
 
+# H4 post-read recheck: (same_file, old_size, new_size, stamps, eligible).
+RECHECK_CASES = [
+    ("r0", (True, 8, 8, True, False)),
+    ("r1", (True, 8, 8, False, True)),
+    ("r2", (False, 8, 8, True, True)),
+    ("r3", (True, 8, 7, True, True)),
+    ("r4", (True, 8, 9, True, False)),
+    ("r5", (True, 8, 9, False, True)),
+    ("r6", (False, 8, 9, True, True)),
+]
+
+
+def recheck_oracle(same, old, new, stamps, eligible):
+    # Written from the H4 contract: replacement/shrink reject; equal size needs
+    # matching stamps; growth is rejected unless the file is append-only.
+    if not same or new < old:
+        return "Changed"
+    if new == old:
+        return "Accept" if stamps else "Changed"
+    return "Verify_Tail" if eligible else "Changed"
+
+
 CKPT_CASES = [
     ("c0", (False, True, True, True, True, 0, 0, 0)),
     ("c1", (True, True, True, True, True, 0, 0, 0)),
@@ -174,6 +196,8 @@ def oracle_table():
     out = {}
     for cid, args in CKPT_CASES:
         out[f"ckpt.{cid}"] = ckpt_oracle(*args)
+    for cid, args in RECHECK_CASES:
+        out[f"recheck.{cid}"] = recheck_oracle(*args)
     for cid, limit, data in FRAME_CASES:
         out[f"frame.{cid}"] = frame_oracle(limit, data)
     for cid, inp, cached in UNCACHED_CASES:
@@ -202,6 +226,10 @@ def lean_source():
             f'  IO.println s!"ckpt.{cid}={{ckptStr (UsageSources.chooseStep '
             f'(⟨{lb(present)}, {lb(binding)}, {lb(reliable)}, {lb(identity)}, {complete}, {observed}, {size}, '
             f'{lb(stamps)}, true⟩ : UsageSources.CheckpointInput))}}"')
+    for cid, (same, old, new, stamps, elig) in RECHECK_CASES:
+        lines.append(
+            f'  IO.println s!"recheck.{cid}={{rcStr (UsageSources.recheckDecision '
+            f'{lb(same)} {old} {new} {lb(stamps)} {lb(elig)})}}"')
     for cid, limit, data in FRAME_CASES:
         bytelist = ", ".join(str(b) for b in data)
         lines.append(f'  IO.println s!"frame.{cid}={{frameStr {limit} [{bytelist}]}}"')
@@ -229,6 +257,12 @@ def ckptStr (s : UsageSources.ScanStep) : String :=
   | .reuse => "Reuse"
   | .resume => "Growth"
   | .rescan => "Rescan"
+
+def rcStr (d : UsageSources.RecheckDecision) : String :=
+  match d with
+  | .accept => "Accept"
+  | .changed => "Changed"
+  | .verifyTail => "Verify_Tail"
 
 def frameStr (limit : Nat) (bytes : List UInt8) : String :=
   let (st, recs) := UsageSources.frameBytes limit (.pending []) bytes

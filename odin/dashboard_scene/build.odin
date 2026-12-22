@@ -63,8 +63,8 @@ Align :: enum u8 {
 // rasterizes `line` at the target scale and draws it with the pen origin on
 // the baseline, clipped to `clip` (screen-space logical points).
 Label :: struct {
-	text:  string, // owned
-	line:  ^gtext.Line, // owned, stable address
+	text:  string, // borrowed from the scene's shaped-line cache
+	line:  ^gtext.Line, // borrowed from the cache, stable address
 	cell:  dst.Rect_I,
 	clip:  dst.Rect_I, // cell intersected with every enclosing clip and the viewport
 	pen:   [2]f64, // baseline pen origin
@@ -72,21 +72,13 @@ Label :: struct {
 	size:  f64,
 }
 
+// Labels borrow their text and shaped line from the scene cache, so only
+// the list itself is owned.
 label_destroy :: proc(l: ^Label, a: mem.Allocator) {
-	if l.line != nil {
-		gtext.line_destroy(l.line)
-		free(l.line, a)
-	}
-	if len(l.text) > 0 {
-		delete(l.text, a)
-	}
 	l^ = {}
 }
 
 labels_destroy :: proc(ls: ^[dynamic]Label, a: mem.Allocator) {
-	for &l in ls {
-		label_destroy(&l, a)
-	}
 	delete(ls^)
 	ls^ = nil
 }
@@ -102,11 +94,134 @@ map_text :: proc(e: gtext.Error) -> Error {
 	return .Text
 }
 
-// Fit `raw` into max_w points. Over-wide text is cut at the last safe caret
-// stop that leaves room for an ellipsis, then remeasured. Returns an owned
-// final string and its owned shaped line.
+// One shaped, width-fitted run. Owned by the scene cache; labels borrow it.
+Shaped :: struct {
+	text:  string, // owned
+	line:  ^gtext.Line, // owned
+	epoch: u64,
+}
+
 @(private)
-fit_line :: proc(raw: string, size, max_w: f64, a: mem.Allocator) -> (final: string, line: ^gtext.Line, err: Error) {
+shaped_destroy :: proc(sh: ^Shaped, a: mem.Allocator) {
+	if sh.line != nil {
+		gtext.line_destroy(sh.line)
+		free(sh.line, a)
+	}
+	if len(sh.text) > 0 {
+		delete(sh.text, a)
+	}
+	free(sh, a)
+}
+
+// Advance of "…" at `size`, measured once per scene and size.
+@(private)
+ellipsis_advance :: proc(s: ^Scene, size: f64) -> (adv: f64, err: Error) {
+	for e in s.ell {
+		if e.size == size {
+			return e.adv, .None
+		}
+	}
+	ell: gtext.Line
+	if e := gtext.line_init(&ell, ELLIPSIS, FONT_FAMILY, size, s.allocator); e != .None {
+		return 0, map_text(e)
+	}
+	adv = ell.metrics.advance
+	gtext.line_destroy(&ell)
+	if _, aerr := append(&s.ell, Ellipsis_Entry{size, adv}); aerr != nil {
+		return 0, .Alloc
+	}
+	return adv, .None
+}
+
+@(private)
+shape_key :: proc(s: ^Scene, raw: string, size: f64, width: i64) -> (key: string, ok: bool) {
+	clear(&s.key_buf)
+	if _, e := append_elems(&s.key_buf, ..transmute([]u8)raw); e != nil {return "", false}
+	sz := transmute([8]u8)size
+	wd := transmute([8]u8)width
+	if _, e := append_elems(&s.key_buf, 0); e != nil {return "", false}
+	if _, e := append_elems(&s.key_buf, ..sz[:]); e != nil {return "", false}
+	if _, e := append_elems(&s.key_buf, ..wd[:]); e != nil {return "", false}
+	return string(s.key_buf[:]), true
+}
+
+// Fit `raw` into `width` points, through the per-scene cache keyed by
+// (text, size, width). The returned entry is borrowed from the cache and
+// stays valid until the next successful publication that does not use it.
+@(private)
+fit_line :: proc(s: ^Scene, raw: string, size: f64, width: i64) -> (sh: ^Shaped, err: Error) {
+	cur := s.shape_epoch + 1
+	key, kok := shape_key(s, raw, size, width)
+	if !kok {
+		return nil, .Alloc
+	}
+	if found, ok := s.shapes[key]; ok {
+		found.epoch = cur
+		return found, .None
+	}
+	text, line, e := shape_fit(s, raw, size, f64(width))
+	if e != .None {
+		return nil, e
+	}
+	a := s.allocator
+	entry, nerr := new(Shaped, a)
+	if nerr != nil {
+		delete(text, a)
+		gtext.line_destroy(line)
+		free(line, a)
+		return nil, .Alloc
+	}
+	entry^ = Shaped{text, line, cur}
+	owned_key, kerr := strings.clone(key, a)
+	if kerr != nil {
+		shaped_destroy(entry, a)
+		return nil, .Alloc
+	}
+	if _, merr := map_insert(&s.shapes, owned_key, entry); merr != nil {
+		delete(owned_key, a)
+		shaped_destroy(entry, a)
+		return nil, .Alloc
+	}
+	return entry, .None
+}
+
+// Drop every cached run the just-published frame did not use.
+@(private)
+shapes_evict :: proc(s: ^Scene) {
+	cur := s.shape_epoch + 1
+	s.shape_epoch = cur
+	clear(&s.evict)
+	for k, v in s.shapes {
+		if v.epoch != cur {
+			// stage_and_commit reserved room for every cached entry.
+			if _, e := append(&s.evict, k); e != nil {break}
+		}
+	}
+	for k in s.evict {
+		old_key, v := delete_key(&s.shapes, k)
+		delete(old_key, s.allocator)
+		shaped_destroy(v, s.allocator)
+	}
+}
+
+@(private)
+shapes_destroy :: proc(s: ^Scene) {
+	for k, v in s.shapes {
+		delete(k, s.allocator)
+		shaped_destroy(v, s.allocator)
+	}
+	delete(s.shapes)
+	delete(s.ell)
+	delete(s.key_buf)
+	delete(s.evict)
+}
+
+// Shape and fit one run. Over-wide text is cut at the last safe caret stop
+// that leaves room for an ellipsis, then remeasured. Returns an owned final
+// string and its owned shaped line.
+@(private)
+shape_fit :: proc(sc: ^Scene, raw: string, size, max_w: f64) -> (final: string, line: ^gtext.Line, err: Error) {
+	a := sc.allocator
 	ln, aerr := new(gtext.Line, a)
 	if aerr != nil {
 		return "", nil, .Alloc
@@ -124,14 +239,12 @@ fit_line :: proc(raw: string, size, max_w: f64, a: mem.Allocator) -> (final: str
 		}
 		return c, ln, .None
 	}
-	ell: gtext.Line
-	if e := gtext.line_init(&ell, ELLIPSIS, FONT_FAMILY, size, a); e != .None {
+	ell_adv, eerr := ellipsis_advance(sc, size)
+	if eerr != .None {
 		gtext.line_destroy(ln)
 		free(ln, a)
-		return "", nil, map_text(e)
+		return "", nil, eerr
 	}
-	ell_adv := ell.metrics.advance
-	gtext.line_destroy(&ell)
 	stops := gtext.line_stops(ln)
 	best: string
 	var_line: ^gtext.Line
@@ -224,6 +337,15 @@ Builder :: struct {
 	temps:    [dynamic]string,
 	err:      Error,
 	resident: bool,
+	quads:    int, // Fill and Target ops emitted so far (one quad each)
+}
+
+// True once the frame has used most of the scene's quad budget. Decorative
+// shapes then fall back to cheaper forms so projection still fits.
+@(private)
+b_tight :: proc(b: ^Builder) -> bool {
+	budget := b.s.quad_budget
+	return budget > 0 && b.quads * 4 >= budget * 3
 }
 
 @(private)
@@ -330,6 +452,38 @@ usd :: proc(b: ^Builder, d: uw.Decimal) -> string {
 	return fmts(b, "$%s", s)
 }
 
+// Dollar amount rounded half up to cents, with K or M for large values so
+// narrow gutters and cards never truncate the figure that matters.
+@(private)
+usd_short :: proc(b: ^Builder, d: uw.Decimal, compact: bool) -> string {
+	if b.err != .None {
+		return ""
+	}
+	if !uw.decimal_valid(d) || d.scale > 28 {
+		b_fail(b, .Malformed)
+		return ""
+	}
+	cents := d.mag
+	if d.scale > 2 {
+		div := u128(1)
+		for _ in 0 ..< d.scale - 2 {div *= 10}
+		q, rem := cents / div, cents % div
+		if rem * 2 >= div {q += 1}
+		cents = q
+	} else {
+		for _ in 0 ..< 2 - d.scale {cents *= 10}
+	}
+	sign := "-" if d.neg && cents != 0 else ""
+	whole, frac := cents / 100, cents % 100
+	if compact && whole >= 1_000_000 {
+		return fmts(b, "%s$%d.%02dM", sign, whole / 1_000_000, (whole % 1_000_000) / 10_000)
+	}
+	if compact && whole >= 10_000 {
+		return fmts(b, "%s$%d.%02dK", sign, whole / 1000, (whole % 1000) / 10)
+	}
+	return fmts(b, "%s$%d.%02d", sign, whole, frac)
+}
+
 @(private)
 op :: proc(b: ^Builder, o: Op) {
 	if b.err != .None {
@@ -337,6 +491,9 @@ op :: proc(b: ^Builder, o: Op) {
 	}
 	if _, aerr := append(&b.ops, o); aerr != nil {
 		b_fail(b, .Alloc)
+	}
+	if o.kind == .Fill || o.kind == .Target {
+		b.quads += 1
 	}
 }
 
@@ -384,12 +541,12 @@ b_label :: proc(b: ^Builder, raw: string, cell, clip: dst.Rect_I, size: f64, col
 	if !ok {
 		return
 	}
-	final, line, e := fit_line(raw, size, f64(cell.w), b.a)
+	sh, e := fit_line(b.s, raw, size, cell.w)
 	if e != .None {
 		b_fail(b, e)
 		return
 	}
-	m := gtext.line_metrics(line)
+	m := gtext.line_metrics(sh.line)
 	pen_x: f64
 	switch align {
 	case .Left:
@@ -400,8 +557,8 @@ b_label :: proc(b: ^Builder, raw: string, cell, clip: dst.Rect_I, size: f64, col
 		pen_x = f64(cell.x + cell.w) - m.advance
 	}
 	lab := Label {
-		text  = final,
-		line  = line,
+		text  = sh.text,
+		line  = sh.line,
 		cell  = cell,
 		clip  = vis,
 		pen   = {pen_x, gtext.baseline_y(m, f64(cell.y), f64(cell.h))},
@@ -409,23 +566,47 @@ b_label :: proc(b: ^Builder, raw: string, cell, clip: dst.Rect_I, size: f64, col
 		size  = size,
 	}
 	if _, aerr := append(&b.labels, lab); aerr != nil {
-		label_destroy(&lab, b.a)
 		b_fail(b, .Alloc)
 	}
 }
 
-// Find or add the semantic ID. Additions are rolled back by the scene on
-// failure.
+@(private)
+reg_int_key :: proc(kind: Reg_Kind, metric: dst.Metric, ord: i64) -> i64 {
+	return (ord * 2 + i64(metric)) * 4 + i64(kind)
+}
+
+// Named providers are keyed by name alone: their catalog position is not
+// part of the identity because target_of_id resolves them by name.
+@(private)
+reg_named :: proc(e: Reg_Entry) -> bool {
+	return e.kind == .Provider && e.ord >= 0
+}
+
+@(private)
+reg_unmap :: proc(s: ^Scene, e: Reg_Entry) {
+	delete_key(&s.reg_idx, e.id)
+	if reg_named(e) {
+		delete_key(&s.reg_name, e.name)
+	} else {
+		delete_key(&s.reg_int, reg_int_key(e.kind, e.metric, e.ord))
+	}
+}
+
+// Find or add the semantic ID in O(1). Additions are rolled back by the
+// scene on failure.
 @(private)
 reg_id :: proc(b: ^Builder, kind: Reg_Kind, metric: dst.Metric, ord: i64, name: string) -> ui.ID {
 	if b.err != .None {
 		return ui.NO_ID
 	}
 	s := b.s
-	for e in s.reg {
-		if e.kind == kind && e.metric == metric && e.ord == ord && e.name == name {
-			return e.id
+	probe := Reg_Entry{kind = kind, metric = metric, ord = ord, name = name}
+	if reg_named(probe) {
+		if id, ok := s.reg_name[name]; ok {
+			return id
 		}
+	} else if id, ok := s.reg_int[reg_int_key(kind, metric, ord)]; ok {
+		return id
 	}
 	if s.next_id == max(u64) {
 		b_fail(b, .Ids)
@@ -437,7 +618,24 @@ reg_id :: proc(b: ^Builder, kind: Reg_Kind, metric: dst.Metric, ord: i64, name: 
 		return ui.NO_ID
 	}
 	id := ui.ID(s.next_id)
-	if _, aerr := append(&s.reg, Reg_Entry{kind, metric, ord, cname, id}); aerr != nil {
+	entry := Reg_Entry{kind, metric, ord, cname, id}
+	if _, aerr := append(&s.reg, entry); aerr != nil {
+		uw.delete_string(cname, s.allocator)
+		b_fail(b, .Alloc)
+		return ui.NO_ID
+	}
+	_, ierr := map_insert(&s.reg_idx, id, len(s.reg) - 1)
+	kerr: mem.Allocator_Error
+	if ierr == nil {
+		if reg_named(entry) {
+			_, kerr = map_insert(&s.reg_name, cname, id)
+		} else {
+			_, kerr = map_insert(&s.reg_int, reg_int_key(kind, metric, ord), id)
+		}
+	}
+	if ierr != nil || kerr != nil {
+		delete_key(&s.reg_idx, id)
+		pop(&s.reg)
 		uw.delete_string(cname, s.allocator)
 		b_fail(b, .Alloc)
 		return ui.NO_ID
@@ -458,10 +656,14 @@ Frame :: struct {
 	labels: [dynamic]Label,
 }
 
-frame_destroy :: proc(f: ^Frame, a: mem.Allocator) {
-	delete(f.ops)
+// The frame's lists are scene-owned reusable buffers: return them.
+frame_release :: proc(s: ^Scene, f: ^Frame) {
+	clear(&f.ops)
+	s.ops_buf = f.ops
 	f.ops = nil
-	labels_destroy(&f.labels, a)
+	clear(&f.labels)
+	s.labels_spare = f.labels
+	f.labels = nil
 }
 
 // Compose the complete frame for (state, source). The registry may grow; the
@@ -477,19 +679,28 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		resident = s.resident,
 	}
 	alloc_err: mem.Allocator_Error
-	b.ops, alloc_err = make([dynamic]Op, 0, 64, a)
-	if alloc_err != nil {
-		return {}, .Alloc
+	// Reuse the scene's buffers across frames; they are returned by
+	// frame_release or on the error path below.
+	b.ops, s.ops_buf = s.ops_buf, nil
+	b.labels, s.labels_spare = s.labels_spare, nil
+	clear(&b.ops)
+	clear(&b.labels)
+	if b.ops.allocator.procedure == nil {
+		b.ops, alloc_err = make([dynamic]Op, 0, 64, a)
+		if alloc_err != nil {
+			return {}, .Alloc
+		}
 	}
-	b.labels, alloc_err = make([dynamic]Label, 0, 32, a)
-	if alloc_err != nil {
-		delete(b.ops)
-		return {}, .Alloc
+	if b.labels.allocator.procedure == nil {
+		b.labels, alloc_err = make([dynamic]Label, 0, 32, a)
+		if alloc_err != nil {
+			s.ops_buf = b.ops
+			return {}, .Alloc
+		}
 	}
 	b.temps, alloc_err = make([dynamic]string, 0, 32, a)
 	if alloc_err != nil {
-		delete(b.labels)
-		delete(b.ops)
+		s.ops_buf, s.labels_spare = b.ops, b.labels
 		return {}, .Alloc
 	}
 	b.mode = dst.mode_of(st, source_info(src))
@@ -536,8 +747,9 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		}
 	}
 	if b.err != .None {
-		delete(b.ops)
-		labels_destroy(&b.labels, a)
+		clear(&b.ops)
+		clear(&b.labels)
+		s.ops_buf, s.labels_spare = b.ops, b.labels
 		return {}, b.err
 	}
 	return Frame{ops = b.ops, labels = b.labels}, .None
@@ -702,7 +914,7 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		peak_tok = max(peak_tok, v.days[i].tokens)
 	}
 	gutter := dst.Rect_I{plot.x-dst.GUTTER, plot.y, dst.GUTTER - 6, 16}
-	peak_label := usd(b, peak_cost) if ci == 0 else token_label(b, peak_tok)
+	peak_label := usd_short(b, peak_cost, true) if ci == 0 else token_label(b, peak_tok)
 	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
 	zero := dst.Rect_I{plot.x-dst.GUTTER, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
 	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
@@ -809,8 +1021,9 @@ compose_breakdown :: proc(b: ^Builder) {
 	}
 	wide := b.l.row_h == dst.ROW_H_WIDE
 	k: i64
-	for j in 0 ..< len(v.rows) {
-		row := v.rows[j]
+	for ri in 0 ..< len(v.rows) {
+		j := v.row_base + ri
+		row := v.rows[ri]
 		if !row.present {
 			continue
 		}
@@ -835,7 +1048,10 @@ compose_breakdown :: proc(b: ^Builder) {
 			vy = rr.y + 24
 		}
 		b_label(b, cost, dst.Rect_I{vx, vy, 110, 20}, rr, SIZE_BODY, C_TEXT, .Left)
-		b_label(b, toks, dst.Rect_I{vx + 118, vy, 130, 20}, rr, SIZE_BODY, b_muted(b), .Left)
+		tok_w := min(i64(130), rr.x + rr.w - 8 - (vx + 118))
+		if tok_w > 0 {
+			b_label(b, toks, dst.Rect_I{vx + 118, vy, tok_w, 20}, rr, SIZE_BODY, b_muted(b), .Left)
+		}
 		bar_x := vx + 252 if wide else bx
 		bar_w := rr.x + rr.w - 8 - bar_x
 		bar_y := rr.y + 12 if wide else rr.y + 46

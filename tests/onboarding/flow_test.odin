@@ -1,5 +1,6 @@
 package onboarding_test
 
+import "core:fmt"
 import "core:testing"
 import gauge "../../odin/gauge_app"
 import onb "../../odin/gauge_app/onboarding"
@@ -312,4 +313,33 @@ rejected_picks_keep_the_menu_and_publish_nothing :: proc(t: ^testing.T) {
 	testing.expect_value(t, r.status, onb.Status.Ready)
 	testing.expect_value(t, len(r.config.files), 1)
 	testing.expect_value(t, r.config.files[0].path, good)
+}
+
+@(test)
+the_129th_file_shows_a_count_notice_and_keeps_the_draft :: proc(t: ^testing.T) {
+	d := onb.draft_init(context.allocator)
+	defer onb.draft_destroy(&d)
+	for i in 0 ..< gauge.MAX_FILES {
+		testing.expect_value(t, onb.draft_add(&d, .Claude, fmt.tprintf("/x/%d.jsonl", i)), onb.Draft_Add.Ok)
+	}
+	testing.expect_value(t, onb.draft_add(&d, .Claude, "/x/extra.jsonl"), onb.Draft_Add.Count)
+	testing.expect_value(t, len(d.entries), gauge.MAX_FILES)
+
+	// Through the dialogs: the 129th pick stays in the picker menu.
+	f := fixture(t)
+	n := gauge.MAX_FILES + 1
+	choices := make([dynamic]int, 0, 2 * n + 4, context.temp_allocator)
+	files := make([dynamic]Reply, 0, n, context.temp_allocator)
+	append(&choices, CONSENT_CONTINUE, PROV_CLAUDE)
+	for i in 0 ..< n {
+		append(&files, picked(make_log(t, f, fmt.tprintf("l%d.jsonl", i))))
+		if i + 1 < n { append(&choices, ADD_ANOTHER, PROV_CLAUDE) }
+	}
+	append(&choices, PROV_CANCEL)
+	s := Script{choices = choices[:], files = files[:]}
+	r := launch(f, &s)
+	testing.expect_value(t, r.status, onb.Status.Cancelled)
+	testing.expect_value(t, s.open_calls, n)
+	testing.expect(t, !s.exhausted)
+	testing.expect(t, !exists(state_file(f)))
 }

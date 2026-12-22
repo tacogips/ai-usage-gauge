@@ -1,8 +1,13 @@
 #+test
 package dashboard_scene
 
+import "core:fmt"
+import "core:math"
 import "core:testing"
 import dst "state"
+import uw "../usage_windows"
+import bridge "../../vendor/gekko/bridge"
+import gpu "../../vendor/gekko/gpu"
 import ui "../../vendor/gekko/ui"
 
 has_full_fill :: proc(s: ^Scene) -> bool {
@@ -291,4 +296,207 @@ resident_refresh_reacquires_metric_hover :: proc(t: ^testing.T) {
 		testing.expect_value(t, observe(&s).detail_day, i64(5))
 		testing.expect(t, has_label(view(&s), "2026-03-30 · Estimated"))
 	}
+}
+
+center :: proc(r: dst.Rect_I) -> (f64, f64) {
+	return f64(r.x) + f64(r.w) / 2, f64(r.y) + f64(r.h) / 2
+}
+
+@(test)
+resident_error_keeps_toolbar_live :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	in_ := fixture_input(f)
+	in_.history_days = 30
+	testing.expect_value(t, replace_source(&s, in_), Error.None)
+	testing.expect_value(t, set_status(&s, .Error, "Disk offline"), Error.None)
+	testing.expect_value(t, observe(&s).mode, dst.Mode.Error)
+	for action in ([5]Toolbar{.Settings, .Refresh, .Previous, .Next, .Latest}) {
+		x, y := center(toolbar_slot(960, action))
+		testing.expect_value(t, toolbar_hit(&s, x, y), action)
+	}
+	// The grouping button needs a catalog and stays inert.
+	x, y := center(toolbar_slot(960, .Group))
+	testing.expect_value(t, toolbar_hit(&s, x, y), Toolbar.None)
+	// Without history, Next and Latest stay dead.
+	t2: Scene
+	testing.expect_value(t, init_resident(&t2, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&t2)
+	testing.expect_value(t, set_status(&t2, .Error, "x"), Error.None)
+	x, y = center(toolbar_slot(960, .Next))
+	testing.expect_value(t, toolbar_hit(&t2, x, y), Toolbar.None)
+	x, y = center(toolbar_slot(960, .Refresh))
+	testing.expect_value(t, toolbar_hit(&t2, x, y), Toolbar.Refresh)
+}
+
+@(test)
+resident_error_roundtrip_keeps_view :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	// Month range and the second provider.
+	x, y, ok := replay_point(&s, dst.Target{.Range, 2, .Cost})
+	testing.expect(t, ok)
+	_, _ = on_pointer(&s, .Down, x, y)
+	_, _ = on_pointer(&s, .Up, x, y)
+	x, y, ok = replay_point(&s, dst.Target{.Provider, 2, .Cost})
+	testing.expect(t, ok)
+	_, _ = on_pointer(&s, .Down, x, y)
+	_, _ = on_pointer(&s, .Up, x, y)
+	before := observe(&s).state
+	testing.expect_value(t, before.range, dst.Range.Days30)
+	testing.expect_value(t, before.provider, i64(2))
+	testing.expect_value(t, set_status(&s, .Error, "Disk offline"), Error.None)
+	st := observe(&s).state
+	testing.expect_value(t, st.range, dst.Range.Days30)
+	testing.expect_value(t, st.provider, i64(2))
+	f2 := fixture_make()
+	defer fixture_destroy(&f2)
+	testing.expect_value(t, replace_source(&s, fixture_input(f2)), Error.None)
+	after := observe(&s).state
+	testing.expect_value(t, after.range, dst.Range.Days30)
+	testing.expect_value(t, after.provider, i64(2))
+	testing.expect_value(t, after.status, dst.Status.Ready)
+}
+
+@(test)
+resident_identical_refresh_keeps_pin :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	// Focus the day cursor (last tab stop) and pin the latest day.
+	_, _ = on_key(&s, dst.KEY_TAB, {.Shift}, false)
+	_, _ = on_key(&s, dst.KEY_RETURN, {}, false)
+	testing.expect_value(t, observe(&s).state.pin, i64(6))
+	// An identical refresh keeps the pin.
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	testing.expect_value(t, observe(&s).state.pin, i64(6))
+	// The window slides forward one day: the same date is now index 5.
+	f2 := fixture_make()
+	defer fixture_destroy(&f2)
+	for i in 0 ..< 30 {
+		d := &f2.days[i]
+		d.start.secs += 86400
+		d.end.secs += 86400
+		d.date = uw.date_from_ordinal(uw.date_ordinal(d.date) + 1)
+	}
+	f2.offsets[0] = uw.OffsetSegment{f2.days[0].start, f2.days[29].end, 0}
+	in2 := fixture_input(f2)
+	testing.expect_value(t, replace_source(&s, in2), Error.None)
+	testing.expect_value(t, observe(&s).state.pin, i64(5))
+	// A pin that scrolled out of the window is dropped.
+	f3 := fixture_make()
+	defer fixture_destroy(&f3)
+	for i in 0 ..< 30 {
+		d := &f3.days[i]
+		d.start.secs += 86400 * 8
+		d.end.secs += 86400 * 8
+		d.date = uw.date_from_ordinal(uw.date_ordinal(d.date) + 8)
+	}
+	f3.offsets[0] = uw.OffsetSegment{f3.days[0].start, f3.days[29].end, 0}
+	testing.expect_value(t, replace_source(&s, fixture_input(f3)), Error.None)
+	testing.expect_value(t, observe(&s).state.pin, i64(-1))
+}
+
+@(test)
+resident_pointer_press_does_not_rebuild :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	x, y, ok := replay_point(&s, dst.Target{.Provider, 1, .Cost})
+	testing.expect(t, ok)
+	out, e := on_pointer(&s, .Down, x, y)
+	testing.expect_value(t, e, Error.None)
+	// Only the press candidate moved: nothing to redraw.
+	testing.expect(t, !out.changed)
+	testing.expect(t, s.st.press.valid)
+	out, e = on_pointer(&s, .Up, x, y)
+	testing.expect_value(t, e, Error.None)
+	testing.expect(t, out.changed)
+}
+
+@(test)
+source_rejects_negative_history_days :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	in_ := fixture_input(f)
+	in_.history_days = -1
+	testing.expect_value(t, replace_source(&s, in_), Error.Malformed)
+	testing.expect_value(t, observe(&s).mode, dst.Mode.Loading)
+}
+
+@(test)
+closed_scene_reports_closed_before_invalid :: proc(t: ^testing.T) {
+	s: Scene
+	_, e := on_resize(&s, -1, 5, 1, 0, 0)
+	testing.expect_value(t, e, Error.Closed)
+	_, e = on_pointer(&s, .Move, math.nan_f64(), 0)
+	testing.expect_value(t, e, Error.Closed)
+}
+
+@(test)
+resident_quad_budget_degrades_gracefully :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	rows := make([dynamic]uw.SessionRecord, context.temp_allocator)
+	for i in 0 ..< 40 {
+		name := fmt.tprintf("model-%02d", i)
+		append(&rows, fixture_row(day_instant(31, 23, 45), "A", "1.5", 10, 2, 3, 5, false, name, {}))
+	}
+	f := fixture_make(..rows[:])
+	defer fixture_destroy(&f)
+	counts: [3]int
+	for budget, i in ([3]int{0, 32768, 4096}) {
+		s: Scene
+		testing.expect_value(t, init_resident(&s, 3008, 1650, 2, context.allocator), Error.None)
+		s.quad_budget = budget
+		in_ := fixture_input(f)
+		in_.grouping = .Models
+		testing.expect_value(t, replace_source(&s, in_), Error.None)
+		quads := make([]gpu.Quad, 200_000, context.temp_allocator)
+		n, pe := project(&s, quads)
+		testing.expect_value(t, pe, bridge.Project_Error.None)
+		counts[i] = n
+		destroy(&s)
+	}
+	testing.expect(t, counts[1] <= counts[0], "budgeted frame is never larger")
+	testing.expect(t, counts[2] < counts[0], "a tight budget degrades corners and rings")
+}
+
+@(test)
+resident_formatting_keeps_figures_whole :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	row := fixture_row(day_instant(31, 23, 45), "A", "987.65432199", 10, 2, 3, 5, false, "m", {})
+	f := fixture_make(row)
+	defer fixture_destroy(&f)
+	in_ := fixture_input(f)
+	in_.budget = Budget{configured = true, measured = true, spend = row.cost, limit = uw.Decimal{mag = 500, scale = 0}}
+	d, _ := uw.decimal_parse("123.45678925")
+	in_.budget.spend = d
+	testing.expect_value(t, replace_source(&s, in_), Error.None)
+	v := view(&s)
+	testing.expect(t, has_label(v, "$989.65"), "chart peak (987.65432199 + the fixture's 2.0001) is rounded to cents")
+	testing.expect(t, has_label(v, "$123.46 / $500"), "budget card keeps the limit whole")
 }

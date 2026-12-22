@@ -168,26 +168,38 @@ Build_Error :: enum u8 { None, Parse, Allocation }
 // file is approved the parser's implicit state_dir/rate-limits.json default
 // is released and cleared so it is never consumed.
 build_config :: proc(sel: Selection, state_dir: string, a: mem.Allocator) -> (cfg: gauge.Config, err: Build_Error, perr: gauge.Config_Error) {
-	args := make([dynamic]string, 0, 2 + 2 + 3 * len(sel.entries) + 2, a)
-	convs := make([dynamic]string, 0, 4, a)
+	args, aerr := make([dynamic]string, 0, 2 + 2 + 3 * len(sel.entries) + 2, a)
+	if aerr != nil { return {}, .Allocation, .Allocation }
+	convs, cerr := make([dynamic]string, 0, 4, a)
+	if cerr != nil {
+		delete(args)
+		return {}, .Allocation, .Allocation
+	}
 	defer {
 		for c in convs { delete(c, a) }
 		delete(convs)
 		delete(args)
 	}
-	append(&args, "--state-dir", state_dir)
+	if _, e := append(&args, "--state-dir", state_dir); e != nil { return {}, .Allocation, .Allocation }
 	for e in sel.entries {
 		switch e.provider {
-		case .Claude: append(&args, "--claude", e.path)
-		case .Codex: append(&args, "--codex", e.path)
+		case .Claude:
+			if _, ae := append(&args, "--claude", e.path); ae != nil { return {}, .Allocation, .Allocation }
+		case .Codex:
+			if _, ae := append(&args, "--codex", e.path); ae != nil { return {}, .Allocation, .Allocation }
 		case .Antigravity:
 			conv, ok := conversation_of(e.path, a)
 			if !ok { return {}, .Parse, .Files }
-			append(&convs, conv)
-			append(&args, "--agy", conv, e.path)
+			if _, ae := append(&convs, conv); ae != nil {
+				delete(conv, a)
+				return {}, .Allocation, .Allocation
+			}
+			if _, ae := append(&args, "--agy", conv, e.path); ae != nil { return {}, .Allocation, .Allocation }
 		}
 	}
-	if sel.limits != "" { append(&args, "--rate-limits", sel.limits) }
+	if sel.limits != "" {
+		if _, ae := append(&args, "--rate-limits", sel.limits); ae != nil { return {}, .Allocation, .Allocation }
+	}
 	c, e := gauge.parse(args[:], a)
 	if e == .Allocation { return {}, .Allocation, e }
 	if e != .None { return {}, .Parse, e }
@@ -314,7 +326,7 @@ resolve :: proc(args: []string, a: mem.Allocator, dlg: Dialogs, env: Env) -> Res
 			if !ok { return fail(s, .Invalid, it.reason) }
 			switch idx {
 			case 0: continue
-			case 1: return setup_flow(s, &it, nil, header_revision(snap.data), true, a)
+			case 1: return setup_flow(s, &it, nil, header_revision(snap.data), true, a, "", true)
 			case: return fail(s, .Cancelled, .Damaged_State)
 			}
 		case .Unrecognized: return fail(s, .Invalid, .Unrecognized_State)
@@ -359,20 +371,97 @@ reload :: proc(s: ^Session, a: mem.Allocator) -> Result {
 // revision. Cancelling or failing leaves the store and session unchanged.
 change_sources :: proc(s: ^Session, a: mem.Allocator, dlg: Dialogs) -> Result {
 	it := Interaction{dlg = dlg}
+	r := change_sources_inner(s, &it, a)
+	// The caller keeps sole ownership of s (as with reload); a Ready result
+	// must never lead destroy_result to close it.
+	r.session = nil
+	return r
+}
+
+@(private)
+change_sources_inner :: proc(s: ^Session, it: ^Interaction, a: mem.Allocator) -> Result {
 	sel, l := load_snapshot(s, s.snap, a)
 	switch l {
 	case .Valid:
 		defer selection_destroy(&sel, a)
 		d, ok := draft_from(sel, a)
 		if !ok { return Result{status = .Allocation} }
-		return edit_flow(s, &it, &d, sel.revision, false, a)
+		return edit_flow(s, it, &d, sel.revision, false, a)
 	case .Absent:
-		return edit_flow(s, &it, nil, 0, true, a)
-	case .Damaged, .Unrecognized, .Unsafe, .IO, .Allocation:
+		return edit_flow(s, it, nil, 0, true, a)
+	case .Damaged:
+		// A well-formed record whose only problem is vanished files is
+		// repairable in place; any other damage stays refused.
+		d, rev, repaired, ok := draft_without_missing(s, a)
+		if !ok { return Result{status = .Allocation} }
+		if !repaired {
+			st, reason := load_reason(l)
+			return Result{status = st, reason = reason}
+		}
+		return edit_flow(s, it, &d, rev, false, a, MISSING_NOTICE)
+	case .Unrecognized, .Unsafe, .IO, .Allocation:
 		st, reason := load_reason(l)
 		return Result{status = st, reason = reason}
 	}
 	return Result{status = .Invalid}
+}
+
+@(private)
+MISSING_NOTICE :: "Some saved files no longer exist and were left out of the list. Add replacements or save to drop them."
+
+// Seed a draft from the stored record minus entries (and a limits file)
+// that are now Missing. repaired is false when the record does not decode or
+// any file fails for another reason than being absent.
+@(private)
+draft_without_missing :: proc(s: ^Session, a: mem.Allocator) -> (d: Draft, rev: u32, repaired: bool, ok: bool) {
+	dsel, dst := decode(s.snap.data, a)
+	switch dst {
+	case .Ok:
+	case .Allocation: return {}, 0, false, false
+	case .Unrecognized, .Damaged: return {}, 0, false, true
+	}
+	defer selection_destroy(&dsel, a)
+	d = draft_init(a)
+	missing := 0
+	for e in dsel.entries {
+		anchor := s.anchor
+		switch validate_selection(Selection{entries = []Entry{e}}, &anchor, a) {
+		case .None:
+			if draft_add(&d, e.provider, e.path) != .Ok {
+				draft_destroy(&d)
+				return {}, 0, false, false
+			}
+		case .Missing: missing += 1
+		case .Allocation:
+			draft_destroy(&d)
+			return {}, 0, false, false
+		case .Syntax, .Unsafe, .Excluded, .Duplicate, .Conversation, .Count, .IO:
+			draft_destroy(&d)
+			return {}, 0, false, true
+		}
+	}
+	if dsel.limits != "" {
+		switch recheck_limits(s, dsel.limits, a) {
+		case .None:
+			if !draft_set_limits(&d, dsel.limits) {
+				draft_destroy(&d)
+				return {}, 0, false, false
+			}
+		case .Missing:
+			missing += 1
+		case .Allocation:
+			draft_destroy(&d)
+			return {}, 0, false, false
+		case .Syntax, .Unsafe, .Excluded, .Duplicate, .Conversation, .Count, .IO:
+			draft_destroy(&d)
+			return {}, 0, false, true
+		}
+	}
+	if missing == 0 {
+		draft_destroy(&d)
+		return {}, 0, false, true
+	}
+	return d, dsel.revision, true, true
 }
 
 // Visible Reset command: after confirmation remove only a recognized owned
@@ -401,14 +490,14 @@ Phase :: enum u8 { Provider, After_Add, Limits, Review }
 // First launch (or fresh start after damage): consent, then edit_flow. A
 // non-Ready result closes the session.
 @(private)
-setup_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consent: bool, a: mem.Allocator) -> Result {
-	r := edit_flow(s, it, seed, base, consent, a)
+setup_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consent: bool, a: mem.Allocator, notice := "", fresh := false) -> Result {
+	r := edit_flow(s, it, seed, base, consent, a, notice, fresh)
 	if r.status != .Ready { session_close(s) }
 	return r
 }
 
 @(private)
-edit_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consent: bool, a: mem.Allocator) -> Result {
+edit_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consent: bool, a: mem.Allocator, first_notice := "", fresh := false) -> Result {
 	// A seeded draft is moved in: this procedure owns and destroys it.
 	d: Draft
 	if seed == nil {
@@ -429,7 +518,7 @@ edit_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consen
 
 	phase := Phase.Provider
 	if len(d.entries) > 0 { phase = .After_Add }
-	notice := ""
+	notice := first_notice
 	for {
 		anchor := s.anchor
 		switch phase {
@@ -443,7 +532,13 @@ edit_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consen
 			path, pst, pok := ask_file(it, "Choose a usage log file")
 			if !pok { return Result{status = .Invalid, reason = it.reason} }
 			if pst == .Dismissed { continue }
-			if !draft_add(&d, provider, path) { return Result{status = .Allocation} }
+			switch draft_add(&d, provider, path) {
+			case .Ok:
+			case .Count:
+				notice = file_notice(.Count)
+				continue
+			case .Allocation: return Result{status = .Allocation}
+			}
 			if err := validate_selection(draft_view(&d, 0), &anchor, a); err != .None {
 				draft_pop_log(&d)
 				if err == .Allocation { return Result{status = .Allocation} }
@@ -496,7 +591,7 @@ edit_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consen
 				[]string{"Save", "Back", "Start Over", "Cancel"})
 			if !ok { return Result{status = .Invalid, reason = it.reason} }
 			switch idx {
-			case 0: return commit_draft(s, &d, base, a)
+			case 0: return commit_draft(s, &d, base, a, fresh)
 			case 1:
 				draft_clear_limits(&d)
 				phase = .Limits
@@ -512,9 +607,13 @@ edit_flow :: proc(s: ^Session, it: ^Interaction, seed: ^Draft, base: u32, consen
 // ---- commit ------------------------------------------------------------------------------
 
 @(private)
-commit_draft :: proc(s: ^Session, d: ^Draft, base: u32, a: mem.Allocator) -> Result {
-	if base == max(u32) { return Result{status = .Stale, reason = .Revision} }
-	next := base + 1
+commit_draft :: proc(s: ^Session, d: ^Draft, base: u32, a: mem.Allocator, fresh := false) -> Result {
+	// Only an approved Start Fresh over a damaged record may restart the
+	// counter; publish still requires the stored bytes to be exactly the
+	// damaged ones this session read.
+	reset := fresh && base == max(u32)
+	if base == max(u32) && !reset { return Result{status = .Stale, reason = .Revision} }
+	next := reset ? 1 : base + 1
 	sel := draft_view(d, next)
 	anchor := s.anchor
 	switch validate_selection(sel, &anchor, a) {
@@ -536,7 +635,7 @@ commit_draft :: proc(s: ^Session, d: ^Draft, base: u32, a: mem.Allocator) -> Res
 	// The revision the session last read (0 when absent) must equal the base
 	// the draft was made against; publish then rechecks the exact bytes.
 	facts := Commit_Facts{approved = true, valid = true, lease = true, expected = base, stored = header_revision(s.snap.data)}
-	if commit_verdict(facts, max(u32)) != .Allowed {
+	if !reset && commit_verdict(facts, max(u32)) != .Allowed {
 		gauge.destroy_config(&cfg)
 		return Result{status = .Stale, reason = .Revision}
 	}

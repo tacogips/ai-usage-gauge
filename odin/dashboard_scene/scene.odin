@@ -33,6 +33,96 @@ Scene :: struct {
 	initialized: bool,
 	resident:    bool, // transmitting resident style: no root C_BG fill
 	last_reject: dst.Reject,
+	// Frames above this many quads degrade rounded corners and progress
+	// rings to cheaper shapes. 0 = uncapped.
+	quad_budget: int,
+	held:        Held, // facts about the source removed by Loading/Error
+	// Semantic ID registry indexes (see reg_id).
+	reg_int:     map[i64]ui.ID,
+	reg_name:    map[string]ui.ID,
+	reg_idx:     map[ui.ID]int,
+	// Per-scene shaped-line cache and reusable per-frame buffers.
+	shapes:      map[string]^Shaped,
+	shape_epoch: u64,
+	ell:         [dynamic]Ellipsis_Entry,
+	key_buf:     [dynamic]u8,
+	evict:       [dynamic]string,
+	ops_buf:     [dynamic]Op,
+	labels_spare: [dynamic]Label,
+	// layout_compute is a pure function of its key; one turn asks for the
+	// same layout several times (pick, panel hit, plot hit, toolbar).
+	lay_key:     Layout_Key,
+	lay:         dst.Layout,
+	lay_ok:      bool,
+	lay_valid:   bool,
+}
+
+Layout_Key :: struct {
+	w, h, providers: i64,
+	resident:        bool,
+	subscriptions:   int,
+	order:           po.Order,
+	empty:           bool,
+}
+
+@(private)
+layout_cached :: proc(s: ^Scene, w, h, providers: i64, resident: bool, subscriptions: int, order: po.Order, empty: bool) -> (dst.Layout, bool) {
+	key := Layout_Key{w, h, providers, resident, subscriptions, order, empty}
+	if !s.lay_valid || s.lay_key != key {
+		s.lay, s.lay_ok = dst.layout_compute(w, h, providers, resident, subscriptions, order, empty)
+		s.lay_key, s.lay_valid = key, true
+	}
+	return s.lay, s.lay_ok
+}
+
+Ellipsis_Entry :: struct {
+	size, adv: f64,
+}
+
+// What a resident dashboard needs from the removed source to restore the
+// user's view when the next source arrives.
+Held :: struct {
+	valid:         bool,
+	grouping:      Grouping,
+	history_days:  i64,
+	first_ordinal: i64,
+	key:           string, // owned filtered provider key, "" for All
+	has_key:       bool,
+}
+
+@(private)
+held_destroy :: proc(h: ^Held, a: mem.Allocator) {
+	uw.delete_string(h.key, a)
+	h^ = {}
+}
+
+// Capture the facts about the committed Ready source before it is removed.
+@(private)
+held_capture :: proc(s: ^Scene) -> (h: Held, ok: bool) {
+	if s.st.status != .Ready {
+		return {}, true
+	}
+	h = Held{valid = true, grouping = s.src.grouping, history_days = s.src.history_days, first_ordinal = s.src.first_ordinal}
+	if s.st.provider > 0 && s.st.provider <= i64(len(s.src.catalog)) {
+		k, cok := uw.clone_string(s.src.catalog[s.st.provider - 1], s.allocator)
+		if !cok {
+			return {}, false
+		}
+		h.key, h.has_key = k, true
+	}
+	return h, true
+}
+
+// Fields that change what is drawn. The press candidate, chart capture
+// bookkeeping and wheel residues do not.
+@(private)
+render_equal :: proc(a, b: dst.State) -> bool {
+	x, y := a, b
+	x.press, y.press = {}, {}
+	x.chart, y.chart = {}, {}
+	x.rx, y.rx = 0, 0
+	x.ry, y.ry = 0, 0
+	return x == y
 }
 
 // What one input transaction did.
@@ -76,6 +166,7 @@ source_info :: proc(src: ^Source_Data) -> dst.Source {
 @(private)
 reg_rollback :: proc(s: ^Scene, mark: int, id_mark: u64) {
 	for i in mark ..< len(s.reg) {
+		reg_unmap(s, s.reg[i])
 		uw.delete_string(s.reg[i].name, s.allocator)
 	}
 	resize(&s.reg, mark)
@@ -111,11 +202,13 @@ publish :: proc(s: ^Scene, vp: dst.Viewport, f: ^Frame) -> Error {
 		ui.abort_frame(&s.win)
 		return .Frame
 	}
-	labels_destroy(&s.labels, s.allocator)
+	old := s.labels
 	s.labels = f.labels
 	f.labels = nil
-	delete(f.ops)
-	f.ops = nil
+	clear(&old)
+	f.labels = old // the old published list becomes the next frame's buffer
+	frame_release(s, f)
+	shapes_evict(s)
 	return .None
 }
 
@@ -125,9 +218,14 @@ stage_and_commit :: proc(s: ^Scene, cand: dst.State, src: ^Source_Data, reason: 
 	id_mark := s.next_id
 	f, e := build_frame(s, cand, src, reason)
 	if e == .None {
-		e = publish(s, cand.vp, &f)
+		// Eviction after publication must not allocate: reserve it now.
+		if rerr := reserve(&s.evict, len(s.shapes)); rerr != nil {
+			e = .Alloc
+		} else {
+			e = publish(s, cand.vp, &f)
+		}
 		if e != .None {
-			frame_destroy(&f, s.allocator)
+			frame_release(s, &f)
 		}
 	}
 	if e != .None {
@@ -163,6 +261,13 @@ init_with_style :: proc(s: ^Scene, w, h, scale: i64, allocator: mem.Allocator, r
 	s.next_id = 1
 	ui.window_init(&s.win, allocator)
 	s.reg = make([dynamic]Reg_Entry, 0, 0, allocator)
+	s.reg_int = make(map[i64]ui.ID, allocator)
+	s.reg_name = make(map[string]ui.ID, allocator)
+	s.reg_idx = make(map[ui.ID]int, allocator)
+	s.shapes = make(map[string]^Shaped, allocator)
+	s.ell = make([dynamic]Ellipsis_Entry, 0, 0, allocator)
+	s.key_buf = make([dynamic]u8, 0, 0, allocator)
+	s.evict = make([dynamic]string, 0, 0, allocator)
 	s.labels = make([dynamic]Label, 0, 0, allocator)
 	s.initialized = true
 	s.busy = true
@@ -187,6 +292,13 @@ destroy :: proc(s: ^Scene) {
 		uw.delete_string(e.name, a)
 	}
 	delete(s.reg)
+	delete(s.reg_int)
+	delete(s.reg_name)
+	delete(s.reg_idx)
+	delete(s.ops_buf)
+	delete(s.labels_spare)
+	shapes_destroy(s)
+	held_destroy(&s.held, a)
 	source_destroy(&s.src)
 	uw.delete_string(s.reason, a)
 	s^ = {}
@@ -210,8 +322,18 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	cand := s.st
 	cand.subscriptions = fresh.subscriptions.count
 	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})
+	// What the previous source looked like: the committed one, or the facts
+	// held while Loading/Error replaced it (resident dashboards only).
+	had := s.st.status == .Ready || (s.resident && s.held.valid)
+	prev := s.held
+	prev_key, prev_has_key := prev.key, prev.has_key
+	if s.st.status == .Ready {
+		prev = Held{valid = true, grouping = s.src.grouping, history_days = s.src.history_days, first_ordinal = s.src.first_ordinal}
+		prev_has_key = s.st.provider > 0 && s.st.provider <= i64(len(s.src.catalog))
+		prev_key = s.src.catalog[s.st.provider-1] if prev_has_key else ""
+	}
 	// A dimension change replaces the catalog, but keeps the date range.
-	keep := s.st.status == .Ready && (s.src.grouping != fresh.grouping || s.resident)
+	keep := had && (prev.grouping != fresh.grouping || s.resident)
 	if res.reject == .None && keep {
 		cand.range = s.st.range
 		cand.cursor = dst.days_in_range(cand.range) - 1
@@ -223,20 +345,33 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	}
 
 	if res.reject == .None && keep && s.resident {
-		if s.src.grouping == fresh.grouping && s.st.provider > 0 && s.st.provider <= i64(len(s.src.catalog)) {
-			key := s.src.catalog[s.st.provider-1]
-			if idx,found := catalog_index(fresh.catalog,key); found {
+		if prev.grouping == fresh.grouping && prev_has_key {
+			if idx,found := catalog_index(fresh.catalog,prev_key); found {
 				cand.provider = i64(idx+1)
 			}
+		}
+		if prev.grouping == fresh.grouping {
+			// Same grouping and period: keep the pinned and cursor days by
+			// date, which survives the window sliding forward.
+			n := dst.days_in_range(cand.range)
+			shift := fresh.first_ordinal - prev.first_ordinal
+			if s.st.pin >= 0 {
+				p := s.st.pin - shift
+				cand.pin = p if p >= 0 && p < n else -1
+			}
+			c := s.st.cursor - shift
+			cand.cursor = clamp(c, 0, n - 1)
 		}
 		mx,my := dst.max_offsets(cand,source_info(&fresh))
 		cand.sy = min(my,s.st.sy)
 		cand.focus = {}
 		cand.sx,cand.away_from_end = mx,false
-		if fresh.history_days < s.src.history_days {
-			cand.sx,cand.away_from_end = 0,true
-		} else if fresh.history_days == s.src.history_days && s.st.away_from_end {
-			cand.sx,cand.away_from_end = min(mx,s.st.sx),true
+		if mx > 0 {
+			if fresh.history_days < prev.history_days {
+				cand.sx,cand.away_from_end = 0,true
+			} else if fresh.history_days == prev.history_days && s.st.away_from_end {
+				cand.sx,cand.away_from_end = min(mx,s.st.sx),true
+			}
 		}
 	}
 	if res.reject != .None {
@@ -251,7 +386,31 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	source_destroy(&s.src)
 	s.src = fresh
 	s.st = cand
+	held_destroy(&s.held, s.allocator)
+	reg_prune_days(s)
 	return .None
+}
+
+// Day identities outside the committed 30-day window can never be picked
+// again. Drop them so the registry does not grow with every new day.
+@(private)
+reg_prune_days :: proc(s: ^Scene) {
+	lo := s.src.first_ordinal
+	hi := lo + DAYS
+	w := 0
+	for e, i in s.reg {
+		if e.kind == .Day && (e.ord < lo || e.ord >= hi) {
+			reg_unmap(s, e)
+			uw.delete_string(e.name, s.allocator)
+			continue
+		}
+		if w != i {
+			s.reg[w] = e
+			s.reg_idx[e.id] = w
+		}
+		w += 1
+	}
+	resize(&s.reg, w)
 }
 
 // Show Loading or Error. Any previous source and its values are removed. A
@@ -275,16 +434,27 @@ set_status :: proc(s: ^Scene, status: dst.Status, reason := "") -> Error {
 	if !ok {
 		return .Alloc
 	}
+	nheld, hok := held_capture(s)
+	if !hok {
+		uw.delete_string(owned, s.allocator)
+		return .Alloc
+	}
 	cand := s.st
 	res := dst.dispatch(&cand, dst.Source{}, dst.Event{kind = .Status, status = status})
 	if res.reject != .None {
 		uw.delete_string(owned, s.allocator)
+		held_destroy(&nheld, s.allocator)
 		s.last_reject = res.reject
 		return .Rejected
 	}
 	if e := stage_and_commit(s, cand, nil, owned); e != .None {
 		uw.delete_string(owned, s.allocator)
+		held_destroy(&nheld, s.allocator)
 		return e
+	}
+	if nheld.valid {
+		held_destroy(&s.held, s.allocator)
+		s.held = nheld
 	}
 	source_destroy(&s.src)
 	uw.delete_string(s.reason, s.allocator)
@@ -314,6 +484,12 @@ dispatch :: proc(s: ^Scene, ev: dst.Event) -> (out: Outcome, err: Error) {
 	if cand == s.st {
 		return out, .None
 	}
+	if render_equal(cand, s.st) {
+		// Only press, capture bookkeeping or wheel residue moved: commit it
+		// without rebuilding or repainting.
+		s.st = cand
+		return out, .None
+	}
 	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
 		return Outcome{}, e
 	}
@@ -336,10 +512,8 @@ inside :: proc(s: ^Scene, x, y: f64) -> bool {
 
 @(private)
 target_of_id :: proc(s: ^Scene, id: ui.ID) -> dst.Target {
-	for e in s.reg {
-		if e.id != id {
-			continue
-		}
+	if i, found := s.reg_idx[id]; found {
+		e := s.reg[i]
 		switch e.kind {
 		case .Range:
 			return dst.Target{.Range, e.ord, .Cost}
@@ -347,7 +521,7 @@ target_of_id :: proc(s: ^Scene, id: ui.ID) -> dst.Target {
 			if e.ord < 0 {
 				return dst.Target{.Provider, 0, .Cost}
 			}
-			if k, found := catalog_index(s.src.catalog, e.name); found {
+			if k, ok := catalog_index(s.src.catalog, e.name); ok {
 				return dst.Target{.Provider, i64(k) + 1, .Cost}
 			}
 			return {}
@@ -398,7 +572,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 	if s == nil || !s.initialized || !s.resident || s.st.status != .Ready || !inside(s,x,y) {return .None,.Before}
 	mode := dst.mode_of(s.st,source_info(&s.src))
 	if mode != .Normal && mode != .Empty {return .None,.Before}
-	l,ok := dst.layout_compute(s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty)
+	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty)
 	if !ok || !l.sidebar {return .None,.Before}
 	return dst.panel_hit(l,i64(x),i64(y)+s.st.sy,down,s.st.drag.source)
 }
@@ -406,7 +580,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 @(private)
 plot_day :: proc(s: ^Scene,x,y: f64) -> dst.Target {
 	if inside(s,x,y) && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := dst.layout_compute(s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order)
+		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order, false)
 		if lok {
 			for p,metric in l.plot {
 				px := f64(p.x)
@@ -432,6 +606,9 @@ over_plot :: proc(s: ^Scene,x,y: f64) -> bool {
 }
 
 on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Error) {
+	if s == nil || !s.initialized {
+		return {}, .Closed
+	}
 	t: dst.Target
 	if kind != .Leave {
 		if !finite(x) || !finite(y) {
@@ -494,6 +671,9 @@ on_key :: proc(s: ^Scene, code: u16, mods: dst.Mods, repeat: bool) -> (Outcome, 
 // Logical size, scale and the actual drawable pixel extent must agree
 // exactly: integral points, scale 1 or 2, pixels = points * scale.
 on_resize :: proc(s: ^Scene, w, h, scale: f64, pixel_w, pixel_h: int) -> (Outcome, Error) {
+	if s == nil || !s.initialized {
+		return {}, .Closed
+	}
 	bad := Outcome {
 		reject = .Invalid,
 	}

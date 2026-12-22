@@ -531,7 +531,7 @@ test_visible_labels_and_ink :: proc(t: ^testing.T) {
 			"246",
 			"Daily cost (USD)",
 			"Daily tokens",
-			"$2.0001",
+			"$2.00", // peak label: rounded to cents
 			"200",
 			"2026-03-31",
 			"$2.0001 · 200 tokens",
@@ -1068,6 +1068,10 @@ resident_provider_allocation_failure :: proc(t: ^testing.T) {
 	alloc := mem.Allocator{procedure = fail_alloc_proc, data = &fa}
 	s: Scene
 	if !testing.expect_value(t, init_resident(&s, 1024, 760, 1, alloc), Error.None) { return }
+	if !testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None) { return }
+	// A press alone no longer rebuilds the frame, so warm both ui buffers
+	// with real rebuilds first: the failing Up must reach only build code.
+	if !testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None) { return }
 	if !testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None) { return }
 	x, y, ok := replay_point(&s, dst.Target{.Provider, 1, .Cost})
 	if !testing.expect(t, ok) { return }

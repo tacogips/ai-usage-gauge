@@ -187,60 +187,125 @@ theorem downsample_weighted (c0 c1 c2 c3 a0 a1 a2 a3 : Nat)
 
 /-! ### Finite chart sets
 
-A selection is a number below 1024 whose digit `i` in base 2 says whether the
-chart with table index `i` (0..9) is selected. Membership is arithmetic, so the
+A selection is a number below 4096 whose digit `i` in base 2 says whether the
+chart with table index `i` (0..11) is selected. Membership is arithmetic, so the
 specification does not use the bit operations of the Odin code. The mapping from
 table index to the sparse hardware bits is checked by the differential oracle. -/
 
 def memb (n i : Nat) : Bool := n / 2 ^ i % 2 == 1
 
-def cnt (n : Nat) : Nat := (List.range 10).countP (fun i => memb n i)
+/-- Number of set digits among the low `k` binary digits. -/
+def cntB : Nat → Nat → Nat
+  | 0, _ => 0
+  | k + 1, n => n % 2 + cntB k (n / 2)
+
+def cnt (n : Nat) : Nat := cntB 12 n
 
 /-- An empty selection becomes the Budget chart (index 0). -/
 def normSet (n : Nat) : Nat := if cnt n = 0 then 1 else n
 
 /-- Symmetric difference with the singleton `{i}`. -/
-def flipBit (n i : Nat) : Nat := if memb n i then n - 2 ^ i else n + 2 ^ i
+def flipBit (n i : Nat) : Nat := n ^^^ 2 ^ i
+
+/-- Digit `i` of the arithmetic membership test is the binary digit. -/
+theorem memb_eq_testBit (n i : Nat) : memb n i = n.testBit i := by
+  rw [Nat.testBit_eq_decide_div_mod_eq]
+  unfold memb
+  by_cases h : n / 2 ^ i % 2 = 1 <;> simp [h]
 
 /-- A pie row is disabled only when it is the sole selected chart. -/
 def pieEnabledN (n i : Nat) : Bool := !(memb n i && decide (cnt n ≤ 1))
 
 def clickPie (n i : Nat) : Nat := if pieEnabledN n i then flipBit n i else n
 
+/-- Bounded universal checks as Boolean evaluation (cheap for the kernel). -/
+def allLt (k : Nat) (p : Nat → Bool) : Bool := (List.range k).all p
+
+theorem allLt_spec (k : Nat) (p : Nat → Bool) (h : allLt k p = true) :
+    ∀ n, n < k → p n = true := by
+  intro n hn
+  simp only [allLt, List.all_eq_true, List.mem_range] at h
+  exact h n hn
+
+/-- A Boolean test over `n < 4096` split in two levels of 64 (shallow recursion). -/
+theorem forall4096 (p : Nat → Bool)
+    (h : allLt 64 (fun a => allLt 64 (fun b => p (a * 64 + b))) = true) :
+    ∀ n, n < 4096 → p n = true := by
+  intro n hn
+  have ha := allLt_spec 64 _ h (n / 64) (by omega)
+  have hb := allLt_spec 64 _ ha (n % 64) (by omega)
+  have e : n / 64 * 64 + n % 64 = n := by omega
+  rw [e] at hb
+  exact hb
+
+/-- Boolean test over every chart index. -/
+def allCharts (q : Nat → Bool) : Bool := allLt 12 q
+
 theorem norm_legal :
-    ∀ n, n < 1024 → 1 ≤ cnt (normSet n) ∧ cnt (normSet n) ≤ 10 ∧ normSet n < 1024 := by
-  decide +kernel
+    ∀ n, n < 4096 → 1 ≤ cnt (normSet n) ∧ cnt (normSet n) ≤ 12 ∧ normSet n < 4096 := by
+  intro n hn
+  have h := forall4096 (fun n => decide (1 ≤ cnt (normSet n) ∧ cnt (normSet n) ≤ 12 ∧ normSet n < 4096))
+    (by decide +kernel) n hn
+  exact of_decide_eq_true h
 
-theorem norm_idempotent : ∀ n, n < 1024 → normSet (normSet n) = normSet n := by
-  decide +kernel
+theorem norm_idempotent : ∀ n, n < 4096 → normSet (normSet n) = normSet n := by
+  intro n hn
+  have h := forall4096 (fun n => normSet (normSet n) == normSet n) (by decide +kernel) n hn
+  exact beq_iff_eq.mp h
 
-theorem norm_keeps_nonempty : ∀ n, n < 1024 → 1 ≤ cnt n → normSet n = n := by
-  decide +kernel
+theorem norm_keeps_nonempty : ∀ n, n < 4096 → 1 ≤ cnt n → normSet n = n := by
+  intro n hn
+  have h := forall4096 (fun n => decide (1 ≤ cnt n → normSet n = n)) (by decide +kernel) n hn
+  exact of_decide_eq_true h
 
 theorem click_is_symmetric_difference :
-    ∀ n, n < 1024 → ∀ i, i < 10 → pieEnabledN n i = true →
-      flipBit n i < 1024 ∧ ∀ j, j < 10 → memb (flipBit n i) j = (memb n j != decide (j = i)) := by
-  decide +kernel
+    ∀ n, n < 4096 → ∀ i, i < 12 → pieEnabledN n i = true →
+      flipBit n i < 4096 ∧ ∀ j, j < 12 → memb (flipBit n i) j = (memb n j != decide (j = i)) := by
+  intro n hn i hi _
+  refine ⟨?_, fun j _ => ?_⟩
+  · have h2 : 2 ^ i < 2 ^ 12 := Nat.pow_lt_pow_right (by omega) hi
+    exact Nat.xor_lt_two_pow (n := 12) hn h2
+  · simp only [flipBit, memb_eq_testBit, Nat.testBit_xor, Nat.testBit_two_pow]
+    by_cases hji : j = i
+    · subst hji; cases n.testBit j <;> simp
+    · have hij : ¬ i = j := fun h => hji h.symm
+      cases n.testBit j <;> simp [hji, hij]
 
 theorem click_preserves_bounds :
-    ∀ n, n < 1024 → 1 ≤ cnt n → ∀ i, i < 10 →
-      1 ≤ cnt (clickPie n i) ∧ cnt (clickPie n i) ≤ 10 ∧ clickPie n i < 1024 := by
-  decide +kernel
+    ∀ n, n < 4096 → 1 ≤ cnt n → ∀ i, i < 12 →
+      1 ≤ cnt (clickPie n i) ∧ cnt (clickPie n i) ≤ 12 ∧ clickPie n i < 4096 := by
+  intro n hn h1 i hi
+  have h := forall4096 (fun n => decide (1 ≤ cnt n) → allCharts (fun i =>
+      decide (1 ≤ cnt (clickPie n i) ∧ cnt (clickPie n i) ≤ 12 ∧ clickPie n i < 4096)))
+    (by decide +kernel) n hn
+  have h2 := allLt_spec 12 _ (of_decide_eq_true h (decide_eq_true h1)) i hi
+  exact of_decide_eq_true h2
 
 theorem rejected_click_keeps_state :
-    ∀ n, n < 1024 → ∀ i, i < 10 → pieEnabledN n i = false → clickPie n i = n := by
-  decide +kernel
+    ∀ n, n < 4096 → ∀ i, i < 12 → pieEnabledN n i = false → clickPie n i = n := by
+  intro n hn i hi he
+  have h := forall4096 (fun n => allCharts (fun i => pieEnabledN n i || (clickPie n i == n)))
+    (by decide +kernel) n hn
+  have h1 := allLt_spec 12 _ h i hi
+  simpa [he] using h1
 
 theorem rejected_iff_sole_selected :
-    ∀ n, n < 1024 → ∀ i, i < 10 →
+    ∀ n, n < 4096 → ∀ i, i < 12 →
       (pieEnabledN n i = false ↔ (memb n i = true ∧ cnt n ≤ 1)) := by
-  decide +kernel
+  intro n hn i hi
+  have h := forall4096 (fun n => allCharts (fun i =>
+      decide (pieEnabledN n i = false ↔ (memb n i = true ∧ cnt n ≤ 1)))) (by decide +kernel) n hn
+  exact of_decide_eq_true (allLt_spec 12 _ h i hi)
 
 /-- Two clicks on the same enabled chart restore the selection. -/
 theorem click_twice_restores :
-    ∀ n, n < 1024 → 1 ≤ cnt n → ∀ i, i < 10 → pieEnabledN n i = true →
+    ∀ n, n < 4096 → 1 ≤ cnt n → ∀ i, i < 12 → pieEnabledN n i = true →
       clickPie (clickPie n i) i = n := by
-  decide +kernel
+  intro n hn h1 i hi he
+  have h := forall4096 (fun n => decide (1 ≤ cnt n) → allCharts (fun i =>
+      !pieEnabledN n i || (clickPie (clickPie n i) i == n))) (by decide +kernel) n hn
+  have h2 := allLt_spec 12 _ (of_decide_eq_true h (decide_eq_true h1)) i hi
+  simpa [he] using h2
 
 /-! ### Accepted actions and tokens -/
 
@@ -496,11 +561,25 @@ def signBit (bits : Nat) : Bool := bits / 2 ^ 63 % 2 == 1
 
 /-- Class of a finite remaining value given by its bits. Negative values and
 negative zero clamp to zero and so fall in the lowest class. -/
+def expField (bits : Nat) : Nat := bits / 2 ^ 52 % 2048
+
+/-- Infinities and NaNs (all-ones exponent field) fall in the lowest class,
+matching `bar_color`, which maps every non-finite value to zero. -/
 def colorOfBits (bits : Nat) : Nat :=
-  if signBit bits then 0 else classOf (decodeM bits) (decodeE bits)
+  if signBit bits || expField bits == 2047 then 0 else classOf (decodeM bits) (decodeE bits)
 
 theorem negative_is_lowest (bits : Nat) (h : signBit bits = true) : colorOfBits bits = 0 := by
   simp [colorOfBits, h]
+
+theorem nonfinite_is_lowest (bits : Nat) (h : expField bits = 2047) : colorOfBits bits = 0 := by
+  simp [colorOfBits, h]
+
+/-- `+Inf`, `-Inf`, a quiet NaN, a signalling NaN and a negative NaN. -/
+theorem nonfinite_witnesses :
+    colorOfBits 0x7FF0000000000000 = 0 ∧ colorOfBits 0xFFF0000000000000 = 0 ∧
+    colorOfBits 0x7FF8000000000000 = 0 ∧ colorOfBits 0x7FF0000000000001 = 0 ∧
+    colorOfBits 0xFFF8000000000000 = 0 := by
+  decide +kernel
 
 /-- Both neighbours of each threshold. 15.0, 35.0, 65.0 are `0x402E...`,
 `0x4041800000000000`, `0x4050400000000000` and the adjacent binary64 values
@@ -625,5 +704,360 @@ theorem chanOut_bounds (c0 c1 c2 c3 a0 a1 a2 a3 : Nat)
       unfold alphaSum at hS ⊢
       omega
     exact Nat.le_of_lt_succ (Nat.div_lt_of_lt_mul hlt)
+
+/-! ### `budget_fraction`: exact ratio to binary64, nearest even
+
+Mirrors `budget_fraction` in `numeric.odin` for `0 < n < d < 2^192` (the U192
+numerator and denominator of `spend / budget`). The proof chain is
+(1) the doubling loop leaves `d ≤ n' < 2d` with `n' = n * 2^s`;
+(2) the 52 long-division steps compute `(r * 2^52) / d` and `(r * 2^52) % d`;
+(3) the rounding step is round-to-nearest, ties to even, on `X / d`;
+(4) the packed bits are finite, positive and at most `1.0`. -/
+
+/-- Doublings until `d ≤ n`, tail recursive (one call per step, cheap for the kernel):
+the scaled numerator and the shift count starting from `s`. -/
+def normGo (d : Nat) : Nat → Nat → Nat → Nat × Nat
+  | 0, n, s => (n, s)
+  | fuel + 1, n, s => if n < d then normGo d fuel (2 * n) (s + 1) else (n, s)
+
+def normShift (d fuel n : Nat) : Nat × Nat := normGo d fuel n 0
+
+theorem normGo_spec (d : Nat) : ∀ fuel n s, 0 < n → n < 2 * d → d ≤ n * 2 ^ fuel →
+    ∃ k, k ≤ fuel ∧ (normGo d fuel n s).2 = s + k ∧ (normGo d fuel n s).1 = n * 2 ^ k ∧
+      d ≤ (normGo d fuel n s).1 ∧ (normGo d fuel n s).1 < 2 * d := by
+  intro fuel
+  induction fuel with
+  | zero =>
+    intro n s h0 h1 h2
+    have h2' : d ≤ n := by simpa using h2
+    exact ⟨0, Nat.le_refl _, by simp [normGo], by simp [normGo], by simp [normGo]; omega,
+      by simp [normGo]; omega⟩
+  | succ f ih =>
+    intro n s h0 h1 h2
+    by_cases hn : n < d
+    · have e : 2 * n * 2 ^ f = n * 2 ^ (f + 1) := by
+        rw [Nat.pow_succ]; simp [Nat.mul_comm, Nat.mul_assoc]
+      obtain ⟨k, hk, a, b, c, e2⟩ := ih (2 * n) (s + 1) (by omega) (by omega) (by rw [e]; exact h2)
+      refine ⟨k + 1, by omega, ?_, ?_, ?_, ?_⟩ <;> simp only [normGo, hn, ↓reduceIte]
+      · omega
+      · rw [b, Nat.pow_succ]; simp [Nat.mul_comm, Nat.mul_assoc]
+      · exact c
+      · exact e2
+    · refine ⟨0, by omega, ?_, ?_, ?_, ?_⟩ <;> simp only [normGo, hn, ↓reduceIte, Nat.pow_zero, Nat.mul_one, Nat.add_zero] <;> omega
+
+theorem normGo_ge (d : Nat) : ∀ fuel n s, s ≤ (normGo d fuel n s).2 := by
+  intro fuel
+  induction fuel with
+  | zero => intro n s; simp [normGo]
+  | succ f ih =>
+    intro n s
+    by_cases hn : n < d
+    · simp only [normGo, hn, ↓reduceIte]
+      have := ih (2 * n) (s + 1)
+      omega
+    · simp [normGo, hn]
+
+theorem normShift_pos (d fuel n : Nat) (hn : n < d) : 1 ≤ (normShift d (fuel + 1) n).2 := by
+  unfold normShift
+  simp only [normGo, hn, ↓reduceIte]
+  have := normGo_ge d fuel (2 * n) 1
+  omega
+
+/-- `k` restoring-division steps on remainder `r` and quotient bits `q`. -/
+def divStep (d : Nat) : Nat → Nat → Nat → Nat × Nat
+  | 0, r, q => (r, q)
+  | k + 1, r, q =>
+      if d ≤ 2 * r then divStep d k (2 * r - d) (2 * q + 1) else divStep d k (2 * r) (2 * q)
+
+theorem divStep_spec (d : Nat) (hd : 0 < d) : ∀ k r q, r < d →
+    divStep d k r q = (r * 2 ^ k % d, q * 2 ^ k + r * 2 ^ k / d) := by
+  intro k
+  induction k with
+  | zero =>
+    intro r q hr
+    simp [divStep, Nat.mod_eq_of_lt hr, Nat.div_eq_of_lt hr]
+  | succ k ih =>
+    intro r q hr
+    have e1 : r * 2 ^ (k + 1) = 2 * r * 2 ^ k := by
+      rw [Nat.pow_succ]; simp [Nat.mul_comm, Nat.mul_assoc]
+    have e2 : q * 2 ^ (k + 1) = 2 * q * 2 ^ k := by
+      rw [Nat.pow_succ]; simp [Nat.mul_comm, Nat.mul_assoc]
+    by_cases h : d ≤ 2 * r
+    · simp only [divStep, h, ↓reduceIte]
+      obtain ⟨t, ht⟩ : ∃ t, 2 * r = t + d := ⟨2 * r - d, by omega⟩
+      have e4 : 2 * r - d = t := by omega
+      rw [e4] at *
+      rw [ih t (2 * q + 1) (by omega)]
+      have e3 : 2 * r * 2 ^ k = t * 2 ^ k + 2 ^ k * d := by
+        rw [ht, Nat.add_mul, Nat.mul_comm d (2 ^ k)]
+      rw [e1, e2, e3, Nat.add_mul_mod_self_right, Nat.add_mul_div_right _ _ hd]
+      simp only [Prod.mk.injEq, true_and]
+      rw [Nat.add_mul, Nat.one_mul]
+      omega
+    · simp only [divStep, h, ↓reduceIte]
+      rw [ih (2 * r) (2 * q) (by omega), e1, e2]
+
+/-- Round to nearest, ties to even, of `X / d`. -/
+def sigRound (d X : Nat) : Nat :=
+  if d < 2 * (X % d) ∨ (2 * (X % d) = d ∧ X / d % 2 = 1) then X / d + 1 else X / d
+
+/-- Facts about `q * d` in `Int` used by the rounding proofs. -/
+theorem mul_facts (q d k : Nat) :
+    (k ≤ q → (k : Int) * d ≤ (q : Int) * d) ∧
+    (q + 1 ≤ k → (q : Int) * d + d ≤ (k : Int) * d) ∧
+    (q + 2 ≤ k → (q : Int) * d + 2 * d ≤ (k : Int) * d) ∧
+    (k + 1 ≤ q → (k : Int) * d + d ≤ (q : Int) * d) := by
+  refine ⟨fun h => ?_, fun h => ?_, fun h => ?_, fun h => ?_⟩
+  · exact_mod_cast Nat.mul_le_mul_right d h
+  · have := Nat.mul_le_mul_right d h
+    rw [Nat.add_mul, Nat.one_mul] at this
+    exact_mod_cast this
+  · have := Nat.mul_le_mul_right d h
+    rw [Nat.add_mul] at this
+    exact_mod_cast this
+  · have := Nat.mul_le_mul_right d h
+    rw [Nat.add_mul, Nat.one_mul] at this
+    exact_mod_cast this
+
+theorem sigRound_nearest (d X : Nat) (hd : 0 < d) (k : Nat) :
+    ((sigRound d X : Nat) * d - X : Int).natAbs ≤ ((k : Int) * d - X).natAbs := by
+  have hX := Nat.div_add_mod X d
+  have hr : X % d < d := Nat.mod_lt X hd
+  unfold sigRound
+  generalize X / d = q at *
+  generalize X % d = r at *
+  rw [Nat.mul_comm] at hX
+  have hX' : (q : Int) * d + r = X := by exact_mod_cast hX
+  obtain ⟨m1, m2, m3, m4⟩ := mul_facts q d k
+  by_cases hc : d < 2 * r ∨ (2 * r = d ∧ q % 2 = 1)
+  · simp only [hc, ↓reduceIte]
+    have e : ((q + 1 : Nat) : Int) * d = (q : Int) * d + d := by push_cast; rw [Int.add_mul, Int.one_mul]
+    rw [e]
+    rcases Nat.lt_or_ge k (q + 1) with hk | hk
+    · have := m1 (by omega); omega
+    · have := m2 hk; omega
+  · simp only [hc, ↓reduceIte]
+    rcases Nat.lt_or_ge k (q + 1) with hk | hk
+    · rcases Nat.lt_or_ge k q with hk2 | hk2
+      · have := m4 (by omega); omega
+      · have : k = q := by omega
+        subst this; omega
+    · have := m2 hk; omega
+
+theorem sigRound_tie_even (d X : Nat) (hd : 0 < d) (k : Nat) (hne : k ≠ sigRound d X)
+    (heq : ((sigRound d X : Nat) * d - X : Int).natAbs = ((k : Int) * d - X).natAbs) :
+    sigRound d X % 2 = 0 := by
+  have hX := Nat.div_add_mod X d
+  have hr : X % d < d := Nat.mod_lt X hd
+  unfold sigRound at *
+  generalize X / d = q at *
+  generalize X % d = r at *
+  rw [Nat.mul_comm] at hX
+  have hX' : (q : Int) * d + r = X := by exact_mod_cast hX
+  obtain ⟨m1, m2, m3, m4⟩ := mul_facts q d k
+  by_cases hc : d < 2 * r ∨ (2 * r = d ∧ q % 2 = 1)
+  · simp only [hc, ↓reduceIte] at hne heq ⊢
+    have e : ((q + 1 : Nat) : Int) * d = (q : Int) * d + d := by push_cast; rw [Int.add_mul, Int.one_mul]
+    rw [e] at heq
+    rcases hc with hc | ⟨hc1, hc2⟩
+    · rcases Nat.lt_or_ge k (q + 1) with hk | hk
+      · have := m1 (by omega)
+        have := mul_facts q d k
+        by_cases hkq : k = q
+        · subst hkq; omega
+        · have := m4 (by omega); omega
+      · have := m2 hk
+        have h3 : k = q + 1 ∨ q + 2 ≤ k := by omega
+        rcases h3 with h3 | h3
+        · exact absurd h3 hne
+        · have := m3 h3; omega
+    · omega
+  · simp only [hc, ↓reduceIte] at hne heq ⊢
+    rcases Nat.lt_or_ge k (q + 1) with hk | hk
+    · by_cases hkq : k = q
+      · exact absurd hkq hne
+      · have := m4 (by omega); omega
+    · have := m2 hk
+      by_cases hkq : k = q + 1
+      · subst hkq
+        have e : ((q + 1 : Nat) : Int) = (q : Int) + 1 := by push_cast; rfl
+        rw [e, Int.add_mul, Int.one_mul] at heq
+        omega
+      · have := m3 (by omega); omega
+
+/-- Rounding step on the division result `(remainder, quotient bits)`. -/
+def bfRound (d : Nat) (rq : Nat × Nat) : Nat :=
+  if d < 2 * rq.1 ∨ (2 * rq.1 = d ∧ (2 ^ 52 + rq.2) % 2 = 1) then 2 ^ 52 + rq.2 + 1
+  else 2 ^ 52 + rq.2
+
+/-- Significand (before carry) and shift count, mirroring the Odin loops. -/
+def bfSig (n d : Nat) : Nat × Nat :=
+  (bfRound d (divStep d 52 ((normShift d 192 n).1 - d) 0), (normShift d 192 n).2)
+
+/-- Packed binary64 bits (sign 0) with carry renormalization. -/
+def bfBits (n d : Nat) : Nat :=
+  if (bfSig n d).1 = 2 ^ 53 then (1024 - (bfSig n d).2) * 2 ^ 52
+  else (1023 - (bfSig n d).2) * 2 ^ 52 + (bfSig n d).1 % 2 ^ 52
+
+/-- The clamped fraction: `spend <= 0 -> +0.0`, `spend >= budget -> 1.0`. -/
+def bfFull (n d : Nat) : Nat :=
+  if n = 0 then 0 else if d ≤ n then 0x3FF0000000000000 else bfBits n d
+
+theorem normShift_facts (n d : Nat) (hn : 0 < n) (hnd : n < d) (hd : d < 2 ^ 192) :
+    d ≤ (normShift d 192 n).1 ∧ (normShift d 192 n).1 < 2 * d ∧
+    (normShift d 192 n).1 = n * 2 ^ (normShift d 192 n).2 ∧
+    1 ≤ (normShift d 192 n).2 ∧ (normShift d 192 n).2 ≤ 192 := by
+  have h192 : d ≤ n * 2 ^ 192 := by
+    have h2 : d ≤ 2 ^ 192 := by omega
+    calc d ≤ 2 ^ 192 := h2
+      _ = 1 * 2 ^ 192 := by simp
+      _ ≤ n * 2 ^ 192 := Nat.mul_le_mul_right _ hn
+  obtain ⟨k, hk, a, b, c, e⟩ := normGo_spec d 192 n 0 hn (by omega) h192
+  have hs : (normShift d 192 n).2 = k := by unfold normShift; omega
+  have hp := normShift_pos d 191 n hnd
+  have h1 : (normShift d 192 n).1 = n * 2 ^ k := by unfold normShift; exact b
+  refine ⟨c, e, ?_, hp, ?_⟩
+  · rw [h1, hs]
+  · omega
+
+/-- The long division of the normalized numerator: quotient and remainder of
+`n' * 2^52 / d`, where `n' = n * 2^s`. -/
+theorem bfSig_division (n d : Nat) (hn : 0 < n) (hnd : n < d) (hd : d < 2 ^ 192) :
+    2 ^ 52 + (divStep d 52 ((normShift d 192 n).1 - d) 0).2 = (normShift d 192 n).1 * 2 ^ 52 / d ∧
+    (divStep d 52 ((normShift d 192 n).1 - d) 0).1 = (normShift d 192 n).1 * 2 ^ 52 % d ∧
+    (divStep d 52 ((normShift d 192 n).1 - d) 0).2 < 2 ^ 52 := by
+  have hd0 : 0 < d := by omega
+  obtain ⟨a, b, _, _, _⟩ := normShift_facts n d hn hnd hd
+  generalize (normShift d 192 n).1 = n' at *
+  have hr0 : n' - d < d := by omega
+  have hdiv := divStep_spec d hd0 52 (n' - d) 0 hr0
+  have hX : n' * 2 ^ 52 = (n' - d) * 2 ^ 52 + 2 ^ 52 * d := by
+    have h3 : n' = (n' - d) + d := by omega
+    calc n' * 2 ^ 52 = ((n' - d) + d) * 2 ^ 52 := by rw [← h3]
+      _ = (n' - d) * 2 ^ 52 + 2 ^ 52 * d := by rw [Nat.add_mul, Nat.mul_comm d]
+  have hq : n' * 2 ^ 52 / d = 2 ^ 52 + (n' - d) * 2 ^ 52 / d := by
+    rw [hX, Nat.add_mul_div_right _ _ hd0, Nat.add_comm]
+  have hm : n' * 2 ^ 52 % d = (n' - d) * 2 ^ 52 % d := by
+    rw [hX, Nat.add_mul_mod_self_right]
+  have hlt : (n' - d) * 2 ^ 52 / d < 2 ^ 52 := by
+    apply Nat.div_lt_of_lt_mul
+    exact Nat.mul_lt_mul_of_pos_right hr0 (Nat.two_pow_pos 52)
+  rw [hdiv]
+  simp only [Nat.zero_mul, Nat.zero_add]
+  exact ⟨hq.symm, hm.symm, hlt⟩
+
+theorem bfSig_eq_sigRound (n d : Nat) (hn : 0 < n) (hnd : n < d) (hd : d < 2 ^ 192) :
+    (bfSig n d).1 = sigRound d ((normShift d 192 n).1 * 2 ^ 52) := by
+  obtain ⟨h1, h2, _⟩ := bfSig_division n d hn hnd hd
+  unfold bfSig bfRound sigRound
+  rw [← h1, ← h2]
+
+theorem bfSig_range (n d : Nat) (hn : 0 < n) (hnd : n < d) (hd : d < 2 ^ 192) :
+    2 ^ 52 ≤ (bfSig n d).1 ∧ (bfSig n d).1 ≤ 2 ^ 53 := by
+  obtain ⟨_, _, h4⟩ := bfSig_division n d hn hnd hd
+  unfold bfSig bfRound
+  split <;> omega
+
+/-- Finite, positive, at most 1.0, with the exponent field in `[1, 1023]`. -/
+theorem bfBits_bounds (n d : Nat) (hn : 0 < n) (hnd : n < d) (hd : d < 2 ^ 192) :
+    1 ≤ expField (bfBits n d) ∧ expField (bfBits n d) ≤ 1023 ∧ bfBits n d < 2 ^ 63 ∧
+    bfBits n d ≤ 0x3FF0000000000000 ∧
+    (expField (bfBits n d) = 1023 → bfBits n d = 0x3FF0000000000000) := by
+  obtain ⟨hlo, hhi⟩ := bfSig_range n d hn hnd hd
+  obtain ⟨_, _, _, hs1, hs2⟩ := normShift_facts n d hn hnd hd
+  have hs : (bfSig n d).2 = (normShift d 192 n).2 := rfl
+  unfold bfBits expField
+  simp only [hs]
+  generalize (bfSig n d).1 = m at *
+  generalize (normShift d 192 n).2 = s at *
+  split
+  · rename_i h; omega
+  · rename_i h; omega
+
+set_option exponentiation.threshold 2048 in
+/-- The packed value equals the rounded significand: `M * 2^(e - 1075) = m * 2^(-52 - s)`
+cross-multiplied into naturals, with the decoding of `decodeM` (normal numbers). -/
+theorem bfBits_value (n d : Nat) (hn : 0 < n) (hnd : n < d) (hd : d < 2 ^ 192) :
+    decodeM (bfBits n d) * 2 ^ (expField (bfBits n d) + 52 + (bfSig n d).2) =
+      (bfSig n d).1 * 2 ^ 1075 := by
+  obtain ⟨hlo, hhi⟩ := bfSig_range n d hn hnd hd
+  obtain ⟨_, _, _, hs1, hs2⟩ := normShift_facts n d hn hnd hd
+  have hs : (bfSig n d).2 = (normShift d 192 n).2 := rfl
+  unfold bfBits expField decodeM
+  simp only [hs]
+  generalize (bfSig n d).1 = m at *
+  generalize (normShift d 192 n).2 = s at *
+  split
+  · rename_i h
+    have e1 : (1024 - s) * 2 ^ 52 / 2 ^ 52 % 2048 = 1024 - s := by omega
+    have e2 : (1024 - s) * 2 ^ 52 % 2 ^ 52 = 0 := by omega
+    have e3 : ¬ (1024 - s) * 2 ^ 52 / 2 ^ 52 % 2048 = 0 := by omega
+    simp only [e3, ↓reduceIte]
+    rw [e1, e2]
+    have e4 : 1024 - s + 52 + s = 1076 := by omega
+    rw [e4, h, Nat.zero_add, ← Nat.pow_add]
+    all_goals rfl
+  · rename_i h
+    have e1 : ((1023 - s) * 2 ^ 52 + m % 2 ^ 52) / 2 ^ 52 % 2048 = 1023 - s := by omega
+    have e2 : ((1023 - s) * 2 ^ 52 + m % 2 ^ 52) % 2 ^ 52 = m % 2 ^ 52 := by omega
+    have e3 : ¬ ((1023 - s) * 2 ^ 52 + m % 2 ^ 52) / 2 ^ 52 % 2048 = 0 := by omega
+    simp only [e3, ↓reduceIte]
+    rw [e1, e2]
+    have e4 : 1023 - s + 52 + s = 1075 := by omega
+    have e5 : m % 2 ^ 52 + 2 ^ 52 = m := by omega
+    rw [e4, e5]
+
+/-- Clamps: `spend <= 0 -> +0.0`, `spend >= budget -> 1.0`; otherwise the fraction is at
+most `1.0`. -/
+theorem bfFull_clamps (n d : Nat) (_hd : 0 < d) (hd2 : d < 2 ^ 192) :
+    (n = 0 → bfFull n d = 0) ∧ (0 < n → d ≤ n → bfFull n d = 0x3FF0000000000000) ∧
+    bfFull n d ≤ 0x3FF0000000000000 := by
+  refine ⟨fun h => by simp [bfFull, h], fun h1 h2 => ?_, ?_⟩
+  · simp [bfFull, Nat.pos_iff_ne_zero.mp h1, h2]
+  · by_cases h0 : n = 0
+    · simp [bfFull, h0]
+    · by_cases h1 : d ≤ n
+      · simp [bfFull, h0, h1]
+      · have := (bfBits_bounds n d (Nat.pos_of_ne_zero h0) (by omega) hd2).2.2.2.1
+        simp [bfFull, h0, h1, this]
+
+/-- Witnesses: `1/3`, both exact halfway ties `1/2 + 2^-54` (to the even `0.5`) and
+`1/2 + 3 * 2^-54` (to the even `0.5 + 2^-52`), the carry into the next binade, and clamps. -/
+theorem bf_witnesses :
+    bfBits 1 3 = 0x3FD5555555555555 ∧
+    bfBits 9007199254740993 18014398509481984 = 0x3FE0000000000000 ∧
+    bfBits 9007199254740995 18014398509481984 = 0x3FE0000000000002 ∧
+    bfBits 18014398509481983 18014398509481984 = 0x3FF0000000000000 ∧
+    bfFull 0 5 = 0 ∧ bfFull 5 5 = 0x3FF0000000000000 ∧ bfFull 7 5 = 0x3FF0000000000000 := by
+  decide +kernel
+
+/-! ### Unpublished differences and the dashboard click
+
+`commit` advances the generation exactly when some dirty component bit is set.
+Differences confined to unpublished (hidden) inputs set no bit, so the visible
+menu is not rebuilt and old tokens stay valid; an accepted `open_dashboard`
+always forces the Controls bit, so the generation advances and every earlier
+token dies. -/
+
+/-- The generation after a commit with `dirty` the number of set component bits
+(plus one when a dashboard focus was requested). -/
+def commitGen (dirty focus : Nat) (gen : Nat) : Nat := if dirty + focus = 0 then gen else gen + 1
+
+/-- Only-unpublished differences: no dirty bit, no focus, same generation. -/
+theorem unpublished_diff_keeps_generation (gen : Nat) : commitGen 0 0 gen = gen := by
+  simp [commitGen]
+
+/-- Any visible difference or a dashboard focus request advances by exactly one. -/
+theorem visible_change_advances (dirty focus gen : Nat) (h : dirty + focus ≠ 0) :
+    commitGen dirty focus gen = gen + 1 := by
+  unfold commitGen
+  split <;> omega
+
+/-- `activate("open_dashboard")` requests focus (Controls is dirty): `+1`, and the
+pre-click token no longer matches the live generation. -/
+theorem dashboard_click_kills_old_token (inst gen : Nat) (enabled : Bool) :
+    commitGen 0 1 gen = gen + 1 ∧ acceptClick true inst (commitGen 0 1 gen) inst gen enabled = false := by
+  simp [commitGen, acceptClick]
+
 
 end TrayModel

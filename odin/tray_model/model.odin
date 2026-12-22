@@ -452,7 +452,8 @@ ALL_CHANGES :: Changes{.Title, .Tooltip, .StripKey, .BudgetSummary, .VendorRows,
 commit :: proc(m: ^Model, ib: u8, scratch: []u8, dashboard_focus: bool) -> (Error, Changes) {
 	first := m.state == .Init
 	is := u8(0) if first else 1 - m.slot
-	if e := render(&m.banks[ib], &m.slots[is], scratch[:PLANES_BYTES]); e != .None {
+	prev: ^Slot = nil if first else &m.slots[m.slot]
+	if e := render(&m.banks[ib], &m.slots[is], prev, scratch[:PLANES_BYTES]); e != .None {
 		return e, {}
 	}
 	changes := ALL_CHANGES if first else slot_diff(&m.slots[m.slot], &m.slots[is])

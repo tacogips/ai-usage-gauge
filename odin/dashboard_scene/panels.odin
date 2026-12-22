@@ -9,23 +9,41 @@ rounded :: proc(b: ^Builder, r: dst.Rect_I, radius: int, c: Color) {
 	if r.w <= 0 || r.h <= 0 || r.y >= b.vp.h || r.y+r.h <= 0 { return }
 	sc := int(b.st.vp.scale)
 	k := min(radius, int(r.w/2), int(r.h/2))
-	if k <= 0 || sc < 1 || sc > 4 { b_fill(b,r,c); return }
+	if k <= 0 || sc < 1 || sc > 4 || b_tight(b) { b_fill(b,r,c); return }
 	b_fill(b, {r.x,r.y+i64(k),r.w,r.h-2*i64(k)}, c)
 	x, y, w, h := f32(r.x), f32(r.y), f32(r.w), f32(r.h)
 	u := 1/f32(sc)
-	for j in 0..<k*sc {
-		row, ok := ui.corner_row(k*sc,j)
+	// Rows with identical inset and full coverage are one rectangle; only
+	// the anti-aliased boundary rows need separate edge pixels.
+	n := k*sc
+	for j := 0; j < n; {
+		row, ok := ui.corner_row(n,j)
 		if !ok { b_fail(b,.Inconsistent); return }
+		run := 1
+		if row.edge >= 1 {
+			for j+run < n {
+				nx, nok := ui.corner_row(n,j+run)
+				if !nok { b_fail(b,.Inconsistent); return }
+				if nx.inset != row.inset || nx.edge < 1 {break}
+				run += 1
+			}
+		}
 		d := u*f32(row.inset)
+		rh := u*f32(run)
 		edge := c
 		edge[3] *= row.edge
-		for top in ([2]f32{y+f32(j)*u, y+h-f32(j+1)*u}) {
+		for top in ([2]f32{y+f32(j)*u, y+h-f32(j+run)*u}) {
+			if row.edge >= 1 {
+				op(b, Op{kind=.Fill,rect={x+d,top,w-2*d,rh},color=c})
+				continue
+			}
 			if w > 2*(d+u) {
 				op(b, Op{kind=.Fill,rect={x+d+u,top,w-2*(d+u),u},color=c})
 			}
 			op(b, Op{kind=.Fill,rect={x+d,top,u,u},color=edge})
 			op(b, Op{kind=.Fill,rect={x+w-d-u,top,u,u},color=edge})
 		}
+		j += run
 	}
 }
 
@@ -175,12 +193,14 @@ overview :: proc(b: ^Builder) {
 				value, caption = usd(b,budget.limit), "Spend unavailable"
 			} else {
 				d, cap := budget.spend, budget.limit
-				value = fmts(b,"%s / %s",usd(b,d),usd(b,cap))
+				value = fmts(b,"%s / %s",usd_short(b,d,false),usd(b,cap))
 				width := i64(100)
 				filled := width
 				color := MINT
 				if d.mag != 0 && d.neg { b_fail(b,.Malformed); return }
-				if ok, valid := dst.dec_le(d.mag,d.scale,cap.mag,cap.scale); ok && valid {
+				ok, valid := dst.dec_le(d.mag,d.scale,cap.mag,cap.scale)
+				if !valid { b_fail(b,.Malformed); return }
+				if ok {
 					length, measured := dst.bar_len(width,d.mag,d.scale,cap.mag,cap.scale)
 					if !measured { b_fail(b,.Inconsistent); return }
 					filled = length
@@ -263,6 +283,13 @@ subscription_panel :: proc(b: ^Builder) {
 // single decoration. A row crosses each radial boundary at most once.
 progress_ring :: proc(b: ^Builder, cx,cy: i64, pct: i64, tint: Color, text: string) {
 	if cy+24 <= 0 || cy-24 >= b.vp.h { return }
+	if b_tight(b) {
+		// Square outline: a track plus the tint when anything is filled.
+		sq := dst.Rect_I{cx-24,cy-24,48,48}
+		b_ring(b,sq,5,tint if pct > 0 else Color{0.32,0.33,0.36,1})
+		b_label(b,text,{cx-22,cy-12,44,24},b.vp,12,INK,.Center)
+		return
+	}
 	scale := int(b.st.vp.scale)
 	radius := 24*scale
 	unit := 1/f32(scale)

@@ -263,6 +263,25 @@ offsets_validate :: proc(segments: []OffsetSegment) -> Error {
 			return .InvalidCalendar
 		}
 	}
+	// Sorted tables (the normal shape) need one adjacent-pair pass: with starts
+	// non-decreasing, any overlap implies an adjacent overlap, because the
+	// intervals are half-open and non-empty. An unsorted table keeps the exact
+	// pairwise check, so accept/reject decisions never change.
+	sorted := true
+	for k in 1 ..< len(segments) {
+		prev := segments[k - 1]
+		cur := segments[k]
+		if instant_less(cur.start, prev.start) {
+			sorted = false
+			break
+		}
+		if instant_less(cur.start, prev.end) {
+			return .InvalidCalendar
+		}
+	}
+	if sorted {
+		return .None
+	}
 	for a, i in segments {
 		for j in i + 1 ..< len(segments) {
 			b := segments[j]

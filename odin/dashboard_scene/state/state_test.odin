@@ -1,6 +1,7 @@
 package dashboard_state
 
 import "core:testing"
+import po "../panel_order"
 
 // Independent expectations: literals derived by hand from design.md, never by
 // calling the production decision under test.
@@ -406,4 +407,93 @@ test_blur_and_generation_overflow :: proc(t: ^testing.T) {
 	r = dispatch(&s, src, Event{kind = .Resize, w = 900, h = 700, scale = 1})
 	testing.expect_value(t, r.reject, Reject.Exhausted)
 	testing.expect_value(t, s, before)
+}
+
+// Escape also ends a chart grab, so a later move cannot keep panning.
+@(test)
+test_escape_clears_chart_capture :: proc(t: ^testing.T) {
+	src := fixture_source()
+	s := ready_state(t, 320, 200, 1)
+	s.resident = true
+	s.chart.held = true
+	s.chart.last = 100
+	s.focus = Focus{.Day, 0}
+	dispatch(&s, src, Event{kind = .Key, key = .Escape})
+	testing.expect(t, !s.chart.held)
+	testing.expect_value(t, s.chart.last, i64(0))
+}
+
+// Resident Loading/Error keeps range, provider and scroll.
+@(test)
+test_resident_status_keeps_view :: proc(t: ^testing.T) {
+	src := fixture_source()
+	s := ready_state(t, 320, 200, 1)
+	s.resident = true
+	s.range = .Days30
+	s.provider = 1
+	s.sy = 40
+	s.pin = 3
+	r := dispatch(&s, src, Event{kind = .Status, status = .Error})
+	testing.expect_value(t, r.reject, Reject.None)
+	testing.expect_value(t, s.status, Status.Error)
+	testing.expect_value(t, s.range, Range.Days30)
+	testing.expect_value(t, s.provider, i64(1))
+	testing.expect_value(t, s.sy, i64(40))
+	testing.expect_value(t, s.pin, i64(3))
+	// A resize while in Error must not discard the remembered offset.
+	dispatch(&s, src, Event{kind = .Resize, w = 330, h = 210, scale = 1})
+	testing.expect_value(t, s.sy, i64(40))
+}
+
+// The non-resident reducer still resets on status, as the Quint model says.
+@(test)
+test_plain_status_resets_view :: proc(t: ^testing.T) {
+	src := fixture_source()
+	s := ready_state(t, 320, 200, 1)
+	s.range = .Days30
+	dispatch(&s, src, Event{kind = .Status, status = .Loading})
+	testing.expect_value(t, s.range, Range.Days7)
+}
+
+// Document-space hit testing: 320 x 200 with no providers starts the first
+// panel at y = 234, below the viewport, and a scrolled pointer still reaches it.
+@(test)
+test_offscreen_panel_hit_and_gutter :: proc(t: ^testing.T) {
+	l, ok := layout_compute(320, 200, 0, true, 0, {}, false)
+	testing.expect(t, ok)
+	r := l.sections[.Overview]
+	testing.expect_value(t, r.y, i64(234))
+	testing.expect(t, r.y >= l.h, "section is below the viewport")
+	testing.expect(t, l.content_h >= r.y + r.h)
+	// viewport y 134 + scroll 100 = document y 234: the header.
+	hit, side := panel_hit(l, r.x + 10, 134 + 100, true, .None)
+	testing.expect_value(t, hit, po.Panel.Overview)
+	testing.expect_value(t, side, po.Side.Before)
+	// The body below the 42 point header is inert on mouse-down.
+	hit, _ = panel_hit(l, r.x + 10, r.y + 42, true, .None)
+	testing.expect_value(t, hit, po.Panel.None)
+	// The 16 point gutter above: inert on down, "before" on a drag.
+	hit, _ = panel_hit(l, r.x + 10, r.y - 1, true, .None)
+	testing.expect_value(t, hit, po.Panel.None)
+	hit, side = panel_hit(l, r.x + 10, r.y - 1, false, .Charts)
+	testing.expect_value(t, hit, po.Panel.Overview)
+	testing.expect_value(t, side, po.Side.Before)
+}
+
+// With Subscription hidden, a pair that includes it is not a row: the drop
+// commits what layout previews.
+@(test)
+test_hidden_subscription_drop_matches_layout :: proc(t: ^testing.T) {
+	order := po.Order{items = po.DEFAULT, left = {.Overview}}
+	g := po.Gesture{source = .Charts, dragged = true}
+	visible := visible_panels(0, false)
+	testing.expect(t, .Subscription not_in visible)
+	testing.expect(t, po.step(&order, &g, .Up, .Overview, .Left, visible))
+	testing.expect_value(t, order.items, [4]po.Panel{.Charts, .Overview, .Subscription, .Detail})
+	// Only Charts pairs with Overview; Subscription is not dragged along.
+	testing.expect_value(t, order.left, bit_set[po.Panel]{.Charts})
+	l, laid := layout_compute(960, 720, 2, true, 0, order)
+	testing.expect(t, laid)
+	testing.expect_value(t, l.neighbour[.Charts], po.Panel.Overview)
+	testing.expect_value(t, l.sections[.Charts].y, l.sections[.Overview].y)
 }

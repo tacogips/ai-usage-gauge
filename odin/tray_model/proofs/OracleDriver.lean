@@ -10,7 +10,7 @@ same lines; the Odin test compares production decisions with these lines.
 
 Inputs: unsigned values are decimal Nat, signed seconds are decimal Int, flags
 are 0 or 1, binary64 values are their 64-bit patterns in decimal. Chart sets are
-in table index space (0..9); the Odin test maps them to the sparse hardware bits.
+in table index space (0..11); the Odin test maps them to the sparse hardware bits.
 -/
 
 open TrayModel

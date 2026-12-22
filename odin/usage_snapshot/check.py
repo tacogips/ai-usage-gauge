@@ -166,7 +166,99 @@ def oracle_table():
     for cid, args in {"f0": (True, True, 2, 2), "f1": (True, True, 2, 1),
                       "f2": (False, False, 0, 1), "f3": (True, False, 0, 1)}.items():
         out[f"finish.{cid}"] = finish(*args)
+    for cid, steps in N4_CASES.items():
+        out[f"n4.{cid}"] = n4_oracle(steps)
+    for cid, (ops, start) in OWN_CASES.items():
+        out[f"own.{cid}"] = own_oracle(ops, start)
     return out
+
+
+# N4 sequences: (fresh, gen, obs, same_bounds). Shared by the three
+# implementations (Python oracle, production Mark_HW rules, Lean markAccepts /
+# markUpdate); the Odin side hardcodes the same step lists in replay/main.odin.
+N4_CASES = {
+    "s0": [(True, 5, 100, True), (False, 6, 50, True), (True, 7, 60, True)],
+    "s1": [(True, 5, 100, True), (False, 6, 50, True), (True, 7, 100, True)],
+    "s2": [(True, 5, 100, True), (False, 6, 50, True), (True, 6, 50, True), (True, 7, 60, True)],
+    "s3": [(True, 5, 100, True), (False, 5, 90, False), (False, 5, 100, True)],
+    "s4": [(False, 3, 40, True), (True, 4, 30, True), (True, 5, 29, True)],
+}
+
+U64_MAX = 2**64 - 1
+# Owner lifecycle: ("b", rev, book) = begin, ("f", ticket_idx) = finish.
+# start = Odin owner.next_serial (first serial to issue).
+OWN_CASES = {
+    "s0": ([("b", 5, 0), ("f", 0), ("b", 6, 0), ("b", 4, 0), ("f", 1), ("f", 2)], 1),
+    "s1": ([("b", 5, 0), ("f", 0), ("b", 5, 1), ("f", 1)], 1),
+    "s2": ([("b", 5, 0), ("f", 0), ("b", 5, 0), ("f", 1)], 1),
+    "s3": ([("b", 1, 0), ("b", 1, 0), ("f", 0), ("f", 1)], 1),
+    "s4": ([("b", 1, 0), ("b", 1, 0)], U64_MAX),
+}
+
+
+def n4_oracle(steps):
+    has_mark = False
+    gen = obs = fresh_obs = 0
+    has_fresh = False
+    bits = ""
+    for fresh, g, o, same in steps:
+        if not has_mark:
+            ok = g > 0
+        elif g == 0 or g < gen:
+            ok = False
+        elif g == gen:
+            ok = same
+        elif fresh:
+            ok = o >= (fresh_obs if has_fresh else obs)
+        else:
+            ok = True
+        bits += "1" if ok else "0"
+        if ok:
+            has_mark, gen, obs = True, g, o
+            if fresh:
+                fresh_obs = max(fresh_obs, o) if has_fresh else o
+                has_fresh = True
+    return f"{bits}/{fresh_obs if has_fresh else '-'}/{obs}"
+
+
+def own_oracle(ops, start):
+    nxt, exhausted = start, False
+    pending = None          # (serial, rev, book)
+    published = 0
+    last_rev, last_book = 0, 0
+    tickets, outs = [], []
+    for op in ops:
+        if op[0] == "b":
+            _, rev, book = op
+            if exhausted or rev == 0:
+                tickets.append(0)
+                outs.append("rejected")
+                continue
+            serial = nxt
+            if serial == U64_MAX:
+                exhausted, nxt = True, 0
+            else:
+                nxt = serial + 1
+            pending = (serial, rev, book)
+            tickets.append(serial)
+            outs.append("ok")
+        else:
+            t = tickets[op[1]]
+            if pending is None or pending[0] != t:
+                outs.append("staleTicket")
+            elif pending[1] < last_rev:
+                pending = None
+                outs.append("invalidInput")
+            elif pending[1] == last_rev and pending[2] != last_book:
+                pending = None
+                outs.append("invalidRate")
+            else:
+                published, last_rev, last_book = t, pending[1], pending[2]
+                pending = None
+                outs.append("ok")
+    return ",".join(outs) + f"|pub={published}"
+
+
 
 
 def parse_table(text):
@@ -197,7 +289,7 @@ def lean_source():
         "t0": (True, 2, 2), "t1": (True, 2, 1), "t2": (False, 2, 2),
         "t3": (True, 0, 0), "t4": (True, 1, 2), "t5": (False, 0, 0),
     }.items():
-        lines.append(f'  IO.println s!"ticket.{cid}={{ticketB {lb(args[0])} {args[1]} {args[2]}}}"')
+        lines.append(f'  IO.println s!"ticket.{cid}={{ticketL {lb(args[0])} {args[1]} {args[2]}}}"')
     mark_cases = {
         "m0": (False, 0, 0, 1, 5, True, True),
         "m1": (True, 2, 9, 1, 10, True, True),
@@ -210,7 +302,14 @@ def lean_source():
     }
     for cid, (hm, mg, mo, ng, no, fr, eq) in mark_cases.items():
         lines.append(
-            f'  IO.println s!"mark.{cid}={{markB {lb(hm)} {mg} {ng} {mo} {no} {lb(fr)} {lb(eq)}}}"')
+            f'  IO.println s!"mark.{cid}={{markL {lb(hm)} {mg} {mo} {ng} {no} {lb(fr)} {lb(eq)}}}"')
+    for cid, steps in N4_CASES.items():
+        lst = ", ".join(f"({lb(f)}, {g}, ({o} : Int), {lb(s)})" for f, g, o, s in steps)
+        lines.append(f'  IO.println s!"n4.{cid}={{hwRun [{lst}]}}"')
+    for cid, (ops, start) in OWN_CASES.items():
+        lst = ", ".join(f"OpL.beginO {o[1]} {o[2]}" if o[0] == "b" else f"OpL.finishO {o[1]}" for o in ops)
+        lean_start = start - 1
+        lines.append(f'  IO.println s!"own.{cid}={{runOwn [{lst}] {lean_start}}}"')
     for cid, h in {"r0": 0, "r1": 49, "r2": 50, "r3": 51, "r4": 150,
                    "r5": 250, "r6": 350, "r7": 199}.items():
         lines.append(f'  IO.println s!"round.{cid}={{UsageSnapshot.roundHalfToEven100 {h}}}"')
@@ -238,28 +337,71 @@ def lean_source():
             f' ++ toString bb{cid}.overage ++ "/" ++ ratioStr bb{cid}.pctNum bb{cid}.pctDen'
             f' ++ "/" ++ ratioStr bb{cid}.visNum bb{cid}.visDen)')
     def lean_state(initialized, pending_serial):
-        pend = "none" if pending_serial is None else f"some {{ serial := {pending_serial}, rateVer := 1 }}"
-        return ("{ initialized := " + lb(initialized) + ", nextSerial := 2, pending := " + pend
-                + ", published := none, marks := fun _ => { hasMark := false, gen := 0, obs := 0 },"
-                + " lastRateVer := 1 }")
+        pend = "none" if pending_serial is None else f"some {{ serial := {pending_serial}, rateVer := 1, rateBook := 0 }}"
+        return ("{ initialized := " + lb(initialized) + ", exhausted := false, nextSerial := 2, pending := " + pend
+                + ", published := none, marks := fun _ => UsageSnapshot.HighWaterMark.empty,"
+                + " lastRateVer := 1, lastRateBook := 0 }")
     for cid, (init, pend, tick) in {"f0": (True, 2, 2), "f1": (True, 2, 1),
                                      "f2": (False, None, 1), "f3": (True, None, 1)}.items():
         st = lean_state(init, pend)
         lines.append(
             f'  IO.println s!"finish.{cid}='
-            f'{{finishResStr (UsageSnapshot.finishSuccess ({st} : UsageSnapshot.OwnerState Nat Nat)'
-            f' {tick} 0 (fun _ => {{ hasMark := false, gen := 0, obs := 0 }})).2}}"')
+            f'{{finishResStr (UsageSnapshot.finishOp ({st} : UsageSnapshot.OwnerState Nat Nat)'
+            f' {tick} 0 (fun _ => UsageSnapshot.HighWaterMark.empty)).2}}"')
     helpers = """
-def ticketB (hp : Bool) (pend tick : Nat) : Bool :=
-  hp && pend != 0 && pend == tick
+-- Differential drivers call the PROVED functions directly (no shadow copies).
+def emptyOwner (start : Nat) : UsageSnapshot.OwnerState Nat Nat :=
+  { initialized := true, exhausted := false, nextSerial := start, pending := none,
+    published := none, marks := fun _ => UsageSnapshot.HighWaterMark.empty,
+    lastRateVer := 0, lastRateBook := 0 }
 
-def markB (hasMark : Bool) (markGen newGen markObs newObs : Nat) (fresh equalSame : Bool) : Bool :=
-  if newGen == 0 then false
-  else if !hasMark then true
-  else if newGen < markGen then false
-  else if newGen == markGen then equalSame
-  else if fresh then newObs >= markObs
-  else true
+def ticketL (hp : Bool) (pend tick : Nat) : Bool :=
+  let st0 := emptyOwner (pend - 1)
+  let st1 := if hp && pend != 0 then (UsageSnapshot.beginOp st0 1 0 true).1 else st0
+  (UsageSnapshot.finishOp st1 tick 0 (fun _ => UsageSnapshot.HighWaterMark.empty)).2
+    == UsageSnapshot.OpResult.ok
+
+def markL (hm : Bool) (mg : Nat) (mo : Int) (ng : Nat) (no : Int) (fr eq : Bool) : Bool :=
+  let old : UsageSnapshot.HighWaterMark :=
+    { hasMark := hm, gen := mg, obs := mo, hasFresh := false, freshObserved := 0 }
+  UsageSnapshot.markAccepts old (if fr then UsageSnapshot.InputStatus.fresh else UsageSnapshot.InputStatus.stale) ng no eq
+
+def hwRun (steps : List (Bool × Nat × Int × Bool)) : String :=
+  let r := steps.foldl
+    (fun (acc : UsageSnapshot.HighWaterMark × String) (s : Bool × Nat × Int × Bool) =>
+      let st := if s.1 then UsageSnapshot.InputStatus.fresh else UsageSnapshot.InputStatus.stale
+      if UsageSnapshot.markAccepts acc.1 st s.2.1 s.2.2.1 s.2.2.2 then
+        (UsageSnapshot.markUpdate acc.1 st s.2.1 s.2.2.1, acc.2 ++ "1")
+      else (acc.1, acc.2 ++ "0"))
+    (UsageSnapshot.HighWaterMark.empty, "")
+  r.2 ++ "/" ++ (if r.1.hasFresh then toString r.1.freshObserved else "-") ++ "/" ++ toString r.1.obs
+
+inductive OpL where
+  | beginO (rev book : Nat)
+  | finishO (idx : Nat)
+
+def resStr (r : UsageSnapshot.OpResult) : String :=
+  match r with
+  | .ok => "ok"
+  | .invalidState => "invalidState"
+  | .staleTicket => "staleTicket"
+  | .rejected => "rejected"
+  | .invalidInput => "invalidInput"
+  | .invalidRate => "invalidRate"
+
+def runOwn (ops : List OpL) (start : Nat) : String :=
+  let r := ops.foldl
+    (fun (acc : UsageSnapshot.OwnerState Nat Nat × List Nat × List String) (op : OpL) =>
+      match op with
+      | OpL.beginO rev book =>
+        let (st', t, res) := UsageSnapshot.beginOp acc.1 rev book true
+        (st', acc.2.1 ++ [t.getD 0], acc.2.2 ++ [if res == UsageSnapshot.OpResult.ok then "ok" else "rejected"])
+      | OpL.finishO idx =>
+        let (st', res) := UsageSnapshot.finishOp acc.1 (acc.2.1.getD idx 0) 0
+          (fun _ => UsageSnapshot.HighWaterMark.empty)
+        (st', acc.2.1, acc.2.2 ++ [resStr res]))
+    (emptyOwner start, [], [])
+  String.intercalate "," r.2.2 ++ "|pub=" ++ toString ((r.1.published.map (fun p => p.serial)).getD 0)
 
 def ratioStr (num den : Nat) : String :=
   if num == 0 || den == 0 then "0/1"
@@ -276,6 +418,8 @@ def finishResStr (r : UsageSnapshot.OpResult) : String :=
   | .invalidState => "invalidState"
   | .staleTicket => "staleTicket"
   | .rejected => "rejected"
+  | .invalidInput => "invalidInput"
+  | .invalidRate => "invalidRate"
 
 """
     return src + "\nend UsageSnapshot\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"

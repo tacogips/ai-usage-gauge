@@ -226,6 +226,15 @@ decimal_cmp :: proc(a, b: Decimal) -> int {
 	if sa == 0 {
 		return 0
 	}
+	if a.scale == b.scale {
+		c := 0
+		if a.mag < b.mag {
+			c = -1
+		} else if a.mag > b.mag {
+			c = 1
+		}
+		return c if sa > 0 else -c
+	}
 	scale := max(int(a.scale), int(b.scale))
 	x, _ := decimal_aligned(a, scale)
 	y, _ := decimal_aligned(b, scale)

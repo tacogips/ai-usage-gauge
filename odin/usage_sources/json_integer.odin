@@ -6,7 +6,8 @@ package usage_sources
 json_unsigned_integer :: proc(s: string) -> (u64, bool) {
  if len(s) == 0 || (len(s) > 1 && s[0] == '0') { return 0, false }
  value: u64
- for b in s {
+ for i in 0..<len(s) {
+  b := s[i]
   if b < '0' || b > '9' { return 0, false }
   digit := u64(b - '0')
   if value > (max(u64) - digit) / 10 { return 0, false }

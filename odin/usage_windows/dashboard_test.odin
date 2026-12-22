@@ -1,6 +1,7 @@
 #+test
 package usage_windows
 
+import "core:mem"
 import "core:testing"
 
 // Dashboard composition: machine-scoped filter, CostRecord point selection and
@@ -570,4 +571,68 @@ test_differential_cost_series_against_rescans :: proc(t: ^testing.T) {
 			testing.expect_value(t, p.quality, SeriesQuality.SessionEstimated if ests[i] else SeriesQuality.Timestamped)
 		}
 	}
+}
+
+@(test)
+test_machine_filter_sort_buffers_use_scratch :: proc(t: ^testing.T) {
+	sel := []MachineSelector{{machine = "a", directories = {"x", "y"}}, {machine = "a", directories = {"y", "z"}}}
+	scratch_track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&scratch_track, context.allocator)
+	defer mem.tracking_allocator_destroy(&scratch_track)
+	out_track: mem.Tracking_Allocator
+	mem.tracking_allocator_init(&out_track, context.allocator)
+	defer mem.tracking_allocator_destroy(&out_track)
+	scratch := mem.tracking_allocator(&scratch_track)
+	out := mem.tracking_allocator(&out_track)
+
+	f, err := machine_filter_build(sel, scratch, out)
+	testing.expect_value(t, err, Error.None)
+	testing.expect(t, scratch_track.total_allocation_count > 0, "temporary buffers come from scratch")
+	testing.expect_value(t, len(scratch_track.allocation_map), 0)
+	// No temporary alloc/free cycles on the long-lived allocator: machines,
+	// sets and one directory backing slice are the only allocations.
+	testing.expect_value(t, int(out_track.total_allocation_count), len(out_track.allocation_map))
+	testing.expect_value(t, len(out_track.allocation_map), 3)
+	testing.expect_value(t, len(f.sets[0].items), 3)
+	testing.expect(t, machine_filter_matches(f, "a", some_string("z")), "merged set")
+	testing.expect(t, machine_filter_matches(f, "a", some_string("y")), "deduplicated member")
+	machine_filter_destroy(&f, out)
+	testing.expect_value(t, len(out_track.allocation_map), 0)
+}
+
+@(test)
+test_build_blocks_near_i64_max :: proc(t: ^testing.T) {
+	base := I64_MAX - I64_MAX % HOUR_SECONDS - HOUR_SECONDS // hour aligned, within 18000 of max
+	lo := Instant{secs = I64_MAX - 4000}
+	hi := Instant{secs = I64_MAX}
+
+	merge := []PricedEvent {
+		ev(Instant{secs = I64_MAX - 100}, dec(t, "1")),
+		ev(Instant{secs = I64_MAX - 50}, dec(t, "2")),
+	}
+	one, e1 := build_blocks(merge, lo, hi)
+	defer cost_records_destroy(one)
+	testing.expect_value(t, e1, Error.None)
+	testing.expect_value(t, len(one), 1)
+	testing.expect_value(t, one[0].cost, dec(t, "3"))
+
+	// Exactly five hours after the (hour-aligned) block start opens a new block.
+	exact := []PricedEvent {
+		ev(Instant{secs = base - BLOCK_SECONDS, nanos = 5}, dec(t, "1")),
+		ev(Instant{secs = base}, dec(t, "2")),
+	}
+	two, e2 := build_blocks(exact, Instant{secs = base - BLOCK_SECONDS}, hi)
+	defer cost_records_destroy(two)
+	testing.expect_value(t, e2, Error.None)
+	testing.expect_value(t, len(two), 2)
+
+	// One nanosecond short stays in the block.
+	short := []PricedEvent {
+		ev(Instant{secs = base - BLOCK_SECONDS, nanos = 5}, dec(t, "1")),
+		ev(Instant{secs = base - 1, nanos = 999_999_999}, dec(t, "2")),
+	}
+	three, e3 := build_blocks(short, Instant{secs = base - BLOCK_SECONDS}, hi)
+	defer cost_records_destroy(three)
+	testing.expect_value(t, e3, Error.None)
+	testing.expect_value(t, len(three), 1)
 }

@@ -34,6 +34,17 @@ directed_checks :: proc() {
 	expect(cd({true, true, false, true, 5, 8, 8, true}) == .Rescan, "unreliable rescans")
 	expect(cd({true, true, true, true, 9, 8, 8, true}) == .Rescan, "invalid bounds rescan")
 
+	// H4 post-read recheck: equal size needs matching stamps, replacement and
+	// shrink always reject, growth rejects unless the file is append-only.
+	rd := us.recheck_decision
+	expect(rd({true, 8, 8, true, false}) == .Accept, "equal size, same stamps accepts")
+	expect(rd({true, 8, 8, false, true}) == .Changed, "equal size, new stamps rejects")
+	expect(rd({false, 8, 8, true, true}) == .Changed, "replacement rejects")
+	expect(rd({true, 8, 7, true, true}) == .Changed, "shrink rejects")
+	expect(rd({true, 8, 9, true, false}) == .Changed, "unqualified growth rejects")
+	expect(rd({true, 8, 9, false, true}) == .Verify_Tail, "eligible growth verifies tail")
+	expect(rd({false, 8, 9, true, true}) == .Changed, "growth of a replaced file rejects")
+
 	// Framing: LF completes, CR counts against the limit, oversized discards
 	// through LF and the next row starts clean.
 	fs: us.FrameState
@@ -101,6 +112,23 @@ print_table :: proc() {
 		}
 		fmt.printfln("ckpt.%s=%s", id, name)
 	}
+	rc :: proc(id: string, same: bool, old_size, new_size: u64, stamps, eligible: bool) {
+		d := us.recheck_decision({same, old_size, new_size, stamps, eligible})
+		name := "Changed"
+		switch d {
+		case .Accept:      name = "Accept"
+		case .Changed:     name = "Changed"
+		case .Verify_Tail: name = "Verify_Tail"
+		}
+		fmt.printfln("recheck.%s=%s", id, name)
+	}
+	rc("r0", true, 8, 8, true, false)
+	rc("r1", true, 8, 8, false, true)
+	rc("r2", false, 8, 8, true, true)
+	rc("r3", true, 8, 7, true, true)
+	rc("r4", true, 8, 9, true, false)
+	rc("r5", true, 8, 9, false, true)
+	rc("r6", false, 8, 9, true, true)
 	ck("c0", false, true, true, true, true, 0, 0, 0)
 	ck("c1", true, true, true, true, true, 0, 0, 0)
 	ck("c2", true, true, true, true, false, 0, 0, 0)

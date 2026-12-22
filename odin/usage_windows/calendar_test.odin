@@ -385,3 +385,30 @@ test_interval_midnight_fold_adapter_boundaries :: proc(t: ^testing.T) {
 	}
 	testing.expect_value(t, day_table_validate(DayTable{bad}), Error.InvalidCalendar)
 }
+
+@(test)
+test_offsets_validate_overlap_semantics :: proc(t: ^testing.T) {
+	seg :: proc(a, b: i64, off: i32 = 0) -> OffsetSegment {
+		return OffsetSegment{start = Instant{secs = a}, end = Instant{secs = b}, offset_seconds = off}
+	}
+	ok := []OffsetSegment{seg(100, 200), seg(0, 100), seg(200, 300, 3600)} // unsorted but disjoint
+	testing.expect_value(t, offsets_validate(ok), Error.None)
+	testing.expect_value(t, offsets_validate(nil), Error.None)
+	overlap := []OffsetSegment{seg(0, 100), seg(300, 400), seg(99, 150)}
+	testing.expect_value(t, offsets_validate(overlap), Error.InvalidCalendar)
+	nested := []OffsetSegment{seg(0, 1000), seg(10, 20), seg(500, 600)}
+	testing.expect_value(t, offsets_validate(nested), Error.InvalidCalendar)
+	dup := []OffsetSegment{seg(0, 100), seg(0, 100)}
+	testing.expect_value(t, offsets_validate(dup), Error.InvalidCalendar)
+	empty := []OffsetSegment{seg(5, 5)}
+	testing.expect_value(t, offsets_validate(empty), Error.InvalidCalendar)
+	big := make([]OffsetSegment, 2000)
+	defer delete(big)
+	for i in 0 ..< len(big) {
+		j := (i * 7919) % len(big)
+		big[i] = seg(i64(j) * 10, i64(j) * 10 + 10)
+	}
+	testing.expect_value(t, offsets_validate(big), Error.None)
+	big[1999] = seg(big[0].start.secs + 5, big[0].start.secs + 15)
+	testing.expect_value(t, offsets_validate(big), Error.InvalidCalendar)
+}

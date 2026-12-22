@@ -55,6 +55,10 @@ Location :: struct {
 	conversation:  string, // Antigravity only; nonempty there
 	workspace:     string, // Antigravity only, opaque attribution
 	has_workspace: bool,
+	// Opt-in promise by the host that this file is only ever appended to.
+	// Default false: matching tail bytes cannot certify an unchanged interior,
+	// so unqualified growth during a scan is always rejected as .Changed.
+	append_only_eligible: bool,
 }
 
 Coverage :: struct {
@@ -178,6 +182,11 @@ file_state :: struct {
 	locals:        [dynamic]local_entry,
 	index:         [dynamic]index_slot,
 	candidate_seq: u64,
+	// borrowed_from is 1 + the index in s.current.files whose heap this staged
+	// file aliases (a zero-clone .Reuse); ownership moves only at commit.
+	// moved marks a current-bank file whose heap now belongs to the new bank.
+	borrowed_from: int,
+	moved:         bool,
 }
 
 @(private)
@@ -187,6 +196,9 @@ bank :: struct {
 	reports:  [dynamic]FileReport,
 	variable: u64,
 	entries:  u64,
+	// Running sum of file_cap_bytes over files in this bank, so the live-bytes
+	// check is O(1) instead of a walk over every file per cloned string.
+	file_cap: u64,
 }
 
 Scanner :: struct {
@@ -201,6 +213,10 @@ Scanner :: struct {
 	scratch_bytes: u64,
 	current:      bank,
 	staging:      bank,
+	// Attempt-private cache of files completed by a refresh attempt that later
+	// failed with .Changed. Never published; counted against max_total_bytes.
+	retry:        bank,
+	active:       ^file_state, // file under construction (counted while live)
 	zone_id:      string,
 	has_since:    bool,
 	since:        Instant,
@@ -249,6 +265,8 @@ init :: proc(s: ^Scanner, limits: Limits, allocator: mem.Allocator) -> Error {
 	s.current.reports.allocator = a
 	s.staging.files.allocator = a
 	s.staging.reports.allocator = a
+	s.retry.files.allocator = a
+	s.retry.reports.allocator = a
 	return .None
 }
 
@@ -257,6 +275,7 @@ destroy :: proc(s: ^Scanner) {
 	a := s.allocator
 	free_bank(&s.current, a)
 	free_bank(&s.staging, a)
+	free_bank(&s.retry, a)
 	if s.chunk != nil { delete(s.chunk, a) }
 	if s.line != nil { delete(s.line, a) }
 	if s.scratch != nil { delete(s.scratch, a) }
@@ -283,6 +302,9 @@ free_event_strings :: proc(ev: ^Event, a: mem.Allocator) {
 
 @(private)
 free_file_state :: proc(f: ^file_state, a: mem.Allocator) {
+	// A borrowed file aliases heap owned by s.current; a moved one has had its
+	// heap handed to the committed bank. Neither may free it.
+	if f.borrowed_from > 0 || f.moved { f^ = {}; return }
 	if f.canonical != "" { delete(f.canonical, a) }
 	if f.conversation != "" { delete(f.conversation, a) }
 	if f.workspace != "" { delete(f.workspace, a) }
@@ -314,26 +336,40 @@ stop_requested :: proc(s: ^Scanner, stop: Stop) -> bool {
 	return stop.should_stop != nil && stop.should_stop(stop.ctx)
 }
 
+// Dynamic capacity owned by one file: its locals and identity index.
+@(private)
+file_cap_bytes :: proc(f: ^file_state) -> u64 {
+	return u64(cap(f.locals)) * u64(size_of(local_entry)) + u64(cap(f.index)) * u64(size_of(index_slot))
+}
+
+// Variable string bytes (and entry count) owned by one file.
+@(private)
+file_var_bytes :: proc(f: ^file_state) -> u64 {
+	n := u64(len(f.canonical) + len(f.conversation) + len(f.workspace) + len(f.zone_id) +
+		len(f.pending) + len(f.ctx.session) + len(f.ctx.model) + len(f.ctx.directory) + len(f.ctx.effort))
+	for &e in f.locals { n += event_var_len(e.ev) }
+	return n
+}
+
 // Requested live bytes of one bank's dynamic capacities (files, reports,
-// events, per-file locals and identity indexes). Counted against
-// max_total_bytes alongside variable string bytes and both banks.
+// events, per-file locals and identity indexes), O(1) via the running
+// file_cap counter. Counted against max_total_bytes alongside variable
+// string bytes and every bank.
 @(private)
 bank_capacity_bytes :: proc(b: ^bank) -> u64 {
-	total: u64 = u64(cap(b.files)) * u64(size_of(file_state)) +
+	return u64(cap(b.files)) * u64(size_of(file_state)) +
 		u64(cap(b.reports)) * u64(size_of(FileReport)) +
-		u64(len(b.events)) * u64(size_of(Event))
-	for &f in b.files {
-		total += u64(cap(f.locals)) * u64(size_of(local_entry)) +
-			u64(cap(f.index)) * u64(size_of(index_slot))
-	}
-	return total
+		u64(len(b.events)) * u64(size_of(Event)) + b.file_cap
 }
 
 @(private)
 total_live_bytes :: proc(s: ^Scanner) -> u64 {
-	return s.scratch_bytes + u64(len(s.zone_id)) +
-		s.current.variable + s.staging.variable +
-		bank_capacity_bytes(&s.current) + bank_capacity_bytes(&s.staging)
+	total := s.scratch_bytes + u64(len(s.zone_id)) +
+		s.current.variable + s.staging.variable + s.retry.variable +
+		bank_capacity_bytes(&s.current) + bank_capacity_bytes(&s.staging) + bank_capacity_bytes(&s.retry)
+	// The in-progress file is not in any bank yet; its growth still counts.
+	if s.active != nil { total += file_cap_bytes(s.active) }
+	return total
 }
 
 @(private)
@@ -390,8 +426,8 @@ clone_event :: proc(s: ^Scanner, b: ^bank, src: Event) -> (Event, Error) {
 }
 
 @(private)
-copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state) -> (file_state, Error) {
-	dst: file_state
+copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state, dst: ^file_state) -> Error {
+	dst^ = {}
 	dst.source = src.source
 	dst.quota = src.quota
 	dst.content_epoch = src.content_epoch
@@ -417,29 +453,55 @@ copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state) -> (file_state,
 	e: Error
 	// Keep dst partially built in locals-free form; caller frees via
 	// free_file_state on error after we attach cloned strings.
-	if dst.canonical, e = clone_str(s, b, src.canonical); e != .None { return {}, e }
-	if dst.conversation, e = clone_str(s, b, src.conversation); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.workspace, e = clone_str(s, b, src.workspace); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.zone_id, e = clone_str(s, b, src.zone_id); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.pending, e = clone_str(s, b, src.pending); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.ctx.session, e = clone_str(s, b, src.ctx.session); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.ctx.model, e = clone_str(s, b, src.ctx.model); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.ctx.directory, e = clone_str(s, b, src.ctx.directory); e != .None { free_file_state(&dst, s.allocator); return {}, e }
-	if dst.ctx.effort, e = clone_str(s, b, src.ctx.effort); e != .None { free_file_state(&dst, s.allocator); return {}, e }
+	if dst.canonical, e = clone_str(s, b, src.canonical); e != .None { return e }
+	if dst.conversation, e = clone_str(s, b, src.conversation); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.workspace, e = clone_str(s, b, src.workspace); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.zone_id, e = clone_str(s, b, src.zone_id); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.pending, e = clone_str(s, b, src.pending); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.ctx.session, e = clone_str(s, b, src.ctx.session); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.ctx.model, e = clone_str(s, b, src.ctx.model); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.ctx.directory, e = clone_str(s, b, src.ctx.directory); e != .None { free_file_state(dst, s.allocator); return e }
+	if dst.ctx.effort, e = clone_str(s, b, src.ctx.effort); e != .None { free_file_state(dst, s.allocator); return e }
 	dst.ctx.has_directory = src.ctx.has_directory
 	dst.ctx.has_effort = src.ctx.has_effort
+	if n := u64(len(src.locals)); n > s.limits.max_local_entries || b.entries > s.limits.max_local_entries - n {
+		free_file_state(dst, s.allocator)
+		return .LimitExceeded
+	}
+	// Reserve the whole locals array once, charged against max_total_bytes
+	// (the in-progress file is counted through s.active) before cloning.
+	if len(src.locals) > 0 {
+		if re := reserve_locals(s, dst, len(src.locals)); re != .None { free_file_state(dst, s.allocator); return re }
+	}
 	for src_e in src.locals {
 		cv, ce := clone_event(s, b, src_e.ev)
-		if ce != .None { free_file_state(&dst, s.allocator); return {}, ce }
+		if ce != .None { free_file_state(dst, s.allocator); return ce }
 		if append(&dst.locals, local_entry{ev = cv, seq = src_e.seq}) == 0 {
 			free_event_strings(&cv, s.allocator)
-			free_file_state(&dst, s.allocator)
-			return {}, .AllocationFailure
+			free_file_state(dst, s.allocator)
+			return .AllocationFailure
 		}
 		b.entries += 1
 	}
-	if ie := index_rebuild(s, &dst); ie != .None { free_file_state(&dst, s.allocator); return {}, ie }
-	return dst, .None
+	if ie := index_rebuild(s, dst); ie != .None { free_file_state(dst, s.allocator); return ie }
+	return .None
+}
+
+// Grow f.locals to hold at least `want` entries, charging the new array (the
+// old one is still live while reserve reallocates) against max_total_bytes
+// BEFORE allocating. f is the in-progress file, so its current capacity is
+// already part of total_live_bytes through s.active.
+@(private)
+reserve_locals :: proc(s: ^Scanner, f: ^file_state, want: int) -> Error {
+	if want <= cap(f.locals) { return .None }
+	new_cap := max(want, 8)
+	if want == cap(f.locals) + 1 { new_cap = max(cap(f.locals) * 2, 8) }
+	if new_cap < want { new_cap = want }
+	need := u64(new_cap) * u64(size_of(local_entry))
+	live := total_live_bytes(s)
+	if live > s.limits.max_total_bytes || need > s.limits.max_total_bytes - live { return .LimitExceeded }
+	if reserve(&f.locals, new_cap) != nil { return .AllocationFailure }
+	return .None
 }
 
 @(private)
@@ -562,6 +624,9 @@ admit_local :: proc(s: ^Scanner, b: ^bank, f: ^file_state, ev: Event) -> Error {
 		new_cap := len(f.index) * 2
 		if new_cap < 16 { new_cap = 16 }
 		if ie := index_rehash(s, f, new_cap); ie != .None { return ie }
+	}
+	if len(f.locals) == cap(f.locals) {
+		if re := reserve_locals(s, f, len(f.locals) + 1); re != .None { return re }
 	}
 	cv, ce := clone_event(s, b, ev)
 	if ce != .None { return ce }
@@ -780,6 +845,18 @@ read_exact_into :: proc(f: ^os.File, buf: []u8) -> (int, Error) {
 	return got, .None
 }
 
+// st_dev is a signed 32-bit value on Darwin/OpenBSD and core:os sign-extends
+// it into u64. Every snapshot source is zero-extended at the native width so
+// identical devices always compare equal and the high bit never leaks.
+@(private)
+normalize_device :: proc(d: u64) -> u64 {
+	when ODIN_OS == .Darwin || ODIN_OS == .OpenBSD {
+		return u64(u32(d))
+	} else {
+		return d
+	}
+}
+
 @(private)
 snapshot_of :: proc(info: os.File_Info) -> stat_snapshot {
 	// core:os creation_time is st_birthtimespec (btime), not the status
@@ -788,7 +865,7 @@ snapshot_of :: proc(info: os.File_Info) -> stat_snapshot {
 	// propagates allocation failure, which forces a rescan instead of a
 	// silent reuse.
 	return stat_snapshot{
-		device = info.device, size = u64(info.size), inode = info.inode,
+		device = normalize_device(info.device), size = u64(info.size), inode = info.inode,
 		mtime = info.modification_time, ctime = info.modification_time,
 		is_regular = info.type == .Regular,
 		reliable = info.inode != 0 && info.device != 0,
@@ -804,6 +881,9 @@ snapshot_of :: proc(info: os.File_Info) -> stat_snapshot {
 // snapshot, whose mtime comes from the same st_mtim source.
 @(private)
 fd_snapshot :: proc(s: ^Scanner, fh: ^os.File) -> (stat_snapshot, Error) {
+	when ODIN_OS == .Darwin || ODIN_OS == .Linux || ODIN_OS == .FreeBSD || ODIN_OS == .NetBSD || ODIN_OS == .OpenBSD {
+		return fd_snapshot_posix(fh)
+	} else {
 	info, ferr := os.fstat(fh, s.allocator)
 	if ferr != nil {
 		if ferr == .Out_Of_Memory { return {}, .AllocationFailure }
@@ -812,6 +892,7 @@ fd_snapshot :: proc(s: ^Scanner, fh: ^os.File) -> (stat_snapshot, Error) {
 	defer if info.fullpath != "" { delete(info.fullpath, s.allocator) }
 	if info.size < 0 { return {}, .InvalidInput }
 	return snapshot_of(info), .None
+	}
 }
 
 // Overlay the by-path POSIX stamp (real ctime) onto an fd snapshot. The
@@ -859,48 +940,202 @@ binding_matches :: proc(f: ^file_state, loc: Location, cov: Coverage) -> bool {
 		f.zone_id == cov.zone_id
 }
 
+// Retained state for a canonical path: the attempt-private retry cache first,
+// then the published bank.
+@(private)
+find_prev :: proc(s: ^Scanner, canonical: string) -> (prev: ^file_state, from_cache: bool, idx: int) {
+	for &pf, i in s.retry.files {
+		if pf.canonical != "" && pf.canonical == canonical { return &pf, true, i }
+	}
+	for &pf, i in s.current.files {
+		if pf.canonical == canonical { return &pf, false, i }
+	}
+	return nil, false, -1
+}
+
+@(private)
+sat_sub :: proc(a, b: u64) -> u64 { return a - b if a >= b else 0 }
+
+// Release a retry-cache entry and its accounting (borrowed entries only drop
+// their alias).
+@(private)
+retry_drop :: proc(s: ^Scanner, idx: int) {
+	f := &s.retry.files[idx]
+	s.retry.variable = sat_sub(s.retry.variable, file_var_bytes(f))
+	s.retry.file_cap = sat_sub(s.retry.file_cap, file_cap_bytes(f))
+	s.retry.entries = sat_sub(s.retry.entries, u64(len(f.locals)))
+	free_file_state(f, s.allocator)
+}
+
+// Move a retry-cache entry into the in-progress file without cloning. The
+// total live bytes are unchanged by a move, so only bookkeeping transfers.
+@(private)
+retry_take :: proc(s: ^Scanner, b: ^bank, idx: int, dst: ^file_state) -> Error {
+	f := &s.retry.files[idx]
+	vb := file_var_bytes(f)
+	entries := u64(len(f.locals))
+	// Fail closed before mutating either bank: a move must not push the
+	// staged bank past its configured limits.
+	if vb > s.limits.max_bank_variable_bytes || b.variable > s.limits.max_bank_variable_bytes - vb ||
+	   entries > s.limits.max_local_entries || b.entries > s.limits.max_local_entries - entries {
+		return .LimitExceeded
+	}
+	s.retry.variable = sat_sub(s.retry.variable, vb)
+	s.retry.file_cap = sat_sub(s.retry.file_cap, file_cap_bytes(f))
+	s.retry.entries = sat_sub(s.retry.entries, u64(len(f.locals)))
+	dst^ = f^
+	f^ = {}
+	b.variable += vb
+	b.entries += entries
+	return .None
+}
+
+@(private)
+decide_checkpoint :: proc(prev: ^file_state, snap: stat_snapshot, loc: Location, cov: Coverage) -> CheckpointDecision {
+	return checkpoint_decision(CheckpointInput{
+		present = true, binding_matches = binding_matches(prev, loc, cov),
+		metadata_reliable = prev.reliable && snap.reliable,
+		identity_matches = prev.device == snap.device && prev.inode == snap.inode,
+		complete = prev.complete, observed = prev.observed, size = snap.size,
+		stamps_match = prev.mtime == snap.mtime && prev.ctime == snap.ctime,
+	})
+}
+
+// Post-read acceptance decision (H4), pure so the model and its replay can
+// exercise it directly. Equal size requires matching stamps; replacement or
+// shrink is always .Changed; strict growth is .Changed unless the host opted
+// the file in as append-only, in which case the retained tail must still be
+// verified against the disk (.Verify_Tail).
+RecheckDecision :: enum { Accept, Changed, Verify_Tail }
+RecheckInput :: struct {
+	same_file:    bool,
+	old_size:     u64,
+	new_size:     u64,
+	stamps_match: bool,
+	eligible:     bool,
+}
+
+recheck_decision :: proc(x: RecheckInput) -> RecheckDecision {
+	if !x.same_file || x.new_size < x.old_size { return .Changed }
+	if x.new_size == x.old_size {
+		if x.stamps_match { return .Accept }
+		return .Changed
+	}
+	if x.eligible { return .Verify_Tail }
+	return .Changed
+}
+
+@(private)
+path_stamp_equal :: proc(p, snap: stat_snapshot) -> bool {
+	return p.device == snap.device && p.inode == snap.inode && p.size == snap.size &&
+		p.mtime == snap.mtime && p.ctime == snap.ctime
+}
+
+// Post-read acceptance (H4). Equal size keeps the full fd + path stamp check.
+// Replacement or shrink is always .Changed. Strict growth is accepted ONLY for
+// a file the host declared append-only, with the same (device, inode) at fd
+// and path, and the retained boundary and pending/discard-sample bytes still
+// matching on disk. Unqualified growth is rejected even when tail bytes match,
+// because a matching tail cannot certify an unchanged interior. The recorded
+// observed size stays the scanned size; the grown suffix is read next refresh.
+@(private)
+recheck_after_read :: proc(s: ^Scanner, fh: ^os.File, res: resolved_file, snap: stat_snapshot,
+                           st: ^file_state, boundary_read: ^u64) -> Error {
+	a := s.allocator
+	psnap, pe := path_snapshot(res.canonical, a)
+	if pe == .AllocationFailure { return .AllocationFailure }
+	if pe != .None { return .Changed }
+	if fh == nil {
+		// Stat-first reuse never opened the file; the path must be unchanged.
+		if !path_stamp_equal(psnap, snap) { return .Changed }
+		return .None
+	}
+	snap2, fe := fd_snapshot(s, fh)
+	if fe != .None { return fe }
+	switch recheck_decision(RecheckInput{
+		same_file = snap2.device == snap.device && snap2.inode == snap.inode,
+		old_size = snap.size, new_size = snap2.size,
+		stamps_match = snap2.mtime == snap.mtime && path_stamp_equal(psnap, snap),
+		eligible = res.loc.append_only_eligible,
+	}) {
+	case .Accept: return .None
+	case .Changed: return .Changed
+	case .Verify_Tail:
+	}
+	if psnap.device != snap.device || psnap.inode != snap.inode || psnap.size <= snap.size { return .Changed }
+	bn := st.boundary_count
+	if bn > 0 {
+		tmp: [256]u8
+		ok, n, re := verify_region(fh, tmp[:], st.complete - u64(bn), st.boundary[:bn])
+		boundary_read^ += u64(n)
+		if re != .None { return re }
+		if !ok { return .Changed }
+	}
+	if st.discarding {
+		sn := st.sample_count
+		if sn > 0 {
+			tmp: [256]u8
+			ok, n, re := verify_region(fh, tmp[:], st.observed - u64(sn), st.sample[:sn])
+			boundary_read^ += u64(n)
+			if re != .None { return re }
+			if !ok { return .Changed }
+		}
+	} else if len(st.pending) > 0 {
+		ok, n, re := verify_region(fh, s.line, st.complete, transmute([]u8)st.pending)
+		boundary_read^ += u64(n)
+		if re != .None { return re }
+		if !ok { return .Changed }
+	}
+	return .None
+}
+
 // Process one already-resolved file into staging. stop checks happen here.
+// Decisions are stat-first: an unchanged file (.Reuse) is never opened, and
+// its retained state is borrowed (shallow alias of s.current, or moved out of
+// the private retry cache) instead of cloned. A borrowed file keeps
+// borrowed_from set until commit, so a failure anywhere leaves s.current
+// untouched.
 @(private)
 process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, stop: Stop) -> Error {
 	a := s.allocator
-	// Open the resolved canonical path once (never the raw caller path a
-	// second time). Non-blocking so a FIFO cannot stall the scan; the
-	// regular-file check below rejects non-regular inputs as InvalidInput.
-	fh, oerr := os.open(res.canonical, {.Read, .Non_Blocking})
-	if oerr != nil || fh == nil { return .IO }
-	defer if fh != nil { os.close(fh) }
-	snap0, fe := fd_snapshot(s, fh)
-	if fe != .None { return fe }
-	if !snap0.is_regular { return .InvalidInput }
-	snap, pe := with_path_ctime(s, snap0, res.canonical)
-	if pe == .AllocationFailure { return .AllocationFailure }
-	if pe != .None { return .Changed }
-	if snap.device != res.snap.device || snap.inode != res.snap.inode { return .Changed }
+	prev, from_cache, prev_idx := find_prev(s, res.canonical)
+	decision := CheckpointDecision.Rescan
+	if prev != nil { decision = decide_checkpoint(prev, res.snap, res.loc, cov) }
 
-	prev: ^file_state
-	if s.current.files != nil {
-		for &pf in s.current.files {
-			if pf.canonical == res.canonical { prev = &pf; break }
-		}
+	new_state: file_state
+	s.active = &new_state
+	defer s.active = nil
+	fh: ^os.File
+	defer if fh != nil { os.close(fh) }
+
+	snap := res.snap
+	if decision != .Reuse {
+		// Open the resolved canonical path once (never the raw caller path a
+		// second time). Non-blocking so a FIFO cannot stall the scan; the
+		// regular-file check rejects non-regular inputs as InvalidInput.
+		oerr: os.Error
+		fh, oerr = os.open(res.canonical, {.Read, .Non_Blocking})
+		if oerr != nil || fh == nil { fh = nil; return .IO }
+		snap0, fe := fd_snapshot(s, fh)
+		if fe != .None { return fe }
+		if !snap0.is_regular { return .InvalidInput }
+		pe: Error
+		snap, pe = with_path_ctime(s, snap0, res.canonical)
+		if pe == .AllocationFailure { return .AllocationFailure }
+		if pe != .None { return .Changed }
+		if snap.device != res.snap.device || snap.inode != res.snap.inode { return .Changed }
+		if prev != nil { decision = decide_checkpoint(prev, snap, res.loc, cov) }
 	}
+
 	old_complete: u64
 	boundary_read: u64
 	payload_read: u64
-
-	new_state: file_state
-	e: Error
-	decision := CheckpointDecision.Rescan
+	prev_complete, prev_observed: u64
 	if prev != nil {
 		old_complete = prev.complete
-		identity_ok := prev.device == snap.device && prev.inode == snap.inode
-		stamps_ok := prev.mtime == snap.mtime && prev.ctime == snap.ctime
-		decision = checkpoint_decision(CheckpointInput{
-			present = true, binding_matches = binding_matches(prev, res.loc, cov),
-			metadata_reliable = prev.reliable && snap.reliable,
-			identity_matches = identity_ok, complete = prev.complete,
-			observed = prev.observed, size = snap.size, stamps_match = stamps_ok,
-		})
+		prev_complete, prev_observed = prev.complete, prev.observed
 	}
+	e: Error
 
 	reuse := false
 	resume := false
@@ -936,11 +1171,25 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 		if decision == .Verify_Growth { resume = true }
 	}
 
-	if reuse || resume {
-		copied, ce := copy_file_state(s, b, prev)
-		if ce != .None { return ce }
-		new_state = copied
+	if reuse {
+		if from_cache {
+			if te := retry_take(s, b, prev_idx, &new_state); te != .None { return te }
+		} else {
+			// Zero-clone: alias the published heap. Ownership transfers only
+			// at the commit swap, so any later failure leaves s.current whole.
+			entries := u64(len(prev.locals))
+			if entries > s.limits.max_local_entries || b.entries > s.limits.max_local_entries - entries { return .LimitExceeded }
+			vb := file_var_bytes(prev)
+			if re := bank_reserve_var(s, b, vb); re != .None { return re }
+			new_state = prev^
+			new_state.borrowed_from = prev_idx + 1
+			b.entries += u64(len(prev.locals))
+		}
+	} else if resume {
+		if ce := copy_file_state(s, b, prev, &new_state); ce != .None { return ce }
+		if from_cache { retry_drop(s, prev_idx) }
 	} else {
+		if from_cache { retry_drop(s, prev_idx) }
 		new_state.locals.allocator = a
 		new_state.index.allocator = a
 		if new_state.canonical, e = clone_str(s, b, res.canonical); e != .None { return e }
@@ -966,8 +1215,8 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 		start: u64
 		if resume {
 			framer_restore(&framer, new_state.sample, new_state.sample_count, new_state.pending, new_state.discarding, len(s.line))
-			new_state.complete = prev.complete
-			start = prev.observed
+			new_state.complete = prev_complete
+			start = prev_observed
 			// pending bytes are retained in state; will be replaced at end.
 			if e2 := bank_reserve_var(s, b, 0); e2 != .None { free_file_state(&new_state, a); return e2 }
 			// Release the copied pending accounting; refill at end.
@@ -986,8 +1235,15 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 			if rerr != nil { free_file_state(&new_state, a); return .IO }
 			if n == 0 { free_file_state(&new_state, a); return .UnexpectedEOF }
 			payload_read += u64(n)
-			for bi in 0..<n {
+			bi := 0
+			for bi < n {
+				if k := framer_span(&framer, s.chunk[bi:n]); k > 0 {
+					bi += k
+					pos += u64(k)
+					continue
+				}
 				action, row := framer_byte(&framer, s.chunk[bi])
+				bi += 1
 				pos += 1
 				switch action {
 				case .Append, .Discard:
@@ -1023,8 +1279,6 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 				new_state.pending = cp
 			}
 		}
-		// When resuming without any completion, boundary stays as copied.
-		if resume && payload_read == 0 { /* complete unchanged */ }
 	}
 
 	new_state.device = snap.device
@@ -1032,38 +1286,24 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 	new_state.mtime = snap.mtime
 	new_state.ctime = snap.ctime
 	new_state.reliable = snap.reliable
-	if reuse {
-		new_state.observed = snap.size
-		if new_state.sample_count == 0 && new_state.observed > 0 {
-			// sample copied from prev already ends at observed (same size)
-		}
+	if reuse { new_state.observed = snap.size }
+
+	// Recheck opened identity and path binding before acceptance (see
+	// recheck_after_read): detects unlink, atomic rename replacement and
+	// interior rewrites while the file was open, including on the reuse path.
+	if re := recheck_after_read(s, fh, res, snap, &new_state, &boundary_read); re != .None {
+		free_file_state(&new_state, a); return re
 	}
-	if !resume && !reuse {
-		// complete already tracked; observed set above
+	if fh != nil {
+		cerr := os.close(fh)
+		fh = nil
+		if cerr != nil { free_file_state(&new_state, a); return .IO }
 	}
 
-	// Recheck opened identity and path binding before acceptance: the fd
-	// snapshot must still match, and a fresh by-path stat of the canonical
-	// path must resolve to the same (device, inode) with unchanged
-	// size/mtime/ctime. This detects unlink or atomic rename replacement
-	// while the file was open, including on the reuse path.
-	snap2, fe2 := fd_snapshot(s, fh)
-	if fe2 != .None { free_file_state(&new_state, a); return fe2 }
-	if snap2.device != snap.device || snap2.inode != snap.inode || snap2.size != snap.size ||
-	   snap2.mtime != snap.mtime {
-		free_file_state(&new_state, a); return .Changed
-	}
-	psnap, pe2 := path_snapshot(res.canonical, a)
-	if pe2 == .AllocationFailure { free_file_state(&new_state, a); return .AllocationFailure }
-	if pe2 != .None || psnap.device != snap.device || psnap.inode != snap.inode ||
-	   psnap.size != snap.size || psnap.mtime != snap.mtime || psnap.ctime != snap.ctime {
-		free_file_state(&new_state, a); return .Changed
-	}
-	if cerr := os.close(fh); cerr != nil { fh = nil; free_file_state(&new_state, a); return .IO }
-	fh = nil
-
+	s.active = nil
 	if append(&b.files, new_state) == 0 { free_file_state(&new_state, a); return .AllocationFailure }
 	staged := &b.files[len(b.files)-1]
+	b.file_cap += file_cap_bytes(staged)
 	tail := TailState.Empty
 	if staged.discarding { tail = .Discarding } else if len(staged.pending) > 0 { tail = .Pending }
 	step := ScanStep.Rescan
@@ -1089,22 +1329,30 @@ event_less_final :: proc(a, b: Event) -> bool {
 	return a.message_id < b.message_id
 }
 
+// Compact merge record: sorting moves 8 bytes instead of a 224-byte
+// global_ref or an Event by value. Fields are looked up through the bank.
 @(private)
-global_ref :: struct {
-	file_idx, local_idx: int,
-	path_order:          int,
-	seq:                 u64,
-	ev:                  Event,
+ref_rec :: struct { fi, li: u32 }
+
+@(private)
+ref_event :: proc(b: ^bank, r: ref_rec) -> ^Event { return &b.files[r.fi].locals[r.li].ev }
+
+@(private)
+ref_less :: proc(x, y: ref_rec, data: rawptr) -> bool {
+	b := (^bank)(data)
+	a, c := ref_event(b, x), ref_event(b, y)
+	if a.source != c.source { return int(a.source) < int(c.source) }
+	if a.session_id != c.session_id { return a.session_id < c.session_id }
+	if a.request_id != c.request_id { return a.request_id < c.request_id }
+	if a.message_id != c.message_id { return a.message_id < c.message_id }
+	if x.fi != y.fi { return x.fi < y.fi }
+	return b.files[x.fi].locals[x.li].seq < b.files[y.fi].locals[y.li].seq
 }
 
 @(private)
-global_ref_less :: proc(a, b: global_ref) -> bool {
-	if a.ev.source != b.ev.source { return int(a.ev.source) < int(b.ev.source) }
-	if a.ev.session_id != b.ev.session_id { return a.ev.session_id < b.ev.session_id }
-	if a.ev.request_id != b.ev.request_id { return a.ev.request_id < b.ev.request_id }
-	if a.ev.message_id != b.ev.message_id { return a.ev.message_id < b.ev.message_id }
-	if a.path_order != b.path_order { return a.path_order < b.path_order }
-	return a.seq < b.seq
+ref_final_less :: proc(x, y: ref_rec, data: rawptr) -> bool {
+	b := (^bank)(data)
+	return event_less_final(ref_event(b, x)^, ref_event(b, y)^)
 }
 
 @(private)
@@ -1138,19 +1386,81 @@ valid_location_shape :: proc(loc: Location) -> bool {
 	return true
 }
 
-refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) -> Error {
-	if !s.initialized { return .InvalidState }
-	if u64(len(files)) > s.limits.max_files { return .LimitExceeded }
-	if s.generation == max(u64) { return .Overflow }
-	if len(coverage.zone_id) == 0 || !utf8.valid_string(coverage.zone_id) { return .InvalidInput }
-	if coverage.has_since && coverage.since.nanos >= 1_000_000_000 { return .InvalidInput }
-	for loc in files { if !valid_location_shape(loc) { return .InvalidInput } }
-	if stop_requested(s, stop) { return .Cancelled }
-
+// Move completed staged files into the attempt-private retry cache after a
+// .Changed failure. Bookkeeping is recomputed from the files themselves (the
+// failed file's partial reservation is not part of any file). Nothing is
+// published; the cache is freed on every exit of refresh.
+@(private)
+retry_absorb :: proc(s: ^Scanner) -> Error {
 	a := s.allocator
-	// Resolve in supplied order; reject duplicate canonical paths. Each
-	// file is stat-bound here once; process_file reopens the canonical
-	// path and re-verifies identity against this snapshot.
+	st := &s.staging
+	for i in 0..<len(st.files) {
+		f := &st.files[i]
+		s.retry.variable += file_var_bytes(f)
+		s.retry.file_cap += file_cap_bytes(f)
+		s.retry.entries += u64(len(f.locals))
+		if append(&s.retry.files, f^) == 0 {
+			// Remaining staged files are still owned by staging.
+			s.retry.variable = sat_sub(s.retry.variable, file_var_bytes(f))
+			s.retry.file_cap = sat_sub(s.retry.file_cap, file_cap_bytes(f))
+			s.retry.entries = sat_sub(s.retry.entries, u64(len(f.locals)))
+			free_bank(st, a)
+			return .AllocationFailure
+		}
+		f^ = {}
+	}
+	if st.files != nil { delete(st.files) }
+	if st.reports != nil { delete(st.reports) }
+	st^ = {}
+	st.files.allocator = a
+	st.reports.allocator = a
+	return .None
+}
+
+// Resolve every location to its canonical path and stat identity. Each file is
+// stat-bound here once (no open/close: the path stat supplies the real ctime);
+// process_file opens only files that actually need reading.
+@(private)
+resolve_locations :: proc(s: ^Scanner, files: []Location, resolved: ^[dynamic]resolved_file) -> Error {
+	a := s.allocator
+	for loc in files {
+		info, serr := os.stat(loc.path, a)
+		if serr == .Out_Of_Memory { return .AllocationFailure }
+		if serr != nil { return .IO }
+		canon_full := info.fullpath
+		info.fullpath = ""
+		if info.type != .Regular { delete(canon_full, a); return .InvalidInput }
+		ps, pe := path_snapshot(canon_full, a)
+		if pe == .AllocationFailure { delete(canon_full, a); return .AllocationFailure }
+		if pe != .None { delete(canon_full, a); return .Changed }
+		if !ps.is_regular { delete(canon_full, a); return .InvalidInput }
+		if ps.device != normalize_device(info.device) || ps.inode != info.inode || ps.size != u64(info.size) {
+			delete(canon_full, a)
+			return .Changed
+		}
+		// Duplicate canonical paths and symlink/hard-link aliases (same
+		// device and inode) would count one file twice.
+		for r in resolved {
+			if r.canonical == canon_full ||
+			   (ps.reliable && r.snap.reliable && r.snap.device == ps.device && r.snap.inode == ps.inode) {
+				delete(canon_full, a); return .InvalidInput
+			}
+		}
+		if append(resolved, resolved_file{loc = loc, canonical = canon_full, snap = ps}) == 0 {
+			delete(canon_full, a)
+			return .AllocationFailure
+		}
+	}
+	slice.sort_by(resolved[:], proc(a, b: resolved_file) -> bool { return a.canonical < b.canonical })
+	return .None
+}
+
+// One complete refresh attempt. Every failure frees staging EXCEPT .Changed
+// from process_file, which is left for the caller to absorb into the retry
+// cache. The commit swap is the only place s.current changes.
+@(private)
+refresh_attempt :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) -> Error {
+	a := s.allocator
 	{
 		live := total_live_bytes(s)
 		need := u64(len(files)) * u64(size_of(resolved_file))
@@ -1162,45 +1472,7 @@ refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) 
 	resolved.allocator = a
 	defer delete(resolved)
 	defer for r in resolved { if r.canonical != "" { delete(r.canonical, a) } }
-	for loc in files {
-		// Resolve canonical path and identity once, through the scanner
-		// allocator; the opened file below is the canonical path itself,
-		// never the raw caller path a second time. The by-path stat opens
-		// with O_NONBLOCK internally, so a FIFO cannot stall resolution.
-		info, serr := os.stat(loc.path, a)
-		if serr == .Out_Of_Memory { return .AllocationFailure }
-		if serr != nil { return .IO }
-		canon_full := info.fullpath
-		info.fullpath = ""
-		if info.type != .Regular { delete(canon_full, a); return .InvalidInput }
-		fh, oerr := os.open(canon_full, {.Read, .Non_Blocking})
-		if oerr != nil || fh == nil { delete(canon_full, a); return .IO }
-		snap, fe := fd_snapshot(s, fh)
-		cerr := os.close(fh)
-		if fe != .None { delete(canon_full, a); return fe }
-		if cerr != nil { delete(canon_full, a); return .IO }
-		if !snap.is_regular { delete(canon_full, a); return .InvalidInput }
-		if snap.device != info.device || snap.inode != info.inode || snap.size != u64(info.size) {
-			delete(canon_full, a)
-			return .Changed
-		}
-		snap2, pe := with_path_ctime(s, snap, canon_full)
-		if pe == .AllocationFailure { delete(canon_full, a); return .AllocationFailure }
-		if pe != .None {
-			delete(canon_full, a)
-			return .Changed
-		}
-		snap = snap2
-		for r in resolved {
-			if r.canonical == canon_full { delete(canon_full, a); return .InvalidInput }
-		}
-		if append(&resolved, resolved_file{loc = loc, canonical = canon_full, snap = snap}) == 0 {
-			delete(canon_full, a)
-			return .AllocationFailure
-		}
-	}
-	// Canonical path byte order.
-	slice.sort_by(resolved[:], proc(a, b: resolved_file) -> bool { return a.canonical < b.canonical })
+	if re := resolve_locations(s, files, &resolved); re != .None { return re }
 
 	// Fresh staging bank (previous staging should be empty).
 	free_bank(&s.staging, a)
@@ -1208,62 +1480,62 @@ refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) 
 	s.staging.reports.allocator = a
 	b := &s.staging
 
-	for r, i in resolved {
+	for r in resolved {
 		if stop_requested(s, stop) { free_bank(b, a); return .Cancelled }
 		if pe := process_file(s, b, r, coverage, stop); pe != .None {
-			free_bank(b, a); return pe
+			if pe != .Changed { free_bank(b, a) }
+			return pe
 		}
-		// process_file indexed files in canonical order; path_order = i
-		_ = i
 	}
 
 	// Merge local winners. Temporary merge arrays are charged against
-	// max_total_bytes alongside both banks before they are allocated.
-	// refs (entries), winners (<= entries) and the final events slice
-	// (<= entries) are all live during the merge.
-	merge_bytes := b.entries * u64(size_of(global_ref) + 2 * size_of(Event))
+	// max_total_bytes alongside every bank before they are allocated: compact
+	// refs (<= entries), compact winners (<= entries) and the events slice.
+	total_entries: u64
+	for &f in b.files { total_entries += u64(len(f.locals)) }
+	merge_bytes := total_entries * u64(2 * size_of(ref_rec) + size_of(Event))
 	{
 		live := total_live_bytes(s)
 		if live > s.limits.max_total_bytes || merge_bytes > s.limits.max_total_bytes - live {
 			free_bank(b, a); return .LimitExceeded
 		}
 	}
-	refs: [dynamic]global_ref
+	refs: [dynamic]ref_rec
 	refs.allocator = a
+	if reserve(&refs, int(total_entries)) != nil { free_bank(b, a); return .AllocationFailure }
 	for fi in 0..<len(b.files) {
 		for li in 0..<len(b.files[fi].locals) {
-			e := b.files[fi].locals[li]
-			if append(&refs, global_ref{file_idx = fi, local_idx = li, path_order = fi, seq = e.seq, ev = e.ev}) == 0 {
-				delete(refs); free_bank(b, a); return .AllocationFailure
-			}
+			append(&refs, ref_rec{fi = u32(fi), li = u32(li)})
 		}
 	}
-	slice.sort_by(refs[:], global_ref_less)
-	winners: [dynamic]Event
+	slice.sort_by_with_data(refs[:], ref_less, b)
+	winners: [dynamic]ref_rec
 	winners.allocator = a
+	if reserve(&winners, len(refs)) != nil { delete(refs); free_bank(b, a); return .AllocationFailure }
 	i := 0
 	for i < len(refs) {
 		j := i + 1
 		best := refs[i]
-		for j < len(refs) && same_identity(refs[j].ev, refs[i].ev) {
+		for j < len(refs) && same_identity(ref_event(b, refs[j])^, ref_event(b, refs[i])^) {
 			if stop_requested(s, stop) { delete(winners); delete(refs); free_bank(b, a); return .Cancelled }
-			if winner_replaced(refs[j].ev.source, best.ev.timestamp, refs[j].ev.timestamp) {
+			if winner_replaced(ref_event(b, refs[j]).source, ref_event(b, best).timestamp, ref_event(b, refs[j]).timestamp) {
 				best = refs[j]
 			}
 			j += 1
 		}
-		if append(&winners, best.ev) == 0 { delete(winners); delete(refs); free_bank(b, a); return .AllocationFailure }
+		append(&winners, best)
 		i = j
 	}
 	delete(refs)
+	slice.sort_by_with_data(winners[:], ref_final_less, b)
 	evs: []Event
 	if len(winners) > 0 {
-		evs = make([]Event, len(winners), a)
-		if evs == nil { delete(winners); free_bank(b, a); return .AllocationFailure }
-		copy(evs, winners[:])
+		err: mem.Allocator_Error
+		evs, err = make([]Event, len(winners), a)
+		if err != nil { delete(winners); free_bank(b, a); return .AllocationFailure }
+		for w, k in winners { evs[k] = ref_event(b, w)^ }
 	}
 	delete(winners)
-	slice.sort_by(evs, event_less_final)
 	b.events = evs
 
 	if stop_requested(s, stop) { free_bank(b, a); return .Cancelled }
@@ -1278,7 +1550,15 @@ refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) 
 	zc, zerr := strings.clone(coverage.zone_id, a)
 	if zerr != nil { free_bank(b, a); return .AllocationFailure }
 
-	// Commit: swap banks, free the old bank fully.
+	// Commit: no failure is possible past this point. Borrowed (.Reuse) files
+	// move their heap from the old bank to the new one; the old bank then
+	// frees only what was not moved.
+	for &f in b.files {
+		if f.borrowed_from > 0 {
+			s.current.files[f.borrowed_from-1].moved = true
+			f.borrowed_from = 0
+		}
+	}
 	old := s.current
 	s.current = s.staging
 	s.staging = {}
@@ -1292,4 +1572,30 @@ refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop) 
 	s.since = coverage.since
 	s.has_snapshot = true
 	return .None
+}
+
+// Refresh the published snapshot. A .Changed observation (a file moved under
+// the scan) is retried up to max_changed_retries times; completed files are
+// kept in an attempt-private cache, revalidated before reuse, and never
+// published. The published snapshot changes only by the final atomic commit.
+refresh :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop: Stop = {}, max_changed_retries: u32 = 0) -> Error {
+	if !s.initialized { return .InvalidState }
+	if u64(len(files)) > s.limits.max_files { return .LimitExceeded }
+	if s.generation == max(u64) { return .Overflow }
+	if len(coverage.zone_id) == 0 || !utf8.valid_string(coverage.zone_id) { return .InvalidInput }
+	if coverage.has_since && coverage.since.nanos >= 1_000_000_000 { return .InvalidInput }
+	for loc in files { if !valid_location_shape(loc) { return .InvalidInput } }
+	if stop_requested(s, stop) { return .Cancelled }
+
+	a := s.allocator
+	defer { free_bank(&s.retry, a); s.active = nil }
+	for attempt: u32 = 0;; attempt += 1 {
+		err := refresh_attempt(s, files, coverage, stop)
+		if err != .Changed || attempt >= max_changed_retries {
+			if err == .Changed { free_bank(&s.staging, a) }
+			return err
+		}
+		if stop_requested(s, stop) { free_bank(&s.staging, a); return .Cancelled }
+		if ae := retry_absorb(s); ae != .None { return ae }
+	}
 }
