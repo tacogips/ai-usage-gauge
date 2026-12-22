@@ -5,9 +5,9 @@
 - **dependsOn**: `["plan-gauge-app-host"]` *(Prior Wave 1, Wave 2, and Wave 3a plans including `plan-resident-app` are already committed at `97c1418`/`6aa1232`/`2b3e17c` and archived under `impl-plans/completed/`)*
 - **designReference**: `design-docs/specs/design-odin-audit-resolution.md` (§5.3)
 - **writePaths**:
-  - `mise.toml`
   - `tests/test_lean_inventory.py`
-- **sharedPaths**: `[]`
+- **sharedPaths**:
+  - `mise.toml` *(Serialized after `plan-gauge-app-host` via `dependsOn`; preserves the `-define:ODIN_TEST_INLINE=true` fix at `mise.toml:377` from Amendment 2026-12-23 round 1)*
 
 ## 1. Intent & Context
 
@@ -79,4 +79,8 @@ Run in foreground from repository root:
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 6 verification commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground logs in the worker's own progress notes only; all commits remain local on `migration/odin` (`gitPush = false`).
+- All 6 verification commands exit `0`; `git diff` touches only `writePaths` and `sharedPaths` (`mise.toml`, `tests/test_lean_inventory.py`); read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground logs in the worker's own progress notes only; all commits remain local on `migration/odin` (`gitPush = false`).
+
+## Amendment 2026-12-23 (blocked-wave-scope-or-contract, round 1)
+
+- **Shared-path serialization with `plan-gauge-app-host`**: `mise.toml` is moved to `sharedPaths` on both `plan-gauge-app-host` (Wave 1) and `plan-ci-lean-inventory` (Wave 2, `dependsOn: ["plan-gauge-app-host"]`), preventing any same-level write clash. When updating `mise.toml` in Wave 2, read `mise.toml` fresh and preserve the `-define:ODIN_TEST_INLINE=true` flag added to `[tasks."verify:menu-usage"]` at `mise.toml:377` by `plan-gauge-app-host`.

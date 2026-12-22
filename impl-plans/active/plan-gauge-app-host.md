@@ -25,7 +25,8 @@
   - `odin/gauge_app/app/prefs_test.odin`
   - `odin/gauge_app/app/settings_persist_native_test.odin`
   - `odin/gauge_app/app/usage_test.odin`
-- **sharedPaths**: `[]`
+- **sharedPaths**:
+  - `mise.toml` *(Amendment 2026-12-23 round 1: add `-define:ODIN_TEST_INLINE=true` to `mise.toml:377` inside `[tasks."verify:menu-usage"]` only; touch no other lines in `mise.toml`)*
 
 ## 1. Intent & Context
 
@@ -59,7 +60,7 @@ Integrate all Wave 1–3 host-level fixes, zero-copy 2-slot `Projection` consump
 
 ## 2. Explicit Non-Goals & Forbidden Edits
 
-- Do NOT edit `odin/gauge_app/*.odin` (completed in Wave 2 `plan-gauge-app-core` at `6aa1232`), `odin/resident_app/` (completed in Wave 3a `plan-resident-app` at `2b3e17c`), `tests/login/Login.lean` (completed in Wave 1 `plan-login-and-build` at `97c1418`), `vendor/gekko/`, or `mise.toml`.
+- Do NOT edit `odin/gauge_app/*.odin` (completed in Wave 2 `plan-gauge-app-core` at `6aa1232`), `odin/resident_app/` (completed in Wave 3a `plan-resident-app` at `2b3e17c`), `tests/login/Login.lean` (completed in Wave 1 `plan-login-and-build` at `97c1418`), `vendor/gekko/`, or any part of `mise.toml` outside the single authorized line `mise.toml:377` (`Amendment 2026-12-23 round 1`).
 - **Frozen `resident_app` General-button boundary (`W3-HOST-GENERAL-TAB-SCOPE`)**: Do NOT attempt to skip hidden General buttons in `odin/gauge_app/app/main.odin:504-524` Tab traversal — completed `odin/resident_app` (`dashboard.odin:906-913`, `usage.odin:119-135`) already guards zero-bounds General Space/Return/click activation, `ra.View`/`ra.Panel_Key` expose no viewport bounds, and `main.odin:504-524` MUST preserve full Tab traversal across `GENERAL_COST..last_general` (including disabled `GENERAL_REFRESH` and `GENERAL_LOGIN`) required by `general_test.odin:98-128` (`general_keyboard_travel_and_activation`) and `finder_test.odin:103-131` (`finder_sources_keyboard_and_pointer_routes`).
 - Do NOT alter the 10-byte `settings-v1` wire format (`PREFS_LEN :: 10`, `PREFS_VERSION :: 1`).
 - Keep synchronous `fsync` on Settings writes (`review-app` P6 intentional durability contract).
@@ -142,4 +143,31 @@ Run in foreground from repository root (all host gates now run cleanly together!
 
 ## 8. Completion Criteria & Progress Tracking
 
-- All 9 verification commands exit `0`; `git diff` touches only `writePaths`; read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground command outcomes and logs in the worker's own progress notes only.
+- All 9 verification commands exit `0`; `git diff` touches only `writePaths` and `sharedPaths` (`mise.toml:377` only); read each target file fresh before editing, verify pre/post hashes against unintended drift, and record complete foreground command outcomes and logs in the worker's own progress notes only.
+
+## Amendment 2026-12-23 (blocked-wave-scope-or-contract, round 1)
+
+- **Blocker resolved**: `mise run verify:menu-usage` exited `1` because `resident_app.open_settings_fronts_a_live_window_unless_closing` (`odin/resident_app/usage_keyboard_test.odin:430`) failed with `expected fake.counts[.Front] to be 2, got 1`.
+- **Root cause**: `odin/resident_app/app.odin:405` and `odin/resident_app/usage_keyboard_test.odin:401-444` are correct and remain frozen. `vendor/gekko/window/appkit.odin:107` (`win.request_focus`) requires `NS.Thread.isMainThreadStatic()`. Every other `odin test odin/resident_app` invocation (`odin/resident_app/check.py:52`, `mise.toml:161,428,434`) passes `-define:ODIN_TEST_INLINE=true`, whereas `mise.toml:377` inside `[tasks."verify:menu-usage"]` omitted `-define:ODIN_TEST_INLINE=true`, running `resident_journeys` on a worker thread. Verified in foreground: adding `-define:ODIN_TEST_INLINE=true` to the exact `mise.toml:377` command runs all 40 `resident_app` tests on the main thread and exits `0` (`Finished 40 tests in 9.910777s. All tests were successful.`).
+- **Authorized bounded change**: Authorize `mise.toml` in `sharedPaths` (strictly serialized before `plan-ci-lean-inventory` via `dependsOn: ["plan-gauge-app-host"]`, zero same-level write clash) solely to add `-define:ODIN_TEST_INLINE=true` to the `odin test odin/resident_app` command at `mise.toml:377` in `[tasks."verify:menu-usage"]`. Do NOT edit `odin/resident_app/` or any other task in `mise.toml`.
+- **Resume criterion**: Add `-define:ODIN_TEST_INLINE=true` at `mise.toml:377`, re-run `mise run verify:menu-usage` (and verify all 9 gates pass cleanly on the final tree with zero `verificationGaps`).
+
+## 9. Progress Log (Step 6 implementation, 2026-12-22)
+
+Status: implementation complete in `writePaths`; 8 of 9 verification commands exit `0`; `mise run verify:menu-usage` is blocked by a failing frozen `resident_app` unit test (see Blockers).
+
+Implemented
+- `main.odin`: `gauge.step_ptr` with local candidate staging on edits (`finish_step` shared tail); `gauge.worker_settle` strictly before `dispatch`; `c.worker.recheck = worker_recheck` (recheck off the UI thread); binding hash only for dispatching events; `adopt_codex_quota` (committed present/empty handoff, preserved on failed/canceled/stale/foreign-binding); cache clear on enabled-mask change; limits requests on Start, display/query edits and minute boundaries; `ctx_now_secs`; `apply_intent(..., v: ra.View = {})` with `panel_attempt` reset (`W3-PANEL-CLOSING-ACTIVE`), `panel_open_or_refresh`, owning-close discard guard; `history_days` reset on fresh window and quiet supersede-cancel; `fatal` reason + exit 1; `app_observe` early worker stop on quitting; `TRACK_MEMORY` gating; `idle_timeout_ms`; hardened `acquire_lock` (CLOEXEC, one-step 0700 creation, no `File_Info` leak).
+- `limits.odin`: `Limits_Result`/`parse_limits`/`project_limits` (live-clock reprojection, local offsets via `localtime_r`), usedPercent>100 clamp, `limits_read` (pre-I/O explicit-path guard), coalesced `Limits_Worker` thread, `publish_limits` in every spend state, independent credit expiry in `merge_codex`.
+- `order.odin`/`prefs.odin`: unique temp names (pid + atomic counter, retry on `EEXIST`), EINTR/short read+write loops, `fsync(dir)` after `renameat`, group/other record rejection (settings record is 10-byte settings-v1, unchanged).
+- `sources.odin`: `ob.destroy_result`, `enable_new_sources` (`gauge.enable_newly_configured`, unreadable record never overwritten).
+- `login_darwin.odin`: `sm_real` fails closed for `>= PATH_MAX`, package-visible for tests.
+- Tests updated/added in `intent_test`, `limits_test`, `prefs_test`, `login_test`, `finder_test`, `usage_test`, `observed_usage_test`, `g2_smoke_test`, `settings_persist_native_test`.
+
+Verification (logs under `tmp/odin-audit-resolution-20261222/plan-gauge-app-host/`)
+- `odin check odin/gauge_app/app ...` exit 0; `verify:gauge-app`, `verify:codex-quota`, `verify:login`, `verify:finder`, `verify:dashboard-panels`, `verify:settings-clarity`, `verify:settings-persistence` exit 0.
+- `verify:menu-usage` exit 1: `resident_app.open_settings_fronts_a_live_window_unless_closing` (frozen `odin/resident_app/usage_keyboard_test.odin:430`) fails deterministically in an unmodified, independent package (resident_app has no diff and does not import gauge_app/app); every other stage of the gate passes (`menu-usage-without-resident-unit.log`, exit 0).
+
+Blockers / residual
+- `odin/resident_app` is frozen (Wave 3a). Needs a checkpoint amendment: fix or re-baseline `open_settings_fronts_a_live_window_unless_closing`.
+- `budget_fixture_session_release` (resident_app) does not drop `Scope.admitted_source`; `settings_persist_native_test.odin` releases it itself as a test-local workaround.
