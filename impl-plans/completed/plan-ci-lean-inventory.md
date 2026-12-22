@@ -103,3 +103,11 @@ Run in foreground from repository root:
 - Evidence: `tmp/odin-audit-resolution-20261222/plan-ci-lean-inventory/*.log`. Passed: inventory, tray_model check, verify:usage-scalar, gauge_bundle, 18-package static check. `mise run test`: see log `mise-test.log`.
 - Pending downstream: formal review, commit.
 - Result: `mise run test` exit 1 at pre-existing-scope `verify:dashboard-surface` (live-window test `resident_app.dashboard_surface_live` hit its 60s deadline after `s3 day_click`; reproduced twice, logs `mise-test.log`, `verify-dashboard-surface-retry.log`). Not in this plan's writePaths (odin/dashboard_surface, resident_app frozen); tasks ordered after it in `[tasks.test]` run, individually passed exit 0: tray-model, tray-host, dashboard-paint, login, onboarding, settings-clarity, settings-persistence.
+
+### Follow-up on 2026-12-23
+
+The ten-turn wait above was an intermediate workaround. The live test now
+observes the held chart selection and the released state on the resized
+surface. A click that leaves the scene unchanged needs no new frame.
+The inventory now covers 29 Lean files including
+[QueryRelease.lean](../../odin/gauge_app/proofs/QueryRelease.lean).

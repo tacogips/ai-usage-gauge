@@ -103,6 +103,20 @@ panel_set_error :: proc(p: ^Panel_State, text: string) {
 	p.error_len = u8(n)
 }
 
+// "Refresh interval must be MIN-MAX seconds", built in the owned error bytes.
+@(private)
+panel_set_refresh_error :: proc(p: ^Panel_State) {
+	n := copy(p.error[:], "Refresh interval must be ")
+	digits: u8
+	write_u32_text(p.error[n:], &digits, MIN_REFRESH_SECS)
+	n += int(digits)
+	n += copy(p.error[n:], "-")
+	write_u32_text(p.error[n:], &digits, MAX_REFRESH_SECS)
+	n += int(digits)
+	n += copy(p.error[n:], " seconds")
+	p.error_len = u8(n)
+}
+
 panel_set_feedback :: proc(p: ^Panel_State, text: string) {
 	n := min(len(text), MAX_REASON_BYTES)
 	copy(p.feedback[:], text[:n])
@@ -239,8 +253,8 @@ panel_apply :: proc(p: ^Panel_State, configured: u32) -> (Patch, Panel_Effect) {
 	}
 	if p.interval_edited {
 		iv, iok := parse_u32(panel_interval_text(p))
-		if !iok || iv < 1 || iv > 3600 {
-			panel_set_error(p, "Refresh interval must be 1-3600 seconds")
+		if !iok || !valid_refresh_secs(iv) {
+			panel_set_refresh_error(p)
 			return patch, .None
 		}
 		patch.refresh_set = true

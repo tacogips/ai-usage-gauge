@@ -215,6 +215,11 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			value = "No budget" if p.budget_blank || p.budget_len == 0 else panel_text(p.budget_text[:],p.budget_len)
 		case .Interval:
 			title,hint = "Refresh (sec)","Enter 1 to 3,600 seconds."
+			// buf[n] is the slot of the hint label, which is added first below.
+			if p.refresh_min != 0 && p.refresh_max != 0 {
+				low, high: [16]u8
+				hint = copy_label_text(&buf[n],{"Enter ",secs_text(&low,p.refresh_min,true)," to ",secs_text(&high,p.refresh_max,true)," seconds."})
+			}
 			value = panel_text(p.interval_text[:],p.interval_len)
 		case .Cycle:
 			title,hint = "Reset cycle","Click to switch between daily and weekly."
@@ -244,7 +249,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	}
 	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
 		r := general_bounds(id,width,height)
-		add(labels[:],&n,general_title(p,id,width >= 570),r,12 if width >= 570 else 9,ds.INK if general_enabled(p,id) else ds.DIM,6)
+		add(labels[:],&n,general_title(p,id,width >= 570,&buf[n]),r,12 if width >= 570 else 9,ds.INK if general_enabled(p,id) else ds.DIM,6)
 	}
 	if p.sources_available {
 		r := general_bounds(SOURCES_CHANGE,width,height)

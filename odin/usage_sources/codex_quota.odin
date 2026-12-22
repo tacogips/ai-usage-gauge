@@ -27,6 +27,32 @@ keep_latest_quota :: proc(best: ^Codex_Quota, q: Codex_Quota) {
 	   q.at.secs == best.at.secs && q.at.nanos >= best.at.nanos {best^ = q}
 }
 
+// Rows up to a minute ahead of the refresh clock are eligible. Wide
+// arithmetic keeps the boundary defined at max(i64).
+quota_admissible :: proc(at, now: i64) -> bool {
+	return i128(at) <= i128(now)+60
+}
+
+// set_quota_now fixes the clock for the next refresh.
+set_quota_now :: proc(s: ^Scanner, now: i64) {
+	s.quota_bounded = true
+	s.quota_now = now
+}
+
+// Filter before reducing, so a future row never hides an eligible one.
+@(private)
+admit_quota :: proc(s: ^Scanner, f: ^file_state, q: Codex_Quota) {
+	if !quota_present(q) {return}
+	if s.quota_bounded && !quota_admissible(q.at.secs, s.quota_now) {
+		if !f.quota_deferred || q.at.secs < f.quota_deferred_at {
+			f.quota_deferred = true
+			f.quota_deferred_at = q.at.secs
+		}
+		return
+	}
+	keep_latest_quota(&f.quota, q)
+}
+
 // Only published files count. Deleted, disabled or rolled-back inputs cannot
 // keep a quota alive independently of their usage snapshot.
 codex_quota :: proc(s: ^Scanner) -> (best: Codex_Quota) {

@@ -79,11 +79,21 @@ Launch_Adapter :: struct {
 	ctx: rawptr,
 }
 
+// Refresh interval policy in whole seconds, inclusive.
+DEFAULT_REFRESH_SECS :: 60
+MIN_REFRESH_SECS :: 1
+MAX_REFRESH_SECS :: 3600
+
+@(private)
+valid_refresh_secs :: proc(v: u32) -> bool {
+	return v >= MIN_REFRESH_SECS && v <= MAX_REFRESH_SECS
+}
+
 Settings :: struct {
 	has_budget:   bool,
 	budget_cents: u64, // valid only when has_budget; 1..=99_999_999
 	cycle:        Cycle_Kind,
-	refresh_secs: u32, // 1..=3600
+	refresh_secs: u32, // MIN_REFRESH_SECS..=MAX_REFRESH_SECS
 	menu_mask:    u32,
 	pie_mask:     u32, // normalized: nonempty, legacy stripped
 	ratio_mask:   u32, // legacy stripped, empty preserved
@@ -96,7 +106,7 @@ Settings :: struct {
 default_settings :: proc(configured_mask: u32) -> Settings {
 	return Settings{
 		cycle = .Daily,
-		refresh_secs = 60,
+		refresh_secs = DEFAULT_REFRESH_SECS,
 		menu_mask = VENDOR_MENU_MASK,
 		pie_mask = BUDGET_BIT,
 		ratio_mask = BUDGET_BIT,
@@ -262,6 +272,7 @@ MAX_HISTORY :: 36600-37
 Projection :: struct {
 	history_days: i64,
 	codex_quota: Codex_Quota,
+	limits:      Limits, // quota observations staged on the worker pass
 	now_secs:     i64,
 	now_nanos:    u32,
 	has_spend:    bool,

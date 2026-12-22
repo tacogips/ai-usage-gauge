@@ -1,9 +1,11 @@
 #+build darwin
 package main
 
-import "core:encoding/json"
-import "core:math"
-import "core:strings"
+// The off-UI limits reader and the presentation of the headless gauge_app
+// quota results, plus the two host capabilities they need: read approval and
+// the local time zone.
+
+import "core:mem"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -12,140 +14,96 @@ import gauge ".."
 import tm "../../tray_model"
 import ob "../onboarding"
 
-limit_number :: proc(v: json.Value) -> tm.OptF64 {
-	n, ok := v.(f64)
-	if !ok || math.is_nan(n) || math.is_inf(n) || n < 0 {return {}}
-	return {true, n}
-}
+// The reader's mailbox value: a raw parse, reprojected at every publication.
+Limits_Result :: gauge.Limit_Observation
 
-limit_stamp :: proc(v: json.Value) -> (i64, bool) {
-	stamp, ok := v.(string)
-	if !ok || len(stamp) < 20 || len(stamp) > 40 {return 0, false}
-	// The pinned core parser accepts exactly two fractional digits.
-	// Reset and freshness comparisons only use seconds.
-	buf: [40]u8
-	if stamp[19] == '.' {
-		i := 20
-		for i < len(stamp) && stamp[i] >= '0' && stamp[i] <= '9' {i += 1}
-		if i == 20 || i > 29 || i == len(stamp) {return 0, false}
-		copy(buf[:19], stamp[:19])
-		n := copy(buf[19:], stamp[i:])
-		stamp = string(buf[:19+n])
-	}
-	t, consumed := time.rfc3339_to_time_utc(stamp)
-	return time.time_to_unix(t), consumed == len(stamp)
-}
-
-// Raw parsed observation of the rate-limits file. It keeps per-provider
-// observation presence and time plus the unprojected windows, credits and
-// reset instants; eligibility, age staleness, reset expiry and local offsets
-// are recomputed against the live publication clock (project_limits).
-Limits_Result :: struct {
-	valid:            bool,
-	observed_present: [5]bool,
-	observed_at:      [5]i64,
-	providers:        [5]tm.Provider,
-}
-
-LIMIT_STALE_SECS :: 300
-
-// Raw JSON parse; reads no clock. Duplicate window kinds reject the document.
 parse_limits :: proc(data: []u8, out: ^Limits_Result) -> bool {
-	out^ = {}
-	doc, err := json.parse(data, .JSON)
-	if err != nil {return false}
-	defer json.destroy_value(doc)
-	root, ok := doc.(json.Object)
-	if !ok {return false}
-	for name, i in ([5]string{"claude","codex","gemini","kiro","muse"}) {
-		item := &out.providers[i]
-		item^ = {key = tm.ProviderKey(i), status = .Unavailable}
-		obj, found := root[name].(json.Object)
-		if !found {continue}
-		at, valid := limit_stamp(obj["observedAt"])
-		if !valid {continue}
-		out.observed_present[i] = true
-		out.observed_at[i] = at
-		windows, _ := obj["windows"].(json.Array)
-		for entry in windows {
-			w, is_obj := entry.(json.Object)
-			if !is_obj {continue}
-			kind, _ := w["kind"].(string)
-			if kind != "weekly" && kind != "fiveHour" {continue}
-			slot := &item.weekly if kind == "weekly" else &item.five_hour
-			if slot.present {return false}
-			remaining := limit_number(w["remainingPercent"])
-			used := limit_number(w["usedPercent"])
-			if remaining.value > 100 {continue}
-			if used.value > 100 {
-				// Over-limit usage is clamped, never dropped.
-				used = {true, 100}
-				remaining = {true, 0}
-			}
-			if !remaining.present && used.present {remaining = {true, 100-used.value}}
-			if !remaining.present {continue}
-			if !used.present {used = {true, 100-remaining.value}}
-			slot^ = {present = true, remaining = remaining, used = used}
-			if reset, rok := limit_stamp(w["resetsAt"]); rok {
-				slot.reset.present = true
-				slot.reset.at.secs = reset
-			}
-		}
-		if credits, has := obj["credits"].(json.Object); has {
-			enabled, _ := credits["enabled"].(bool)
-			used := limit_number(credits["usedPercent"])
-			spent,cap := limit_number(credits["used"]),limit_number(credits["limit"])
-			if !used.present && spent.present && cap.present && cap.value > 0 {
-				used = {true,100*(spent.value/cap.value)}
-			}
-			if used.value > 100 {used = {}}
-			item.credits = {present = true, enabled = enabled, used = used, balance = limit_number(credits["balance"])}
-			if reset,parsed := limit_stamp(credits["resetsAt"]); parsed {
-				item.credits.reset.present = true
-				item.credits.reset.at.secs = reset
-			}
-		}
-	}
-	out.valid = true
-	return true
+	return gauge.parse_limit_cache(data, out, context.allocator)
 }
 
-// Local UTC offset in effect at one instant (DST aware); 0 when unavailable.
-local_offset :: proc(secs: i64) -> i32 {
+// Local UTC offset in effect at one instant (DST aware).
+system_offset :: proc(ctx: rawptr, secs: i64) -> (i32, bool) {
+	_ = ctx
 	t := p.time_t(secs)
 	res: p.tm
-	if p.localtime_r(&t, &res) == nil {return 0}
+	if p.localtime_r(&t, &res) == nil {return 0, false}
 	off := i64(res.tm_gmtoff)
-	if off < -86399 || off > 86399 {return 0}
-	return i32(off)
+	if off < -i64(gauge.LIMIT_OFFSET_MAX) || off > i64(gauge.LIMIT_OFFSET_MAX) {return 0, false}
+	return i32(off), true
+}
+
+// Zone rules for publication; a zero host means the system zone.
+zone_host :: proc(zone: gauge.Limits_Host) -> gauge.Limits_Host {
+	if zone.offset == nil {return {offset = system_offset}}
+	return zone
+}
+
+// The offset at one instant under the given rules; 0 when unavailable.
+local_offset :: proc(secs: i64, zone: gauge.Limits_Host = {}) -> i32 {
+	host := zone_host(zone)
+	off, ok := host.offset(host.ctx, secs)
+	return off if ok else 0
+}
+
+// suppress_unknown clears every retained value of a provider whose effective
+// state carries no measurement. tray_model renders whatever it is given, so
+// the gauge_app boundary guarantees it never sees fields on such a provider.
+suppress_unknown :: proc(item: ^tm.Provider) {
+	if item.status == .Unavailable || item.status == .Unauthorized {
+		item^ = {key = item.key, status = item.status}
+	}
+}
+
+limit_reset :: proc(r: gauge.Limit_Reset) -> (out: tm.Stamp) {
+	if !r.present || r.omit {return}
+	out.present = true
+	out.at.secs = r.at.secs
+	out.at.nanos = r.at.nanos
+	out.offset = r.offset
+	return
+}
+
+limit_window :: proc(w: gauge.Limit_Window) -> (out: tm.Window) {
+	if !w.present {return}
+	out.present = true
+	out.used = {true, w.used}
+	out.remaining = {true, w.remaining}
+	out.reset = limit_reset(w.reset)
+	return
+}
+
+// limit_provider is the only path from an observation to tray_model.
+limit_provider :: proc(key: tm.ProviderKey, v: gauge.Limit_Provider) -> (item: tm.Provider) {
+	item.key = key
+	switch v.status {
+	case .Ok: item.status = .Ok
+	case .Stale: item.status = .Stale
+	case .Unauthorized: item.status = .Unauthorized
+	case .Unavailable: item.status = .Unavailable
+	}
+	item.five_hour = limit_window(v.five_hour)
+	item.weekly = limit_window(v.weekly)
+	if c := v.credits; c.present {
+		item.credits.present = true
+		item.credits.enabled = true
+		item.credits.used = {c.has_used, c.used}
+		item.credits.balance = {c.has_balance, c.balance}
+		item.credits.reset = limit_reset(c.reset)
+	}
+	suppress_unknown(&item)
+	return
 }
 
 // Pure live-clock reprojection of a cached parse. Every provider is judged
 // against `now`: eligibility (future-dated or invalid observations are
 // unavailable), age staleness, window and credit reset expiry, and the local
 // offset of each reset instant.
-project_limits :: proc(cache: ^Limits_Result, now: i64, out: ^[5]tm.Provider, codex_at: ^i64 = nil) {
-	for i in 0..<5 {
-		out[i] = {key = tm.ProviderKey(i), status = .Unavailable}
-		if !cache.valid || !cache.observed_present[i] {continue}
-		at := cache.observed_at[i]
-		if gauge.quota_pick(now,true,at,false,0) != .Cache {continue}
-		item := cache.providers[i]
-		item.key = tm.ProviderKey(i)
-		if item.key == .Codex && codex_at != nil {codex_at^ = at}
-		stale := i128(now)-i128(at) > LIMIT_STALE_SECS
-		for slot in ([2]^tm.Window{&item.weekly, &item.five_hour}) {
-			if !slot.reset.present {continue}
-			slot.reset.offset = local_offset(slot.reset.at.secs)
-			if slot.reset.at.secs <= now {stale = true}
-		}
-		if item.credits.reset.present {
-			item.credits.reset.offset = local_offset(item.credits.reset.at.secs)
-			if item.credits.reset.at.secs <= now && item.credits.enabled {stale = true}
-		}
-		item.status = .Stale if stale else .Ok
-		out[i] = item
-	}
+project_limits :: proc(cache: ^Limits_Result, now: i64, out: ^[5]tm.Provider, codex_at: ^i64 = nil, zone: gauge.Limits_Host = {}) {
+	lim: gauge.Limits
+	gauge.project_limit_cache(cache, {secs = now}, &lim)
+	gauge.localize_limits(&lim, zone_host(zone), {secs = now})
+	for v, i in lim.providers {out[i] = limit_provider(tm.ProviderKey(i), v)}
+	if codex_at != nil && lim.providers[1].status != .Unavailable {codex_at^ = lim.codex_at}
 }
 
 // Observations are a cache, never estimates derived from token cost. Keep
@@ -157,33 +115,17 @@ decode_limits :: proc(data: []u8, now: i64, out: ^[5]tm.Provider, codex_at: ^i64
 	return true
 }
 
+// The automatic session's check, repeated on the reader right before opening.
+approve_limits :: proc(ctx: rawptr, path: string, allocator: mem.Allocator) -> bool {
+	c := (^Ctx)(ctx)
+	return !c.automatic || ob.recheck_limits(c.session, path, allocator) == .None
+}
+
 // Production read sequence, run on the Limits_Worker thread (tests may call
 // it directly). Only an explicitly supplied or approved file may be read; the
-// parser's synthesized default path never authorizes a read, and the check
-// happens before any recheck, open, fstat or read.
+// check happens before any recheck, open, fstat or read.
 limits_read :: proc(c: ^Ctx) -> (res: Limits_Result) {
-	file := c.cfg.rate_limits
-	if file == "" || !c.cfg.limits_explicit {return}
-	// Automatic sessions check the approved file again right before opening it.
-	if c.automatic && ob.recheck_limits(c.session, file, c.allocator) != .None {return}
-	name := strings.clone_to_cstring(file, c.allocator)
-	defer delete(name, c.allocator)
-	fd := p.open(name, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
-	if fd < 0 {return}
-	defer p.close(fd)
-	st: p.stat_t
-	if p.fstat(fd, &st) != .OK || !p.S_ISREG(st.st_mode) || st.st_size <= 0 || st.st_size > 65536 {return}
-	buf, err := make([]u8, int(st.st_size), c.allocator)
-	if err != nil {return}
-	defer delete(buf, c.allocator)
-	n := 0
-	for n < len(buf) {
-		count := p.read(fd, raw_data(buf[n:]), uint(len(buf)) - uint(n))
-		if count < 0 && p.get_errno() == .EINTR {continue}
-		if count <= 0 {return}
-		n += int(count)
-	}
-	if !parse_limits(buf, &res) {res = {}}
+	gauge.read_limit_observation(&c.cfg, {ctx = c, approve = approve_limits}, &res, c.allocator)
 	return
 }
 
@@ -290,58 +232,63 @@ publish_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 	b.codex_observed = 0
 	b.snap.tray.response_present = false
 	b.snap.tray.providers = nil
+	// Keep provider slots visible while offline without manufacturing a
+	// successful tray response or presenting missing data as zero.
 	subs := &b.snap.source.subscriptions
 	subs.count = len(b.providers)
 	for i in 0..<subs.count {
 		subs.items[i] = {u8(i),-1,-1,true}
 	}
 	if c.cached_limits.valid {
-		project_limits(&c.cached_limits, now, &b.providers, &b.codex_observed)
+		project_limits(&c.cached_limits, now, &b.providers, &b.codex_observed, c.zone)
 		subs^ = {} // resident_app derives these from the accepted response
 		b.snap.tray.providers = b.providers[:]
 		b.snap.tray.response_present = true
 	}
-	merge_codex(b, c.cached_codex_quota, now)
+	merge_codex(b, c.cached_codex_quota, now, c.zone)
 	if b.snap.tray.response_present {
 		// Countdowns and staleness follow the live clock, not the scan time.
 		b.snap.tray.now.secs = now
 		b.snap.tray.now.nanos = 0
-		b.snap.tray.now_offset = local_offset(now)
+		b.snap.tray.now_offset = local_offset(now, c.zone)
 	}
 }
 
-// Prefer one complete observation. Never combine windows from different
-// observation times, or carry a provider over from a reused snapshot bank.
-merge_codex :: proc(b: ^Bank, q: gauge.Codex_Quota, now: i64) {
-	p := &b.providers[int(tm.ProviderKey.Codex)]
-	cached := b.snap.tray.response_present && (p.weekly.present || p.five_hour.present)
-	if gauge.quota_pick(now,cached,b.codex_observed,q.weekly.present || q.five_hour.present,q.at.secs) != .Log {return}
-	cache_present := b.snap.tray.response_present && p.status != .Unavailable
-	codex_cache_observed := b.codex_observed
-	if !b.snap.tray.response_present {
-		for &p,i in b.providers {p = {key=tm.ProviderKey(i),status=.Unavailable}}
-		b.snap.source.subscriptions = {}
-		b.snap.tray.providers = b.providers[:]
-		b.snap.tray.response_present = true
-	}
-	// The log supplies subscription windows only. Preserve the independent
-	// cache balance; its staleness follows the cache observation itself, not
-	// the replaced windows.
-	credits := p.credits
-	credit_stale := cache_present && credits.enabled &&
-		(i128(now)-i128(codex_cache_observed) > LIMIT_STALE_SECS || credits.reset.present && credits.reset.at.secs <= now)
-	stale := i128(now)-i128(q.at.secs) > LIMIT_STALE_SECS || credit_stale
-	p^ = {key=.Codex,credits=credits,status=.Stale if stale else .Ok}
-	b.codex_observed = q.at.secs
-	for w,i in ([2]type_of(q.weekly){q.weekly,q.five_hour}) {
-		if !w.present {continue}
-		slot := &p.weekly if i == 0 else &p.five_hour
-		slot^ = {present=true,used={true,w.used},remaining={true,100-w.used}}
-		if w.has_reset {
-			slot.reset.present = true
-			slot.reset.at.secs = w.reset
-			slot.reset.offset = local_offset(w.reset)
-			if w.reset <= now {p.status = .Stale}
+// ready_unavailable is the Ready presentation of "no observation": five
+// keyed Unavailable slots with no fields. publish_limits keeps its absent
+// response; only a Ready snapshot with neither cache nor log calls this.
+ready_unavailable :: proc(b: ^Bank) {
+	if b.snap.tray.response_present {return}
+	for &item, i in b.providers {item = {key = tm.ProviderKey(i), status = .Unavailable}}
+	b.snap.source.subscriptions = {}
+	b.snap.tray.providers = b.providers[:]
+	b.snap.tray.response_present = true
+}
+
+// merge_codex applies the headless log selection to an already filled bank.
+// Windows from different observation times are never combined, and nothing
+// is carried over from a reused snapshot bank.
+merge_codex :: proc(b: ^Bank, q: gauge.Codex_Quota, now: i64, zone: gauge.Limits_Host = {}) {
+	item := &b.providers[int(tm.ProviderKey.Codex)]
+	lim: gauge.Limits
+	lim.present = b.snap.tray.response_present
+	lim.codex_at = b.codex_observed
+	if lim.present {
+		v := &lim.providers[1]
+		v.weekly.present = item.weekly.present
+		v.five_hour.present = item.five_hour.present
+		if c := item.credits; c.present && c.enabled {
+			v.credits.present = true
+			v.credits.reset.present = c.reset.present
+			v.credits.reset.at = {secs = c.reset.at.secs, nanos = c.reset.at.nanos}
 		}
 	}
+	if !gauge.merge_limit_log(&lim, q, {secs = now}) {return}
+	gauge.localize_limits(&lim, zone_host(zone), {secs = now})
+	// The log supplies windows only; the cached credit is kept as published.
+	credits := item.credits if b.snap.tray.response_present else tm.Credits{}
+	ready_unavailable(b)
+	item^ = limit_provider(.Codex, lim.providers[1])
+	item.credits = credits
+	b.codex_observed = lim.codex_at
 }

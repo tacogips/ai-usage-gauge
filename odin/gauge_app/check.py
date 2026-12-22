@@ -425,6 +425,22 @@ def main() -> int:
     # 1. Lean proofs (fixed; never edited by this driver).
     ok &= run_stage(logs, "lean-prove", [raven, "lean", "prove", str(PKG / "proofs" / "Verified.lean")])[0]
     ok &= run_stage(logs, "lean-prove-packed-identity", [raven, "lean", "prove", str(PKG / "proofs" / "PackedIdentity.lean")])[0]
+    # Separate checks for the offline-query release predicate and lifecycle.
+    ok &= run_stage(logs, "lean-prove-query", [raven, "lean", "prove", str(PKG / "proofs" / "QueryRelease.lean")])[0]
+    ok &= run_stage(logs, "quint-check-query", [raven, "quint", "check", str(PKG / "query.qnt")])[0]
+    runs_ok, runs_text = run_stage(logs, "quint-directed-query",
+                                   [quint, "test", str(PKG / "query.qnt"), "--backend", "rust",
+                                    "--match", "Run$", "--seed=12345"])
+    declared = re.findall(r"^\s*run\s+(\w+Run)\b", (PKG / "query.qnt").read_text(encoding="utf-8"), re.M)
+    passed = re.findall(r"ok (\w+Run) passed", runs_text)
+    want_runs = ["abortRun", "okRun", "partialRun"]
+    if runs_ok and (sorted(declared) != want_runs or sorted(passed) != want_runs):
+        print(f"FAIL quint-directed-query: declared={declared} passed={passed} want={want_runs}", flush=True)
+        FAILURES.append("quint-directed-query-count")
+        runs_ok = False
+    ok &= runs_ok
+    ok &= run_stage(logs, "quint-simulate-query",
+                    [raven, "quint", "simulate", str(PKG / "query.qnt"), "safe", "300", "40", "12345"])[0]
 
     # 2. Odin tests, both modes. Floor guards accidental test removal.
     for mode, name in (("none", "test-debug"), ("speed", "test-speed")):
@@ -538,6 +554,14 @@ def main() -> int:
                     [odin, "build", str(PKG / "app"), COLLECTION, ATTRS, f"-out:{app_bin}"])[0]
     if app_bin.exists():
         ok &= run_stage(logs, "cli-syntax-exit2", [str(app_bin), "--bogus"], expect_code=2)[0]
+        # Offline queries: real-process literal oracles in checked and
+        # optimized modes, interruption at the prepublication barrier and
+        # the partial-branch mutant (query_check.py).
+        sys.path.insert(0, str(Path(__file__).resolve().parent))
+        import query_check
+        query_failures = query_check.gate(logs, run_dir, odin, COLLECTION, ATTRS, app_bin)
+        FAILURES.extend(query_failures)
+        ok &= not query_failures
     # 6b. Dependency closures, duplicate-lock exit 3, app tests, live G2.
     deps_py = ROOT / ".agents/skills/odin-package-design/scripts/deps.py"
     ok &= run_stage(logs, "deps-headless",

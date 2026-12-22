@@ -105,7 +105,8 @@ Ctx :: struct {
 	cached_codex_quota:   gauge.Codex_Quota,
 	cached_codex_binding: u64,
 	seen_attempt:        u64,
-	fatal:               string, // static reason for an internal fatal stop
+	zone:                gauge.Limits_Host, // zone rules; zero = system zone
+	fatal:              string, // static reason for an internal fatal stop
 }
 
 now_mono_secs :: proc() -> i64 {
@@ -263,7 +264,10 @@ finish_step :: proc(c: ^Ctx, ev: gauge.Event, eff: gauge.Effects) {
 // every spend state from in-memory caches, against the live clock.
 build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	if !build_spend_snapshot(c, idx, revision) { return false }
-	publish_limits(c, &c.banks[idx], ctx_now_secs(c))
+	b := &c.banks[idx]
+	publish_limits(c, b, ctx_now_secs(c))
+	// Ready with no observation shows five keyed Unavailable slots.
+	if b.snap.content == .Ready { ready_unavailable(b) }
 	return true
 }
 
@@ -360,7 +364,7 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	tray := &b.snap.tray
 	tray.now.secs = proj.now_secs
 	tray.now.nanos = proj.now_nanos
-	tray.now_offset = local_offset(proj.now_secs)
+	tray.now_offset = local_offset(proj.now_secs, c.zone)
 	if proj.has_spend {
 		tray.sample.present = true
 		set_decimal(&tray.sample.spend, proj.spend.mag, proj.spend.scale, proj.spend.neg)
@@ -453,6 +457,9 @@ panel_to_resident :: proc(p: ^gauge.Panel_State, in_flight: bool, configured_mas
 	out.error_len = p.error_len
 	copy(out.feedback[:], p.feedback[:p.feedback_len])
 	out.feedback_len = p.feedback_len
+	out.refresh_default = gauge.DEFAULT_REFRESH_SECS
+	out.refresh_min = gauge.MIN_REFRESH_SECS
+	out.refresh_max = gauge.MAX_REFRESH_SECS
 	return out
 }
 
@@ -816,7 +823,9 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		c.limits_minute = now / 60
 	}
 
-	if c.sources_request {
+	// A source replacement changes the session the limits reader rechecks;
+	// wait for that read to be adopted before opening the dialogs.
+	if c.sources_request && !limits_worker_in_flight(&c.limits_worker) {
 		c.sources_request = false
 		handle_sources_request(c, v)
 		if c.stopping { return stopping_turn(c, v) }
@@ -1046,7 +1055,96 @@ release_lock :: proc(c: ^Ctx) {
 // Leak tracking is a debug/test aid; production (-o:speed) runs without it.
 TRACK_MEMORY :: #config(GAUGE_TRACK_MEMORY, ODIN_DEBUG || ODIN_TEST)
 
+// Test-only prepublication barrier, compiled in by a build define and never
+// reachable through a public flag. It announces itself through the file named
+// by GAUGE_QUERY_BARRIER_FILE and then waits to be signalled.
+QUERY_BARRIER :: #config(GAUGE_QUERY_BARRIER, false)
+
+query_barrier :: proc() {
+	path := posix.getenv("GAUGE_QUERY_BARRIER_FILE")
+	if path == nil { return }
+	fd := posix.open(path, {.WRONLY, .CREAT, .TRUNC}, posix.mode_t{.IRUSR, .IWUSR})
+	if fd >= 0 { _ = posix.close(fd) }
+	for { _ = posix.sleep(1) }
+}
+
+write_all_fd :: proc(fd: posix.FD, data: []u8) -> bool {
+	n := 0
+	for n < len(data) {
+		// Type the length as int before converting: inside uint(...), len
+		// would otherwise be inferred as uint and clash with the int offset.
+		remaining: int = len(data) - n
+		written := posix.write(fd, raw_data(data[n:]), uint(remaining))
+		if written <= 0 || int(written) > remaining { return false }
+		n += int(written)
+	}
+	return true
+}
+
+// query_stage parses, takes the private state lease, runs one offline query,
+// destroys every owned resource and releases the lease last. It never
+// prints; the caller publishes after the allocator check.
+query_stage :: proc(allocator: mem.Allocator, out: ^gauge.Query_Output) -> (code: int, diag: string) {
+	req, perr := gauge.parse_query(os.args[1:], allocator)
+	if perr == .Allocation { return 1, "unavailable" }
+	if perr != .None { return 2, "invalid arguments" }
+	// The state directory must already exist: nothing is created here.
+	fi, serr := os.lstat(req.cfg.state_dir, allocator)
+	if serr != nil {
+		gauge.destroy_config(&req.cfg)
+		return 1, "unavailable"
+	}
+	os.file_info_delete(fi, allocator)
+	ctx, alloc_err := new(Ctx, allocator)
+	if alloc_err != nil || ctx == nil {
+		gauge.destroy_config(&req.cfg)
+		return 1, "unavailable"
+	}
+	ctx.allocator = allocator
+	busy, locked := acquire_lock(req.cfg.state_dir, ctx)
+	if busy || !locked {
+		gauge.destroy_config(&req.cfg)
+		free(ctx, allocator)
+		if busy { return 3, "busy" }
+		return 1, "unavailable"
+	}
+	res := gauge.query_run(&req, allocator, {})
+	out^ = res
+	gauge.destroy_config(&req.cfg)
+	release_lock(ctx)
+	free(ctx, allocator)
+	return res.code, res.diag
+}
+
+run_query :: proc(allocator: mem.Allocator, track: ^mem.Tracking_Allocator) -> int {
+	out: gauge.Query_Output
+	code, diag := query_stage(allocator, &out)
+	// Check the allocator before anything is published. Tracker locations
+	// and pointers are never printed for these verbs.
+	if len(track.allocation_map) > 0 || len(track.bad_free_array) > 0 {
+		code, diag = 1, "unavailable"
+		out = {}
+	}
+	when QUERY_BARRIER { query_barrier() }
+	if out.out.n > 0 {
+		if !write_all_fd(1, out.out.b[:out.out.n]) { code, diag = 1, "unavailable" }
+	}
+	if diag != "" {
+		line := fmt.tprintf("%s\n", diag)
+		_ = write_all_fd(2, transmute([]u8)line)
+	}
+	return code
+}
+
 main :: proc() {
+	// Offline queries run before any GUI entry, tracked in every build.
+	if _, is_query := gauge.query_verb_of(os.args[1:]); is_query {
+		query_track: mem.Tracking_Allocator
+		mem.tracking_allocator_init(&query_track, context.allocator)
+		query_code := run_query(mem.tracking_allocator(&query_track), &query_track)
+		mem.tracking_allocator_destroy(&query_track)
+		os.exit(query_code)
+	}
 	when !TRACK_MEMORY {
 		os.exit(run_app(context.allocator))
 	}
@@ -1202,6 +1300,7 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		return 1
 	}
 	defer gauge.destroy_worker(&ctx.worker)
+	ctx.worker.limits_host = zone_host(ctx.zone)
 	if ctx.automatic {
 		ctx.worker.recheck = worker_recheck
 		ctx.worker.recheck_ctx = ctx

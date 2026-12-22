@@ -13,8 +13,8 @@ All 57 stages in the current verification run exited with their expected statuse
 * **Log paths checked:**
   * `.raven/layout-check.log`: **not present** in workspace (stale filename in review prompt).
   * `.raven/dashboard-scene-workflow.log`: present, `exit 0`, `VERDICT PASS`.
-  * `.raven/dashboard-scene-check.log`: present, `verdict: "PASS"`, `problems: []`, pointing to `/Volumes/Samsung SSD/builds/raven/ai-usage-gauge-dc18e8fd4da8c987/dashboard-scene.3dbf65ca56ff`.
-  * Individual stage logs under `/Volumes/Samsung SSD/builds/raven/ai-usage-gauge-dc18e8fd4da8c987/dashboard-scene.3dbf65ca56ff/logs/`: all 57 logs checked, complete with argv, exit status, and terminal `[ok]`.
+  * `.raven/dashboard-scene-check.log`: present, `verdict: "PASS"`, `problems: []`, pointing to `ai-usage-gauge-dc18e8fd4da8c987/dashboard-scene.3dbf65ca56ff` in the external Raven build directory.
+  * Individual stage logs under `ai-usage-gauge-dc18e8fd4da8c987/dashboard-scene.3dbf65ca56ff/logs/` in the external Raven build directory: all 57 logs checked, complete with argv, exit status, and terminal `[ok]`.
 * **Current passing evidence (verified from logs):**
   * `ui-boundary`: `exit 0` (`odin/usage_windows` and `odin/dashboard_scene/example` pass `tests/ui_boundary.py`).
   * Odin unit/scene tests: `test-state-debug` / `test-state-speed` (15 tests, 0 leaks), `test-scene-debug` / `test-scene-speed` (17 tests, 0 leaks), built with `-vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -custom-attribute:raven_checked,raven_wrap`.

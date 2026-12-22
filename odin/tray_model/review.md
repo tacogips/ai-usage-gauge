@@ -6,7 +6,7 @@ Reviewed all files in `odin/tray_model/` against the approved [design.md](design
 
 ## Verification Log Audit
 
-- **Aggregate & individual logs read**: `.raven/tray-model-check.log` (pointing to `/Volumes/Samsung SSD/builds/raven/ai-usage-gauge-dc18e8fd4da8c987/tray-model.c3a312308620/check.log`), `manifest.json`, `deps-debug.json`, and all 57 stage logs under `logs/`. The verification run (`2026-12-16 01:47:01`) is newer than every file in `odin/tray_model/` (latest `01:17:31`).
+- **Aggregate & individual logs read**: `.raven/tray-model-check.log` (pointing to `ai-usage-gauge-dc18e8fd4da8c987/tray-model.c3a312308620/check.log` in the external Raven build directory), `manifest.json`, `deps-debug.json`, and all 57 stage logs under `logs/`. The verification run (`2026-12-16 01:47:01`) is newer than every file in `odin/tray_model/` (latest `01:17:31`).
 - **Command status**: All 57 currently implemented stages exited as expected (`VERDICT PASS`, exit `0`):
   - `masks-check` (exact byte-for-byte match of all 5 regenerated masks against `tests/tray_reference/*.alpha`, `manifest.json`, and `masks.gen.odin`);
   - `bar-reference` (`tests/tray_reference/bars.py`: all 8 frozen `tiny-skia 0.11.4` 2x bars matched with interior delta `0` and edge deltas `22..32`; independent integer coverage oracle matches `bar_reference_test.odin`);

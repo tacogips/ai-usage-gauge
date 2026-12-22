@@ -273,6 +273,10 @@ neon_range_delivery_hooks :: proc(t: ^testing.T) {
  }
 }
 
+// Spend is shown rounded to cents and the cap is shown exactly.
+@(private = "file")
+budget_fixture_label :: "$2.00 / $10"
+
 @(test)
 neon_ready_projection_response_and_budget :: proc(t: ^testing.T) {
  f := fixture_make(1)
@@ -300,7 +304,16 @@ neon_ready_projection_response_and_budget :: proc(t: ^testing.T) {
  testing.expect(t, !content_has_label(ds.view(&a.sc), "31%"))
  testing.expect(t, content_has_label(ds.view(&a.sc), "Claude Code"))
  testing.expect_value(t, s.source.subscriptions.items[0].weekly_or_credit, i16(31))
- testing.expect(t, content_has_label(ds.view(&a.sc), "$2.00 / $10"))
+ testing.expect(t, content_has_label(ds.view(&a.sc), budget_fixture_label))
+ // A fractional cent is rounded for display only.
+ s.tray.sample.spend = {mag=2005, scale=3}
+ testing.expect_value(t, admit(&s, context.allocator), Error.None)
+ precise := ready_projection(&s, s.source.grouping)
+ testing.expect(t, precise.budget.spend.mag == 2005 && precise.budget.spend.scale == 3)
+ testing.expect_value(t, apply_content(a, &s, sc.allocator), ds.Error.None)
+ testing.expect(t, content_has_label(ds.view(&a.sc), "$2.01 / $10"))
+ testing.expect(t, s.tray.sample.spend.mag == 2005 && s.tray.sample.spend.scale == 3)
+ s.tray.sample.spend = {mag=2}
  s.tray.response_present = false
  s.tray.providers = nil
  testing.expect_value(t, apply_content(a, &s, sc.allocator), ds.Error.None)
@@ -356,7 +369,7 @@ neon_offer_invalid_budget_preserves_live_scene :: proc(t: ^testing.T) {
  sc.s.attached = true
  sc.s.accepted = 1
  testing.expect_value(t, apply_content(a, &prior, sc.allocator), ds.Error.None)
- testing.expect(t, content_has_label(ds.view(&a.sc), "$2.00 / $10"))
+ testing.expect(t, content_has_label(ds.view(&a.sc), budget_fixture_label))
  for invalid_limit in ([2]bool{true, false}) {
   bad := prior
   bad.revision = 2
@@ -371,6 +384,6 @@ neon_offer_invalid_budget_preserves_live_scene :: proc(t: ^testing.T) {
   testing.expect_value(t, sc.s.accepted, u64(1))
   testing.expect_value(t, sc.accepted.revision, u64(1))
   testing.expect(t, sc.attempt == a && sc.s.outstanding == 1)
-  testing.expect(t, content_has_label(ds.view(&a.sc), "$2.00 / $10"))
+  testing.expect(t, content_has_label(ds.view(&a.sc), budget_fixture_label))
  }
 }

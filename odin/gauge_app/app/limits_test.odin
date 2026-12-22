@@ -182,7 +182,7 @@ limits_display_edit_rereads_and_codex_disable_clears_quota :: proc(t: ^testing.T
 	}
 	write(file, 40)
 	testing.expect(t, limits_roundtrip(c))
-	testing.expect_value(t, c.cached_limits.providers[0].five_hour.used.value, 40.0)
+	testing.expect_value(t, c.cached_limits.providers[0].five_hour.used, 40.0)
 	write(file, 55)
 	_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = {}})
 	got := false
@@ -195,7 +195,7 @@ limits_display_edit_rereads_and_codex_disable_clears_quota :: proc(t: ^testing.T
 		time.sleep(time.Millisecond)
 	}
 	testing.expect(t, got)
-	testing.expect_value(t, c.cached_limits.providers[0].five_hour.used.value, 55.0)
+	testing.expect_value(t, c.cached_limits.providers[0].five_hour.used, 55.0)
 
 	// Disabling Codex drops the committed log quota and its binding.
 	c.cached_codex_quota = gauge.Codex_Quota{at = {secs = 5}, weekly = {present = true, used = 20}}
@@ -315,4 +315,87 @@ limits_committed_codex_quota_replaces_or_preserves_cache :: proc(t: ^testing.T) 
 	b: Bank
 	publish_limits(c, &b, 5)
 	testing.expect(t, b.snap.tray.response_present && b.providers[1].weekly.used.value == 20)
+}
+
+@(test)
+limits_isolate_bad_providers :: proc(t: ^testing.T) {
+	raw :: `{"claude":{"observedAt":"2026-12-19T08:12:30Z","windows":[{"kind":"weekly","remainingPercent":10},{"kind":"weekly","remainingPercent":20},{"kind":"fiveHour","usedPercent":40}],"credits":{"enabled":true,"balance":3}},"codex":{"observedAt":"2026-12-19T08:12:30Z","windows":[]},"gemini":{"observedAt":"bad","windows":[{"kind":"weekly","remainingPercent":5}]},"kiro":{"observedAt":"2026-12-19T08:12:30Z","credits":{"enabled":false,"usedPercent":5}},"muse":{"observedAt":"2026-12-19T08:12:30Z","windows":[{"kind":"fiveHour","remainingPercent":0}]}}`
+	now,_ := time.rfc3339_to_time_utc("2026-12-19T08:13:00Z")
+	n := time.time_to_unix(now)
+	out: [5]tm.Provider
+	testing.expect(t, decode_limits(transmute([]u8)string(raw),n,&out))
+	// Duplicate weekly drops only that kind; sibling window and credit stay.
+	testing.expect(t, out[0].status == .Ok && !out[0].weekly.present)
+	testing.expect(t, out[0].five_hour.present && out[0].five_hour.remaining.value == 60)
+	testing.expect(t, out[0].credits.present && out[0].credits.balance == tm.OptF64{true,3})
+	// Valid stamp without any value, bad stamp and disabled credit are not observed.
+	for i in 1..<4 {
+		testing.expect(t, out[i].status == .Unavailable && !out[i].weekly.present && !out[i].five_hour.present && !out[i].credits.present)
+	}
+	// Zero remaining is an observation.
+	testing.expect(t, out[4].status == .Ok && out[4].five_hour.present && out[4].five_hour.remaining == tm.OptF64{true,0})
+	for item,i in out {testing.expect(t, item.key == tm.ProviderKey(i))}
+}
+
+@(test)
+limits_credit_staleness_is_independent :: proc(t: ^testing.T) {
+	now :: i64(2_000_000_000)
+	bank: Bank
+	bank.snap.tray.response_present = true
+	bank.providers[1] = {key=.Codex,status=.Stale,weekly={present=true},
+		credits={present=true,enabled=true,balance={true,1},reset={present=true,at={secs=now+3600}}}}
+	bank.codex_observed = now-10
+	// Fresh credit with an expired discarded window must not poison the log.
+	merge_codex(&bank,{at={secs=now},weekly={present=true,used=15}},now)
+	testing.expect(t, bank.providers[1].status == .Ok && bank.providers[1].credits.balance.present)
+	// Expired retained credit makes the result Stale.
+	bank.providers[1].credits.reset.at.secs = now
+	bank.providers[1].status = .Ok
+	bank.codex_observed = now-10
+	merge_codex(&bank,{at={secs=now+1},weekly={present=true,used=15}},now+1)
+	testing.expect(t, bank.providers[1].status == .Stale)
+}
+
+@(test)
+limits_suppress_unknown_clears_fields :: proc(t: ^testing.T) {
+	for st in ([2]tm.Status{.Unauthorized,.Unavailable}) {
+		item := tm.Provider{key=.Gemini,status=st,weekly={present=true},five_hour={present=true},credits={present=true,enabled=true}}
+		suppress_unknown(&item)
+		testing.expect(t, item.key == .Gemini && item.status == st && !item.weekly.present && !item.five_hour.present && !item.credits.present)
+	}
+	ok := tm.Provider{key=.Gemini,status=.Ok,weekly={present=true}}
+	suppress_unknown(&ok)
+	testing.expect(t, ok.weekly.present)
+}
+
+@(test)
+ready_without_observation_is_unavailable :: proc(t: ^testing.T) {
+	bank: Bank
+	ready_unavailable(&bank)
+	testing.expect(t, bank.snap.tray.response_present && len(bank.snap.tray.providers) == 5)
+	for item,i in bank.snap.tray.providers {
+		testing.expect(t, item.key == tm.ProviderKey(i) && item.status == .Unavailable && !item.weekly.present)
+	}
+}
+
+@(test)
+limits_stale_boundaries :: proc(t: ^testing.T) {
+	raw :: `{"claude":{"observedAt":"2026-12-19T08:08:00Z","windows":[{"kind":"weekly","remainingPercent":10}]},"codex":{"observedAt":"2026-12-19T08:07:59Z","windows":[{"kind":"weekly","remainingPercent":10}]},"gemini":{"observedAt":"2026-12-19T08:12:00Z","windows":[{"kind":"weekly","remainingPercent":10,"resetsAt":"2026-12-19T08:13:00Z"}]},"kiro":{"observedAt":"2026-12-19T08:12:00Z","credits":{"enabled":true,"balance":1,"resetsAt":"2026-12-19T08:12:59Z"}}}`
+	now,_ := time.rfc3339_to_time_utc("2026-12-19T08:13:00Z")
+	out: [5]tm.Provider
+	testing.expect(t, decode_limits(transmute([]u8)string(raw),time.time_to_unix(now),&out))
+	testing.expect(t, out[0].status == .Ok)    // exactly 300s old is current
+	testing.expect(t, out[1].status == .Stale) // 301s old is stale
+	testing.expect(t, out[2].status == .Stale) // reset at now is stale
+	testing.expect(t, out[3].status == .Stale && out[3].credits.present)
+	testing.expect(t, out[4].status == .Unavailable)
+}
+
+@(test)
+ready_unavailable_keeps_existing_response :: proc(t: ^testing.T) {
+	bank: Bank
+	bank.providers[0] = {key=.Claude,status=.Ok,weekly={present=true}}
+	bank.snap.tray.response_present = true
+	ready_unavailable(&bank)
+	testing.expect(t, bank.providers[0].status == .Ok && bank.providers[0].weekly.present)
 }

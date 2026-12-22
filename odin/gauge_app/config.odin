@@ -30,6 +30,33 @@ clean_abs_path :: proc(p: string, allocator: mem.Allocator) -> (string, bool) {
 	return cleaned, true
 }
 
+// Names owned by the gauge in state_dir. Inputs and limits must never resolve
+// to any of them (including the disposable derived cache and its stages).
+STATE_RESERVED_NAMES := [?]string{
+	"gauge.lock",
+	"selection-v1",
+	"settings-v1",
+	"menu-usage-v1",
+	"dashboard-panels-v1",
+	"derived-usage-v1",
+}
+
+// aliases_state_name reports whether a cleaned absolute path names a reserved
+// state file, or a staging name (".<name>" prefix) directly inside the cleaned
+// state directory. Purely lexical; filesystem aliases are checked via
+// device/inode identities and host preflight.
+aliases_state_name :: proc(path: string, clean_state: string) -> bool {
+	prefix := clean_state if clean_state == "/" else strings.concatenate({clean_state, "/"}, context.temp_allocator)
+	if !strings.has_prefix(path, prefix) { return false }
+	rest := path[len(prefix):]
+	if len(rest) == 0 || strings.contains_rune(rest, '/') { return false }
+	for name in STATE_RESERVED_NAMES {
+		if rest == name { return true }
+		if len(rest) > len(name) + 1 && rest[0] == '.' && strings.has_prefix(rest[1:], name) { return true }
+	}
+	return false
+}
+
 @(private)
 path_identity :: proc(p: string, allocator: mem.Allocator) -> (dev: u64, ino: u64, typ: os.File_Type, exists: bool, alloc_failed: bool) {
 	fi, err := os.lstat(p, allocator)
@@ -82,7 +109,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	seen_refresh := false
 	has_budget := false
 	budget_cents: u64
-	refresh_secs: u32 = 60
+	refresh_secs: u32 = DEFAULT_REFRESH_SECS
 	total := 0
 
 	specs := make([dynamic]File_Spec, 0, 8, a)
@@ -146,7 +173,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			if i >= len(args) { err = .Refresh; return {}, err }
 			if !add_bytes(&total, args[i]) { err = .Usage; return {}, err }
 			v, ok := parse_u32(args[i])
-			if !ok || v < 1 || v > 3600 { err = .Refresh; return {}, err }
+			if !ok || !valid_refresh_secs(v) { err = .Refresh; return {}, err }
 			refresh_secs = v
 		case "--claude", "--codex":
 			i += 1
@@ -188,6 +215,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 			if specs[idx].path == specs[j].path { err = .Path; return {}, err }
 		}
 		if specs[idx].path == lock_alias || specs[idx].path == panel_alias { err = .Path; return {}, err }
+		if aliases_state_name(specs[idx].path, clean_state) { err = .Path; return {}, err }
 		dev, ino, typ, exists, alloc_failed := path_identity(specs[idx].path, a)
 		if alloc_failed { err = .Allocation; return {}, err }
 		if exists {
@@ -214,6 +242,7 @@ parse :: proc(args: []string, allocator: mem.Allocator) -> (cfg: Config, err: Co
 	}
 	defer if err != .None && limits_path != "" { delete(limits_path, a) }
 	if limits_path == lock_alias || limits_path == panel_alias {err = .Path; return {},err}
+	if aliases_state_name(limits_path, clean_state) { err = .Path; return {}, err }
 	files, ferr := make([]File_Spec, len(specs), a)
 	if ferr != nil { err = .Allocation; return {}, err }
 	copy(files, specs[:])

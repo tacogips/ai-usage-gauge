@@ -171,3 +171,7 @@ Verification (logs under `tmp/odin-audit-resolution-20261222/plan-gauge-app-host
 Blockers / residual
 - `odin/resident_app` is frozen (Wave 3a). Needs a checkpoint amendment: fix or re-baseline `open_settings_fronts_a_live_window_unless_closing`.
 - `budget_fixture_session_release` (resident_app) does not drop `Scope.admitted_source`; `settings_persist_native_test.odin` releases it itself as a test-local workaround.
+
+### Amendment 2026-12-23 round 1 progress
+
+Added `-define:ODIN_TEST_INLINE=true` to the resident_app test line in `mise.toml:377` (verify:menu-usage). `mise run verify:menu-usage` now exits 0 (40 resident_app tests pass). Log: tmp/odin-audit-resolution-20261222/plan-gauge-app-host/verify-menu-usage-r2.log

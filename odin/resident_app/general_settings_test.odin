@@ -49,18 +49,19 @@ general_controls_geometry_and_hits :: proc(t: ^testing.T) {
 @(test)
 general_controls_states_and_labels :: proc(t: ^testing.T) {
 	p := Settings_Panel{active=true,refresh_secs=DEFAULT_REFRESH_SECS,login=LOGIN_UNAVAILABLE,show_cost=true}
+	title_buf: [PANEL_MAX_TEXT]u8
 	testing.expect(t,general_enabled(&p,GENERAL_COST) && general_on(&p,GENERAL_COST))
 	testing.expect(t,!general_enabled(&p,GENERAL_REFRESH) && !usage_enabled(&p,GENERAL_REFRESH))
 	testing.expect(t,!general_enabled(&p,GENERAL_LOGIN) && !usage_enabled(&p,GENERAL_LOGIN))
-	testing.expect_value(t,general_title(&p,GENERAL_LOGIN,true),"Launch at login unavailable")
+	testing.expect_value(t,general_title(&p,GENERAL_LOGIN,true,&title_buf),"Launch at login unavailable")
 	p.login = LOGIN_APPROVAL
 	testing.expect(t,!general_enabled(&p,GENERAL_LOGIN))
-	testing.expect_value(t,general_title(&p,GENERAL_LOGIN,true),"Launch: approval needed")
+	testing.expect_value(t,general_title(&p,GENERAL_LOGIN,true,&title_buf),"Launch: approval needed")
 	p.login,p.refresh_secs,p.show_cost = LOGIN_ON,30,false
 	testing.expect(t,general_enabled(&p,GENERAL_LOGIN) && general_on(&p,GENERAL_LOGIN))
 	testing.expect(t,general_enabled(&p,GENERAL_REFRESH) && !general_on(&p,GENERAL_REFRESH))
 	testing.expect(t,!general_on(&p,GENERAL_COST))
-	testing.expect_value(t,general_title(&p,GENERAL_REFRESH,true),"Reset refresh to 60 s")
+	testing.expect_value(t,general_title(&p,GENERAL_REFRESH,true,&title_buf),"Reset refresh to 60 s")
 	p.login = LOGIN_OFF
 	testing.expect(t,general_enabled(&p,GENERAL_LOGIN) && !general_on(&p,GENERAL_LOGIN))
 

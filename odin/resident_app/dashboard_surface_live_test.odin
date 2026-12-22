@@ -55,9 +55,9 @@ Surface_Ctx :: struct {
 	iso_turns:    int,
 	settings_base_clears: u64,
 	day_clicked:  bool,
-	day_turns:    int,
-	day_index:   i64,
+	day_index:    i64,
 	pin_before:   i64,
+	click_expected: dst.State, // scene a release without a drag must leave
 }
 
 surface_check :: proc(c: ^Surface_Ctx, cond: bool, name: string) {
@@ -942,7 +942,8 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				}
 			case 7:
 				// Click a nonzero chart bar at the resized geometry and
-				// verify the click leaves no pin on a settled redraw. The bar
+				// verify the click leaves no pin on a settled view. Capture and
+				// release need not repaint, so no newer draw is awaited. The bar
 				// scan spans the live selection (Days30 after the range
 				// click), not a hardcoded week.
 				if !c.day_clicked {
@@ -968,32 +969,39 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 						dr, de, dpk := test_scene_pick(cx, cy)
 						surface_check(c, dpk && de == .None && dr.kind == .Target && dr.target == dst.Target{.Day, chosen, .Cost}, "s3_pick_day_resized")
 						w := test_live_window()
-						surface_check(c, w != nil && win.send_synthetic_mouse(w, .Down, cx, cy) && win.send_synthetic_mouse(w, .Up, cx, cy), "s3_day_click")
+						before, before_ok := test_scene_observe()
+						c.click_expected = before.state
+						c.click_expected.hover, c.click_expected.press = {}, {}
+						// Synthetic mouse events reach the pointer hook before
+						// the send returns, so capture is observable in between.
+						down := w != nil && win.send_synthetic_mouse(w, .Down, cx, cy)
+						held, held_ok := test_scene_observe()
+						up := down && win.send_synthetic_mouse(w, .Up, cx, cy)
+						held_scene := held.state
+						held_scene.chart = {}
+						surface_check(c, before_ok && !before.state.chart.held && down && held_ok &&
+							held.state.chart.held && held_scene == c.click_expected, "s3_day_held")
+						surface_check(c, down && up, "s3_day_click")
 						c.day_index = chosen
 						fmt.printfln("SURFACE_EVIDENCE s3 day_click index=%d pin_before=%d x=%v y=%v", chosen, c.pin_before, cx, cy)
 					}
 					c.day_clicked = true
-					c.day_turns = 0
-					c.base_seq = v.draw_sequence
-				} else if c.day_turns += 1; c.day_turns >= 10 && frame_done(v) {
-					// A no-op click is suppressed by render_equal and may
-					// produce no redraw; synchronize on bounded live pumps
-					// (like gap_turns/iso_turns), not a newer draw.
-					if obs, ook := test_scene_observe(); ook {
-						surface_check(c, obs.state.pin == c.pin_before && !obs.state.chart.held && obs.state.hover.kind == .None, "s3_click_released")
-						x, y, found := test_scene_target_point(dst.Target{.Day, c.day_index, .Cost})
-						// A click must release the plot and pass vertical wheel input to the page.
-						step: i64 = 1 if obs.state.sy < obs.max_sy else -1
-						if found {test_chart_scroll(x, y, -f64(step))}
-						moved, ok := test_scene_observe()
-						surface_check(c, found && ok && moved.state.sy == obs.state.sy+step &&
-							moved.state.sx == obs.state.sx && !moved.state.chart.held &&
-							moved.state.pin == c.pin_before, "s3_click_wheel")
-						if found {test_chart_scroll(x, y, f64(step))}
-						back, restored := test_scene_observe()
-						surface_check(c, restored && back.state.sy == obs.state.sy &&
-							back.state.sx == obs.state.sx, "s3_click_wheel_restore")
-					}
+				} else if frame_done(v) {
+					obs, ook := test_scene_observe()
+					surface_check(c, ook && obs.state.pin == c.pin_before && !obs.state.chart.held && obs.state.hover.kind == .None, "s3_click_released")
+					surface_check(c, ook && obs.state == c.click_expected, "s3_day_click_unchanged")
+					x, y, found := test_scene_target_point(dst.Target{.Day, c.day_index, .Cost})
+					// A click must release the plot and pass vertical wheel input to the page.
+					step: i64 = 1 if obs.state.sy < obs.max_sy else -1
+					if found {test_chart_scroll(x, y, -f64(step))}
+					moved, ok := test_scene_observe()
+					surface_check(c, ook && found && ok && moved.state.sy == obs.state.sy+step &&
+						moved.state.sx == obs.state.sx && !moved.state.chart.held &&
+						moved.state.pin == c.pin_before, "s3_click_wheel")
+					if found {test_chart_scroll(x, y, f64(step))}
+					back, restored := test_scene_observe()
+					surface_check(c, ook && restored && back.state.sy == obs.state.sy &&
+						back.state.sx == obs.state.sx, "s3_click_wheel_restore")
 					c.stage = 2
 					c.sub = 0
 				}

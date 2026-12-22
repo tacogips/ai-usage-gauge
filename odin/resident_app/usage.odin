@@ -24,7 +24,8 @@ GENERAL_LOGIN :: USAGE_BACK+3
 // The id follows the General row in tab order but is not part of that row.
 SOURCES_CHANGE :: USAGE_BACK+4
 SOURCES_HINT :: "Save quits Gauge. Reopen to refresh."
-// Mirrors gauge_app default_settings; the host test compares the two.
+// Display fallback for panels without host policy; the host test compares it
+// with gauge_app. The paired fixed hint is in settings_labels.
 DEFAULT_REFRESH_SECS :: 60
 // Same order as gauge_app.Launch_Login.
 LOGIN_OFF :: 0
@@ -33,6 +34,29 @@ LOGIN_APPROVAL :: 2
 LOGIN_UNAVAILABLE :: 3
 
 is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_LOGIN}
+
+@(private = "package")
+refresh_default_secs :: proc(p: ^Settings_Panel) -> u32 {
+	return p.refresh_default if p.refresh_default != 0 else DEFAULT_REFRESH_SECS
+}
+
+// Decimal text of `v` in `dst`, optionally with comma thousands separators.
+@(private = "package")
+secs_text :: proc(dst: ^[16]u8, v: u32, grouped := false) -> string {
+	n, digits, rest := len(dst), 0, v
+	for {
+		if grouped && digits > 0 && digits % 3 == 0 {
+			n -= 1
+			dst[n] = ','
+		}
+		n -= 1
+		dst[n] = '0' + u8(rest % 10)
+		digits += 1
+		rest /= 10
+		if rest == 0 {break}
+	}
+	return string(dst[n:])
+}
 
 // Right end of the "Data sources" heading row, above the sources card.
 sources_bounds :: proc(w,h: f64) -> ui.Rect {
@@ -56,7 +80,7 @@ general_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	switch id {
 	case SOURCES_CHANGE: return p.sources_available
 	case GENERAL_COST: return true
-	case GENERAL_REFRESH: return p.refresh_secs != DEFAULT_REFRESH_SECS
+	case GENERAL_REFRESH: return p.refresh_secs != refresh_default_secs(p)
 	case GENERAL_LOGIN: return p.login == LOGIN_OFF || p.login == LOGIN_ON
 	}
 	return false
@@ -65,20 +89,24 @@ general_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
 general_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	switch id {
 	case GENERAL_COST: return p.show_cost
-	case GENERAL_REFRESH: return p.refresh_secs == DEFAULT_REFRESH_SECS
+	case GENERAL_REFRESH: return p.refresh_secs == refresh_default_secs(p)
 	case GENERAL_LOGIN: return p.login == LOGIN_ON
 	}
 	return false
 }
 
-general_title :: proc(p: ^Settings_Panel,id: u8,wide: bool) -> string {
+// Refresh titles are written into `buf`; the result lives as long as it does.
+general_title :: proc(p: ^Settings_Panel,id: u8,wide: bool,buf: ^[PANEL_MAX_TEXT]u8) -> string {
 	switch id {
 	case GENERAL_COST:
 		if wide {return "✓  Show cost" if p.show_cost else "Show cost"}
 		return "✓  Cost" if p.show_cost else "Cost"
 	case GENERAL_REFRESH:
-		if p.refresh_secs == DEFAULT_REFRESH_SECS {return "Default 60 s" if !wide else "Refresh: default 60 s"}
-		return "Reset to 60 s" if !wide else "Reset refresh to 60 s"
+		def := refresh_default_secs(p)
+		prefix := "Reset to " if !wide else "Reset refresh to "
+		if p.refresh_secs == def {prefix = "Default " if !wide else "Refresh: default "}
+		digits: [16]u8
+		return copy_label_text(buf,{prefix,secs_text(&digits,def)," s"})
 	case GENERAL_LOGIN:
 		switch p.login {
 		case LOGIN_ON: return "✓  Login" if !wide else "✓  Launch at login"

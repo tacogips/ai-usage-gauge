@@ -79,6 +79,9 @@ Worker :: struct {
 	// this package never imports onboarding).
 	recheck:        proc(ctx: rawptr, enabled_mask: u32, scratch: mem.Allocator) -> bool,
 	recheck_ctx:    rawptr,
+	// Zone rules for the log quota's reset labels, set by the host before
+	// start_worker.
+	limits_host:    Limits_Host,
 	// Test seam: fixed UTC clock (seconds/nanos) replacing time.now.
 	fixed_now:      bool,
 	fixed_secs:     i64,
@@ -94,6 +97,10 @@ Worker :: struct {
 	// Test seam: number of full snap.finish runs (fast-path skips excluded).
 	finish_count:      u64,
 	test_cap_override: int, // >0 replaces REUSE_COMPARE_MAX_BYTES
+	// Scalar evidence of the latest pass, kept even when a quality gate
+	// withholds the Result. Reset on every pass; consumed by the offline
+	// queries only (query.odin). The resident Result gate is unchanged.
+	evidence:          Query_Evidence,
 }
 
 @(private)
@@ -483,6 +490,7 @@ refresh_into :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 @(private)
 refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator, proj: ^Projection, q: ^Quota_Commit) -> Result {
 	cfg := w.cfg
+	w.evidence = {}
 	now_secs, now_nanos := now_utc(w)
 
 	// Stage a new binding before releasing the currently committed pair.
@@ -657,6 +665,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	// ONE bounded refresh preserves the scanner's private retry cache
 	// across the first .Changed. Fall back to the exact since when the
 	// coarser coverage exceeds scanner limits.
+	S.set_quota_now(&w.scanner, now_secs)
 	e := S.refresh(&w.scanner, locs[:], cov, stop, 2)
 	if e == .LimitExceeded && coarse_since != exact_since {
 		cov.since = exact_since
@@ -693,6 +702,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		proj.now_secs = now_secs
 		proj.now_nanos = now_nanos
 		proj.codex_quota = q.quota
+		proj.limits = log_limits(w.limits_host, S.Instant{secs = now_secs, nanos = now_nanos}, q.quota)
 		w.last_cutoff_secs, w.last_cutoff_nanos, w.has_cutoff = now_secs, now_nanos, true
 		w.last_ok_scan_gen = sv.generation
 		w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos = now_secs, now_nanos
@@ -705,6 +715,9 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		if !mok { return fail_result(job, .Projection, 13, "Usage counts overflow; retry") }
 		malformed = next_m
 	}
+	w.evidence.scanned = true
+	w.evidence.malformed = malformed
+	w.evidence.quota = q.quota
 
 	sources_mask: u32
 	for l in locs[:] { sources_mask |= snap.source_bit(l.source) }
@@ -777,6 +790,16 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	// fallback pricing (cost_quality Partial with unpriced == 0 and exact
 	// tokens) is allowed and propagates c.estimated.
 	unpriced := max(view.selected.totals.unpriced,view.active.totals.unpriced)
+	w.evidence.viewed = true
+	w.evidence.unpriced = unpriced
+	w.evidence.has_totals = view.selected.has_totals && view.active.has_totals
+	w.evidence.exact = view.selected.token_quality == .Exact && view.selected.cost_quality == .Exact &&
+		view.active.token_quality == .Exact && view.active.cost_quality == .Exact
+	w.evidence.active_events = view.active.totals.events
+	w.evidence.active_has_cost = view.active.totals.has_cost
+	w.evidence.sel_tokens = view.selected.totals.total_tokens
+	w.evidence.sel_has_cost = view.selected.totals.has_cost
+	w.evidence.sel_cost = view.selected.totals.cost
 	if !view.selected.has_totals || !view.active.has_totals {
 		d := Diagnostic{stage = .Quality, code = 1, unpriced = unpriced, malformed = malformed}
 		set_reason_counts(&d, "Usage totals unavailable; retry", unpriced, malformed)
@@ -802,6 +825,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok}
 	proj^ = {}
 	proj.codex_quota = q.quota
+	proj.limits = log_limits(w.limits_host, S.Instant{secs = now_secs, nanos = now_nanos}, q.quota)
 	proj.now_secs = now_secs
 	proj.now_nanos = now_nanos
 	proj.today_ordinal = today_ord

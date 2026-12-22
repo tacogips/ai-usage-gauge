@@ -25,20 +25,20 @@ undiagnosed and unfixed.
 Retry 12 (after verify attempt 11): still blocked. `mise exec -- python -B
 odin/dashboard_scene/check.py` and `odin version` both returned "requires
 approval", and reading `.raven/dashboard-scene-check.log` (directly or via its
-symlink target under `/Volumes/Samsung SSD/builds/raven/`) was denied. No code
+symlink target in the external Raven build directory) was denied. No code
 was changed; changing code blind against an unread failure would only add
 unverified edits. Attempts 1-11 remain undiagnosed.
 
 Retry 13 (after verify attempt 12): still blocked. `mise exec -- python -B
 odin/dashboard_scene/check.py` returned "requires approval", and `Read` of
 `.raven/dashboard-scene-check.log` was denied because the symlink resolves to
-`/Volumes/Samsung SSD/builds/raven/ai-usage-gauge-dc18e8fd4da8c987/`, outside
+the external Raven build directory `ai-usage-gauge-dc18e8fd4da8c987/`, outside
 the allowed directory. No code changed. Attempts 1-12 remain undiagnosed.
 
 Retry 14 (after verify attempt 13): still blocked. `mise exec -- python -B
 odin/dashboard_scene/check.py` returned "requires approval", and `tail` of
 `.raven/dashboard-scene-check.log` was denied (symlink target
-`/Volumes/Samsung SSD/builds/raven/ai-usage-gauge-dc18e8fd4da8c987/` is outside
+in the external Raven build directory `ai-usage-gauge-dc18e8fd4da8c987/` is outside
 the allowed directory). No code changed. Attempts 1-13 remain undiagnosed.
 
 Retry 15 (after verify attempt 14): still blocked. `mise exec -- python -B
@@ -60,7 +60,7 @@ undiagnosed.
 Retry 18 (after verify attempt 17): still blocked. `mise exec -- python -B
 odin/dashboard_scene/check.py` returned "requires approval", and `tail`/`Read`
 of `.raven/dashboard-scene-check.log` were denied (symlink target
-`/Volumes/Samsung SSD/builds/raven/...` is outside the allowed directory). No
+in the external Raven build directory is outside the allowed directory). No
 code changed. Attempts 1-17 remain undiagnosed.
 
 ## Layout

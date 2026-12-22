@@ -115,6 +115,57 @@ odin build "$p/quota_replay" -vet -out:"$d/replay"
 RAVEN_RUNNER="$p/quota_replay" .raven/raven quint test "$p/quota.qnt" safe 100 50 12345
 odin test odin/usage_sources -vet -define:ODIN_TEST_NAMES=usage_sources.codex_quota_fields -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/fields"
 odin test "$p" -vet -define:ODIN_TEST_NAMES=gauge_app.codex_quota_refresh -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/refresh"
+# Refresh publication: model, bounded TLC, production replay and one mutation.
+.raven/raven quint check "$p/limits.qnt"
+root="$PWD"
+(cd "$d" && APALACHE_OUT_DIR="$d/apalache" quint verify "$root/$p/limits.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --invariant safe)
+quint test "$p/limits.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
+quint run "$p/limits.qnt" --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/limits_{seq}.itf.json"
+odin build "$p/limits_replay" -vet -out:"$d/limits-replay"
+"$d/limits-replay" "$d"/limits*.itf.json
+# The named traces alone cover every action, in any order and when repeated.
+age="$d/limitsAgeTest.itf.json"
+boundary="$d/limitsBoundaryTest.itf.json"
+future="$d/limitsFutureTest.itf.json"
+tie="$d/limitsTieTest.itf.json"
+"$d/limits-replay" "$age" "$boundary" "$future" "$tie"
+"$d/limits-replay" "$tie" "$future" "$boundary" "$age"
+"$d/limits-replay" "$age" "$boundary" "$future" "$tie" "$tie" "$future" "$boundary" "$age"
+# Only the age trace invalidates, so omitting it must be reported.
+if "$d/limits-replay" "$boundary" "$future" "$tie" >"$d/limits-no-age.out" 2>"$d/limits-no-age.err"; then cat "$d/limits-no-age.out"; exit 1; fi
+printf '%s\n' 'limits replay: no coverage of invalidate' | diff - "$d/limits-no-age.err"
+# Full coverage from earlier traces must not excuse a later bad one.
+python3 -I -c 'import json, sys
+for name, key, value in (("unknown", "op", "bogus"), ("arg", "arg", "x")):
+    with open(sys.argv[1]) as f: trace = json.load(f)
+    assert trace["states"][1]["op"] == "cache"
+    trace["states"][1][key] = value
+    with open(sys.argv[2] + "/bad-" + name + ".json", "w") as f: json.dump(trace, f)' "$tie" "$d"
+if "$d/limits-replay" "$age" "$boundary" "$future" "$tie" "$d/bad-unknown.json" >"$d/bad-unknown.log" 2>&1; then cat "$d/bad-unknown.log"; exit 1; fi
+grep -q 'bad-unknown.json step 1 action bogus expected' "$d/bad-unknown.log"
+if "$d/limits-replay" "$age" "$boundary" "$future" "$tie" "$d/bad-arg.json" >"$d/bad-arg.log" 2>&1; then cat "$d/bad-arg.log"; exit 1; fi
+grep -q 'bad-arg.json step 1 action cache expected' "$d/bad-arg.log"
+rc=0; "$d/limits-replay" || rc=$?; test "$rc" -eq 2
+m="$d/mutant"
+mkdir -p "$m/vendor/raven"
+cp -R odin "$m/odin"
+cp -R vendor/raven/quint-odin "$m/vendor/raven/quint-odin"
+sed -i '' 's/log_at > cache_at) {return .Log}/log_at >= cache_at) {return .Log}/' "$m/$p/quota.odin"
+grep -q 'log_at >= cache_at' "$m/$p/quota.odin"
+odin build "$m/$p/limits_replay" -vet -out:"$d/limits-mutant"
+if "$d/limits-mutant" "$d/limitsTieTest.itf.json" >"$d/limits-mutant.log" 2>&1; then cat "$d/limits-mutant.log"; exit 1; fi
+grep -q 'limits replay: winner mismatch at equal second' "$d/limits-mutant.log"
+for mode in none speed; do
+  odin test "$p" -o:"$mode" -vet -define:ODIN_TEST_NAMES=gauge_app.limits_offsets_follow_injected_rules,gauge_app.limits_reset_nanos_and_fallback,gauge_app.limits_future_log_rows_cold_and_incremental,gauge_app.limits_read_refusals,gauge_app.limits_allocation_failures,gauge_app.limits_stale_boundaries_and_ties -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits-$mode" >"$d/limits-$mode.log" 2>&1 || { cat "$d/limits-$mode.log"; exit 1; }
+  cat "$d/limits-$mode.log"
+  grep -Eq 'Finished 6 tests in' "$d/limits-$mode.log"
+  odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.limits_snapshot,main.limits_isolate_bad_providers,main.limits_credit_staleness_is_independent,main.limits_suppress_unknown_clears_fields,main.ready_without_observation_is_unavailable,main.limits_stale_boundaries,main.ready_unavailable_keeps_existing_response,main.limits_public_projections,main.dispatched_usage_pixels -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits-app-$mode" >"$d/limits-app-$mode.log" 2>&1 || { cat "$d/limits-app-$mode.log"; exit 1; }
+  cat "$d/limits-app-$mode.log"
+  grep -Eq 'Finished 9 tests in' "$d/limits-app-$mode.log"
+  odin test odin/resident_app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_NAMES=resident_app.limits_dashboard_states -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits-resident-$mode" >"$d/limits-resident-$mode.log" 2>&1 || { cat "$d/limits-resident-$mode.log"; exit 1; }
+  cat "$d/limits-resident-$mode.log"
+  grep -Eq 'Finished 1 test in' "$d/limits-resident-$mode.log"
+done
 '''
 
 [tasks."verify:onboarding"]
@@ -492,9 +543,9 @@ run_odin() {
 }
 for mode in none speed; do
   # Pure record codec, restore precedence and replay with mutation controls.
-  run_odin "codec-$mode" odin/gauge_app -o:"$mode" -define:ODIN_TEST_NAMES=gauge_app.prefs_roundtrip_and_exact_bytes,gauge_app.prefs_reject_malformed_as_a_unit,gauge_app.prefs_encode_rejects_invalid_settings,gauge_app.prefs_live_overlays_only_supplied_overrides,gauge_app.prefs_replay_matches_independent_oracle,gauge_app.prefs_replay_rejects_mutations
+  run_odin "codec-$mode" odin/gauge_app -o:"$mode" -define:ODIN_TEST_NAMES=gauge_app.prefs_roundtrip_and_exact_bytes,gauge_app.prefs_reject_malformed_as_a_unit,gauge_app.prefs_encode_rejects_invalid_settings,gauge_app.prefs_live_overlays_only_supplied_overrides,gauge_app.prefs_replay_matches_independent_oracle,gauge_app.prefs_replay_rejects_mutations,gauge_app.refresh_contract_storage
   # Host: bytes, relaunch, failed save, discard, CLI precedence, malformed and changed sources.
-  run_odin "host-$mode" odin/gauge_app/app -o:"$mode" -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.prefs_missing_records_default_without_writing,main.prefs_apply_commits_exact_bytes_and_survives_relaunch,main.prefs_cli_override_is_transient_and_not_captured,main.prefs_failed_save_keeps_disk_live_draft_and_retries,main.prefs_discard_and_invalid_apply_are_inert,main.prefs_general_controls_persist_independently,main.prefs_malformed_records_are_rejected_independently,main.prefs_changed_sources_keep_saved_bits_until_explicit_edit
+  run_odin "host-$mode" odin/gauge_app/app -o:"$mode" -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.prefs_missing_records_default_without_writing,main.prefs_apply_commits_exact_bytes_and_survives_relaunch,main.prefs_cli_override_is_transient_and_not_captured,main.prefs_failed_save_keeps_disk_live_draft_and_retries,main.prefs_discard_and_invalid_apply_are_inert,main.prefs_general_controls_persist_independently,main.prefs_malformed_records_are_rejected_independently,main.prefs_changed_sources_keep_saved_bits_until_explicit_edit,main.refresh_contract_host_reset_and_relaunch
   # The production Settings NSWindow receives native Down/Up through the window,
   # and the retained hook-based Budget fixture still passes. Foreground, bounded.
   for fixture in GAUGE_SETTINGS_FIXTURE:settings_persist_native_window GAUGE_BUDGET_FIXTURE:budget_native_host_fixture; do

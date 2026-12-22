@@ -128,6 +128,10 @@ Settings_Panel :: struct {
 	error_len:     u8,
 	feedback:      [PANEL_MAX_TEXT]u8,
 	feedback_len:  u8,
+	// Host-authored refresh policy, for display only. Zero means omitted.
+	refresh_default: u32,
+	refresh_min:     u32,
+	refresh_max:     u32,
 }
 
 // By-value observation handed to `next` at every ordinary turn.

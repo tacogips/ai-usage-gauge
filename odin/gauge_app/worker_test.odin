@@ -152,6 +152,72 @@ g1_parse_rejections :: proc(t: ^testing.T) {
 	}
 }
 
+// Every state-owned name (including absent leaves, the disposable derived
+// cache and staging names) is denied as input or limits path, and denial
+// creates nothing in the state directory.
+@(test)
+g1_parse_denies_state_file_aliases :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "alias")
+	defer os.remove_all(dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	cp := fmt.tprintf("%s/a.jsonl", dir)
+	g1_write(t, cp, claude_line("r1", 1))
+	names := []string{
+		"gauge.lock", "selection-v1", "settings-v1", "menu-usage-v1",
+		"dashboard-panels-v1", "derived-usage-v1",
+		".settings-v1.123.4", ".derived-usage-v1-77", ".menu-usage-v1.9",
+	}
+	for n in names {
+		p := fmt.tprintf("%s/%s", state_dir, n)
+		_, e := parse([]string{"--state-dir", state_dir, "--claude", p}, context.allocator)
+		testing.expect_value(t, e, Config_Error.Path)
+		// Non-normalized spelling is cleaned before comparison.
+		alt := fmt.tprintf("%s/./x/../%s", state_dir, n)
+		_, e = parse([]string{"--state-dir", state_dir, "--claude", alt}, context.allocator)
+		testing.expect_value(t, e, Config_Error.Path)
+		_, e = parse([]string{"--state-dir", state_dir, "--claude", cp, "--rate-limits", p}, context.allocator)
+		testing.expect_value(t, e, Config_Error.Path)
+		_, e = parse([]string{"--state-dir", state_dir, "--agy", "c", p}, context.allocator)
+		testing.expect_value(t, e, Config_Error.Path)
+	}
+	h, herr := os.read_directory_by_path(state_dir, -1, context.allocator)
+	testing.expect(t, herr == nil)
+	testing.expect_value(t, len(h), 0)
+	if herr == nil { os.file_info_slice_delete(h, context.allocator) }
+
+	// Controls: unrelated names beside the state dir remain admitted.
+	for n in ([]string{"settings-v1.jsonl", "rate-limits.json", "notes"}) {
+		p := fmt.tprintf("%s/%s", state_dir, n)
+		cfg, e := parse([]string{"--state-dir", state_dir, "--claude", p}, context.allocator)
+		testing.expect_value(t, e, Config_Error.None)
+		if e == .None { destroy_config(&cfg) }
+	}
+	other := fmt.tprintf("%s/settings-v1", dir) // outside state_dir
+	cfg2, e2 := parse([]string{"--state-dir", state_dir, "--claude", other}, context.allocator)
+	testing.expect_value(t, e2, Config_Error.None)
+	if e2 == .None { destroy_config(&cfg2) }
+}
+
+// A symlink outside state_dir that targets a state-owned file is denied by the
+// lstat type check (never followed), and the target is left untouched.
+@(test)
+g1_parse_denies_symlink_to_state_file :: proc(t: ^testing.T) {
+	dir := g1_dir(t, "alias-symlink")
+	defer os.remove_all(dir)
+	state_dir := fmt.tprintf("%s/state", dir)
+	testing.expect(t, os.make_directory_all(state_dir) == nil)
+	target := fmt.tprintf("%s/settings-v1", state_dir)
+	g1_write(t, target, "keep")
+	link := fmt.tprintf("%s/link.jsonl", dir)
+	if os.symlink(target, link) != nil { return } // platform without symlinks
+	_, e := parse([]string{"--state-dir", state_dir, "--claude", link}, context.allocator)
+	testing.expect_value(t, e, Config_Error.Path)
+	data, rerr := os.read_entire_file(target, context.temp_allocator)
+	testing.expect(t, rerr == nil)
+	testing.expect_value(t, string(data), "keep")
+}
+
 @(test)
 g1_missing_file_is_recoverable_scan_error :: proc(t: ^testing.T) {
 	dir := g1_dir(t, "missing")
@@ -190,21 +256,23 @@ g1_identity_span_bounds :: proc(t: ^testing.T) {
 
 @(test)
 full_key_capacity_and_interning :: proc(t: ^testing.T) {
-	p: Projection
+	p := new(Projection)
+	if !testing.expect(t, p != nil) { return }
+	defer free(p)
 	model: [256]u8
 	for &ch in model { ch = 'x' }
 	for i in 0 ..< MAX_CELLS {
 		model[0] = u8('A' + i / 26)
 		model[1] = u8('a' + i % 26)
-		idx, err := group_index(&p, 1, {"local", "Claude", string(model[:])})
+		idx, err := group_index(p, 1, {"local", "Claude", string(model[:])})
 		testing.expect(t, idx == i && err == 0)
 	}
-	testing.expect(t, valid_projection(&p) && p.used == 11 + MAX_CELLS * 256)
-	idx, duplicate := group_index(&p, 1, {"local", "Claude", string(model[:])})
+	testing.expect(t, valid_projection(p) && p.used == 11 + MAX_CELLS * 256)
+	idx, duplicate := group_index(p, 1, {"local", "Claude", string(model[:])})
 	testing.expect(t, idx == MAX_CELLS-1 && duplicate == 0)
-	_, overflow := group_index(&p, 2, {"local", "Claude", "new"})
-	_, reversed := group_index(&p, 1, {"local", "Claude", "A"})
-	_, oversized := group_index(&p, 2, {"local", string(model[:]), "new"})
+	_, overflow := group_index(p, 2, {"local", "Claude", "new"})
+	_, reversed := group_index(p, 1, {"local", "Claude", "A"})
+	_, oversized := group_index(p, 2, {"local", string(model[:]), "new"})
 	testing.expect(t, overflow == 2 && reversed == 6 && oversized == 1)
 	testing.expect(t, p.cell_count == MAX_CELLS && p.used == 11 + MAX_CELLS * 256)
 }

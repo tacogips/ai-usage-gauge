@@ -178,6 +178,9 @@ file_state :: struct {
 	discarding:    bool,
 	ctx:           owned_codex_context,
 	quota:         Codex_Quota,
+	// Earliest quota row passed over as too far ahead of the refresh clock.
+	quota_deferred:    bool,
+	quota_deferred_at: i64,
 	counts:        Counts,
 	locals:        [dynamic]local_entry,
 	index:         [dynamic]index_slot,
@@ -220,6 +223,9 @@ Scanner :: struct {
 	zone_id:      string,
 	has_since:    bool,
 	since:        Instant,
+	// Refresh clock bounding quota rows; unbounded until set_quota_now.
+	quota_bounded: bool,
+	quota_now:     i64,
 }
 
 @(private)
@@ -430,6 +436,8 @@ copy_file_state :: proc(s: ^Scanner, b: ^bank, src: ^file_state, dst: ^file_stat
 	dst^ = {}
 	dst.source = src.source
 	dst.quota = src.quota
+	dst.quota_deferred = src.quota_deferred
+	dst.quota_deferred_at = src.quota_deferred_at
 	dst.content_epoch = src.content_epoch
 	dst.has_workspace = src.has_workspace
 	dst.since = src.since
@@ -737,7 +745,7 @@ process_row :: proc(s: ^Scanner, b: ^bank, f: ^file_state, line: string, cov: Co
 	}
 	// Codex
 	row := decode_codex(line, scratch, depth)
-	keep_latest_quota(&f.quota,row.quota)
+	admit_quota(s,f,row.quota)
 	switch row.kind {
 	case .Unrelated:
 		f.counts.unrelated += 1
@@ -1108,6 +1116,14 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 	fh: ^os.File
 	defer if fh != nil { os.close(fh) }
 
+	// A deferred row became eligible, or the stored one no longer is: only
+	// reading the file again gives the same winner as a cold scan. Decided
+	// before the open below, because an unchanged file is otherwise never opened.
+	requote := prev != nil && s.quota_bounded &&
+		(prev.quota_deferred && quota_admissible(prev.quota_deferred_at, s.quota_now) ||
+		 quota_present(prev.quota) && !quota_admissible(prev.quota.at.secs, s.quota_now))
+	if requote { decision = .Rescan }
+
 	snap := res.snap
 	if decision != .Reuse {
 		// Open the resolved canonical path once (never the raw caller path a
@@ -1124,7 +1140,7 @@ process_file :: proc(s: ^Scanner, b: ^bank, res: resolved_file, cov: Coverage, s
 		if pe == .AllocationFailure { return .AllocationFailure }
 		if pe != .None { return .Changed }
 		if snap.device != res.snap.device || snap.inode != res.snap.inode { return .Changed }
-		if prev != nil { decision = decide_checkpoint(prev, snap, res.loc, cov) }
+		if prev != nil && !requote { decision = decide_checkpoint(prev, snap, res.loc, cov) }
 	}
 
 	old_complete: u64

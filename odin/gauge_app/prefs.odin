@@ -14,7 +14,7 @@ PREFS_VERSION :: 1
 Prefs_Error :: enum u8 { None, Length, Version, Show_Cost, Cycle, Sources, Refresh, Budget }
 
 encode_prefs :: proc(s: Settings) -> (buf: [PREFS_LEN]u8, err: Prefs_Error) {
-	if s.refresh_secs < 1 || s.refresh_secs > 3600 { return {}, .Refresh }
+	if !valid_refresh_secs(s.refresh_secs) { return {}, .Refresh }
 	if s.enabled_mask == 0 || s.enabled_mask &~ u32(SRC_ALL_BITS) != 0 { return {}, .Sources }
 	if s.has_budget && (s.budget_cents < 1 || s.budget_cents > 99_999_999) { return {}, .Budget }
 	if !s.has_budget && s.budget_cents != 0 { return {}, .Budget }
@@ -35,7 +35,7 @@ decode_prefs :: proc(buf: []u8, s: ^Settings) -> Prefs_Error {
 	if buf[2] > 1 { return .Cycle }
 	if buf[3] == 0 || u32(buf[3]) &~ u32(SRC_ALL_BITS) != 0 { return .Sources }
 	refresh := u32(buf[4]) | u32(buf[5]) << 8
-	if refresh < 1 || refresh > 3600 { return .Refresh }
+	if !valid_refresh_secs(refresh) { return .Refresh }
 	cents := u32(buf[6]) | u32(buf[7]) << 8 | u32(buf[8]) << 16 | u32(buf[9]) << 24
 	if cents > 99_999_999 { return .Budget }
 	next := s^

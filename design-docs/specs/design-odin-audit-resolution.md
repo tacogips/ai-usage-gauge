@@ -227,21 +227,22 @@
 ### Tool Probes & Reproducible Verification Results
 - **Tool Versions**:
   - `quint --version` -> `0.35.0` (pinned in `mise.toml`)
-  - `/Users/taco/.local/share/mise/installs/github-leanprover-lean4/4.36.0/.mise-bins/lean --version` -> `Lean (version 4.36.0, arm64-apple-darwin24.6.0, Release)` (pinned in `mise.toml`)
+  - `"$(mise where github:leanprover/lean4)/.mise-bins/lean" --version` -> `Lean (version 4.36.0, arm64-apple-darwin24.6.0, Release)` (pinned in `mise.toml`)
 - **Generated Verification Model & Proof Paths** (under `.raven/design-check/`, gitignored):
-  - Quint model: `/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check/audit_resolution_design.qnt`
-  - Lean 4 proof: `/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check/AuditResolutionDesign.lean`
-- **Replay / Re-verification Commands**:
+  - Quint model: `.raven/design-check/audit_resolution_design.qnt`
+  - Lean 4 proof: `.raven/design-check/AuditResolutionDesign.lean`
+- **Replay / Re-verification Commands** (run from the repository root; prerequisite: the ignored model and proof files above must already have been generated locally, as they are not in a fresh checkout):
   ```sh
-  DIR="/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check"
-  cd "$DIR"
-  quint typecheck audit_resolution_design.qnt
-  quint test --backend rust --match 'Test$' audit_resolution_design.qnt
-  quint run --backend rust --invariant=safe --max-samples 200 --max-steps 40 --seed=0x1f7331 --verbosity 1 audit_resolution_design.qnt
-  lean AuditResolutionDesign.lean
+  set -eu
+  lean_bin="$(mise where github:leanprover/lean4)/.mise-bins/lean"
+  dir=".raven/design-check"
+  mise exec -- quint typecheck "$dir/audit_resolution_design.qnt"
+  mise exec -- quint test --backend rust --match 'Test$' "$dir/audit_resolution_design.qnt"
+  mise exec -- quint run --backend rust --invariant=safe --max-samples 200 --max-steps 40 --seed=0x1f7331 --verbosity 1 "$dir/audit_resolution_design.qnt"
+  "$lean_bin" "$dir/AuditResolutionDesign.lean"
   ```
   (Note: if invoked via an `elan` shim with no default toolchain instead of `mise`'s pinned `lean` binary, run `lean +leanprover/lean4:v4.36.0 AuditResolutionDesign.lean`.)
-- **Observed Results** (complete foreground logs in `/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check/{tool-versions,quint-typecheck,quint-test,quint-run,lean}.log`):
+- **Observed Results** (complete foreground logs in `.raven/design-check/{tool-versions,quint-typecheck,quint-test,quint-run,lean}.log`):
   - `quint typecheck`: exit `0`
   - `quint test --backend rust --match 'Test$'`: exit `0` (`4 passing (851ms)` — `scenarioTest`, `slotAndCutoffScenarioTest`, `changedAAllReuseRetryTest`, and `rollbackAfterQualityFailTest` covering the exact single-refresh one-`.Changed` sequence retaining A in `retryCache` with `lastRetryPayloadReadsA == 0` -> recomputing 300 -> 12:04 fast path, the `12:00 -> 12:04 (Quality) -> 12:02 (Clock pre-scan rollback, unchanged gen 2, no quota handoff) -> 12:05 (full finish)` sequence, ordinary 12:00 -> 12:02 -> 12:04 fast path, 12:00/12:01 cutoff boundaries, intervening failed projection, report-count mismatch, byte-cap fallback, cold two-file `.Changed` retry, 2-slot live & shutdown retirement, and M3/M4 fences)
   - `quint run --backend rust --invariant=safe --max-samples 200 --max-steps 40 --seed=0x1f7331 --verbosity 1`: exit `0` (`[ok] No violation found (24910ms at 8 traces/second)`, Quint reported `--seed=0x333a80`), with invariant `safe` asserting `cachedFileTokens == tokensOfFileVer(committedFileVer) and lastOkFileVer == committedFileVer` whenever `lastOkScanGen == committedScanGen` AND `rollbackCutoff >= lastOkCutoff`.
@@ -258,22 +259,23 @@
      - Independent publication & Codex cache: `Limits_Worker` publishes in every spend state without mutating `spendState` (`limitsWorkerPublish_preserves_safe_and_spend`); `cachedCodexPresent -> cachedCodexBinding == currentBinding`; same-path rotation to a quota-free file with spend `.Err` (`codex_quota_committed == true`, `quotaPresent == false`) clears cached Codex quota (`same_path_rotation_with_spend_err_clears_codex_quota`); failed/rolled-back scans (`codex_quota_committed == false`) preserve prior cache (`uncommitted_scan_preserves_codex_quota`); source-binding changes clear immediately (`changeSourcesBinding_clears_and_preserves_safe`).
   5. **Resident Drift #4 (`deferred_display`)**: `route` with `deferred_display = true` leaves `modelPrefsDirty` unchanged (`deferred_display_preserves_dirty`), while `effectiveIdleTimeout` remains `16 ms` whenever `!phaseIdle || spendBusy || limitsInFlight` and clamped in `[16, 1000] ms` when idle.
 - **Generated Verification Model & Proof Paths** (under `.raven/design-check/`, gitignored):
-  - Quint model: `/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check/wave3_handoff_design.qnt`
-  - Lean 4 proof: `/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check/Wave3HandoffDesign.lean`
-- **Replay / Re-verification Commands**:
+  - Quint model: `.raven/design-check/wave3_handoff_design.qnt`
+  - Lean 4 proof: `.raven/design-check/Wave3HandoffDesign.lean`
+- **Replay / Re-verification Commands** (run from the repository root; prerequisite: the ignored model and proof files above must already have been generated locally, as they are not in a fresh checkout):
   ```sh
-  DIR="/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check"
-  cd "$DIR"
-  quint typecheck wave3_handoff_design.qnt
-  quint test --backend rust --match 'Test$' wave3_handoff_design.qnt
-  quint run --backend rust --invariant=safe --max-samples 300 --max-steps 50 --seed=0x20261222 --verbosity 1 wave3_handoff_design.qnt
-  /Users/taco/.local/share/mise/installs/github-leanprover-lean4/4.36.0/.mise-bins/lean Wave3HandoffDesign.lean
+  set -eu
+  lean_bin="$(mise where github:leanprover/lean4)/.mise-bins/lean"
+  dir=".raven/design-check"
+  mise exec -- quint typecheck "$dir/wave3_handoff_design.qnt"
+  mise exec -- quint test --backend rust --match 'Test$' "$dir/wave3_handoff_design.qnt"
+  mise exec -- quint run --backend rust --invariant=safe --max-samples 300 --max-steps 50 --seed=0x20261222 --verbosity 1 "$dir/wave3_handoff_design.qnt"
+  "$lean_bin" "$dir/Wave3HandoffDesign.lean"
   ```
-- **Observed Results** (complete foreground logs in `/Users/taco/gits/tacogips/ai-usage-gauge/.raven/design-check/wave3b-rev3-{tool-versions,quint-typecheck,quint-test,quint-run,lean}.log` plus re-verified baseline logs `wave3b-baseline-{quint-typecheck,quint-test,lean}.log` and static-check negative-control log `wave3b-static-check-neg-control.log`):
+- **Observed Results** (complete foreground logs in `.raven/design-check/wave3b-rev3-{tool-versions,quint-typecheck,quint-test,quint-run,lean}.log` plus re-verified baseline logs `wave3b-baseline-{quint-typecheck,quint-test,lean}.log` and static-check negative-control log `wave3b-static-check-neg-control.log`):
   - `quint typecheck wave3_handoff_design.qnt`: exit `0`
   - `quint test --backend rust --match 'Test$' wave3_handoff_design.qnt`: exit `0` (`7 passing (770ms)` — `sourceSteadyNonDefaultAndFallbackTest`, `panelActiveDraftClosingSurvivesTest`, `panelOrdinaryOwningCloseClearsTest`, `panelInactiveOpenDuringClosingTest`, `hostQuotaRotationAndLimitsTest`, `limitsReadAuthorizationTest`, `limitsPublicationClockBoundaryTest`)
   - `quint run --backend rust --invariant=safe --max-samples 300 --max-steps 50 --seed=0x20261222 --verbosity 1 wave3_handoff_design.qnt`: exit `0` (`[ok] No violation found (2826ms at 106 traces/second)`, Quint reported `--seed=0x202a3cc8`)
-  - `/Users/taco/.local/share/mise/installs/github-leanprover-lean4/4.36.0/.mise-bins/lean Wave3HandoffDesign.lean` (pinned `4.36.0`): exit `0`, 26 theorems proved with zero `sorry`, zero `admit`, zero warnings, and only standard Lean kernel axioms (`propext`, `Quot.sound`, `Classical.choice` or none)
+  - `"$(mise where github:leanprover/lean4)/.mise-bins/lean" Wave3HandoffDesign.lean` (pinned `4.36.0`): exit `0`, 26 theorems proved with zero `sorry`, zero `admit`, zero warnings, and only standard Lean kernel axioms (`propext`, `Quot.sound`, `Classical.choice` or none)
   - Baseline re-verification: `quint typecheck audit_resolution_design.qnt` exit `0`, `quint test --backend rust --match 'Test$' audit_resolution_design.qnt` exit `0` (`4 passing (476ms)`), `lean AuditResolutionDesign.lean` exit `0` (zero `sorry`, zero warnings).
   - Static-check exit-status negative control (`W3-STATIC-CHECK-EXIT-STATUS`): injected `odin` stub returning `42` for `odin/dashboard_paint` returned `0` on the unguarded loop and `42` on the guarded `|| exit $?` loop under both `/bin/zsh -e` and `/bin/bash -e` (`.raven/design-check/wave3b-static-check-neg-control.log`).
 

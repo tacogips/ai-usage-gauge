@@ -41,7 +41,7 @@ validate_patch :: proc(p: Patch, configured: u32) -> Patch_Error {
 	if p.budget_set && !p.budget_clear {
 		if p.budget_cents < 1 || p.budget_cents > 99_999_999 { return .Budget }
 	}
-	if p.refresh_set && (p.refresh_secs < 1 || p.refresh_secs > 3600) { return .Interval }
+	if p.refresh_set && !valid_refresh_secs(p.refresh_secs) { return .Interval }
 	if p.enabled_set {
 		enabled := p.enabled_mask & configured
 		if enabled == 0 { return .Sources }

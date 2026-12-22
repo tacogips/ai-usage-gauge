@@ -30,6 +30,8 @@ NEW_GATES = {
     "s3_settings_return_clear", "s3_settings_return_range",
     "s3_resize_refocus_send", "s3_resize_focus_established",
     "s3_resize_focus_kept", "s3_click_wheel", "s3_click_wheel_restore",
+    "s3_pick_day_resized", "s3_day_point", "s3_day_held", "s3_day_click",
+    "s3_click_released", "s3_day_click_unchanged",
 }
 
 
@@ -39,6 +41,16 @@ class SurfaceEvidence(unittest.TestCase):
         for key in sorted(NEW_GATES):
             with self.subTest(key=key):
                 self.assertFalse(accepted(0, GOOD.replace(f"SURFACE_CHECK {key} ok=true\n", "")))
+
+    def test_failed_gates_are_not_masked(self):
+        for key in sorted(NEW_GATES):
+            with self.subTest(key=key):
+                passed = f"SURFACE_CHECK {key} ok=true\n"
+                failed = f"SURFACE_CHECK {key} ok=false\n"
+                self.assertIn(passed, GOOD)
+                self.assertFalse(accepted(0, GOOD.replace(passed, failed)))
+                self.assertFalse(accepted(0, GOOD.replace(passed, failed + passed)))
+
     def test_requires_one_real_test(self):
         self.assertTrue(accepted(0, GOOD))
         self.assertFalse(accepted(1, GOOD))
