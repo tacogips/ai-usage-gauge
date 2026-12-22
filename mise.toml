@@ -208,6 +208,14 @@ run = [
   "mise run verify:menu-usage",
   "mise run verify:chart-pan",
   "mise run verify:dashboard-surface",
+  "mise run verify:tray-model",
+  "mise run verify:tray-host",
+  "mise run verify:dashboard-paint",
+  "mise run verify:login",
+  "mise run verify:onboarding",
+  "mise run verify:settings-clarity",
+  "mise run verify:settings-persistence",
+  "python -B tests/test_lean_inventory.py",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
   ".raven/raven verify",
@@ -309,7 +317,26 @@ $r ir check-lean "$p" "$d/Core.lean"
 $r lean olean "$d/Core.lean"
 cat "$d/Core.lean" tests/usage_boundaries/Arithmetic.lean > "$d/Checked.lean"
 $r lean prove "$d/Checked.lean"
+cat "$d/Core.lean" odin/usage_windows/proofs/KernelCorrespondence.lean > "$d/Correspondence.lean"
+$r lean prove "$d/Correspondence.lean"
+$r lean prove odin/usage_windows/proofs/UsageWindowsProofs.lean
+odin test odin/usage_windows -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/usage-windows"
 '''
+
+[tasks."verify:tray-model"]
+description = "Check tray model proofs, oracle, Quint replay and memory-checked Odin tests"
+depends = ["build:port-raven"]
+run = "python -B odin/tray_model/check.py"
+
+[tasks."verify:tray-host"]
+description = "Check tray host proofs, replay and memory-checked Odin tests"
+depends = ["build:port-raven"]
+run = "python -B odin/tray_host/check.py"
+
+[tasks."verify:dashboard-paint"]
+description = "Check dashboard paint proofs, oracle, replay and memory-checked Odin tests"
+depends = ["build:port-raven"]
+run = "python -B odin/dashboard_paint/check.py"
 
 [tasks."test:usage-boundaries"]
 depends = ["builds:prepare"]
@@ -374,7 +401,7 @@ host_journeys=$(awk '/^@[(]test[)]/ { test = 1; next } test && / :: proc[(]t: [[
 case "$resident_journeys" in *,resident_app.deferred_tray_proposal_survives_resident_routing,*) ;; *,resident_app.deferred_tray_proposal_survives_resident_routing) ;; *) exit 1 ;; esac
 case "$host_journeys" in *,main.real_host_deferred_pie_proposal_reaches_app,*) ;; *,main.real_host_deferred_pie_proposal_reaches_app) ;; *) exit 1 ;; esac
 host_journeys=$(printf "%s" "$host_journeys" | sed "s/,main.real_host_deferred_pie_proposal_reaches_app//")
-odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_NAMES=resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap${resident_journeys} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
+odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap${resident_journeys} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
 for mode in none speed; do
   odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.real_host_deferred_pie_proposal_reaches_app -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/proposal-$mode" >"$d/proposal-$mode.log" 2>&1 || { cat "$d/proposal-$mode.log"; exit 1; }
   cat "$d/proposal-$mode.log"

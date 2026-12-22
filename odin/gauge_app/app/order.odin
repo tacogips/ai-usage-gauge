@@ -2,6 +2,7 @@
 package main
 
 import "core:fmt"
+import "core:sync"
 import p "core:sys/posix"
 import po "../../dashboard_scene/panel_order"
 
@@ -16,8 +17,9 @@ read_order :: proc(dir: p.FD) -> po.Order {
 	st: p.stat_t
 	if p.fstat(fd,&st) != .OK || !p.S_ISREG(st.st_mode) ||
 	   st.st_size != size_of(po.Record) || st.st_uid != p.geteuid() || st.st_nlink != 1 {return {}}
+	if st.st_mode & GROUP_OTHER_BITS != {} {return {}}
 	buf: po.Record
-	if p.read(fd,raw_data(buf[:]),len(buf)) != len(buf) {return {}}
+	if !read_full(fd,buf[:]) {return {}}
 	o,_ := po.decode(buf[:])
 	return o
 }
@@ -30,16 +32,57 @@ save_order :: proc(dir: p.FD, o: po.Order) -> bool {
 	return write_setting(dir,PANEL_FILE,buf[:])
 }
 
+GROUP_OTHER_BITS :: p.mode_t{.IRGRP,.IWGRP,.IXGRP,.IROTH,.IWOTH,.IXOTH}
+
+// Unique temporary names: process id plus a process-wide counter.
+setting_tmp_counter: u32
+
+// read_full reads exactly len(buf) bytes, resuming short reads and EINTR.
+read_full :: proc(fd: p.FD, buf: []u8) -> bool {
+	n := 0
+	for n < len(buf) {
+		count := p.read(fd,raw_data(buf[n:]),uint(len(buf)) - uint(n))
+		if count < 0 && p.get_errno() == .EINTR {continue}
+		if count <= 0 {return false}
+		n += int(count)
+	}
+	return true
+}
+
+// write_full writes all of buf, resuming short writes and EINTR.
+write_full :: proc(fd: p.FD, buf: []u8) -> bool {
+	n := 0
+	for n < len(buf) {
+		count := p.write(fd,raw_data(buf[n:]),uint(len(buf)) - uint(n))
+		if count < 0 && p.get_errno() == .EINTR {continue}
+		if count <= 0 {return false}
+		n += int(count)
+	}
+	return true
+}
+
+// write_setting replaces `file` atomically and durably: a fresh exclusive
+// temporary, a full write, fsync of the file, rename, then fsync of the
+// directory so the rename itself survives a crash.
 write_setting :: proc(dir: p.FD, file: cstring, buf: []u8) -> bool {
 	name: [96]u8
-	_ = fmt.bprintf(name[:95],".%s-%d",file,p.getpid())
-	temp := cstring(raw_data(name[:]))
-	fd := p.openat(dir,temp,{.WRONLY,.CREAT,.EXCL,.NOFOLLOW,.CLOEXEC},p.mode_t{.IRUSR,.IWUSR})
+	temp: cstring
+	fd := p.FD(-1)
+	for _ in 0 ..< 32 {
+		name = {}
+		n := sync.atomic_add(&setting_tmp_counter,1)
+		_ = fmt.bprintf(name[:95],".%s-%d-%d",file,p.getpid(),n)
+		temp = cstring(raw_data(name[:]))
+		fd = p.openat(dir,temp,{.WRONLY,.CREAT,.EXCL,.NOFOLLOW,.CLOEXEC},p.mode_t{.IRUSR,.IWUSR})
+		if fd >= 0 {break}
+		if e := p.get_errno(); e != .EEXIST && e != .EINTR {return false}
+	}
 	if fd < 0 {return false}
 	defer _ = p.unlinkat(dir,temp,{})
-	written := p.write(fd,raw_data(buf[:]),len(buf)) == len(buf) && p.fsync(fd) == .OK
+	written := write_full(fd,buf) && p.fsync(fd) == .OK
 	closed := p.close(fd) == .OK
-	return written && closed && p.renameat(dir,temp,dir,file) == .OK
+	if !(written && closed) || p.renameat(dir,temp,dir,file) != .OK {return false}
+	return p.fsync(dir) == .OK
 }
 
 sync_order :: proc(c: ^Ctx, o: po.Order) {

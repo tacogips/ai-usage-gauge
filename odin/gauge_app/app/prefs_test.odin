@@ -2,7 +2,9 @@
 #+build darwin
 package main
 
+import "core:fmt"
 import "core:os"
+import "core:sync"
 import "core:strings"
 import "core:testing"
 import p "core:sys/posix"
@@ -276,4 +278,113 @@ prefs_unreadable_record_is_protected_and_fails_visibly :: proc(t: ^testing.T) {
 	testing.expect_value(t, read_prefs(f.fd, &s), Load_Status.Unreadable)
 	buf: [1]u8
 	testing.expect_value(t, read_record(f.fd, "elsewhere", buf[:]), Load_Status.Missing)
+}
+
+// A planted temporary name never blocks a save: the unique counter moves on.
+@(test)
+prefs_write_setting_retries_past_a_planted_temporary :: proc(t: ^testing.T) {
+	f: Prefs_Fixture
+	if !prefs_fixture(t, &f) {return}
+	defer os.remove_all(f.dir)
+	defer p.close(f.fd)
+	// Plant the exact names the next two attempts would use.
+	next := sync.atomic_load(&setting_tmp_counter)
+	for i in 0 ..< u32(2) {
+		name := fmt.ctprintf(".%s-%d-%d", SETTINGS_FILE, p.getpid(), next + i)
+		fd := p.openat(f.fd, name, {.WRONLY, .CREAT, .EXCL, .CLOEXEC}, p.mode_t{.IRUSR, .IWUSR})
+		if !testing.expect(t, fd >= 0) {return}
+		p.close(fd)
+	}
+	s := gauge.default_settings(gauge.SRC_CLAUDE_BIT)
+	testing.expect(t, save_prefs(f.fd, s))
+	buf, st := prefs_bytes(f.fd)
+	testing.expect_value(t, st, Load_Status.Loaded)
+	testing.expect_value(t, buf[0], u8(gauge.PREFS_VERSION))
+	testing.expect_value(t, len(buf), 10)
+	// Version 2 is still rejected.
+	bad := buf
+	bad[0] = 2
+	testing.expect(t, write_setting(f.fd, SETTINGS_FILE, bad[:]))
+	s2 := gauge.default_settings(gauge.SRC_CLAUDE_BIT)
+	testing.expect_value(t, read_prefs(f.fd, &s2), Load_Status.Invalid)
+}
+
+@(test)
+prefs_records_readable_by_group_or_other_are_rejected :: proc(t: ^testing.T) {
+	f: Prefs_Fixture
+	if !prefs_fixture(t, &f) {return}
+	defer os.remove_all(f.dir)
+	defer p.close(f.fd)
+	s := gauge.default_settings(gauge.SRC_CLAUDE_BIT)
+	testing.expect(t, save_prefs(f.fd, s))
+	testing.expect_value(t, read_prefs(f.fd, &s), Load_Status.Loaded)
+	testing.expect_value(t, p.fchmodat(f.fd, SETTINGS_FILE, p.mode_t{.IRUSR, .IWUSR, .IRGRP, .IROTH}, {}), p.result.OK)
+	testing.expect_value(t, read_prefs(f.fd, &s), Load_Status.Invalid)
+	// An explicit save replaces it with an owner-only file.
+	testing.expect(t, save_prefs(f.fd, s))
+	testing.expect_value(t, read_prefs(f.fd, &s), Load_Status.Loaded)
+}
+
+// Adding a source auto-enables only the newly configured kind; a previously
+// configured, disabled kind stays off. The record stays 10 bytes.
+@(test)
+prefs_new_sources_are_enabled_without_reviving_disabled_ones :: proc(t: ^testing.T) {
+	f: Prefs_Fixture
+	if !prefs_fixture(t, &f) {return}
+	defer os.remove_all(f.dir)
+	defer p.close(f.fd)
+	c := prefs_ctx(t, f.fd, {})
+	defer free_ctx(c)
+	c.configured_mask = gauge.SRC_CLAUDE_BIT | gauge.SRC_CODEX_BIT
+	c.saved.enabled_mask = gauge.SRC_CLAUDE_BIT // Codex configured but disabled
+	grown := c.configured_mask | gauge.SRC_AGY_BIT
+	testing.expect(t, enable_new_sources(c, grown))
+	testing.expect_value(t, c.saved.enabled_mask, gauge.SRC_CLAUDE_BIT | gauge.SRC_AGY_BIT)
+	disk := gauge.default_settings(0)
+	testing.expect_value(t, read_prefs(f.fd, &disk), Load_Status.Loaded)
+	testing.expect_value(t, disk.enabled_mask, gauge.SRC_CLAUDE_BIT | gauge.SRC_AGY_BIT)
+	testing.expect_value(t, gauge.PREFS_LEN, 10)
+}
+
+@(test)
+prefs_new_sources_never_overwrite_an_unreadable_record :: proc(t: ^testing.T) {
+	f: Prefs_Fixture
+	if !prefs_fixture(t, &f) {return}
+	defer os.remove_all(f.dir)
+	defer p.close(f.fd)
+	c := prefs_ctx(t, f.fd, {})
+	defer free_ctx(c)
+	c.saved.enabled_mask = gauge.SRC_CLAUDE_BIT
+	c.prefs_blocked = true
+	testing.expect(t, !enable_new_sources(c, c.configured_mask | gauge.SRC_AGY_BIT)) // unsure
+	disk := gauge.default_settings(0)
+	testing.expect_value(t, read_prefs(f.fd, &disk), Load_Status.Missing)
+}
+
+@(test)
+host_lock_descriptors_are_close_on_exec_and_private :: proc(t: ^testing.T) {
+	parent :: #config(USAGE_STATE_DIR, "")
+	base, err := os.make_directory_temp(parent, "gauge-lock-*", context.temp_allocator)
+	if !testing.expect(t, err == nil) {return}
+	defer os.remove_all(base)
+	c := make_ctx(t)
+	defer free_ctx(c)
+	dir := strings.concatenate({base, "/state"}, context.temp_allocator)
+	busy, ok := acquire_lock(dir, c)
+	if !testing.expect(t, ok && !busy) {return}
+	defer release_lock(c)
+	for fd in ([2]p.FD{c.lock_fd, c.state_fd}) {
+		flags := p.fcntl(fd, .GETFD)
+		testing.expect(t, flags >= 0 && (flags & p.FD_CLOEXEC) != 0)
+	}
+	st: p.stat_t
+	testing.expect_value(t, p.stat(strings.clone_to_cstring(dir, context.temp_allocator), &st), p.result.OK)
+	testing.expect_value(t, st.st_mode & GROUP_OTHER_BITS, p.mode_t{})
+	// A symlinked state directory is refused.
+	link := strings.concatenate({base, "/link"}, context.temp_allocator)
+	testing.expect(t, os.symlink(dir, link) == nil)
+	c3 := make_ctx(t)
+	defer free_ctx(c3)
+	_, ok3 := acquire_lock(link, c3)
+	testing.expect(t, !ok3)
 }

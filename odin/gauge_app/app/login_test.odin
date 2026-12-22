@@ -379,3 +379,35 @@ login_decision_trace_for_model :: proc(t: ^testing.T) {
 		}
 	}
 }
+
+// sm_real must fail closed on a path that cannot fit PATH_MAX with its
+// terminator instead of resolving a truncated prefix.
+@(test)
+login_real_path_rejects_paths_that_do_not_fit :: proc(t: ^testing.T) {
+	out: [posix.PATH_MAX]u8
+	testing.expect_value(t, sm_real("/", out[:]), "/")
+	// "/" repeated resolves to "/": the (PATH_MAX-1)-byte prefix is a valid
+	// path, so silent truncation of PATH_MAX bytes would wrongly succeed.
+	slashes: [posix.PATH_MAX]u8
+	for i in 0 ..< len(slashes) { slashes[i] = '/' }
+	testing.expect_value(t, sm_real(string(slashes[:len(slashes)-1]), out[:]), "/")
+	testing.expect_value(t, sm_real(string(slashes[:]), out[:]), "") // exactly PATH_MAX bytes: fail closed
+	long: [posix.PATH_MAX]u8
+	for i in 0 ..< len(long) { long[i] = 'a' }
+	long[0] = '/'
+	testing.expect_value(t, sm_real(string(long[:]), out[:]), "") // exactly PATH_MAX bytes
+	testing.expect_value(t, sm_real(string(long[:len(long)-1]), out[:]), "") // fits, but does not exist
+	small: [16]u8
+	testing.expect_value(t, sm_real("/", small[:]), "") // output buffer too small for realpath
+}
+
+// set reports On but the independent readback is Off: unconfirmed, and the
+// outcome carries the readback.
+@(test)
+login_adapter_readback_mismatch_is_unconfirmed_with_readback :: proc(t: ^testing.T) {
+	f := Fake_Launch{get_value = .Off, set_value = .On}
+	out := login_request(gauge.Launch_Adapter{get = fake_launch_get, set = fake_launch_set, ctx = &f}, false, true)
+	testing.expect_value(t, out.kind, Login_Outcome_Kind.Unconfirmed)
+	testing.expect_value(t, out.login, gauge.Launch_Login.Off)
+	testing.expect_value(t, f.set_calls, 1)
+}

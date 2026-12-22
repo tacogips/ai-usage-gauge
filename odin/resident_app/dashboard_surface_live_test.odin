@@ -55,7 +55,8 @@ Surface_Ctx :: struct {
 	iso_turns:    int,
 	settings_base_clears: u64,
 	day_clicked:  bool,
-	day_index:    i64,
+	day_turns:    int,
+	day_index:   i64,
 	pin_before:   i64,
 }
 
@@ -972,8 +973,12 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 						fmt.printfln("SURFACE_EVIDENCE s3 day_click index=%d pin_before=%d x=%v y=%v", chosen, c.pin_before, cx, cy)
 					}
 					c.day_clicked = true
+					c.day_turns = 0
 					c.base_seq = v.draw_sequence
-				} else if surface_settled_newer(c, v) {
+				} else if c.day_turns += 1; c.day_turns >= 10 && frame_done(v) {
+					// A no-op click is suppressed by render_equal and may
+					// produce no redraw; synchronize on bounded live pumps
+					// (like gap_turns/iso_turns), not a newer draw.
 					if obs, ook := test_scene_observe(); ook {
 						surface_check(c, obs.state.pin == c.pin_before && !obs.state.chart.held && obs.state.hover.kind == .None, "s3_click_released")
 						x, y, found := test_scene_target_point(dst.Target{.Day, c.day_index, .Cost})

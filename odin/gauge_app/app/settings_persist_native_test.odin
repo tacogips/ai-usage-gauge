@@ -7,6 +7,7 @@ import "core:os"
 import "core:testing"
 import p "core:sys/posix"
 import win "gekko:window"
+import ds "../../dashboard_scene"
 import ra "../../resident_app"
 import gauge ".."
 
@@ -295,7 +296,14 @@ settings_persist_native_window :: proc(t: ^testing.T) {
 	panel.login = u8(c.state.settings.login)
 	session: ra.Budget_Fixture_Session
 	defer ra.budget_fixture_session_release(&session)
-	// The first snapshot is admitted by the resident application itself, as ra.run does.
+	// The fixture session release does not drop the source the resident scope
+	// admitted for the accepted snapshot (resident_app is frozen for this plan);
+	// release it here so the memory-checked run reports only this test's leaks.
+	defer if session.initialized && session.state.scope.has_admitted_source {
+		ds.source_destroy(&session.state.scope.admitted_source)
+		session.state.scope.admitted_source, session.state.scope.has_admitted_source = {}, false
+	}
+// The first snapshot is admitted by the resident application itself, as ra.run does.
 	if !testing.expect(t, ra.budget_fixture_session_init(&session, panel, 1, false, &c.banks[0].snap), "native fixture preparation failed") {return}
 	f := Persist_Fixture{c = c, session = &session, t = t, fd = c.state_fd}
 	result := ra.budget_fixture_attempt(&session, persist_driver, &f)

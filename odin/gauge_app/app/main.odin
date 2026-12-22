@@ -95,6 +95,17 @@ Ctx :: struct {
 	usage_blocked:   bool, // unreadable record: never blindly overwritten
 	prefs_blocked:   bool,
 	edit_ok:         bool, // outcome of the latest Edit_* do_step
+	// Off-UI limits reader and its main-thread cache. The cache keeps raw
+	// per-provider observations; every publication reprojects them against
+	// the live clock (W3-LIMITS-PUBLICATION-CLOCK).
+	limits_worker:       Limits_Worker,
+	cached_limits:       Limits_Result,
+	limits_minute:       i64,
+	// Committed Codex log quota (and the binding it was scanned under).
+	cached_codex_quota:   gauge.Codex_Quota,
+	cached_codex_binding: u64,
+	seen_attempt:        u64,
+	fatal:               string, // static reason for an internal fatal stop
 }
 
 now_mono_secs :: proc() -> i64 {
@@ -143,6 +154,9 @@ binding_key_now :: proc(c: ^Ctx) -> u64 {
 }
 
 execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
+	// Slot ownership first: promote the accepted slot, release the old one,
+	// strictly before any queued redispatch can lend a slot.
+	gauge.worker_settle(&c.worker, eff)
 	if eff.signal_stop {
 		gauge.signal_stop(&c.worker)
 	}
@@ -150,14 +164,12 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 		gauge.clear_stop(&c.worker)
 		job := eff.dispatch_job
 		job.history_days = c.history_days
-		// Automatic sessions re-verify the enabled selected files and the
-		// approved limits before any content is consumed. A substitution
-		// completes the job as an error without starting the worker.
-		if c.automatic && ob.recheck_config(c.session, &c.cfg, job.enabled_mask, c.allocator) != .None {
-			c.synth_pending = true
-			c.synth_id, c.synth_epoch = job.id, job.epoch
-		} else if !gauge.dispatch(&c.worker, job) {
+		// Automatic sessions re-verify the enabled selected files before any
+		// content is consumed; that recheck runs on the worker thread
+		// (c.worker.recheck), never here.
+		if !gauge.dispatch(&c.worker, job) {
 			// Slot busy is a coordinator bug; fail closed via quit.
+			c.fatal = "refresh worker slot unavailable"
 			c.want_quit = true
 		}
 	}
@@ -171,7 +183,11 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 
 do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	ev := ev_in
-	ev.binding_key = binding_key_now(c)
+	// The binding hash is only needed by events that can dispatch.
+	#partial switch ev.kind {
+	case .Start, .Due, .Refresh, .Edit_Query: ev.binding_key = binding_key_now(c)
+	case .Complete: if c.state.pending { ev.binding_key = binding_key_now(c) }
+	}
 	// Explicit user-driven lifecycle progress clears transient
 	// launch feedback before the transition (B2).
 	if ev.kind == .Refresh || ev.kind == .Edit_Query || ev.kind == .Cancel {
@@ -194,8 +210,16 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 			ev.binding_key = gauge.binding_key_for(&c.cfg,ev.patch.enabled_mask & ev.configured & gauge.SRC_ALL_BITS)
 		}
 	}
-	st, eff := gauge.step(c.state, ev)
-	if is_edit {
+	if !is_edit {
+		eff := gauge.step_ptr(&c.state, &ev)
+		finish_step(c, ev, eff)
+		return eff
+	}
+	// Edits step a local candidate: c.state stays intact until the record is
+	// committed (commit-before-apply).
+	st := c.state
+	eff := gauge.step_ptr(&st, &ev)
+	{
 		if st.stopping && !c.state.stopping {
 			c.state = st
 			execute_effects(c, eff)
@@ -211,7 +235,20 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 		c.saved = saved_next
 		c.edit_ok = true
 	}
+	old_mask := c.state.settings.enabled_mask
 	c.state = st
+	if st.settings.enabled_mask != old_mask {
+		// The committed log quota belongs to the old source selection.
+		c.cached_codex_quota = {}
+		c.cached_codex_binding = 0
+	}
+	finish_step(c, ev, eff)
+	// A display edit may rewrite the limits file: reread off the UI thread.
+	limits_worker_request(&c.limits_worker)
+	return eff
+}
+
+finish_step :: proc(c: ^Ctx, ev: gauge.Event, eff: gauge.Effects) {
 	execute_effects(c, eff)
 	// A completion that actually publishes (Ready/Error) is also
 	// lifecycle progress: the transient warning must not wedge the
@@ -219,12 +256,18 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	if ev.kind == .Complete && eff.publish != gauge.Publish_Kind.None {
 		clear_ctx_feedback(c)
 	}
-	return eff
 }
 
 // build_snapshot fills bank `idx` (never the accepted or outstanding bank)
-// from coordinator state at `revision`.
+// from coordinator state at `revision`. Provider quotas are published in
+// every spend state from in-memory caches, against the live clock.
 build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
+	if !build_spend_snapshot(c, idx, revision) { return false }
+	publish_limits(c, &c.banks[idx], ctx_now_secs(c))
+	return true
+}
+
+build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	b := &c.banks[idx]
 	bank_free(b, c.allocator)
 	s := &c.state
@@ -299,7 +342,7 @@ build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 			tray.error.present = true
 			tray.error.value = b.snap.reason
 		}
-		if !fill_ready(c, b, &s.last_projection) { return false }
+		if !fill_ready(c, b, s.last_projection) { return false }
 	}
 	return true
 }
@@ -317,9 +360,7 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	tray := &b.snap.tray
 	tray.now.secs = proj.now_secs
 	tray.now.nanos = proj.now_nanos
-	tray.now_offset = 0
-	load_limits(c, b, proj.now_secs)
-	merge_codex(b,proj.codex_quota,proj.now_secs)
+	tray.now_offset = local_offset(proj.now_secs)
 	if proj.has_spend {
 		tray.sample.present = true
 		set_decimal(&tray.sample.spend, proj.spend.mag, proj.spend.scale, proj.spend.neg)
@@ -415,7 +456,7 @@ panel_to_resident :: proc(p: ^gauge.Panel_State, in_flight: bool, configured_mas
 	return out
 }
 
-apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
+apply_intent :: proc(c: ^Ctx, intent: tm.Intent, v: ra.View = {}) {
 	s := &c.state
 	if intent.deferred_display {
 		s := c.state.settings
@@ -450,7 +491,12 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 		if seen := login_observe_adapter(c.launch); seen != s.settings.login {
 			_ = do_step(c, gauge.Event{kind = .Edit_Display, patch = gauge.Patch{login_set = true, login = seen}, configured = c.configured_mask})
 		}
-		gauge.panel_open(&c.panel, s.settings)
+		// An already-active panel keeps its unapplied draft.
+		_ = gauge.panel_open_or_refresh(&c.panel, s.settings)
+		// Without a Live owner the panel is detached from any closing
+		// attempt so windowClosed cannot wipe it; the next Live attempt
+		// claims it (W3-PANEL-CLOSING-ACTIVE).
+		c.panel_attempt = v.attempt if v.phase == .Live else 0
 		if c.feedback_len > 0 { gauge.panel_set_feedback(&c.panel, ctx_feedback(c)) }
 		c.open_requested = true
 	case .SetLaunchAtLogin:
@@ -501,7 +547,7 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent) {
 }
 
 apply_panel_key :: proc(c: ^Ctx, key: ra.Panel_Key) {
- defer if !c.panel.active { c.usage_open = false; c.usage_focus = 0 }
+ defer if !c.panel.active { c.usage_open = false; c.usage_focus = 0; c.panel_attempt = 0 }
  if !c.usage_open {
   if key.kind == .Pointer { c.usage_focus = 0 }
   if key.kind == .Tab && c.panel.focus == .Back && c.usage_focus == 0 { c.usage_focus = ra.USAGE_TAB; return }
@@ -613,6 +659,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 
 	if v.quitting && !c.quit_sent {
 		c.quit_sent = true
+		gauge.signal_stop(&c.worker)
 		_ = do_step(c, gauge.Event{kind = .Quit})
 	}
 
@@ -636,6 +683,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			_ = do_step(c, gauge.Event{kind = .Reject, revision = rev})
 		} else {
 			// Any other accepted revision is a protocol fault (B6).
+			c.fatal = "window revision protocol fault"
 			_ = do_step(c, gauge.Event{kind = .Quit})
 		}
 	}
@@ -645,8 +693,9 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	// draft is dropped so reopening shows the dashboard, not stale
 	// settings (B3). A fresh OpenSettings in this same turn (open_requested
 	// after intents below reopens) is preserved by re-recording attempt.
-	if c.panel.active && (c.panel_attempt != 0 || v.closed_attempt != 0) {
-		if v.closed_attempt != 0 || v.phase != .Live || (v.attempt != 0 && v.attempt != c.panel_attempt) {
+	if c.panel.active && c.panel_attempt != 0 {
+		owner_closed := v.closed_attempt != 0 && v.closed_attempt == c.panel_attempt
+		if owner_closed || v.phase == .Idle || (v.phase == .Live && v.attempt != 0 && v.attempt != c.panel_attempt) {
 			c.panel = {}
 			c.usage_open = false
 			c.usage_focus = 0
@@ -665,10 +714,20 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	general_before_intents := general_sig(c.state.settings)
 	for i in 0 ..< c.pending_n {
         if c.pending[i].kind == .SetPieMask || c.pending[i].kind == .SetRatioMask || c.pending[i].kind == .SetBudgetDisplay { c.interaction_epoch += 1 }
-		apply_intent(c, c.pending[i])
+		apply_intent(c, c.pending[i], v)
 	}
 	c.pending_n = 0
 	fixture_step(c)
+
+	// A fresh window starts at the latest day.
+	if v.phase == .Live && v.attempt != 0 && v.attempt != c.seen_attempt {
+		c.seen_attempt = v.attempt
+		if c.history_days != 0 && !c.want_quit && !v.quitting {
+			c.history_days = 0
+			if c.state.busy { gauge.signal_stop(&c.worker) }
+			_ = do_step(c,gauge.Event{kind=.Refresh})
+		}
+	}
 
 	if !c.panel.active && !c.want_quit && !v.quitting {
 		lag := c.history_days
@@ -678,12 +737,15 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 		if lag != c.history_days && lag <= gauge.MAX_HISTORY {
 			c.history_days = lag
+			// The running scan is superseded: stop it quietly; its canceled
+			// completion never changes the display.
+			if c.state.busy { gauge.signal_stop(&c.worker) }
 			_ = do_step(c,gauge.Event{kind=.Refresh})
 		}
 		switch v.toolbar {
 		case .None, .Group, .Previous, .Next, .Latest:
-		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
-		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh})
+		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
+		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh}, v)
 		}
 	}
 
@@ -731,12 +793,27 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	// Worker completion: poll only, never wait.
 	if gauge.completion_ready(&c.worker) {
 		if res, got := gauge.take_completion(&c.worker); got {
+			adopt_codex_quota(c, res)
 			// A newer period request may be waiting in the single worker slot.
-			if res.outcome == .Ok && res.projection.history_days != c.history_days && c.state.pending {
+			if res.outcome == .Ok && res.projection != nil && res.projection.history_days != c.history_days && c.state.pending {
 				res.outcome = .Canceled
 			}
 			_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
 		}
+	}
+
+	// Off-UI limits reads: adopt a finished result; republish on change and on
+	// every minute boundary (countdowns and staleness follow the live clock).
+	if lres, got := limits_worker_take(&c.limits_worker); got {
+		if lres != c.cached_limits { c.publish_pending = true }
+		c.cached_limits = lres
+	}
+	if now := ctx_now_secs(c); now / 60 != c.limits_minute {
+		if c.limits_minute != 0 {
+			limits_worker_request(&c.limits_worker)
+			if c.cached_limits.valid || c.cached_codex_quota.weekly.present || c.cached_codex_quota.five_hour.present { c.publish_pending = true }
+		}
+		c.limits_minute = now / 60
 	}
 
 	if c.sources_request {
@@ -752,11 +829,12 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			switch c.cfg.launch_mode {
 			case .Menu_Only:
 			case .Dashboard: c.open_requested = true
-			case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings})
-			case .Menu_Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}); c.usage_open = true
+			case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
+			case .Menu_Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}, v); c.usage_open = true
 			}
 		}
 		c.start_sent = true
+		limits_worker_request(&c.limits_worker)
 		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
 	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
 		_ = do_step(c, gauge.Event{kind = .Due, now_mono = now_mono_secs()})
@@ -792,10 +870,12 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 					out.replacement = &c.banks[idx].snap
 				} else {
 					bank_free(&c.banks[idx], c.allocator)
+					c.fatal = "snapshot offer was refused"
 					c.want_quit = true
 				}
 			} else {
 				bank_free(&c.banks[idx], c.allocator)
+				c.fatal = "snapshot could not be built"
 				c.want_quit = true
 			}
 		}
@@ -824,7 +904,38 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
 	if c.state.settings.cost_only {out.panel.usage[2] &~= tm.BUDGET_BIT}
+	out.idle_timeout_ms = idle_timeout_ms(c, v)
 	return out
+}
+
+// Committed Codex log quota handoff: any live, uncanceled, current-epoch
+// completion under the current binding replaces the cache, present or empty,
+// whatever the spend outcome. Failed, canceled, stale or foreign-binding
+// completions leave the cache untouched.
+adopt_codex_quota :: proc(c: ^Ctx, res: gauge.Result) {
+	st := &c.state
+	live := st.busy && !st.canceled && !st.stopping && res.id == st.issued_job &&
+		res.epoch == st.running_epoch && res.epoch == st.settings_epoch
+	if live && res.codex_quota_committed && res.codex_binding_key == binding_key_now(c) {
+		c.cached_codex_quota = res.codex_quota
+		c.cached_codex_binding = res.codex_binding_key
+		c.publish_pending = true
+	}
+}
+
+// Longest sleep the next pump may take. Zero (the 16 ms floor) whenever any
+// work is active or queued; only a fully idle app sleeps until the next
+// refresh or minute boundary, clamped to [16, 1000] ms.
+idle_timeout_ms :: proc(c: ^Ctx, v: ra.View) -> u32 {
+	if v.phase != .Idle || c.state.busy || limits_worker_in_flight(&c.limits_worker) { return 0 }
+	if c.publish_pending || c.open_requested || c.want_quit || c.pending_n != 0 || c.sources_request || c.synth_pending { return 0 }
+	ms := i64(1000)
+	if c.state.deadline_secs != 0 {
+		ms = min(ms, (c.state.deadline_secs - now_mono_secs()) * 1000)
+	}
+	now := ctx_now_secs(c)
+	ms = min(ms, (60 - now % 60) * 1000)
+	return u32(clamp(ms, 16, 1000))
 }
 
 app_action :: proc(intent: tm.Intent, user: rawptr) {
@@ -841,19 +952,28 @@ app_action :: proc(intent: tm.Intent, user: rawptr) {
 	c.pending_n += 1
 }
 
+// Lightweight quit hook: cancel an in-flight scan as soon as the app is
+// quitting instead of waiting for the next ordinary turn.
 app_observe :: proc(ev: ra.Event, user: rawptr) {
-	_ = ev
-	_ = user
+	c := (^Ctx)(user)
+	if ev.view.quitting { gauge.signal_stop(&c.worker) }
+}
+
+// Worker-side config recheck for automatic sessions (off the UI thread).
+worker_recheck :: proc(ctx: rawptr, enabled_mask: u32, scratch: mem.Allocator) -> bool {
+	c := (^Ctx)(ctx)
+	return ob.recheck_config(c.session, &c.cfg, enabled_mask, scratch) == .None
 }
 
 // ---- state-directory lock ---------------------------------------------------
 
 acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
-	_, pre_err := os.lstat(state_dir, context.temp_allocator)
-	existed := pre_err == nil
-	if err := os.make_directory_all(state_dir); err != nil && err != .Exist { return false, false }
+	// A missing directory is created owner-only in one step, so there is no
+	// window where it exists with looser bits.
+	private := os.Permissions{.Read_User, .Write_User, .Execute_User}
+	if err := os.make_directory_all(state_dir, private); err != nil && err != .Exist { return false, false }
 	dir_c := strings.clone_to_cstring(state_dir, context.temp_allocator)
-	dir_fd := posix.open(dir_c, {.DIRECTORY, .NOFOLLOW})
+	dir_fd := posix.open(dir_c, {.DIRECTORY, .NOFOLLOW, .CLOEXEC})
 	if dir_fd < 0 { return false, false }
 	keep_dir := false
 	defer if !keep_dir {_ = posix.close(dir_fd)}
@@ -867,15 +987,11 @@ acquire_lock :: proc(state_dir: string, c: ^Ctx) -> (busy: bool, ok: bool) {
 		if !is_dir { return false, false }
 		group_other: posix.mode_t = {.IRGRP, .IWGRP, .IXGRP, .IROTH, .IWOTH, .IXOTH}
 		if u32(st.st_uid) != u32(posix.geteuid()) { return false, false }
-		if !existed {
-			if posix.fchmod(dir_fd, posix.mode_t{.IRUSR, .IWUSR, .IXUSR}) != .OK { return false, false }
-		} else {
 			if st.st_mode & group_other != {} { return false, false }
 			if .IWUSR not_in st.st_mode { return false, false }
-		}
 	}
 	name_c := strings.clone_to_cstring("gauge.lock", context.temp_allocator)
-	fd := posix.openat(dir_fd, name_c, {.RDWR, .CREAT, .NOFOLLOW}, posix.mode_t{.IRUSR, .IWUSR})
+	fd := posix.openat(dir_fd, name_c, {.RDWR, .CREAT, .NOFOLLOW, .CLOEXEC}, posix.mode_t{.IRUSR, .IWUSR})
 	if fd < 0 { return false, false }
 	// Regular, owner-only, single-link, owned by the effective user.
 	{
@@ -927,7 +1043,13 @@ release_lock :: proc(c: ^Ctx) {
 
 // ---- entry ------------------------------------------------------------------
 
+// Leak tracking is a debug/test aid; production (-o:speed) runs without it.
+TRACK_MEMORY :: #config(GAUGE_TRACK_MEMORY, ODIN_DEBUG || ODIN_TEST)
+
 main :: proc() {
+	when !TRACK_MEMORY {
+		os.exit(run_app(context.allocator))
+	}
 	track: mem.Tracking_Allocator
 	mem.tracking_allocator_init(&track, context.allocator)
 	allocator := mem.tracking_allocator(&track)
@@ -1080,6 +1202,10 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		return 1
 	}
 	defer gauge.destroy_worker(&ctx.worker)
+	if ctx.automatic {
+		ctx.worker.recheck = worker_recheck
+		ctx.worker.recheck_ctx = ctx
+	}
 
 	if ctx.automatic {
 		// The session already holds the lease and a verified private
@@ -1106,6 +1232,12 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		fmt.eprintfln("gauge: worker start failed")
 		return 1
 	}
+	if !limits_worker_start(ctx) {
+		fmt.eprintfln("gauge: limits reader start failed")
+		return 1
+	}
+	// Joined before the worker, banks, config, session and lock go away.
+	defer limits_worker_stop(&ctx.limits_worker)
 
 	rep := ra.run(ra.Config{
 		defer_display = true,
@@ -1124,7 +1256,13 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 	// the free_banks defer and the lock last (N3).
 	gauge.signal_stop(&ctx.worker)
 	gauge.stop_worker(&ctx.worker)
+	limits_worker_stop(&ctx.limits_worker)
 	_, _ = gauge.take_completion(&ctx.worker)
+
+	if ctx.fatal != "" {
+		fmt.eprintfln("gauge: fatal: %s", ctx.fatal)
+		return 1
+	}
 
 	clean := rep.severity == .Clean || rep.severity == .Recovered
 	if !clean {

@@ -77,11 +77,17 @@ finder_default_limits_path_never_authorizes_a_read :: proc(t: ^testing.T) {
 	defer free_ctx(c)
 	c.cfg.rate_limits = strings.concatenate({dir, "/rate-limits.json"}, context.temp_allocator)
 	b: Bank
-	// Same readable file; only the explicit authorization differs.
-	load_limits(c, &b, 0)
+	c.worker.fixed_now, c.worker.fixed_secs = true, 0
+	// Same readable file; only the explicit authorization differs. Both runs
+	// go through the production Limits_Worker request/completion/publication.
+	testing.expect(t, limits_roundtrip(c))
+	testing.expect(t, !c.cached_limits.valid)
+	publish_limits(c, &b, ctx_now_secs(c))
 	testing.expect(t, !b.snap.tray.response_present)
 	c.cfg.limits_explicit = true
-	load_limits(c, &b, 0)
+	testing.expect(t, limits_roundtrip(c))
+	testing.expect(t, c.cached_limits.valid)
+	publish_limits(c, &b, ctx_now_secs(c))
 	testing.expect(t, b.snap.tray.response_present)
 }
 

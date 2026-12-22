@@ -5,6 +5,7 @@ package main
 import "core:mem"
 import "core:strings"
 import "core:testing"
+import "core:time"
 import gauge ".."
 import ra "../../resident_app"
 import tm "../../tray_model"
@@ -26,6 +27,7 @@ make_ctx :: proc(t: ^testing.T) -> ^Ctx {
 }
 
 free_ctx :: proc(c: ^Ctx) {
+	limits_worker_stop(&c.limits_worker)
 	gauge.destroy_worker(&c.worker)
 	free(c, context.allocator)
 }
@@ -109,8 +111,8 @@ intent_panel_draft_discarded_on_close_and_attempt_advance :: proc(t: ^testing.T)
 	gauge.panel_set_feedback(&c.panel, "draft-marker")
 	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
 	testing.expect(t, c.panel.active) // same live attempt keeps the draft
-	_ = app_next(ra.View{phase = .Closing, attempt = 7}, c)
-	testing.expect(t, !c.panel.active) // close discards it
+	_ = app_next(ra.View{phase = .Closing, attempt = 7, closed_attempt = 7}, c)
+	testing.expect(t, !c.panel.active) // the owning close discards it
 	// Reopen on a new attempt; advancing the attempt discards again.
 	apply_intent(c, tm.Intent{kind = .OpenSettings})
 	_ = app_next(ra.View{phase = .Live, attempt = 9}, c)
@@ -181,7 +183,8 @@ intent_ready_and_loading_keep_feedback_with_spend :: proc(t: ^testing.T) {
 		bank_free(&c.banks[1], c.allocator)
 		free_ctx(c)
 	}
-	proj: gauge.Projection
+	proj := new(gauge.Projection)
+	defer free(proj)
 	proj.has_spend = true
 	proj.spend.mag = 150
 	proj.spend.scale = 2
@@ -247,9 +250,12 @@ intent_launch_feedback_never_masks_real_error_and_clears :: proc(t: ^testing.T) 
 	res.id = c.state.issued_job
 	res.epoch = c.state.running_epoch
 	res.outcome = .Ok
-	res.projection.has_spend = true
-	res.projection.spend.mag = 150
-	res.projection.spend.scale = 2
+	done := new(gauge.Projection)
+	defer free(done)
+	done.has_spend = true
+	done.spend.mag = 150
+	done.spend.scale = 2
+	res.projection = done
 	_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = 100})
 	testing.expect_value(t, c.feedback_len, u8(0))
 	testing.expect_value(t, c.state.status, gauge.Display_Status.Ready)
@@ -273,7 +279,7 @@ intent_reopen_during_close_shows_fresh_panel :: proc(t: ^testing.T) {
 	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
 	testing.expect(t, c.panel.active)
 	gauge.panel_set_feedback(&c.panel, "draft-marker")
-	_ = app_next(ra.View{phase = .Closing, attempt = 7}, c)
+	_ = app_next(ra.View{phase = .Closing, attempt = 7, closed_attempt = 7}, c)
 	testing.expect(t, !c.panel.active) // close discarded the draft
 	// Reopen requested while still Closing.
 	apply_intent(c, tm.Intent{kind = .OpenSettings})
@@ -381,7 +387,8 @@ intent_app_next_reject_bounded_retry_then_quit :: proc(t: ^testing.T) {
 intent_bank_allocation_failure_rejects_admission :: proc(t: ^testing.T) {
 	for budget in 0 ..< 8 {
 		c := make_ctx(t)
-		proj: gauge.Projection
+		proj := new(gauge.Projection)
+		defer free(proj)
 		proj.has_spend = true
 		proj.spend.mag = 150
 		proj.spend.scale = 2
@@ -429,7 +436,8 @@ intent_error_and_canceled_snapshots_have_absent_tray_sample :: proc(t: ^testing.
 		bank_free(&c.banks[1], c.allocator)
 		free_ctx(c)
 	}
-	proj: gauge.Projection
+	proj := new(gauge.Projection)
+	defer free(proj)
 	proj.has_spend = true
 	proj.spend.mag = 150
 	proj.spend.scale = 2
@@ -480,7 +488,8 @@ ready_bank_owns_identity_after_worker_reuse :: proc(t: ^testing.T) {
 	c := new(Ctx)
 	defer free(c)
 	c.allocator = context.allocator
-	p := &c.state.last_projection
+	p := new(gauge.Projection)
+	defer free(p)
 	p.cell_count = 1
 	p.used = 65_550
 	copy(p.pool[65_536:], "macClaudeModel")
@@ -555,4 +564,118 @@ intent_close_discards_draft_and_pending_keys :: proc(t: ^testing.T) {
 	testing.expect(t, !c.panel.active && !c.usage_open && c.usage_focus == 0)
 	testing.expect(t, !c.open_requested && c.panel_attempt == 0 && c.feedback_len == 0)
 	testing.expect(t, out.command != .Open && c.state.settings == saved)
+}
+
+// W3-PANEL-CLOSING-ACTIVE: repeated Tray > Settings while the owning window is
+// Closing detaches an already-active panel (draft intact) from the closing
+// attempt, so windowClosed cannot wipe it and the next Live attempt claims it.
+@(test)
+intent_active_settings_survives_closing_reopen_with_draft :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	apply_intent(c, tm.Intent{kind = .OpenSettings}, ra.View{phase = .Live, attempt = 7})
+	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
+	testing.expect_value(t, c.panel_attempt, u64(7))
+	c.panel.budget_edited, c.panel.budget_text[0], c.panel.budget_len = true, '7', 1
+	c.panel.budget_blank = false
+	// Closing: the repeated open detaches the panel from attempt 7.
+	apply_intent(c, tm.Intent{kind = .OpenSettings}, ra.View{phase = .Closing, attempt = 7})
+	testing.expect(t, c.panel.active)
+	testing.expect_value(t, c.panel_attempt, u64(0))
+	testing.expect(t, c.panel.budget_edited && c.panel.budget_text[0] == '7') // draft preserved
+	_ = app_next(ra.View{phase = .Closing, attempt = 7, closed_attempt = 7}, c)
+	testing.expect(t, c.panel.active && c.panel.budget_edited && c.panel.budget_text[0] == '7')
+	// The next Live attempt claims the panel with the draft intact.
+	_ = app_next(ra.View{phase = .Live, attempt = 8}, c)
+	testing.expect(t, c.panel.active && c.panel.budget_edited)
+	testing.expect_value(t, c.panel_attempt, u64(8))
+}
+
+@(test)
+intent_ordinary_owning_close_discards_panel_and_draft :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	apply_intent(c, tm.Intent{kind = .OpenSettings}, ra.View{phase = .Live, attempt = 7})
+	_ = app_next(ra.View{phase = .Live, attempt = 7}, c)
+	c.panel.budget_edited = true
+	// Bare Closing is not yet the close; the owning windowClosed is.
+	_ = app_next(ra.View{phase = .Closing, attempt = 7}, c)
+	testing.expect(t, c.panel.active)
+	_ = app_next(ra.View{phase = .Closing, attempt = 7, closed_attempt = 7}, c)
+	testing.expect(t, !c.panel.active && !c.panel.budget_edited)
+	testing.expect_value(t, c.panel_attempt, u64(0))
+}
+
+@(test)
+intent_open_settings_while_live_keeps_draft_and_attempt :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer {
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+	v := ra.View{phase = .Live, attempt = 7}
+	apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
+	_ = app_next(v, c)
+	c.panel.budget_edited = true
+	apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
+	testing.expect(t, c.panel.budget_edited)
+	testing.expect_value(t, c.panel_attempt, u64(7))
+}
+
+@(test)
+intent_panel_back_and_escape_reset_the_panel_attempt :: proc(t: ^testing.T) {
+	for key in ([2]ra.Panel_Key_Kind{.Escape, .Return}) {
+		c := make_ctx(t)
+		v := ra.View{phase = .Live, attempt = 7}
+		apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
+		_ = app_next(v, c)
+		testing.expect_value(t, c.panel_attempt, u64(7))
+		c.panel.focus = .Back
+		apply_panel_key(c, ra.Panel_Key{kind = key, submitted_draft_focus = .Back})
+		testing.expect(t, !c.panel.active)
+		testing.expect_value(t, c.panel_attempt, u64(0))
+		bank_free(&c.banks[0], c.allocator)
+		bank_free(&c.banks[1], c.allocator)
+		free_ctx(c)
+	}
+}
+
+// Adaptive pump timeout: 0 while anything is active or in flight; only a
+// fully idle app asks for a deadline-bounded [16, 1000] ms sleep.
+@(test)
+intent_idle_timeout_is_zero_when_active_and_bounded_when_idle :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer free_ctx(c)
+	c.worker.fixed_now, c.worker.fixed_secs = true, 600 + 30 // 30 s before a minute boundary
+	idle := ra.View{phase = .Idle}
+	ms := idle_timeout_ms(c, idle)
+	testing.expect(t, ms >= 16 && ms <= 1000)
+	testing.expect_value(t, idle_timeout_ms(c, ra.View{phase = .Live, attempt = 1}), u32(0))
+	testing.expect_value(t, idle_timeout_ms(c, ra.View{phase = .Closing, attempt = 1}), u32(0))
+	c.state.busy = true
+	testing.expect_value(t, idle_timeout_ms(c, idle), u32(0))
+	c.state.busy = false
+	c.worker.fixed_secs = 600 + 59 // 1 s to the boundary: bounded by it
+	testing.expect_value(t, idle_timeout_ms(c, idle), u32(1000))
+	testing.expect(t, limits_worker_start(c))
+	limits_worker_request(&c.limits_worker)
+	testing.expect_value(t, idle_timeout_ms(c, idle), u32(0)) // pending, running or unread result
+	for _ in 0 ..< 2000 {
+		if _, got := limits_worker_take(&c.limits_worker); got {break}
+		time.sleep(time.Millisecond)
+	}
+	for _ in 0 ..< 2000 {
+		if !limits_worker_in_flight(&c.limits_worker) {break}
+		time.sleep(time.Millisecond)
+	}
+	testing.expect(t, idle_timeout_ms(c, idle) > 0)
 }

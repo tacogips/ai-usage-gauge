@@ -23,7 +23,9 @@ check_observations :: proc(t: ^testing.T) {
 	c.cfg.limits_explicit = true
 	b: Bank
 	now := time.time_to_unix(time.now())
-	load_limits(c,&b,now)
+	c.cached_limits = limits_read(c)
+	c.worker.fixed_now, c.worker.fixed_secs = true, now
+	publish_limits(c,&b,now)
 	if !testing.expect(t,b.snap.tray.response_present) {return}
 	m := new(tm.Model)
 	defer free(m)

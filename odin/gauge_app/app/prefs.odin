@@ -19,8 +19,11 @@ read_record :: proc(dir: p.FD, name: cstring, buf: []u8) -> Load_Status {
 	defer p.close(fd)
 	st: p.stat_t
 	if p.fstat(fd,&st) != .OK || !p.S_ISREG(st.st_mode) || st.st_uid != p.geteuid() || st.st_nlink != 1 {return .Unreadable}
+	// A group- or other-accessible record is rejected; an explicit save
+	// replaces it with an owner-only file.
+	if st.st_mode & GROUP_OTHER_BITS != {} {return .Invalid}
 	if int(st.st_size) != len(buf) {return .Invalid}
-	if n := p.read(fd,raw_data(buf),len(buf)); n < 0 {return .Unreadable} else if n != len(buf) {return .Invalid}
+	if !read_full(fd,buf) {return .Unreadable}
 	return .Loaded
 }
 

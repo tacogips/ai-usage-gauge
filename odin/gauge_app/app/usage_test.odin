@@ -360,8 +360,15 @@ dispatched_usage_pixels :: proc(t: ^testing.T) {
 	c.cfg.limits_explicit = true
 	c.state.status = .Ready
 	c.state.has_projection = true
-	c.state.last_projection.has_spend = true
-	c.state.last_projection.spend = {mag=25, scale=1}
+	proj := new(gauge.Projection)
+	defer free(proj)
+	proj.has_spend = true
+	proj.spend = {mag=25, scale=1}
+	c.state.last_projection = proj
+	// The rate-limits file is read off the UI thread; seed the cache the
+	// reader would publish, at the fixed clock the fixture was written for.
+	c.worker.fixed_now, c.worker.fixed_secs = true, 0
+	c.cached_limits = limits_read(c)
 	c.state.settings.has_budget = true
 	c.state.settings.budget_cents = 1000
 	c.has_lock = true

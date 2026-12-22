@@ -166,10 +166,13 @@ sm_cstr :: proc(s: ^Sm_Object) -> string {
 	return string(c) if c != nil else ""
 }
 
-@(private = "file")
+@(private = "package")
 sm_real :: proc(p: string, buf: []u8) -> string {
 	tmp: [posix.PATH_MAX]u8
-	n := min(len(p), len(tmp) - 1)
+	// A path that cannot fit with its terminator fails closed; truncating it
+	// could resolve to a different file.
+	if len(p) >= len(tmp) || len(buf) < posix.PATH_MAX { return "" }
+	n := len(p)
 	copy(tmp[:n], p[:n])
 	tmp[n] = 0
 	r := posix.realpath(cstring(raw_data(tmp[:])), raw_data(buf))

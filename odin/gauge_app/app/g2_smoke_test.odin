@@ -376,9 +376,11 @@ g2_live_close_reopen_quit :: proc(t: ^testing.T) {
 	c.accepted_idx = 0
 	testing.expect(t, build_snapshot(c, 0, 1))
 	testing.expect(t, gauge.start_worker(&c.worker))
+	testing.expect(t, limits_worker_start(c))
 	defer {
 		gauge.signal_stop(&c.worker)
 		gauge.stop_worker(&c.worker)
+		limits_worker_stop(&c.limits_worker)
 		_, _ = gauge.take_completion(&c.worker)
 		for i in 0 ..< 2 { bank_free(&c.banks[i], context.allocator) }
 	}

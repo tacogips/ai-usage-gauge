@@ -29,6 +29,17 @@ stopping_turn :: proc(c: ^Ctx, v: ra.View) -> ra.Input {
 	return out
 }
 
+// enable_new_sources persists the auto-enabled source kinds. An unreadable
+// settings record is never overwritten; the caller then reports the result
+// as unconfirmed.
+enable_new_sources :: proc(c: ^Ctx, new_configured: u32) -> bool {
+	next := gauge.enable_newly_configured(c.saved, c.configured_mask, new_configured)
+	if !prefs_differ(c.saved, next) { return true }
+	if c.prefs_blocked || !save_prefs(c.state_fd, next) { return false }
+	c.saved = next
+	return true
+}
+
 handle_sources_request :: proc(c: ^Ctx, v: ra.View) {
 	// Validate the page and session again at dispatch.
 	if !c.automatic || c.session == nil || c.stopping || v.quitting || c.want_quit { return }
@@ -40,15 +51,20 @@ handle_sources_request :: proc(c: ^Ctx, v: ra.View) {
 	h := Host_Dialogs{allocator = c.allocator}
 	res := ob.change_sources(c.session, c.allocator, host_dialogs(&h))
 	host_release_pick(&h)
-	if res.session != nil && res.session != c.session { ob.session_close(res.session) }
+	// change_sources never hands back the shared session, so destroy_result
+	// releases only what the result owns.
+	defer ob.destroy_result(&res)
 	switch res.status {
 	case .Ready:
-		// The session is shared, not replaced. Only the unused replacement
-		// configuration is released; the active one stays until shutdown.
-		gauge.destroy_config(&res.config)
+		// Newly configured source kinds start enabled; previously configured,
+		// disabled kinds stay off. The 10-byte settings-v1 record is unchanged.
+		uncertain := res.durability_uncertain
+		if !enable_new_sources(c, gauge.configured_mask(&res.config)) { uncertain = true }
+		// The session is shared, not replaced; the active configuration stays
+		// until shutdown and the unused replacement is released by the defer.
 		c.stopping = true
 		c.want_quit = true
-		text := SOURCES_SAVED_UNSURE if res.durability_uncertain else SOURCES_SAVED
+		text := SOURCES_SAVED_UNSURE if uncertain else SOURCES_SAVED
 		gauge.panel_set_feedback(&c.panel, text)
 		host_notice("Gauge sources saved", text)
 	case .Cancelled:
