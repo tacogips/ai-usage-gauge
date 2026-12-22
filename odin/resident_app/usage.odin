@@ -36,14 +36,14 @@ is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_L
 
 // Right end of the "Data sources" heading row, above the sources card.
 sources_bounds :: proc(w,h: f64) -> ui.Rect {
-	if w < 300 || h < 300 {return {}}
+	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return {}}
 	l := settings_layout(w,h)
 	return {l.x+l.w-150,l.top+3*l.pitch+l.gap-24,150,22}
 }
 
 general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if id == SOURCES_CHANGE {return sources_bounds(w,h)}
-	if w < 300 || h < 300 || !is_general(id) {return {}}
+	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT || !is_general(id) {return {}}
 	l := settings_layout(w,h)
 	bw := (l.w-16)/3
 	r := ui.Rect{l.x+f32(id-GENERAL_COST)*(bw+8),l.gen,bw,34}
@@ -98,7 +98,7 @@ usage_cell :: proc(id: u8) -> (column: int, bit: u32, ok: bool) {
 }
 
 usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
-	if w < 300 || h < 300 {return {}}
+	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
 	if id == USAGE_BACK {return panel_bounds(.Back,w,h)}
 	if is_general(id) || id == SOURCES_CHANGE {return general_bounds(id,w,h)}
@@ -117,12 +117,13 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 }
 
 usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false) -> u8 {
-	if w < 300 || h < 300 {return 0}
+	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return 0}
 	for id in u8(1)..=u8(USAGE_BUDGET_PERCENT) {
 		if !open && id != USAGE_TAB {break}
 		r := usage_bounds(id,w,h)
 		if open && id == USAGE_TAB {r = settings_tab(w,h,false)}
-		if x >= f64(r.left) && x < f64(r.left+r.width) && y >= f64(r.top) && y < f64(r.top+r.height) {return id}
+		// Sum in f64: an f32 sum can round past the edge into the next cell.
+		if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
 	}
 	if !open {
 		last := u8(SOURCES_CHANGE) if sources else u8(GENERAL_LOGIN)
@@ -141,6 +142,7 @@ usage_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 }
 
 usage_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
+	if id == 0 {return false}
 	if is_general(id) || id == SOURCES_CHANGE {return general_enabled(p,id)}
 	col,bit,ok := usage_cell(id)
 	return !ok || col != 1 || p.usage[1]&bit == 0 || p.usage[1] & tm.CHART_ELIGIBLE_MASK != bit

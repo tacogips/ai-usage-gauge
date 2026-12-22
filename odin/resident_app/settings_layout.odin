@@ -36,7 +36,7 @@ settings_tab :: proc(w,h:f64,menu:bool) -> ui.Rect {
 }
 
 panel_bounds :: proc(target: Panel_Target, width,height:f64) -> ui.Rect {
-	if target == .None || width < 300 || height < 300 {return {}}
+	if target == .None || width < SETTINGS_MIN_WIDTH || height < SETTINGS_MIN_HEIGHT {return {}}
 	l := settings_layout(width,height)
 	right := l.x+l.w
 	button := min(f32(116),(l.w-16)/3)
@@ -62,10 +62,21 @@ CARD_TINT :: ui.Color{0.18,0.19,0.22,0.16}
 
 // Match the dashboard's fractional corner coverage. Bound the most
 // expensive case (all menu switches selected) even on scaled displays.
-settings_box :: proc(w: ^ui.Window, r: ui.Rect, radius: int, color: ui.Color, sc: int) -> bool {
+settings_box :: proc(w: ^ui.Window, r: ui.Rect, radius: int, color: ui.Color, sc: int, ring := false) -> bool {
 	if r.width <= 0 || r.height <= 0 {return true}
 	k := min(radius,int(r.height/2),int(r.width/2))
-	if r.height > 2*f32(k) && ui.add_decoration(w,{r.left,r.top+f32(k),r.width,r.height-2*f32(k)},.Overlay,color) != .None {return false}
+	if r.height > 2*f32(k) {
+		mid := ui.Rect{r.left,r.top+f32(k),r.width,r.height-2*f32(k)}
+		if !ring {
+			if ui.add_decoration(w,mid,.Overlay,color) != .None {return false}
+		} else {
+			// A ring sits under an inner fill inset by one point: only the two
+			// one-point side strips stay visible, so the interior is never painted.
+			side := min(f32(1),mid.width/2)
+			if ui.add_decoration(w,{mid.left,mid.top,side,mid.height},.Overlay,color) != .None {return false}
+			if ui.add_decoration(w,{mid.left+mid.width-side,mid.top,side,mid.height},.Overlay,color) != .None {return false}
+		}
+	}
 	u := 1/f32(sc)
 	for i in 0..<k*sc {
 		row,ok := ui.corner_row(k*sc,i)
@@ -85,7 +96,7 @@ settings_box :: proc(w: ^ui.Window, r: ui.Rect, radius: int, color: ui.Color, sc
 
 settings_button :: proc(w: ^ui.Window, r: ui.Rect, selected: bool, sc: int) -> bool {
 	if !selected {return settings_box(w,r,ds.BUTTON_RADIUS,ds.BUTTON,sc)}
-	return settings_box(w,r,ds.BUTTON_RADIUS+1,ds.SELECT_BORDER,sc) &&
+	return settings_box(w,r,ds.BUTTON_RADIUS+1,ds.SELECT_BORDER,sc,true) &&
 	       settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,ds.SELECT_FILL,sc)
 }
 
@@ -93,7 +104,7 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 	w := &a.settings_win
 	p := &a.panel
 	l := settings_layout(width,height)
-	if width < 300 || height < 300 {return true}
+	if width < SETTINGS_MIN_WIDTH || height < SETTINGS_MIN_HEIGHT {return true}
 	// Confine the contrast layer to the heading. Cards keep their light tint
 	// and the surrounding page remains transparent.
 	if !settings_box(w,settings_title_bounds(width,height),ds.BUTTON_RADIUS,ds.GLASS,sc) {return false}

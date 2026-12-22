@@ -121,13 +121,24 @@ viewport_ok :: proc(w, h, scale: i64) -> bool {
 	return w * scale <= MAX_AXIS && h * scale <= MAX_AXIS
 }
 
-// Exact agreement of the window's metrics with the published viewport.
+// Agreement of the window's metrics with the published viewport. The viewport
+// carries the floored logical extent; the window may report a fractional logical
+// extent (e.g. 539.5 at 2x) whose physical drawable is still integral. Scale and
+// the drawable pixels must match exactly: pixels == metric extent * scale, and
+// the floored logical extent must equal the viewport.
 @(private)
 metrics_match :: proc(w, h, scale: i64, mw, mh, ms: f64, pw, ph: int) -> bool {
-	if mw != f64(w) || mh != f64(h) || ms != f64(scale) {
+	if ms != f64(scale) || !(mw >= 1) || !(mh >= 1) {
 		return false
 	}
-	return i64(pw) == w * scale && i64(ph) == h * scale
+	// mw, mh >= 1 here, so truncation is floor.
+	if i64(mw) != w || i64(mh) != h {
+		return false
+	}
+	if pw < 1 || pw > MAX_AXIS || ph < 1 || ph > MAX_AXIS {
+		return false
+	}
+	return f64(pw) == mw * ms && f64(ph) == mh * ms
 }
 
 // ---- sequence ---------------------------------------------------------------

@@ -8,6 +8,7 @@ package resident_app
 import "core:mem"
 import "core:sync"
 import po "../dashboard_scene/panel_order"
+import ds "../dashboard_scene"
 import pol "policy"
 import th "../tray_host"
 import si "gekko:status_item"
@@ -33,6 +34,48 @@ Scope :: struct {
 	report:        Report,
 	panel_cur:     Settings_Panel,
 	have_panel:    bool,
+	// At most one admitted source built for the accepted revision, kept until the
+	// scene adopts it (apply_content), a newer revision supersedes it or the
+	// scope closes. Owned with `allocator`; release with ds.source_destroy.
+	admitted_source:     ds.Source_Data,
+	has_admitted_source: bool,
+	admitted_revision:  u64,
+	// Longest idle sleep the last `next` turn allowed; 0 unless phase is Idle.
+	next_idle_timeout_ms: u32,
+}
+
+// Releases an unconsumed admitted source.
+@(private = "package")
+drop_admitted_source :: proc(sc: ^Scope) {
+	if sc.has_admitted_source {
+		ds.source_destroy(&sc.admitted_source)
+	}
+	sc.admitted_source = {}
+	sc.has_admitted_source = false
+	sc.admitted_revision = 0
+}
+
+// Pump sleep for one ordinary turn. Only an Idle driver (no window, no worker
+// asking for 16 ms turns) may sleep longer, bounded by Gekko's maximum.
+@(private = "package")
+pump_timeout :: proc(phase: Phase, idle_timeout_ms: u32) -> u32 {
+	if phase != .Idle || idle_timeout_ms <= u32(PUMP_TIMEOUT_MS) {
+		return u32(PUMP_TIMEOUT_MS)
+	}
+	return min(idle_timeout_ms, u32(MAX_IDLE_PUMP_TIMEOUT_MS))
+}
+
+// Grouping the next Ready admission should be built for: the live dashboard's
+// own grouping, else the snapshot's opening default.
+@(private = "package")
+admission_grouping :: proc(sc: ^Scope, snap: ^Snapshot) -> ds.Grouping {
+	if a := sc.attempt; a != nil && a.scene_ready && sc.s.phase == .Live {
+		return a.grouping
+	}
+	if snap != nil {
+		return snap.source.grouping
+	}
+	return .Agents
 }
 
 // ---- reporting ---------------------------------------------------------------------
@@ -182,7 +225,7 @@ drain_hooks :: proc(sc: ^Scope) {
 }
 
 @(private = "file")
-do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool) {
+do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool, built: ^ds.Source_Data, has_built: bool) {
 	in_ := tray_input(snap, toggle)
 	rep := th.update(sc.host, &in_)
 	before := sc.s.terminal
@@ -196,9 +239,21 @@ do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool) {
 	if rep.model_accepted {
 		sc.accepted = snap^
 		sc.have_accepted = true
+		// The accepted revision changed: any earlier retained source is stale.
+		drop_admitted_source(sc)
+		if has_built {
+			sc.admitted_source = built^
+			sc.has_admitted_source = true
+			sc.admitted_revision = snap.revision
+			built^ = {}
+		}
 		inc(sc, &sc.report.accepted_updates)
 		emit(sc, .Source, .Update, .Accepted, Event{has_host = true, host = rep})
 	} else {
+		// A refused offer never disturbs the accepted revision's retained source.
+		if has_built {
+			ds.source_destroy(built)
+		}
 		inc(sc, &sc.report.rejected_updates)
 		emit(sc, .Source, .Update, .Rejected, Event{has_host = true, host = rep})
 	}
@@ -339,9 +394,13 @@ do_poll_report :: proc(sc: ^Scope, rep: th.Report) {
 	}
 	if e.notify {
 		inc(sc, &sc.report.intents)
-		// Open is coalesced by policy for an already live attempt. Front
-		// only that window, never a closing or newly queued replacement.
-		if e.intent.kind == .OpenDashboard && sc.s.phase == .Live && sc.s.request == .Open &&
+		// Open is coalesced by policy for an already live attempt, and Settings
+		// opens on it. Front only that window, never a closing or newly queued replacement.
+		// OpenSettings leaves the request untouched (Wait on an ordinary Live
+		// turn), so it fronts the window unless a close or quit is pending.
+		wants_front := (e.intent.kind == .OpenDashboard && sc.s.request == .Open) ||
+		               (e.intent.kind == .OpenSettings && sc.s.request != .Close && sc.s.request != .Quit)
+		if wants_front && sc.s.phase == .Live &&
 		   !sc.s.quitting && sc.attempt != nil && !sc.attempt.mb.closed && !sc.attempt.mb.fault {
 			_ = win.request_focus(sc.attempt.win)
 		}
@@ -354,8 +413,14 @@ do_poll_report :: proc(sc: ^Scope, rep: th.Report) {
 
 @(private = "package")
 offer :: proc(sc: ^Scope, snap: ^Snapshot) {
-	err := admit(snap, sc.allocator)
+	built, has_built, err := admit_source(snap, admission_grouping(sc, snap), sc.allocator)
 	e := feed(sc, pol.Input{op = .Offer, revision = snap.revision if snap != nil else 0, ok = err == .None})
+	if e.canceled || e.rejected || !e.update {
+		// Nothing adopts this candidate.
+		if has_built {
+			ds.source_destroy(&built)
+		}
+	}
 	if e.canceled {
 		// Quitting: the offer is dropped without being judged.
 		emit(sc, .Source, .Validate, .Canceled)
@@ -374,7 +439,7 @@ offer :: proc(sc: ^Scope, snap: ^Snapshot) {
 		return
 	}
 	if e.update {
-		do_update(sc, snap, e.toggle)
+		do_update(sc, snap, e.toggle, &built, has_built)
 	}
 }
 
@@ -425,6 +490,14 @@ panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
 	return false
 }
 
+// True when the panels differ in anything besides the in_flight flag.
+@(private = "file")
+panel_changed_except_flight :: proc(a, b: Settings_Panel) -> bool {
+	x := b
+	x.in_flight = a.in_flight
+	return panel_changed(a, x)
+}
+
 @(private = "package")
 do_next :: proc(sc: ^Scope) {
 	if sc.cfg.next == nil {
@@ -434,27 +507,35 @@ do_next :: proc(sc: ^Scope) {
 	drain_panel_keys(sc, &v)
 	sc.closed_attempt = 0
 	in_ := sc.cfg.next(v, sc.cfg.user)
+	sc.next_idle_timeout_ms = 0
+	if sc.s.phase == .Idle && in_.command == .None {
+		sc.next_idle_timeout_ms = in_.idle_timeout_ms
+	}
 	if in_.panel_present {
 		changed := !sc.have_panel || panel_changed(sc.panel_cur, in_.panel)
 		sc.panel_cur = in_.panel
 		sc.have_panel = true
 		if a := sc.attempt; a != nil {
+			// An in_flight flip alone is invisible while Settings is inactive.
 			was := panel_changed(a.panel, in_.panel) || !a.panel_present
-			if was { a.settings_dirty = true }
-			if was {
+			quiet := was && a.panel_present && !a.panel.active && !in_.panel.active && !panel_changed_except_flight(a.panel, in_.panel)
+			if was && !quiet { a.settings_dirty = true }
+			if was && !quiet {
                 invalidate_settings_ax(a)
 				a.usage_pressed = 0
 				a.tool_pressed = .None
 				a.settings_pressed = .None
 				a.settings_visible = false
 				a.settings_candidate = {}
+				a.mb.panel_keys = {}
 				a.mb.panel_key_count = 0
+				a.mb.panel_overflow = false
 			}
 			a.panel = in_.panel
 			a.panel_present = true
 			// Finding 4: request display on settings changes only in the
 			// gated live state.
-			if (changed || was) && sc.s.phase == .Live && a.win != nil && !a.mb.closed && !sc.s.quitting {
+			if (changed || was) && !quiet && sc.s.phase == .Live && a.win != nil && !a.mb.closed && !sc.s.quitting {
 				win.request_display(a.win)
 			}
 		}
@@ -561,7 +642,7 @@ ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
 	// Flush earlier startup, draw and close records before any latched stop is acted on.
 	drain_hooks(sc)
 	if !sc.s.quitting {
-		status, res := si.pump_once(PUMP_TIMEOUT_MS)
+		status, res := si.pump_once(int(pump_timeout(sc.s.phase, sc.next_idle_timeout_ms)))
 		inc(sc, &sc.report.pumps)
 		// Hook facts from the pump are delivered in order before the pump result.
 		drain_hooks(sc)
@@ -672,6 +753,7 @@ close_scope :: proc(sc: ^Scope, r: win.Result, driver_ran: bool) -> Report {
 		}
 		break
 	}
+	drop_admitted_source(sc)
 	rep := finalize(sc)
 	if sc.s.phase == .Done && rep.cleanup_complete {
 		if sc.host != nil {
@@ -704,7 +786,9 @@ run :: proc(cfg: Config) -> (rep: Report) {
 		rep.first_terminal = rep.first_error
 		return
 	}
-	if e := admit(cfg.initial, cfg.allocator); e != .None {
+	initial_built, has_initial, ierr := admit_source(cfg.initial, cfg.initial.source.grouping, cfg.allocator)
+	defer if has_initial {ds.source_destroy(&initial_built)}
+	if e := ierr; e != .None {
 		rep.severity = .Fatal
 		rep.first_error = Failure{code = e, stage = .Validate, revision = cfg.initial.revision}
 		rep.first_terminal = rep.first_error
@@ -762,7 +846,8 @@ run :: proc(cfg: Config) -> (rep: Report) {
 	result: win.Result
 	startup_ok := false
 	if e := feed(sc, pol.Input{op = .Offer, revision = cfg.initial.revision, ok = true}); e.update {
-		do_update(sc, cfg.initial, false)
+		do_update(sc, cfg.initial, false, &initial_built, has_initial)
+		has_initial = false
 		startup_ok = sc.s.accepted == cfg.initial.revision && !sc.s.quitting
 		if !startup_ok {
 			fail(sc, Failure{code = .Invalid_Snapshot, stage = .Update, revision = cfg.initial.revision}, true)

@@ -93,13 +93,13 @@ budget_accessibility_identity_tracks_enabled_and_visibility :: proc(t: ^testing.
 
 @(test)
 budget_targets_have_half_open_hit_boundaries :: proc(t: ^testing.T) {
-	for size in ([2][2]f64{{300, 300}, {800, 720}}) {
+	for size in ([2][2]f64{{300, 320}, {800, 720}}) {
 		for id in ([2]u8{USAGE_BUDGET_ICON, USAGE_BUDGET_PERCENT}) {
 			r := usage_bounds(id, size[0], size[1])
 			x, y := f64(r.left), f64(r.top)
 			testing.expect_value(t, usage_hit(true, size[0], size[1], x, y), id)
-			testing.expect(t, usage_hit(true, size[0], size[1], f64(r.left+r.width), y) != id)
-			testing.expect(t, usage_hit(true, size[0], size[1], x, f64(r.top+r.height)) != id)
+			testing.expect(t, usage_hit(true, size[0], size[1], f64(r.left)+f64(r.width), y) != id)
+			testing.expect(t, usage_hit(true, size[0], size[1], x, f64(r.top)+f64(r.height)) != id)
 			testing.expect(t, usage_hit(false, size[0], size[1], x, y) != id)
 		}
 	}

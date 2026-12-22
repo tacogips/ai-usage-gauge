@@ -82,6 +82,6 @@ public_limits_are_documented_constants :: proc(t: ^testing.T) {
 	testing.expect_value(t, ra.MAX_PROVIDERS, 5)
 	testing.expect_value(t, ra.MAX_COMMANDS, 5)
 	testing.expect_value(t, ra.REQUIRED_DAYS, 30)
-	testing.expect_value(t, ra.MAX_SESSIONS, 256)
+	testing.expect_value(t, ra.MAX_SESSIONS, 1024)
 	testing.expect_value(t, ra.MAX_OFFSETS, 64)
 }

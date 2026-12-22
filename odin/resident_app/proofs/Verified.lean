@@ -33,6 +33,9 @@ structure Intent where
   kind : Kind := .None
   flag : Bool := false
   mask : Nat := 0
+  /-- Mirrors `policy.Intent.deferred_display`: the host defers the display refresh,
+      so the model preference bookkeeping is not marked dirty. -/
+  deferredDisplay : Bool := false
   deriving DecidableEq, Repr, Inhabited
 
 inductive Fault where
@@ -193,7 +196,7 @@ def route (n : State) (i : Intent) : State :=
   | .None | .Refresh | .OpenSettings | .SetLaunchAtLogin => n
   | .OpenDashboard => { n with request := merge n.request .Open, modelToggle := true }
   | .ClearRefreshOverride | .SetShowCost | .SetBudgetDisplay | .SetPieMask | .SetRatioMask =>
-      { n with modelPrefsDirty := true }
+      if i.deferredDisplay then n else { n with modelPrefsDirty := true }
   | .Quit => quitS { n with trayModelClosed := true } .Tray
 
 def beginTurn (n : State) : State :=
@@ -694,6 +697,15 @@ theorem decideS_first (p : SE) (h : p.1.first ≠ .None) :
 theorem replyS_first (p : SE) (h : p.1.first ≠ .None) :
     (replyS p).1.first = p.1.first := by
   unfold replyS; split_all <;> simp_all [fatalS_first]
+
+/-- A deferred-display preference intent leaves the dirty bookkeeping untouched. -/
+theorem deferred_display_preserves_dirty (n : State) (i : Intent)
+    (hd : i.deferredDisplay = true)
+    (hk : i.kind = .ClearRefreshOverride ∨ i.kind = .SetShowCost ∨ i.kind = .SetBudgetDisplay ∨
+          i.kind = .SetPieMask ∨ i.kind = .SetRatioMask) :
+    (route n i).modelPrefsDirty = n.modelPrefsDirty := by
+  unfold route
+  rcases hk with h | h | h | h | h <;> simp [h, hd]
 
 theorem route_first (n : State) (i : Intent) (h : n.first ≠ .None) :
     (route n i).first = n.first := by

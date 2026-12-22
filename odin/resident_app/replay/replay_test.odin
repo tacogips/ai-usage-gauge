@@ -86,8 +86,8 @@ compare :: proc(want_s: pol.State, want_e: pol.Effects, got_s: pol.State, got_e:
 // ---- Lean vectors -----------------------------------------------------------------------
 
 STATE_INTS :: 36
-INPUT_INTS :: 19
-EFFECT_INTS :: 26
+INPUT_INTS :: 20
+EFFECT_INTS :: 27
 
 Ints :: struct {
 	v:   []u64,
@@ -130,7 +130,8 @@ take_intent :: proc(r: ^Ints) -> pol.Intent {
 	k := take_e(r, pol.Kind)
 	f := take_b(r)
 	m := u32(take(r, 0xFFFF_FFFF))
-	return pol.Intent{kind = k, flag = f, mask = m}
+	d := take_b(r)
+	return pol.Intent{kind = k, flag = f, mask = m, deferred_display = d}
 }
 
 parse_ints :: proc(s: string, want: int) -> (v: []u64, err: string) {

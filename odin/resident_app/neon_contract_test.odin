@@ -210,7 +210,7 @@ neon_usage_geometry_boundary :: proc(t: ^testing.T) {
    }
   }
  }
- for size in ([2][2]f64{{300,300},{480,340}}) {
+ for size in ([2][2]f64{{300,320},{480,340}}) {
   w, h := size[0], size[1]
   // The first eleven rows fit at both viewports.
   for id in u8(2)..<u8(USAGE_ALL) {
@@ -300,7 +300,7 @@ neon_ready_projection_response_and_budget :: proc(t: ^testing.T) {
  testing.expect(t, !content_has_label(ds.view(&a.sc), "31%"))
  testing.expect(t, content_has_label(ds.view(&a.sc), "Claude Code"))
  testing.expect_value(t, s.source.subscriptions.items[0].weekly_or_credit, i16(31))
- testing.expect(t, content_has_label(ds.view(&a.sc), "$2 / $10"))
+ testing.expect(t, content_has_label(ds.view(&a.sc), "$2.00 / $10"))
  s.tray.response_present = false
  s.tray.providers = nil
  testing.expect_value(t, apply_content(a, &s, sc.allocator), ds.Error.None)
@@ -356,7 +356,7 @@ neon_offer_invalid_budget_preserves_live_scene :: proc(t: ^testing.T) {
  sc.s.attached = true
  sc.s.accepted = 1
  testing.expect_value(t, apply_content(a, &prior, sc.allocator), ds.Error.None)
- testing.expect(t, content_has_label(ds.view(&a.sc), "$2 / $10"))
+ testing.expect(t, content_has_label(ds.view(&a.sc), "$2.00 / $10"))
  for invalid_limit in ([2]bool{true, false}) {
   bad := prior
   bad.revision = 2
@@ -371,6 +371,6 @@ neon_offer_invalid_budget_preserves_live_scene :: proc(t: ^testing.T) {
   testing.expect_value(t, sc.s.accepted, u64(1))
   testing.expect_value(t, sc.accepted.revision, u64(1))
   testing.expect(t, sc.attempt == a && sc.s.outstanding == 1)
-  testing.expect(t, content_has_label(ds.view(&a.sc), "$2 / $10"))
+  testing.expect(t, content_has_label(ds.view(&a.sc), "$2.00 / $10"))
  }
 }

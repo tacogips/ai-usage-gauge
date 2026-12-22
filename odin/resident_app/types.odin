@@ -27,7 +27,7 @@ MAX_ERROR_BYTES :: 4096
 MAX_LABEL_BYTES :: 256
 MAX_PATH_BYTES :: 2048
 MAX_FIELD_BYTES :: 256
-MAX_SESSIONS :: 256
+MAX_SESSIONS :: 1024
 MAX_OFFSETS :: 64
 REQUIRED_DAYS :: 30
 
@@ -36,8 +36,14 @@ WINDOW_WIDTH :: 960
 WINDOW_HEIGHT :: 720
 WINDOW_TITLE :: "Gauge"
 PUMP_TIMEOUT_MS :: 16
-MAX_QUADS :: 8192
-MAX_LABELS :: 8192
+// Upper bound for an idle pump sleep; equals Gekko status_item MAX_TIMEOUT_MS.
+MAX_IDLE_PUMP_TIMEOUT_MS :: 1000
+MAX_QUADS :: 32768
+MAX_LABELS :: 1024
+
+// Smallest settings viewport that fits every control without overlap.
+SETTINGS_MIN_WIDTH :: 300
+SETTINGS_MIN_HEIGHT :: 320
 
 Content :: enum u8 {Loading, Ready, Error}
 
@@ -193,6 +199,9 @@ Input :: struct {
 	attempt:     u64,
 	panel_present: bool,
 	panel:       Settings_Panel,
+	// Longest sleep the caller allows the next pump while the driver is Idle
+	// (no window, no worker). Zero means PUMP_TIMEOUT_MS. Ignored when not Idle.
+	idle_timeout_ms: u32,
 }
 
 Config :: struct {

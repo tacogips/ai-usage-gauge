@@ -18,7 +18,7 @@ usage_compact_legibility :: proc(t: ^testing.T) {
 	a := Attempt{settings_win_ready=true, panel=Settings_Panel{active=true,usage_open=true}}
 	ui.window_init(&a.settings_win,context.allocator)
 	defer ui.window_close(&a.settings_win)
-	for size in ([2][2]f64{{300,300},{960,720}}) {
+	for size in ([2][2]f64{{300,320},{960,720}}) {
 		w,h := size[0],size[1]
 		for locked in ([2]bool{false,true}) {
 			a.panel.usage = {0,tm.BUDGET_BIT,tm.BUDGET_BIT}
@@ -29,11 +29,11 @@ usage_compact_legibility :: proc(t: ^testing.T) {
 			labels,n := settings_labels(&a.panel,w,h,&a.panel_label_text)
 			icon,percent,feedback := false,false,false
 			for label in labels[:n] {
-				if label.text == ("Locked" if locked else "Icon") && label.clip == usage_bounds(USAGE_BUDGET_ICON,w,h) {
+				if label.text == ("Locked" if locked else "✓  On") && label.clip == usage_bounds(USAGE_BUDGET_ICON,w,h) {
 					icon = true
 					testing.expect_value(t,label.tint,ds.DIM if locked else ds.INK)
 				}
-				if label.text == "Budget %" && label.clip == usage_bounds(USAGE_BUDGET_PERCENT,w,h) {percent = true}
+				if label.text == "✓  %" && label.clip == usage_bounds(USAGE_BUDGET_PERCENT,w,h) {percent = true}
 				if label.text == "Save failed" {feedback = true}
 				// Native shaping uses the same family and point size as the painter.
 				if label.clip.top < 70 && label.text != "Save failed" {continue}

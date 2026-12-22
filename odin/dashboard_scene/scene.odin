@@ -319,6 +319,38 @@ replace_source :: proc(s: ^Scene, in_: Source_Input, scratch := context.temp_all
 	if e != .None {
 		return e
 	}
+	return source_commit(s, &fresh)
+}
+
+// Adopts a source already built with this scene's allocator (for example by the
+// resident driver's admission step). Ownership of `fresh` transfers exactly once:
+// on commit its storage moves into the scene and `fresh^` is zeroed; on any error
+// or rejection it is destroyed and zeroed. The caller never frees it afterwards.
+replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error {
+	if fresh == nil {
+		return .Malformed
+	}
+	if s == nil || !s.initialized {
+		source_destroy(fresh)
+		fresh^ = {}
+		return .Closed
+	}
+	if s.busy {
+		source_destroy(fresh)
+		fresh^ = {}
+		return .Busy
+	}
+	s.busy = true
+	defer s.busy = false
+	return source_commit(s, fresh)
+}
+
+// Shared commit path. Always consumes `fresh`: moved into the scene on success,
+// destroyed on failure. `fresh^` is zero afterwards in both cases.
+@(private)
+source_commit :: proc(s: ^Scene, fresh_in: ^Source_Data) -> (e: Error) {
+	fresh := fresh_in^
+	fresh_in^ = {}
 	cand := s.st
 	cand.subscriptions = fresh.subscriptions.count
 	res := dst.dispatch(&cand, source_info(&fresh), dst.Event{kind = .Source})

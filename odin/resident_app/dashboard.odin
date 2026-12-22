@@ -618,6 +618,20 @@ h_draw :: proc(host: ^gp.Host, w: ^win.Window, frame: win.Frame) -> bool {
 	return true
 }
 
+// Fractional macOS bounds are floored to whole logical points for the scene:
+// it only admits integral viewports, and a refused resize would close the window.
+// Never applied to a frame handed to a painter: the pixel extent must stay the
+// real drawable's.
+@(private = "package")
+floor_metrics :: proc(m: win.Metrics) -> win.Metrics {
+	r := m
+	r.width, r.height = math.floor(m.width), math.floor(m.height)
+	if r.width != m.width || r.height != m.height {
+		r.pixel_w, r.pixel_h = int(r.width * m.scale), int(r.height * m.scale)
+	}
+	return r
+}
+
 @(private = "file")
 h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	a := attempt_of(user, w)
@@ -639,9 +653,12 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	// settings page suppresses dashboard inputs, so returning via Back does
 	// not fail metrics_match in dp.draw. The settings viewport tracks the
 	// same metrics alongside it.
+	fm := floor_metrics(m)
+	// The settings page paints at the real drawable metrics; only the
+	// dashboard scene needs whole points.
 	a.settings_w, a.settings_h, a.settings_scale = m.width, m.height, m.scale
 	prior := a.mb.changed
-	out, err := ds.on_resize(&a.sc, m.width, m.height, m.scale, m.pixel_w, m.pixel_h)
+	out, err := ds.on_resize(&a.sc, fm.width, fm.height, fm.scale, fm.pixel_w, fm.pixel_h)
 	hook_outcome(a, out, err, .Resize, true)
 	// Never request display from resize: Gekko owns geometry invalidation.
 	a.mb.changed = prior
@@ -714,8 +731,8 @@ h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 	if panel_active_now(a) {
 		// A click on a submitted Settings control acts on the first press even
 		// when this window is not key; a click elsewhere is still swallowed.
-		if !settings_submitted(a) || a.settings_submitted_w < 300 || a.settings_submitted_h < 300 {return false}
-		if usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,x,y) != 0 {return true}
+		if !settings_submitted(a) || a.settings_submitted_w < SETTINGS_MIN_WIDTH || a.settings_submitted_h < SETTINGS_MIN_HEIGHT {return false}
+		if usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,x,y,a.settings_submitted_panel.sources_available) != 0 {return true}
 		return panel_target(&a.settings_submitted_panel,a.settings_submitted_w,a.settings_submitted_h,x,y) != .None
 	}
 	return ds.panel_header_at(&a.sc,x,y)
@@ -726,7 +743,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault { return }
 	if panel_active_now(a) {
-		if !settings_submitted(a) || a.settings_submitted_w < 300 || a.settings_submitted_h < 300 {
+		if !settings_submitted(a) || a.settings_submitted_w < SETTINGS_MIN_WIDTH || a.settings_submitted_h < SETTINGS_MIN_HEIGHT {
 			a.usage_pressed = 0
 			a.settings_pressed = .None
 			return
@@ -831,10 +848,22 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 		// Finding 3: decode from key_code/modifiers only; never e.event.
 		key, captured := decode_panel_key(e.key_code, e.modifiers, e.kind)
 		if !captured { return false }
-		if !settings_submitted(a) { return true }
+		if !settings_submitted(a) {
+			// Text edits typed before the first frame is submitted (or while a new
+			// one is in flight) are queued against the current panel, not lost.
+			if (key.kind == .Digit || key.kind == .Dot || key.kind == .Backspace) && a.panel_present &&
+			   !a.panel.usage_open && a.settings_w >= SETTINGS_MIN_WIDTH && a.settings_h >= SETTINGS_MIN_HEIGHT {
+				k := key
+				k.attempt, k.epoch, k.geometry = a.serial, a.panel.interaction_epoch, a.settings_geometry
+				k.usage_open, k.submitted_focus, k.submitted_draft_focus = false, a.panel.usage_focus, a.panel.focus
+				a.mb.inputs += 1
+				_ = panel_enqueue_key(&a.mb, k)
+			}
+			return true
+		}
 		// The enlarge-only frame contains no editable or activatable controls.
 		// Consume captured keys without sending them to the host's retained draft.
-		if a.settings_submitted_w < 300 || a.settings_submitted_h < 300 { return true }
+		if a.settings_submitted_w < SETTINGS_MIN_WIDTH || a.settings_submitted_h < SETTINGS_MIN_HEIGHT { return true }
 		if a.settings_submitted_panel.usage_open {
 			p := &a.settings_submitted_panel
 			// Earlier navigation in this mailbox has not reached the host yet.
@@ -869,7 +898,17 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 				// Do not activate either the old or the proposed focus in that batch.
 				if focus != p.usage_focus {return true}
 				if !usage_enabled(p, focus) {return true}
+				// A hidden (zero-bounds) control is never activated from the keyboard.
+				if r := usage_bounds(focus,a.settings_submitted_w,a.settings_submitted_h); r.width <= 0 || r.height <= 0 {return true}
 				key.usage_id = focus
+			}
+		}
+		if !a.settings_submitted_panel.usage_open && (key.kind == .Space || key.kind == .Return) {
+			// Budget & sources page: a focused General button that is hidden
+			// (zero bounds) or disabled is never activated from the keyboard.
+			if focus := a.settings_submitted_panel.usage_focus; is_general(focus) || focus == SOURCES_CHANGE {
+				r := general_bounds(focus, a.settings_submitted_w, a.settings_submitted_h)
+				if r.width <= 0 || r.height <= 0 || !usage_enabled(&a.settings_submitted_panel, focus) {return true}
 			}
 		}
 		a.mb.inputs += 1
@@ -898,10 +937,17 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 @(private = "file")
 h_focus :: proc(w: ^win.Window, user: rawptr, active: bool) {
 	a := attempt_of(user, w)
-	if a != nil && !active { a.tool_pressed = .None }
-	if a == nil || a.mb.fault || panel_active_now(a) {
+	if a != nil && !active {
+		// Focus loss ends every in-progress press, on either page.
+		a.tool_pressed = .None
+		a.usage_pressed = 0
+		a.settings_pressed = .None
+	}
+	if a == nil || a.mb.fault {
 		return
 	}
+	// Always forward activation: a window focused while Settings is active must
+	// not return to the dashboard believing it is still inactive.
 	out, err := ds.on_active(&a.sc, active)
 	hook_outcome(a, out, err, .Input)
 }
@@ -958,8 +1004,9 @@ ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping)) -> 
 			if provider.status == .Ok || provider.status == .Stale {
 				if provider.key == .Kiro {
 					c := provider.credits
-					if c.present && c.enabled && c.used.present && c.used.value >= 0 && c.used.value <= 100 {
-						item.weekly_or_credit = i16(math.round(100-c.used.value))
+					if c.present && c.enabled && c.used.present && c.used.value >= 0 && !math.is_nan(c.used.value) {
+						// Overage (> 100% used) shows 0% remaining, never a negative.
+						item.weekly_or_credit = i16(math.round(100-min(c.used.value,100)))
 					}
 				} else {
 					item.weekly_or_credit, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
@@ -976,11 +1023,36 @@ ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping)) -> 
 apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error {
 	switch s.content {
 	case .Ready:
+		if sc := a.scope; sc != nil && sc.has_admitted_source {
+			// The admitted source is valid only for the accepted revision and the
+			// grouping it was built for; anything else is stale.
+			if sc.admitted_revision == sc.accepted.revision && sc.admitted_revision == s.revision && sc.admitted_source.grouping == a.grouping {
+				// Transfer is single-use: replace_source_data consumes it either way.
+				err := ds.replace_source_data(&a.sc, &sc.admitted_source)
+				sc.admitted_source = {}
+				sc.has_admitted_source = false
+				sc.admitted_revision = 0
+				return err
+			}
+			drop_admitted_source(sc)
+		}
 		arena: mem.Dynamic_Arena
 		mem.dynamic_arena_init(&arena, allocator, allocator)
 		defer mem.dynamic_arena_destroy(&arena)
-		input := ready_projection(s, a.grouping)
-		return ds.replace_source(&a.sc, input, mem.dynamic_arena_allocator(&arena))
+		scratch := mem.dynamic_arena_allocator(&arena)
+		for {
+			input, ok := sanitized_projection(s, a.grouping, scratch)
+			if !ok {
+				return .Alloc
+			}
+			err := ds.replace_source(&a.sc, input, scratch)
+			// An unadmitted key in a non-default grouping falls back to Agents
+			// rather than failing the application and closing the window.
+			if err == .None || a.grouping == .Agents || err == .Alloc || err == .Closed || err == .Busy {
+				return err
+			}
+			a.grouping = .Agents
+		}
 	case .Loading:
 		return ds.set_status(&a.sc, .Loading, s.reason)
 	case .Error:
@@ -1032,6 +1104,7 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 		return
 	}
 	a.scene_ready = true
+	a.sc.quad_budget = MAX_QUADS
 	a.sc.st.order = sc.panel_order
 	if e := apply_content(a, &sc.accepted, sc.allocator); e != .None {
 		r = Prepare_Result{code = .Scene, scene = e}
@@ -1097,6 +1170,10 @@ release_attempt :: proc(sc: ^Scope) {
 	}
 	// Finding 1 (second half): idempotent settings-painter destroy covers
 	// unissued / init-rejected rollbacks where h_close never ran.
+	if a.ax_attached {
+		_ = ax.detach(&a.ax_bridge)
+		a.ax_attached = false
+	}
 	gp.destroy(&a.settings_painter)
 	a.settings_ready = false
 	if a.settings_win_ready {

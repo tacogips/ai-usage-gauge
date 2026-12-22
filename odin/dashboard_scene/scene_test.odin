@@ -1115,3 +1115,54 @@ resident_provider_allocation_failure :: proc(t: ^testing.T) {
 	testing.expect(t, completed)
 	testing.expect(t, failures > 1)
 }
+
+// replace_source_data commits a source built outside the scene: ownership moves
+// into the scene exactly once and the offered record is zeroed.
+@(test)
+test_replace_source_data_commit_transfers_ownership :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init(&s, 1024, 760, 1), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	fresh, berr := source_build(fixture_input(f), s.allocator, context.temp_allocator)
+	if !testing.expect_value(t, berr, Error.None) { return }
+	testing.expect(t, fresh.catalog != nil)
+	testing.expect_value(t, replace_source_data(&s, &fresh), Error.None)
+	testing.expect(t, fresh.catalog == nil && fresh.views == nil && fresh.empty == nil)
+	testing.expect(t, s.src.catalog != nil)
+	v, ok := query_view(&s, .Days30, 0)
+	testing.expect(t, ok)
+	testing.expect_value(t, usd_text(v.total.t.cost), "3.5551")
+	// A second transfer replaces the first without a leak.
+	again, aerr := source_build(fixture_input(f), s.allocator, context.temp_allocator)
+	if !testing.expect_value(t, aerr, Error.None) { return }
+	testing.expect_value(t, replace_source_data(&s, &again), Error.None)
+	testing.expect(t, again.catalog == nil)
+}
+
+// A refused transfer destroys the offered source; the leak-checking test
+// allocator proves nothing is left behind.
+@(test)
+test_replace_source_data_rejection_destroys_fresh :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene // never initialized: Closed
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	fresh, berr := source_build(fixture_input(f), context.allocator, context.temp_allocator)
+	if !testing.expect_value(t, berr, Error.None) { return }
+	testing.expect_value(t, replace_source_data(&s, &fresh), Error.Closed)
+	testing.expect(t, fresh.catalog == nil && fresh.views == nil && fresh.empty == nil)
+	testing.expect_value(t, replace_source_data(&s, nil), Error.Malformed)
+
+	live: Scene
+	testing.expect_value(t, init(&live, 1024, 760, 1), Error.None)
+	defer destroy(&live)
+	live.busy = true
+	busy, berr2 := source_build(fixture_input(f), live.allocator, context.temp_allocator)
+	if !testing.expect_value(t, berr2, Error.None) { return }
+	testing.expect_value(t, replace_source_data(&live, &busy), Error.Busy)
+	testing.expect(t, busy.catalog == nil)
+	live.busy = false
+}

@@ -33,8 +33,11 @@ general_controls_geometry_and_hits :: proc(t: ^testing.T) {
 	}
 	// Too small to show the row: nothing is hit-testable and nothing overlaps.
 	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
-		testing.expect_value(t,general_bounds(id,300,300).width,f32(0))
-		testing.expect_value(t,usage_hit(false,300,300,150,150),u8(0))
+		testing.expect_value(t,general_bounds(id,300,319).width,f32(0))
+		testing.expect_value(t,usage_hit(false,300,319,150,150),u8(0))
+		// Minimum viewport: the row would overlap the footer, so it stays hidden.
+		testing.expect_value(t,general_bounds(id,300,320).width,f32(0))
+		testing.expect_value(t,usage_hit(false,300,320,150,150),u8(0))
 	}
 	// The usage page never exposes the General row.
 	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {

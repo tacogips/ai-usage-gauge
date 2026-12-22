@@ -26,7 +26,7 @@ def stateInts (s : State) : List Nat :=
    s.request.ctorIdx] ++ limbs s.candidate ++
   [bn s.prepared, bn s.closeDue, bn s.pollDue, bn s.routeDue, bn s.releaseClaimed, bn s.returning]
 
-def intentInts (i : Intent) : List Nat := [i.kind.ctorIdx, bn i.flag, i.mask]
+def intentInts (i : Intent) : List Nat := [i.kind.ctorIdx, bn i.flag, i.mask, bn i.deferredDisplay]
 
 def inputInts (i : Input) : List Nat :=
   [i.op.ctorIdx] ++ limbs i.attempt ++ limbs i.revision ++ [i.command.ctorIdx] ++
@@ -190,6 +190,10 @@ def seqPumpFail : List Input :=
 def seqIntents : List Input :=
   startup ++ (allKinds.map fun k =>
     [inp .Idle, { op := .Pump, ok := true }, pollOk { kind := k, flag := true, mask := 4294967295 },
+     inp .Decide]).flatten ++
+  (allKinds.map fun k =>
+    [inp .Idle, { op := .Pump, ok := true },
+     pollOk { kind := k, flag := true, mask := 4294967295, deferredDisplay := true },
      inp .Decide]).flatten
 
 /-- Reviewed near-limit cut (B = M - 2): initialized, attached, Idle, fully released. -/
@@ -225,7 +229,9 @@ def probesFor (s : State) : List Input := Id.run do
   for k in allKinds do
     for h in [HostResult.Ok, .ReplaceFailed, .Drop, .Lost] do
       out := out ++ [{ op := .Poll, host := h, consumed := true, committed := true,
-                       intent := { kind := k, flag := true, mask := 1 } }]
+                       intent := { kind := k, flag := true, mask := 1 } },
+                     { op := .Poll, host := h, consumed := true, committed := true,
+                       intent := { kind := k, flag := true, mask := 1, deferredDisplay := true } }]
   for c in [Action.Wait, .Open, .Close, .Quit] do
     for a in [s.serial, if s.serial == M then M - 1 else s.serial + 1] do
       out := out ++ [{ op := .Source, command := c, attempt := a }]

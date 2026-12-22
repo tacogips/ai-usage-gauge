@@ -6,6 +6,8 @@ import "core:testing"
 import "core:fmt"
 import win "gekko:window"
 import tm "../tray_model"
+import ds "../dashboard_scene"
+import ui "gekko:ui"
 
 @(test)
 settings_key_decoding_is_appkit_free :: proc(t: ^testing.T) {
@@ -163,7 +165,7 @@ usage_grid :: proc(t: ^testing.T) {
 			}
 			testing.expect(t,r.width > 0 && r.height >= 14)
 			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+2),f64(r.top+2)),id)
-			testing.expect_value(t,usage_hit(true,width,340,f64(r.left+r.width),f64(r.top+2)),u8(0))
+			testing.expect_value(t,usage_hit(true,width,340,f64(r.left)+f64(r.width),f64(r.top+2)),u8(0))
 		}
 	}
 	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
@@ -174,7 +176,7 @@ usage_grid :: proc(t: ^testing.T) {
 @(test)
 usage_budget_targets_and_last_icon :: proc(t: ^testing.T) {
 	p: Settings_Panel
-	for h in ([3]f64{300,340,720}) {
+	for h in ([3]f64{320,340,720}) {
 		for id in ([2]u8{USAGE_BUDGET_ICON,USAGE_BUDGET_PERCENT}) {
 			r := usage_bounds(id,300,h)
 			testing.expect(t,r.width > 0 && r.height >= 14)
@@ -206,17 +208,17 @@ usage_hidden_targets_reject_hits :: proc(t: ^testing.T) {
 	// Coordinates that hit the tabs at the minimum size must stop working
 	// when either dimension falls below that size.
 	for open in ([2]bool{false, true}) {
-		r := settings_tab(300,300,!open)
+		r := settings_tab(300,320,!open)
 		x, y := f64(r.left+r.width/2), f64(r.top+r.height/2)
-		testing.expect_value(t,usage_hit(open,300,300,x,y),u8(USAGE_TAB))
-		testing.expect_value(t,usage_hit(open,299,300,x,y),u8(0))
-		testing.expect_value(t,usage_hit(open,300,299,x,y),u8(0))
+		testing.expect_value(t,usage_hit(open,300,320,x,y),u8(USAGE_TAB))
+		testing.expect_value(t,usage_hit(open,299,320,x,y),u8(0))
+		testing.expect_value(t,usage_hit(open,300,319,x,y),u8(0))
 	}
 }
 
 @(test)
 usage_controls_do_not_overlap :: proc(t: ^testing.T) {
-	for size in ([3][2]f64{{300,300},{320,340},{960,720}}) {
+	for size in ([3][2]f64{{300,320},{320,340},{960,720}}) {
 		for a in u8(2)..=u8(USAGE_BUDGET_PERCENT) {
 			ra := usage_bounds(a,size[0],size[1])
 			testing.expect(t,ra.left >= 0 && ra.top >= 0 && f64(ra.left+ra.width) <= size[0] && f64(ra.top+ra.height) <= size[1])
@@ -227,4 +229,55 @@ usage_controls_do_not_overlap :: proc(t: ^testing.T) {
 			}
 		}
 	}
+}
+
+@(test)
+budget_labels_follow_the_checked_state :: proc(t: ^testing.T) {
+	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
+	for size in ([2][2]f64{{300, 320}, {960, 720}}) {
+		w, h := size[0], size[1]
+		for on in ([2]bool{false, true}) {
+			p := Settings_Panel{active = true, usage_open = true}
+			if on {p.usage = {0, tm.BUDGET_BIT | 1 << tm.CHART_BITS[USAGE_ROWS[0]], tm.BUDGET_BIT}}
+			labels, n := settings_labels(&p, w, h, &buf)
+			icon, percent := "", ""
+			for l in labels[:n] {
+				if l.clip == usage_bounds(USAGE_BUDGET_ICON, w, h) {icon = l.text}
+				if l.clip == usage_bounds(USAGE_BUDGET_PERCENT, w, h) {percent = l.text}
+			}
+			testing.expect_value(t, icon, "✓  On" if on else "Off")
+			testing.expect_value(t, percent, "✓  %" if on else "% Off")
+		}
+	}
+}
+
+@(test)
+label_text_never_touches_a_saturated_slot :: proc(t: ^testing.T) {
+	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
+	copy(buf[PANEL_MAX_LABELS - 1][:], "keep")
+	testing.expect_value(t, label_text(&buf, PANEL_MAX_LABELS, {"overwrite"}), "")
+	testing.expect_value(t, string(buf[PANEL_MAX_LABELS - 1][:4]), "keep")
+	testing.expect_value(t, label_text(&buf, 0, {"ab", "c"}), "abc")
+}
+
+@(test)
+selected_button_border_is_a_ring_only :: proc(t: ^testing.T) {
+	win: ui.Window
+	ui.window_init(&win, context.allocator)
+	defer ui.window_close(&win)
+	if !testing.expect(t, ui.begin_frame(&win, ui.Rect{0, 0, 300, 100}) == .None) {return}
+	r := ui.Rect{20, 20, 120, 34}
+	testing.expect(t, settings_button(&win, r, true, 1))
+	_, err := ui.commit_frame(&win)
+	testing.expect(t, err == .None)
+	rim, fill := 0, 0
+	for cmd in ui.window_commands(&win) {
+		if cmd.color == ds.SELECT_BORDER {
+			rim += 1
+			// The interior is occluded by the inner fill: never a wide, tall rim box.
+			testing.expect(t, !(cmd.rect.width > 1 && cmd.rect.height > 1))
+		}
+		if cmd.color == ds.SELECT_FILL {fill += 1}
+	}
+	testing.expect(t, rim > 0 && fill > 0)
 }

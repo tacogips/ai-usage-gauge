@@ -248,11 +248,17 @@ submit :: proc(p: ^Painter, s: ^scene.Scene, f: win.Frame, has_frame: bool, want
 			clip     = {f32(l.clip.x), f32(l.clip.y), f32(l.clip.w), f32(l.clip.h)},
 		}
 	}
+	// Window mode paints the real (possibly fractional) logical extent so the
+	// renderer's exact metrics comparison holds; capture uses the viewport.
+	lw, lh := f64(vp.w), f64(vp.h)
+	if has_frame {
+		lw, lh = f.metrics.width, f.metrics.height
+	}
 	req := gp.Scene {
 		scene      = &s.win,
 		generation = seq_next(st.sequence),
-		width      = f64(vp.w),
-		height     = f64(vp.h),
+		width      = lw,
+		height     = lh,
 		scale      = f64(vp.scale),
 		clear      = clear,
 		labels     = used,

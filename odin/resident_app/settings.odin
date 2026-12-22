@@ -145,21 +145,29 @@ panel_focus :: proc(target: Panel_Target) -> Panel_Focus {
 	return .Budget
 }
 
+// Backing text for label slot `n`; empty (so the label is skipped) once the
+// label array is saturated, never touching another slot's storage.
+@(private = "package")
+label_text :: proc(buf: ^[PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8, n: int, parts: []string) -> string {
+	if n >= PANEL_MAX_LABELS {return ""}
+	return copy_label_text(&buf[n], parts)
+}
+
 @(private = "package")
 settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8) -> ([PANEL_MAX_LABELS]gp.Label, int) {
 	labels: [PANEL_MAX_LABELS]gp.Label
 	n := 0
-	if width < 300 || height < 300 {
+	if width < SETTINGS_MIN_WIDTH || height < SETTINGS_MIN_HEIGHT {
 		labels[0] = {text="Enlarge window for settings",baseline={12,26},size_pt=12,tint=ds.INK,clip={0,0,f32(width),f32(height)}}
 		return labels,1
 	}
 	l := settings_layout(width,height)
 	add :: proc(out: []gp.Label,n:^int,text:string,r:ui.Rect,size:f64,color:ui.Color,dx:f64=8) {
-		if r.height < 14 || r.width <= 0 || text == "" {return}
+		if n^ >= len(out) || r.height < 14 || r.width <= 0 || text == "" {return}
 		out[n^] = {text=text, baseline={f64(r.left)+dx,f64(r.top+r.height/2)+size*0.34},size_pt=size,tint=color,clip=r}
 		n^ += 1
 	}
-	add(labels[:],&n,copy_label_text(&buf[n],{panel_text(p.feedback[:],p.feedback_len)}) if p.usage_open && p.feedback_len > 0 else "Settings",settings_title_bounds(width,height),12 if p.usage_open && p.feedback_len > 0 else 16,ds.INK,8)
+	add(labels[:],&n,label_text(buf,n,{panel_text(p.feedback[:],p.feedback_len)}) if p.usage_open && p.feedback_len > 0 else "Settings",settings_title_bounds(width,height),12 if p.usage_open && p.feedback_len > 0 else 16,ds.INK,8)
 	add(labels[:],&n,"‹  Dashboard",panel_bounds(.Back,width,height),13,ds.INK,12)
 	add(labels[:],&n,"Budget & sources",settings_tab(width,height,false),12,ds.DIM if p.usage_open else ds.INK,12)
 	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),12,ds.INK if p.usage_open else ds.DIM,12)
@@ -189,8 +197,6 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			if id == USAGE_BUDGET_PERCENT {title = "✓  %" if usage_on(p,id) else "% Off"}
 			if id == USAGE_ALL {title = "Show all" if width >= 570 else "All"}
 			if id == USAGE_NONE {title = "Hide all" if width >= 570 else "None"}
-			if id == USAGE_BUDGET_ICON {title = "Icon"}
-			if id == USAGE_BUDGET_PERCENT {title = "Budget %"}
 			if !usage_enabled(p,id) {title = "Locked"}
 			add(labels[:],&n,title,r,9 if compact else 12,ds.INK if usage_on(p,id) && usage_enabled(p,id) else ds.DIM,3 if compact else 8)
 		}
@@ -234,7 +240,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			}
 			add(labels[:],&n,title,box,13,ds.INK,0)
 		}
-		add(labels[:],&n,copy_label_text(&buf[n],{value}),r,13,ds.INK if panel_enabled(p,target) else ds.DIM,10)
+		add(labels[:],&n,label_text(buf,n,{value}),r,13,ds.INK if panel_enabled(p,target) else ds.DIM,10)
 	}
 	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
 		r := general_bounds(id,width,height)
@@ -251,6 +257,6 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	if width < 510 {msg = "Apply saves edits. Discard drops them."}
 	if p.feedback_len > 0 {msg = panel_text(p.feedback[:],p.feedback_len)}
 	if p.error_len > 0 {msg = panel_text(p.error[:],p.error_len)}
-	if l.foot-l.top-6*l.pitch-l.gap >= 26 {add(labels[:],&n,copy_label_text(&buf[n],{msg}),{l.x,l.foot-27,l.w,24},12,ui.Color{1,0.58,0.46,1} if p.error_len > 0 else ds.DIM,0)}
+	if l.foot-l.top-6*l.pitch-l.gap >= 26 {add(labels[:],&n,label_text(buf,n,{msg}),{l.x,l.foot-27,l.w,24},12,ui.Color{1,0.58,0.46,1} if p.error_len > 0 else ds.DIM,0)}
 	return labels,n
 }
