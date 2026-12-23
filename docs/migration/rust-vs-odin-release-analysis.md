@@ -14,9 +14,10 @@ Migrating `ai-usage-gauge` from Rust (Tokio + GPUI + rusqlite + reqwest/rustls +
 - **Main executable size**: `16.04 MB` → `1.58 MB` unstripped / `1.47 MB` stripped (**-90.8%**, **10.9× smaller**)
 - **Total `.app` bundle size**: `25 MB` → `3.3 MB` (**-87%**, **7.6× smaller** — over half of the Odin bundle is `AppIcon.icns` at `1.88 MB`)
 - **Menu-bar resident memory (physical footprint)**: `34.9 MB` (peak `63.8 MB`) → `14.3 MB` (peak `14.5 MB`) (**-59% steady**, **-77% peak**)
-- **Menu-bar resident threads**: `20` → `5` (**-75%**)
+- **Dashboard open memory (physical footprint)**: `138.7 MB` (GPUI dashboard process alone; `~173.6 MB` combined with resident tray) → `36.8 MB` (single process) (**-73.5%** vs dashboard alone, **-78.8%** vs tray+dashboard combined)
+- **Dashboard idle CPU**: `6.4%` (Rust GPUI) / `2.5%–3.3%` (pre-optimization Odin) → `0.0%–0.1%` (**-98% vs Rust**)
+- **Threads**: `20` (menu-only) / `23` (dashboard alone, `43` combined) → `5` (menu-only) / `6` (dashboard open) (**-75% to -86%**)
 - **Dynamic frameworks/libraries linked**: `22` → `11` (**-50%**)
-- **Idle CPU (dashboard open)**: `2.5%–3.3%` (pre-optimization Odin) → `0.0%–0.1%` (**-96%**)
 
 ---
 
@@ -88,9 +89,22 @@ Measured on macOS arm64 with isolated temporary `HOME` / state directories and s
 | | Idle CPU | `0.0%–0.5%` | `0.0%` | **`0.0%`** |
 | | GPU memory (`IOSurface` / `IOAccelerator`) | `0 MB` | `0 MB` | **`0 MB`** |
 | **Menu-only + `--rate-limits`** | Physical footprint | — | `22 MB` | **`14 MB`** (-36%) |
-| **Dashboard open, idle** (`--ui dashboard`, `960×720` Retina 2×) | Physical footprint | *(GPUI process + tray)* | `51 MB` | **`36.8 MB`** (-27%) |
-| | Threads | — | `7` | **`6`** |
-| | Idle CPU | — | `2.5%–3.3%` | **`0.0%–0.1%`** (-96%) |
+| **Dashboard open, idle** (`--ui dashboard`, Retina 2×) | Physical footprint | `138.7 MB` (peak `141.0 MB`, `--dashboard-only`)<br>~`173.6 MB` combined with tray process | `51 MB` | **`36.8 MB`** (**-73.5%** vs Rust dashboard alone, **-78.8%** combined) |
+| | `IOSurface` (dirty) | `51.6 MB` (7 surfaces) | — | **`10.7 MB`** (4 surfaces, **-79%**) |
+| | `IOAccelerator (graphics)` (dirty) | `8.5 MB` (`10.7 MB` virtual, 49 regions) | — | **`1.6 MB`** (`3.9 MB` virtual, **-81%**) |
+| | Threads | `23` (dashboard alone; `43` combined) | `7` | **`6`** (**-74%** / **-86%**) |
+| | Idle CPU | `6.4%` (`1.25s` CPU in 5s) | `2.5%–3.3%` | **`0.0%–0.1%`** (**-98%** vs Rust) |
+
+### Memory Breakdown Comparison (`vmmap -summary`, Dashboard Open)
+
+| Region | Rust (`--dashboard-only`) | Odin (`--ui dashboard`, single process) | Delta |
+|---|---:|---:|---|
+| **Physical footprint** | **`138.7 MB`** (peak `141.0 MB`) | **`36.8 MB`** (peak `87.3 MB`) | **-101.9 MB (-73.5%)** |
+| `IOSurface` (dirty) | `51.6 MB` (7 surfaces) | `10.7 MB` (4 surfaces) | **-40.9 MB (-79.3%)** |
+| `IOAccelerator (graphics)` (dirty) | `8.5 MB` (49 regions) | `1.6 MB` (28 regions) | **-6.9 MB (-81.2%)** |
+| `MALLOC_SMALL` (dirty) | `11.9 MB` | `10.1 MB` | **-1.8 MB (-15.1%)** |
+| `CoreAnimation` (dirty) | `48 KB` | `160 KB` | +112 KB |
+| **Total dirty memory (`TOTAL`)** | **`85.7 MB`** | **`32.4 MB`** | **-53.3 MB (-62.2%)** |
 
 ### Memory Breakdown of Optimized Odin Build (`vmmap -summary`)
 
