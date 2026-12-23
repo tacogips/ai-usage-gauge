@@ -99,7 +99,7 @@ general_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 general_title :: proc(p: ^Settings_Panel,id: u8,wide: bool,buf: ^[PANEL_MAX_TEXT]u8) -> string {
 	switch id {
 	case GENERAL_COST:
-		if wide {return "✓  Show cost" if p.show_cost else "Show cost"}
+		if wide {return "Show cost"}
 		return "✓  Cost" if p.show_cost else "Cost"
 	case GENERAL_REFRESH:
 		def := refresh_default_secs(p)
@@ -109,7 +109,7 @@ general_title :: proc(p: ^Settings_Panel,id: u8,wide: bool,buf: ^[PANEL_MAX_TEXT
 		return copy_label_text(buf,{prefix,secs_text(&digits,def)," s"})
 	case GENERAL_LOGIN:
 		switch p.login {
-		case LOGIN_ON: return "✓  Login" if !wide else "✓  Launch at login"
+		case LOGIN_ON: return "✓  Login" if !wide else "Launch at login"
 		case LOGIN_APPROVAL: return "Login: approval" if !wide else "Launch: approval needed"
 		case LOGIN_UNAVAILABLE: return "Login n/a" if !wide else "Launch at login unavailable"
 		}

@@ -94,6 +94,39 @@ settings_box :: proc(w: ^ui.Window, r: ui.Rect, radius: int, color: ui.Color, sc
 	return true
 }
 
+// iOS / iPhone-style pill toggle switch with circular white thumb.
+TOGGLE_TRACK_ON      :: ui.Color{0.20, 0.78, 0.35, 1.0}  // iOS System Green (#34C759)
+TOGGLE_TRACK_ON_DIM  :: ui.Color{0.20, 0.52, 0.30, 0.65} // Locked / disabled ON
+TOGGLE_TRACK_OFF     :: ui.Color{0.31, 0.33, 0.38, 0.92} // iOS dark-mode OFF track
+TOGGLE_TRACK_OFF_DIM :: ui.Color{0.22, 0.23, 0.27, 0.55} // Disabled OFF
+TOGGLE_KNOB          :: ui.Color{1.0,  1.0,  1.0,  1.0}
+TOGGLE_KNOB_DIM      :: ui.Color{0.78, 0.80, 0.84, 0.85}
+TOGGLE_KNOB_SHADOW   :: ui.Color{0.0,  0.0,  0.0,  0.22}
+
+settings_toggle_switch :: proc(w: ^ui.Window, r: ui.Rect, on, enabled: bool, sc: int, track_w: f32 = 44, track_h: f32 = 24, shadow := true) -> bool {
+	if r.width < track_w + 4 || r.height < track_h { return true }
+	tx := r.left + r.width - track_w - 6
+	ty := r.top + (r.height - track_h) / 2
+	track := ui.Rect{tx, ty, track_w, track_h}
+	radius := int(track_h / 2)
+	track_col := TOGGLE_TRACK_ON if on else TOGGLE_TRACK_OFF
+	if !enabled {
+		track_col = TOGGLE_TRACK_ON_DIM if on else TOGGLE_TRACK_OFF_DIM
+	}
+	if !settings_box(w, track, radius, track_col, sc) { return false }
+
+	inset := f32(2)
+	knob_d := track_h - 2 * inset
+	knob_r := int(knob_d / 2)
+	kx := (tx + track_w - inset - knob_d) if on else (tx + inset)
+	ky := ty + inset
+	if shadow {
+		if !settings_box(w, {kx, ky + 0.75, knob_d, knob_d}, knob_r, TOGGLE_KNOB_SHADOW, sc) { return false }
+	}
+	knob_col := TOGGLE_KNOB if enabled else TOGGLE_KNOB_DIM
+	return settings_box(w, {kx, ky, knob_d, knob_d}, knob_r, knob_col, sc)
+}
+
 settings_button :: proc(w: ^ui.Window, r: ui.Rect, selected: bool, sc: int) -> bool {
 	if !selected {return settings_box(w,r,ds.BUTTON_RADIUS,ds.BUTTON,sc)}
 	return settings_box(w,r,ds.BUTTON_RADIUS+1,ds.SELECT_BORDER,sc,true) &&
@@ -125,7 +158,11 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_box(w,r,ds.BUTTON_RADIUS,ds.FOCUS_RING,sc) {return false}
 				r = {r.left+1,r.top+1,r.width-2,r.height-2}
 			}
+			is_toggle := id < USAGE_ALL || id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT
 			if !settings_button(w,r,usage_on(p,id),sc) {return false}
+			if is_toggle && r.width >= 96 {
+				if !settings_toggle_switch(w, r, usage_on(p, id), usage_enabled(p, id), sc, 34, 18, false) {return false}
+			}
 		}
 	} else {
 		for i in 0..<2 {
@@ -142,7 +179,13 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 			if p.usage_focus == id {
 				if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 			}
-			if !settings_button(w,r,general_on(p,id) && general_enabled(p,id),sc) {return false}
+			is_toggle := (id == GENERAL_COST || id == GENERAL_LOGIN) && r.width >= 110
+			if is_toggle {
+				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.BUTTON, sc) {return false}
+				if !settings_toggle_switch(w, r, general_on(p, id), general_enabled(p, id), sc, 36, 20) {return false}
+			} else {
+				if !settings_button(w,r,general_on(p,id) && general_enabled(p,id),sc) {return false}
+			}
 		}
 	}
 	for target in Panel_Target {
@@ -164,9 +207,12 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 			// Text input field: darker recessed well with subtle border.
 			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.30,0.33,0.38,1},sc,true) ||
 			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.10,0.11,0.14,1},sc) {return false}
+		} else if target >= .Claude && target <= .Agy {
+			// iPhone-style toggle switch right-aligned inside the Data sources row.
+			on := p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0
+			if !settings_toggle_switch(w, r, on, true, sc, 46, 26) {return false}
 		} else {
-			selected := target >= .Claude && target <= .Agy && p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0
-			if !settings_button(w,r,selected,sc) {return false}
+			if !settings_button(w,r,false,sc) {return false}
 		}
 	}
 	return true

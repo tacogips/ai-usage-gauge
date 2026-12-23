@@ -239,7 +239,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			index := int(target)-int(Panel_Target.Claude)
 			title = names[index]
 			hint = hints[index]
-			value = "✓  Enabled" if p.enabled_mask & (u32(1)<<uint(index)) != 0 else "Disabled"
+			value = ""
 			if !panel_enabled(p,target) {
 				value = "Not configured"
 				hint = "No input file supplied at launch."
