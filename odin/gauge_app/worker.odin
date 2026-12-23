@@ -544,7 +544,12 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	if job.history_days < 0 || job.history_days > MAX_HISTORY {
 		return fail_result(job,.Clock,2,"Date out of range; retry")
 	}
-	today_ord := SW.floor_div_i64(now_secs, SW.SECONDS_PER_DAY)
+	tz_off: i32
+	if !w.fixed_now && w.limits_host.offset != nil {
+		if off, ok := w.limits_host.offset(w.limits_host.ctx, now_secs); ok { tz_off = off }
+	}
+	tz_secs := i64(tz_off)
+	today_ord := SW.floor_div_i64(now_secs + tz_secs, SW.SECONDS_PER_DAY)
 	// Checked ordinal*SECONDS_PER_DAY (N4): reject dates whose day-start
 	// seconds would overflow i64 before any multiplication.
 	if today_ord > max(i64) / SW.SECONDS_PER_DAY - 400 || today_ord < min(i64) / SW.SECONDS_PER_DAY + 400 + job.history_days {
@@ -561,8 +566,8 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		ord := first_ord + i64(i)
 		calendar[i] = SW.DayBoundary{
 			date = SW.date_from_ordinal(ord),
-			start = SW.Instant{secs = ord * SW.SECONDS_PER_DAY},
-			end = SW.Instant{secs = (ord + 1) * SW.SECONDS_PER_DAY},
+			start = SW.Instant{secs = ord * SW.SECONDS_PER_DAY - tz_secs},
+			end = SW.Instant{secs = (ord + 1) * SW.SECONDS_PER_DAY - tz_secs},
 		}
 		if !SW.date_valid(calendar[i].date) {
 			return fail_result(job, .Clock, 3, "Date out of range; retry")
@@ -570,9 +575,9 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	}
 	cal_start := calendar[0].start
 	cal_end := calendar[len(calendar)-1].end
-	offs := []SW.OffsetSegment{{start = cal_start, end = cal_end, offset_seconds = 0}}
-	sel_start := SW.Instant{secs = first_ord * SW.SECONDS_PER_DAY}
-	sel_end := SW.Instant{secs = (last_ord + 1) * SW.SECONDS_PER_DAY}
+	offs := []SW.OffsetSegment{{start = cal_start, end = cal_end, offset_seconds = tz_off}}
+	sel_start := SW.Instant{secs = first_ord * SW.SECONDS_PER_DAY - tz_secs}
+	sel_end := SW.Instant{secs = (last_ord + 1) * SW.SECONDS_PER_DAY - tz_secs}
 
 	// Per-pass file identity (B6): the scanner follows symlinks
 	// (posix.stat), so re-validate every enabled input each pass:
@@ -636,7 +641,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	exact_since := S.Instant{secs = sel_start.secs}
 	first_date := SW.date_from_ordinal(first_ord)
 	coarse_ord := first_ord - i64(first_date.day) + 1
-	coarse_since := S.Instant{secs = coarse_ord * SW.SECONDS_PER_DAY}
+	coarse_since := S.Instant{secs = coarse_ord * SW.SECONDS_PER_DAY - tz_secs}
 	cov := S.Coverage{since = coarse_since, has_since = true, zone_id = ZONE_UTC}
 
 	rkey := Reuse_Key{
@@ -846,7 +851,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	} else if d.stage != .None {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
-	build_subday_cells(proj, view.sessions, max(first_ord, last_ord - 6), last_ord)
+	build_subday_cells(proj, view.sessions, max(first_ord, last_ord - 6), last_ord, tz_secs)
 
 	// Conservation (finding 6): folded cells == selected totals, and in
 	// daily mode today's cells == active totals, across every lane + cost.
@@ -1087,14 +1092,15 @@ rank_before :: proc(a, b: ^snap.DailyRow) -> bool {
 // reusing interned identity spans from proj.cells. Best-effort bounded: never
 // fails the projection if the subday cap is reached.
 @(private)
-build_subday_cells :: proc(proj: ^Projection, sessions: []snap.SessionRow, min_ord, max_ord: i64) {
+build_subday_cells :: proc(proj: ^Projection, sessions: []snap.SessionRow, min_ord, max_ord: i64, tz_secs: i64 = 0) {
 	if len(sessions) == 0 { return }
-	min_secs := min_ord * SW.SECONDS_PER_DAY
-	max_secs := (max_ord + 1) * SW.SECONDS_PER_DAY
+	min_secs := min_ord * SW.SECONDS_PER_DAY - tz_secs
+	max_secs := (max_ord + 1) * SW.SECONDS_PER_DAY - tz_secs
 	// Scan in reverse (newest buckets first) so Today/Yesterday always fit first.
 	for i := len(sessions) - 1; i >= 0; i -= 1 {
 		row := &sessions[i]
 		if row.bucket < min_secs || row.bucket >= max_secs { continue }
+		local_bucket := row.bucket + tz_secs
 		// Find matching (machine, agent, model) key already interned in proj.cells.
 		key: [3]Identity_Span
 		found_key := false
@@ -1113,7 +1119,7 @@ build_subday_cells :: proc(proj: ^Projection, sessions: []snap.SessionRow, min_o
 		idx := -1
 		for si in 0 ..< proj.subday_count {
 			sc := &proj.subday_cells[si]
-			if sc.date_ordinal == row.bucket && sc.key == key {
+			if sc.date_ordinal == local_bucket && sc.key == key {
 				idx = si
 				break
 			}
@@ -1122,7 +1128,7 @@ build_subday_cells :: proc(proj: ^Projection, sessions: []snap.SessionRow, min_o
 			if proj.subday_count >= MAX_SUBDAY_CELLS { break }
 			idx = proj.subday_count
 			proj.subday_count += 1
-			proj.subday_cells[idx] = Cell{date_ordinal = row.bucket, key = key}
+			proj.subday_cells[idx] = Cell{date_ordinal = local_bucket, key = key}
 		}
 		c := &proj.subday_cells[idx]
 		t := row.totals

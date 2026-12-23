@@ -69,6 +69,7 @@ Source_Input :: struct {
 	history_days:    i64,
 	grouping:        Grouping,
 	granularity:     Granularity, // default .Daily (0)
+	tz_label:        string, // optional display timezone label (defaults to "UTC")
 	budget:          Budget,
 	subscriptions:   Subscriptions,
 	table:           uw.DayTable, // exactly 30 UTC days
@@ -101,6 +102,8 @@ Source_Data :: struct {
 	history_days:  i64,
 	grouping:      Grouping,
 	granularity:   Granularity,
+	tz_label:      [16]u8,
+	tz_label_len:  u8,
 	budget:        Budget,
 	subscriptions: Subscriptions,
 	allocator:     mem.Allocator,
@@ -363,6 +366,11 @@ source_build :: proc(
 	res.history_days = in_.history_days
 	res.grouping = in_.grouping
 	res.granularity = in_.granularity
+	if len(in_.tz_label) > 0 {
+		n := min(len(in_.tz_label), len(res.tz_label))
+		copy(res.tz_label[:n], in_.tz_label[:n])
+		res.tz_label_len = u8(n)
+	}
 	res.budget = in_.budget
 	res.subscriptions = in_.subscriptions
 	if res.subscriptions.count < 0 || res.subscriptions.count > len(res.subscriptions.items) { return {}, .Malformed }

@@ -35,6 +35,7 @@ Bank :: struct {
 	snap:     ra.Snapshot,
 	providers: [5]tm.Provider,
 	reason:   [gauge.MAX_REASON_BYTES]u8,
+	tz_buf:   [16]u8,
 	days:     Day_Slice,
 	sessions: Session_Slice,
 	offsets:  Offset_Slice,
@@ -373,12 +374,12 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 		tray.sample.present = true
 		set_decimal(&tray.sample.spend, proj.spend.mag, proj.spend.scale, proj.spend.neg)
 	}
-	// 30-day UTC table [sel_start, sel_end).
+	// 30-day local-calendar table [first_ord, first_ord+30).
 	days, derr := make(Day_Slice, 30, c.allocator)
 	if derr != nil || days == nil { return false }
 	offs, oerr := make(Offset_Slice, 1, c.allocator)
 	if oerr != nil || offs == nil { delete(days, c.allocator); return false }
-	first_ord := gauge.floor_div(proj.sel_start.secs, 86400)
+	first_ord := proj.today_ordinal - proj.history_days - 29
 	for i in 0 ..< 30 {
 		ord := first_ord + i64(i)
 		y, mo, d := gauge.ordinal_date(ord)
@@ -391,8 +392,8 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 		day.end.secs = (ord + 1) * 86400
 		day.end.nanos = 0
 	}
-	offs[0].start.secs = proj.sel_start.secs
-	offs[0].end.secs = proj.sel_end.secs
+	offs[0].start.secs = first_ord * 86400
+	offs[0].end.secs = (first_ord + 30) * 86400
 	offs[0].offset_seconds = 0
 	// Reserve whole trailing records for the bank's immutable key bytes.
 	// valid_projection bounds both terms by the fixed projection capacities.
@@ -442,10 +443,11 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	b.days = days
 	b.offsets = offs
 	b.snap.source.history_days = proj.history_days
+	b.snap.source.tz_label = "UTC" if c.worker.fixed_now else local_tz_label(proj.now_secs, b.tz_buf[:])
 	b.snap.source.table.days = days
 	b.snap.source.offsets = offs
-	b.snap.source.end.secs = proj.sel_end.secs
-	b.snap.source.end.nanos = proj.sel_end.nanos
+	b.snap.source.end.secs = (first_ord + 30) * 86400
+	b.snap.source.end.nanos = 0
 	b.sessions = sessions
 	b.snap.source.sessions = sessions[:proj.cell_count]
 	b.snap.source.subday_sessions = sessions[proj.cell_count : total_rows] if proj.subday_count > 0 else nil

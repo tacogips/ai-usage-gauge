@@ -46,6 +46,18 @@ local_offset :: proc(secs: i64, zone: gauge.Limits_Host = {}) -> i32 {
 	return off if ok else 0
 }
 
+// Local timezone abbreviation (e.g. "JST", "PST", "UTC") from the system clock.
+local_tz_label :: proc(secs: i64, buf: []u8) -> string {
+	t := p.time_t(secs)
+	res: p.tm
+	if p.localtime_r(&t, &res) == nil || res.tm_zone == nil { return "UTC" }
+	z := string(res.tm_zone)
+	if len(z) == 0 { return "UTC" }
+	n := min(len(z), len(buf))
+	copy(buf[:n], z[:n])
+	return string(buf[:n])
+}
+
 // suppress_unknown clears every retained value of a provider whose effective
 // state carries no measurement. tray_model renders whatever it is given, so
 // the gauge_app boundary guarantees it never sees fields on such a provider.

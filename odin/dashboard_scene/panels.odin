@@ -169,15 +169,16 @@ compose_sidebar :: proc(b: ^Builder) {
 	last := b.src.dates[DAYS-1]
 	if compact && !folded && b.src.history_days > 0 {panel_text(b,fmts(b,"%02d/%02d–%02d/%02d",first.month,first.day,last.month,last.day),{94,25,l.w-190,30},11,DIM)}
 	if !compact || folded {
+		tz := string(b.src.tz_label[:b.src.tz_label_len]) if b.src.tz_label_len > 0 else "UTC"
 		prefix: string
 		if b.st.range == .Today && b.src.history_days == 1 {
-			prefix = fmts(b,"Yesterday  ·  %02d/%02d UTC  ·  ",last.month,last.day)
+			prefix = fmts(b,"Yesterday  ·  %02d/%02d %s  ·  ",last.month,last.day,tz)
 		} else if b.src.history_days > 0 {
-			prefix = fmts(b,"%04d/%02d/%02d – %04d/%02d/%02d UTC  ·  ",first.year,first.month,first.day,last.year,last.month,last.day)
+			prefix = fmts(b,"%04d/%02d/%02d – %04d/%02d/%02d %s  ·  ",first.year,first.month,first.day,last.year,last.month,last.day,tz)
 		} else if b.st.range == .Today {
-			prefix = fmts(b,"Today  ·  %02d/%02d UTC  ·  ",last.month,last.day)
+			prefix = fmts(b,"Today  ·  %02d/%02d %s  ·  ",last.month,last.day,tz)
 		} else {
-			prefix = fmts(b,"%s  ·  %02d/%02d – %02d/%02d UTC  ·  ",names[int(b.st.range)],first.month,first.day,last.month,last.day)
+			prefix = fmts(b,"%s  ·  %02d/%02d – %02d/%02d %s  ·  ",names[int(b.st.range)],first.month,first.day,last.month,last.day,tz)
 		}
 		hx := l.left + 32 if folded else l.left
 		hw := l.cw - 106 if folded else l.cw - 74
