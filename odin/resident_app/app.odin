@@ -405,6 +405,7 @@ do_poll_report :: proc(sc: ^Scope, rep: th.Report) {
 		if wants_front && sc.s.phase == .Live &&
 		   !sc.s.quitting && sc.attempt != nil && !sc.attempt.mb.closed && !sc.attempt.mb.fault {
 			_ = win.request_focus(sc.attempt.win)
+			activate_front(sc.attempt.win)
 		}
 		if external_intent(e.intent.kind) && sc.cfg.action != nil {
 			sc.cfg.action(tray_intent(e.intent), sc.cfg.user)
@@ -681,7 +682,11 @@ turn :: proc(ev: win.Resident_Event, user: rawptr) -> win.Resident_Request {
 	case .Idle:
 		begin_idle(sc, ev.attempt)
 	case .Live:
+		was_live := sc.s.phase == .Live
 		handle(sc, feed(sc, pol.Input{op = .Live, attempt = ev.attempt}), 0)
+		if !was_live && sc.s.phase == .Live && !sc.s.quitting && sc.attempt != nil && !sc.attempt.mb.closed && !sc.attempt.mb.fault {
+			activate_front(sc.attempt.win)
+		}
 	case .Draining:
 		handle(sc, feed(sc, pol.Input{op = .Draining, attempt = ev.attempt}), 0)
 	}

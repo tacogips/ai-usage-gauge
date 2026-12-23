@@ -7,6 +7,8 @@ package resident_app
 // scope releases it. Hooks only record facts and request a stop; they never run a
 // driver, publish the tray or free owners.
 
+import "base:intrinsics"
+import AK "vendor:darwin/AppKit"
 import ax "gekko:accessibility"
 import "core:mem"
 import "core:math"
@@ -484,8 +486,22 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
  a.ax_attached = true
 	a.win = w
 	a.mb.init_accepted += 1
-	_ = win.request_focus(w)
 	return true
+}
+
+// Bring an accessory app's newly opened or re-focused window in front of other
+// apps on macOS 14+ (where cooperative NSApplication.activate() alone is
+// ignored after an NSMenu closes and returns focus to the prior app).
+@(private = "package")
+activate_front :: proc(w: ^win.Window) {
+	if w == nil { return }
+	ns_win := win.native_window(w)
+	if ns_win == nil { return }
+	app := AK.Application.sharedApplication()
+	if app != nil {
+		intrinsics.objc_send(nil, app, "activateIgnoringOtherApps:", bool(true))
+	}
+	ns_win->makeKeyAndOrderFront(nil)
 }
 
 @(private = "package")

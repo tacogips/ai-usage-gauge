@@ -1016,6 +1016,11 @@ app_action :: proc(intent: tm.Intent, user: rawptr) {
 app_observe :: proc(ev: ra.Event, user: rawptr) {
 	c := (^Ctx)(user)
 	if ev.view.quitting { gauge.signal_stop(&c.worker) }
+	if ev.stage == .Ended && ev.has_result && ev.result.failure != .None {
+		res := ev.result
+		fmt.eprintfln("gauge: window ended with %v (%v): %s",
+			res.failure, res.reason, string(res.diag[:res.diag_len]))
+	}
 }
 
 // Worker-side config recheck for automatic sessions (off the UI thread).
