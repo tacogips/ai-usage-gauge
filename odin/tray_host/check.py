@@ -56,11 +56,9 @@ def run(name, argv, timeout=BUILD_TIMEOUT, env_extra=None, expect_rc=0, cwd=None
     env = dict(os.environ)
     env["TMPDIR"] = os.path.join(RUN, "tmp")
     env["ODIN_BUILD_ROOT"] = os.path.join(RUN, "odin-build")
-    # Raven resolves its own output through the checkout's `.raven` link. Pointing
-    # RAVEN_BUILD_ROOT inside that link makes it conflict with its expected
-    # output, so inherited values are dropped; stages that need a private root
-    # (TLC) pass one through env_extra.
-    env.pop("RAVEN_BUILD_ROOT", None)
+    # An inherited RAVEN_BUILD_ROOT is kept: the checkout's `.raven` link was made
+    # for that root, and Raven rejects the link under any other one. Stages that
+    # need a private root (TLC) override it through env_extra.
     env.update(env_extra or {})
     path = log_path(name)
     start = time.time()

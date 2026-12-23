@@ -13,12 +13,17 @@ rejects every degraded evidence form. Comments, not docstrings, describe the
 probes so that `-v` prints one `... ok` line per test name.
 """
 
+import contextlib
 import hashlib
+import io
+import json
+import os
 import sys
 import tempfile
 import unittest
 from functools import lru_cache
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
@@ -69,6 +74,44 @@ def mutant_ok(name: str, text: str, rc: int = 1, kind: str = "exit", expected=No
 
 def good(name: str) -> str:
     return transcript(entry(name).suffix, expected_for(name))
+
+
+# (checkout, raven directory, raven symlink target), relative to a synthetic root
+# whose home directory is "home".
+LAYOUTS = {
+    "checkout-relative": ("work/checkout", "work/checkout/.raven", None),
+    "home-nested": ("home/src/checkout", "home/src/checkout/.raven", None),
+    "redirected-to-home": ("work/checkout", "work/checkout/.raven", "home/Library/Caches/raven/key"),
+    "external-with-spaces": ("home/src/checkout", "external disk/raven build root", None),
+}
+
+
+@contextlib.contextmanager
+def relocated(layout: str):
+    """Point check.py at synthetic roots; yields (home, checkout, console)."""
+    checkout_name, raven_name, target_name = LAYOUTS[layout]
+    with tempfile.TemporaryDirectory() as td:
+        root = Path(td).resolve()
+        home, checkout, raven = root / "home", root / checkout_name, root / raven_name
+        home.mkdir()
+        checkout.mkdir(parents=True, exist_ok=True)
+        if target_name:
+            (root / target_name).mkdir(parents=True)
+            raven.symlink_to(root / target_name)
+        console = io.StringIO()
+        with mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(check, "CHECKOUT", checkout), \
+                mock.patch.object(check, "RAVEN", raven), contextlib.redirect_stdout(console):
+            yield home, checkout, console
+
+
+def recorded_run() -> check.Run:
+    """A real run with one in-process stage and one command stage, both passing
+    and both mentioning the private roots."""
+    run = check.Run()
+    private = f"{check.CHECKOUT}/a {Path.home()}/b"
+    run.record("in-process", True, private)
+    run.stage("command", [sys.executable, "-I", "-c", "import sys; print(sys.argv[1])", private])
+    return run
 
 
 class OracleVerdictProbes(unittest.TestCase):
@@ -282,17 +325,21 @@ class HarnessProbes(unittest.TestCase):
             path = Path(td) / "s.log"
             text = "$ cmd\nout\nexit 0\n[ok]\n"
             path.write_text(text, encoding="utf-8")
-            stage = {"stage": "s", "ok": True, "exit": 0, "log": str(path), "sha256": hashlib.sha256(text.encode()).hexdigest()}
-            self.assertEqual(check.evidence_problems([stage]), [])
+            stage = {"stage": "s", "ok": True, "exit": 0, "log": "s.log", "sha256": hashlib.sha256(text.encode()).hexdigest()}
+
+            def problems(record):
+                return check.evidence_problems([record], Path(td))
+
+            self.assertEqual(problems(stage), [])
             path.write_text(text.replace("out", "OUT"), encoding="utf-8")
-            self.assertTrue(check.evidence_problems([stage]))
+            self.assertTrue(problems(stage))
             path.write_text("$ cmd\npartial", encoding="utf-8")
-            self.assertTrue(check.evidence_problems([stage]))
+            self.assertTrue(problems(stage))
             path.write_text(text, encoding="utf-8")
-            self.assertTrue(check.evidence_problems([dict(stage, exit=1)]))
-            self.assertTrue(check.evidence_problems([dict(stage, ok=False)]))
-            self.assertTrue(check.evidence_problems([dict(stage, sha256="0")]))
-            self.assertTrue(check.evidence_problems([dict(stage, log=str(Path(td) / "gone.log"))]))
+            self.assertTrue(problems(dict(stage, exit=1)))
+            self.assertTrue(problems(dict(stage, ok=False)))
+            self.assertTrue(problems(dict(stage, sha256="0")))
+            self.assertTrue(problems(dict(stage, log="gone.log")))
 
     # Only the three scoped phases select a test; the corpus and floor are never reduced.
     def test_scoped_commands_only_select_tests(self):
@@ -330,6 +377,83 @@ class HarnessProbes(unittest.TestCase):
         _ok, detail = check.oracle_verdict("mutant", "title_and_cents", [(1, "m")], 1,
                                            f"{check.CHECKOUT}/odin/x.odin(1:1) Error: bad\n")
         self.assertNotIn(str(check.CHECKOUT), detail)
+
+    # A passing run verifies wherever it lives, and its manifest names logs identically.
+    def test_relocated_roots_resolve_logs_from_the_run(self):
+        for layout in LAYOUTS:
+            with self.subTest(layout), relocated(layout) as (home, checkout, console):
+                run = recorded_run()
+                self.assertEqual(check.completion_problems(run.stages, run.dir), [])
+                self.assertEqual(run.finish([]), 0, console.getvalue())
+                manifest_text = (run.dir / "manifest.json").read_text(encoding="utf-8")
+                manifest = json.loads(manifest_text)
+                self.assertEqual((manifest["verdict"], manifest["problems"]), ("PASS", []))
+                self.assertEqual([s["log"] for s in manifest["stages"]], ["logs/in-process.log", "logs/command.log"])
+                texts = [console.getvalue(), manifest_text, (run.dir / "check.log").read_text(encoding="utf-8")]
+                texts += [(run.dir / s["log"]).read_text(encoding="utf-8") for s in run.stages]
+                for text in texts:
+                    self.assertNotIn(str(home), text)
+                    self.assertNotIn(str(checkout), text)
+
+    # Missing, truncated and altered logs still fail in every location.
+    def test_relocated_evidence_damage_detected(self):
+        damage = {
+            "missing": (lambda path: path.unlink(), "missing log"),
+            "truncated": (lambda path: path.write_text("$ cmd\npartial", encoding="utf-8"), "log does not match"),
+            "tampered": (lambda path: path.write_text("$ x\n" + path.read_text(encoding="utf-8"), encoding="utf-8"),
+                         "log does not match"),
+        }
+        for layout in LAYOUTS:
+            for label, (apply, diagnostic) in damage.items():
+                with self.subTest(layout=layout, damage=label), relocated(layout) as (home, checkout, console):
+                    run = recorded_run()
+                    apply(run.dir / "logs" / "command.log")
+                    # A digest mismatch with an intact ending is caught by the evidence check alone.
+                    incomplete = [] if label == "tampered" else ["incomplete log: logs/command.log"]
+                    self.assertEqual(check.completion_problems(run.stages, run.dir), incomplete)
+                    self.assertEqual(run.finish([]), 1)
+                    manifest_text = (run.dir / "manifest.json").read_text(encoding="utf-8")
+                    manifest = json.loads(manifest_text)
+                    self.assertEqual(manifest["verdict"], "FAIL")
+                    self.assertEqual(len(manifest["problems"]), 1, manifest["problems"])
+                    self.assertTrue(manifest["problems"][0].startswith(diagnostic), manifest["problems"])
+                    for text in (console.getvalue(), manifest_text):
+                        self.assertNotIn(str(home), text)
+                        self.assertNotIn(str(checkout), text)
+
+    # Tags apply to nested and symlinked roots; external paths stay readable.
+    def test_private_roots_are_redacted_for_display_only(self):
+        with relocated("home-nested") as (home, checkout, _console):
+            self.assertEqual(check.redact(f"{checkout}/x {home}/y"), "<checkout>/x <home>/y")
+            self.assertEqual(check.rel(checkout / "logs" / "a.log"), "logs/a.log")
+            self.assertEqual(check.rel(home / "cache" / "a.log"), "<home>/cache/a.log")
+            external = home.parent / "external disk" / "a.log"
+            self.assertEqual(check.rel(external), str(external))
+            link = home.parent / "home-link"
+            link.symlink_to(home)
+            with mock.patch.dict(os.environ, {"HOME": str(link)}):
+                self.assertEqual(check.redact(f"{link}/y {home}/z"), "<home>/y <home>/z")
+            run = check.Run()
+            run.versions = {"tool": f"unavailable: {home}/bin/tool"}
+            self.assertEqual(run.finish([f"cannot read {checkout}/x"]), 1)
+            manifest_text = (run.dir / "manifest.json").read_text(encoding="utf-8")
+            self.assertNotIn(str(home), manifest_text)
+            self.assertNotIn(str(checkout), manifest_text)
+
+    # Aborts and tracebacks reach the console without the private roots.
+    def test_uncaught_errors_are_redacted(self):
+        with relocated("home-nested") as (home, checkout, _console):
+            for error in (OSError(f"{home}/a {checkout}/b"), SystemExit(f"{home}/a {checkout}/b")):
+                def fail():
+                    raise error
+
+                stderr = io.StringIO()
+                with contextlib.redirect_stderr(stderr):
+                    self.assertEqual(check.guarded(fail), 1)
+                self.assertIn("<home>/a <checkout>/b", stderr.getvalue())
+                self.assertNotIn(str(home), stderr.getvalue())
+                self.assertNotIn(str(checkout), stderr.getvalue())
+            self.assertEqual(check.guarded(lambda: 2), 2)
 
 
 if __name__ == "__main__":

@@ -42,6 +42,7 @@ import struct
 import subprocess
 import sys
 import time
+import traceback
 from pathlib import Path
 from typing import NamedTuple
 
@@ -213,6 +214,10 @@ DETECTOR_PROBES = (
     "test_evidence_tampering_detected",
     "test_scoped_commands_only_select_tests",
     "test_paths_are_redacted",
+    "test_relocated_roots_resolve_logs_from_the_run",
+    "test_relocated_evidence_damage_detected",
+    "test_private_roots_are_redacted_for_display_only",
+    "test_uncaught_errors_are_redacted",
 )
 # A proved boundary is falsified: the proof must stop checking.
 LEAN_CONTROLS = [
@@ -322,13 +327,17 @@ def trace_coverage(files: list[str]) -> tuple[set, set, int]:
 
 def redact(text: str) -> str:
     """Machine-specific prefixes never reach logs, the manifest or the console."""
-    for prefix, tag in ((str(CHECKOUT), "<checkout>"), (str(Path.home()), "<home>")):
-        if prefix and prefix != "/":
-            text = text.replace(prefix, tag)
+    home = Path.home()
+    tags = {str(home): "<home>", os.path.realpath(home): "<home>", str(CHECKOUT): "<checkout>"}
+    # Longest first, so that a checkout below the home directory keeps its own tag.
+    for prefix in sorted(tags, key=len, reverse=True):
+        if prefix != "/":
+            text = text.replace(prefix, tags[prefix])
     return text
 
 
 def rel(path) -> str:
+    """Display form of a path. The result may be redacted: never open it."""
     p = Path(path)
     try:
         return str(p.relative_to(CHECKOUT))
@@ -668,11 +677,12 @@ def inventory_problems(stages: list, required: list) -> list:
     return out
 
 
-def evidence_problems(stages: list) -> list:
-    """Every recorded stage must still match its log on disk."""
+def evidence_problems(stages: list, run_dir: Path) -> list:
+    """Every recorded stage must still match its log on disk. A stage names its
+    log relative to the run directory that owns it."""
     out = []
     for s in stages:
-        path = CHECKOUT / s["log"]
+        path = run_dir / s["log"]
         try:
             text = path.read_text(encoding="utf-8", errors="replace")
         except OSError:
@@ -682,6 +692,17 @@ def evidence_problems(stages: list) -> list:
         if (sha256_text(text) != s.get("sha256") or not text.startswith("$ ") or not text.rstrip().endswith(tail)
                 or f"\nexit {s['exit']}\n" not in text):
             out.append(f"log does not match the recorded result: {s['log']}")
+    return out
+
+
+def completion_problems(stages: list, run_dir: Path) -> list:
+    """Every stage must have passed and left a complete log in its run."""
+    out = []
+    for s in stages:
+        if not s["ok"]:
+            out.append(f"stage failed: {s['stage']} ({s['log']})")
+        elif not log_complete(run_dir / s["log"]):
+            out.append(f"incomplete log: {s['log']}")
     return out
 
 
@@ -790,18 +811,19 @@ class Run:
         self.log.flush()
 
     def _write_log(self, name: str, text: str) -> tuple:
-        path = self.dir / "logs" / f"{name}.log"
+        """Returns the log path relative to the run, and the content digest."""
+        log = f"logs/{name}.log"
         text = redact(text)
-        path.write_text(text, encoding="utf-8")
-        return path, sha256_text(text)
+        (self.dir / log).write_text(text, encoding="utf-8")
+        return log, sha256_text(text)
 
     def record(self, name: str, ok: bool, detail: str) -> bool:
         """A check done in this process, logged like a command stage."""
-        path, digest = self._write_log(
+        log, digest = self._write_log(
             name, f"$ (in process) {name}\n{detail}\nexit {0 if ok else 1}\n[{'ok' if ok else 'FAIL'}]\n")
-        self.stages.append({"stage": name, "cmd": ["(in process)"], "exit": 0 if ok else 1, "ok": ok, "log": rel(path),
+        self.stages.append({"stage": name, "cmd": ["(in process)"], "exit": 0 if ok else 1, "ok": ok, "log": log,
                             "secs": 0.0, "expect_fail": False, "sha256": digest, "verdict": redact(detail)[:300]})
-        self.say(f"[{'ok' if ok else 'FAIL'}] {name} {rel(path)}")
+        self.say(f"[{'ok' if ok else 'FAIL'}] {name} {rel(self.dir / log)}")
         return ok
 
     def stage(self, name, cmd, expect=0, must_match=None, must_not_match=None, expect_fail=False,
@@ -852,12 +874,12 @@ class Run:
             if ok and must_not_match and re.search(must_not_match, out):
                 ok = False
                 out += f"\n[unexpected output /{must_not_match}/]"
-        path, digest = self._write_log(
+        log, digest = self._write_log(
             name, f"$ {' '.join(map(str, cmd))}\n{out}\nexit {rc}\n[{'ok' if ok else 'FAIL'}]\n")
-        self.stages.append({"stage": name, "cmd": [redact(str(c)) for c in cmd], "exit": rc, "ok": ok, "log": rel(path),
+        self.stages.append({"stage": name, "cmd": [redact(str(c)) for c in cmd], "exit": rc, "ok": ok, "log": log,
                             "secs": round(time.time() - t0, 1), "expect_fail": expect_fail, "sha256": digest,
                             "verdict": redact(detail)[:300]})
-        self.say(f"[{'ok' if ok else 'FAIL'}] {name} (exit {rc}) {rel(path)}")
+        self.say(f"[{'ok' if ok else 'FAIL'}] {name} (exit {rc}) {rel(self.dir / log)}")
         return ok
 
     def output(self, name: str) -> str:
@@ -868,12 +890,12 @@ class Run:
         return any(s["stage"] == name and s["ok"] for s in self.stages)
 
     def finish(self, problems: list[str]) -> int:
-        problems = sorted(set(list(problems) + evidence_problems(self.stages)
+        problems = sorted(set(list(problems) + evidence_problems(self.stages, self.dir)
                               + [p for p in inventory_problems(self.stages, []) if p.startswith("stage ran more")]))
         verdict = "PASS" if not problems and all(s["ok"] for s in self.stages) else "FAIL"
         (self.dir / "manifest.json").write_text(
             json.dumps({"verdict": verdict, "problems": [redact(p) for p in problems], "seed": SEED,
-                        "versions": self.versions, "counts": self.counts, "stages": self.stages,
+                        "versions": {k: redact(v) for k, v in self.versions.items()},"counts": self.counts, "stages": self.stages,
                         "run": rel(self.dir), "aggregate_log": rel(self.dir / "check.log")}, indent=2), encoding="utf-8")
         for p in problems:
             self.say(f"  - {p}")
@@ -1369,7 +1391,7 @@ def main() -> int:
     baseline_required += [f"quint-witness-{w}" for w in WITNESSES]
     baseline_required += ["replay-missing-path", "replay-malformed-json"]
     baseline_required += [f"replay-tamper-{how}" for how in TAMPERS]
-    baseline_problems = inventory_problems(run.stages, baseline_required) + evidence_problems(run.stages)
+    baseline_problems = inventory_problems(run.stages, baseline_required) + evidence_problems(run.stages, run.dir)
     for key in ("tests_debug", "tests_speed", "lean_oracle_tests_debug", "lean_oracle_tests_speed"):
         if key not in run.counts:
             baseline_problems.append(f"baseline count missing: {key}")
@@ -1408,13 +1430,20 @@ def main() -> int:
 
     run.counts["stages"] = len(run.stages)
     run.counts["controls"] = sum(1 for s in run.stages if s["stage"].startswith("control-") and s["ok"])
-    for s in run.stages:
-        if not s["ok"]:
-            problems.append(f"stage failed: {s['stage']} ({s['log']})")
-        elif not log_complete(CHECKOUT / s["log"]):
-            problems.append(f"incomplete log: {s['log']}")
+    problems += completion_problems(run.stages, run.dir)
     return run.finish(sorted(set(problems)))
 
 
+def guarded(entry) -> int:
+    """Run `entry`; an abort or uncaught error is reported without private paths."""
+    try:
+        return entry()
+    except SystemExit as e:
+        print(redact(str(e.code)), file=sys.stderr)
+    except Exception:
+        print(redact(traceback.format_exc()), file=sys.stderr)
+    return 1
+
+
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(guarded(main))
