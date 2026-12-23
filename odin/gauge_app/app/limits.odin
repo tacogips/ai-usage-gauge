@@ -146,6 +146,31 @@ limits_read :: proc(c: ^Ctx) -> (res: Limits_Result) {
 	return
 }
 
+// Fast, non-blocking stat check used on the main pump tick (~1s idle) so
+// external updates to rate-limits.json are detected and reloaded immediately
+// instead of waiting up to 60 seconds.
+limits_file_changed :: proc(c: ^Ctx) -> bool {
+	if !has_limits_file(c) { return false }
+	name, err := strings.clone_to_cstring(c.cfg.rate_limits, c.allocator)
+	if err != nil { return false }
+	defer delete(name, c.allocator)
+	st: p.stat_t
+	if p.lstat(name, &st) != .OK || !p.S_ISREG(st.st_mode) { return false }
+	cur := Limits_Stat{
+		valid      = true,
+		dev        = st.st_dev,
+		ino        = st.st_ino,
+		size       = st.st_size,
+		mtime_sec  = int(st.st_mtim.tv_sec),
+		mtime_nsec = int(st.st_mtim.tv_nsec),
+		ctime_sec  = int(st.st_ctim.tv_sec),
+		ctime_nsec = int(st.st_ctim.tv_nsec),
+	}
+	if c.last_limits_stat.valid && c.last_limits_stat == cur { return false }
+	c.last_limits_stat = cur
+	return true
+}
+
 // Stat-cached read used by the persistent Limits_Worker thread: skips file
 // reads and JSON parsing when the approved file's identity and timestamps
 // match the last valid parse.

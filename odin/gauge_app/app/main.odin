@@ -101,6 +101,7 @@ Ctx :: struct {
 	limits_worker:       Limits_Worker,
 	cached_limits:       Limits_Result,
 	limits_minute:       i64,
+	last_limits_stat:    Limits_Stat,
 	// Committed Codex log quota (and the binding it was scanned under).
 	cached_codex_quota:   gauge.Codex_Quota,
 	cached_codex_binding: u64,
@@ -847,6 +848,9 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	if lres, got := limits_worker_take(&c.limits_worker); got {
 		if lres != c.cached_limits { c.publish_pending = true }
 		c.cached_limits = lres
+	}
+	if has_limits_file(c) && !limits_worker_in_flight(&c.limits_worker) && limits_file_changed(c) {
+		limits_worker_request(&c.limits_worker)
 	}
 	if now := ctx_now_secs(c); now / 60 != c.limits_minute {
 		if c.limits_minute != 0 {

@@ -17,6 +17,7 @@ import "core:strconv"
 import "core:strings"
 import "core:sync"
 import "core:sys/posix"
+import "core:thread"
 import "core:time"
 import gauge ".."
 
@@ -1106,52 +1107,106 @@ publish_fetched_now :: proc(lw: ^Limits_Worker) {
 	sync.unlock(&lw.mutex)
 }
 
+@(private = "file")
+Fetch_Task :: struct {
+	provider:     int,
+	now:          i64,
+	shutdown:     ^bool,
+	mutex:        ^sync.Mutex,
+	allocator:    mem.Allocator,
+	obs:          Fetch_Observation,
+	rate_limited: bool,
+	ok:           bool,
+}
+
+@(private = "file")
+fetch_task_proc :: proc(data: rawptr) {
+	t := (^Fetch_Task)(data)
+	switch t.provider {
+	case 0: t.obs, t.rate_limited, t.ok = fetch_claude_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 1: t.obs, t.rate_limited, t.ok = fetch_codex_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 2: t.obs, t.ok = fetch_gemini_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 3: t.obs, t.ok = fetch_kiro_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 4: t.obs, t.ok = fetch_muse_live(t.now, t.shutdown, t.mutex, t.allocator)
+	}
+}
+
 limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 	c := lw.ctx
 	if c == nil || !c.automatic || !has_limits_file(c) { return false }
 	now := time.time_to_unix(time.now())
-	any_updated := false
 	min_interval := i64(5) if manual else FETCH_INTERVAL_SECS
 
-	for i in 0 ..< 5 {
-		sync.lock(&lw.mutex)
-		stop := lw.shutdown
-		sync.unlock(&lw.mutex)
-		if stop { break }
+	tasks: [5]Fetch_Task
+	threads: [5]^thread.Thread
+	due: [5]bool
+	due_count := 0
 
+	for i in 0 ..< 5 {
 		sl := &lw.fetch.slots[i]
 		if !manual && sl.retry_at > now { continue }
 		if sl.last_attempt != 0 && (now - sl.last_attempt) < min_interval { continue }
 		sl.last_attempt = now
-
-		obs: Fetch_Observation
-		rl := false
-		ok := false
-		switch i {
-		case 0: obs, rl, ok = fetch_claude_live(now, &lw.shutdown, &lw.mutex, c.allocator)
-		case 1: obs, rl, ok = fetch_codex_live(now, &lw.shutdown, &lw.mutex, c.allocator)
-		case 2: obs, ok = fetch_gemini_live(now, &lw.shutdown, &lw.mutex, c.allocator)
-		case 3: obs, ok = fetch_kiro_live(now, &lw.shutdown, &lw.mutex, c.allocator)
-		case 4: obs, ok = fetch_muse_live(now, &lw.shutdown, &lw.mutex, c.allocator)
+		due[i] = true
+		due_count += 1
+		tasks[i] = Fetch_Task{
+			provider = i,
+			now = now,
+			shutdown = &lw.shutdown,
+			mutex = &lw.mutex,
+			allocator = c.allocator,
 		}
-		if ok && obs.valid {
+	}
+	if due_count == 0 { return false }
+
+	// Fetch all due providers concurrently; fall back to inline if only one or thread creation fails.
+	for i in 0 ..< 5 {
+		if !due[i] { continue }
+		if due_count == 1 {
+			fetch_task_proc(&tasks[i])
+		} else {
+			th := thread.create_and_start_with_data(&tasks[i], fetch_task_proc, nil, .Normal, false, "gauge-fetch")
+			if th != nil {
+				threads[i] = th
+			} else {
+				fetch_task_proc(&tasks[i])
+			}
+		}
+	}
+	for i in 0 ..< 5 {
+		if threads[i] != nil {
+			thread.join(threads[i])
+			thread.destroy(threads[i])
+			threads[i] = nil
+		}
+	}
+
+	updates: [5]Fetch_Observation
+	any_updated := false
+	defer for i in 0 ..< 5 { fetch_observation_destroy(&updates[i], c.allocator) }
+
+	for i in 0 ..< 5 {
+		if !due[i] { continue }
+		sl := &lw.fetch.slots[i]
+		if tasks[i].ok && tasks[i].obs.valid {
 			sl.throttles = 0
 			sl.retry_at = 0
-			updates: [5]Fetch_Observation
-			updates[i] = obs
-			if upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
-				any_updated = true
-				publish_fetched_now(lw)
-			}
-			fetch_observation_destroy(&updates[i], c.allocator)
+			updates[i] = tasks[i].obs
+			any_updated = true
 		} else {
-			fetch_observation_destroy(&obs, c.allocator)
-			if rl {
+			fetch_observation_destroy(&tasks[i].obs, c.allocator)
+			if tasks[i].rate_limited {
 				sl.throttles = min(sl.throttles + 1, 20)
 				delay := min(FETCH_INTERVAL_SECS * (i64(1) << (sl.throttles - 1)), FETCH_MAX_BACKOFF_SECS)
 				sl.retry_at = now + delay
 			}
 		}
 	}
-	return any_updated
+
+	// Single atomic file update for all concurrently fetched providers + immediate UI publish.
+	if any_updated && upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
+		publish_fetched_now(lw)
+		return true
+	}
+	return false
 }
