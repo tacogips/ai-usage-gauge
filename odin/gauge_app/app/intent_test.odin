@@ -649,8 +649,9 @@ intent_panel_back_and_escape_reset_the_panel_attempt :: proc(t: ^testing.T) {
 	}
 }
 
-// Adaptive pump timeout: 0 while anything is active or in flight; only a
-// fully idle app asks for a deadline-bounded [16, 1000] ms sleep.
+// Adaptive pump timeout: 0 while anything is active, in flight or closing;
+// an idle app (Idle or Live with no active work) asks for a deadline-bounded
+// [16, 1000] ms sleep.
 @(test)
 intent_idle_timeout_is_zero_when_active_and_bounded_when_idle :: proc(t: ^testing.T) {
 	c := make_ctx(t)
@@ -659,7 +660,8 @@ intent_idle_timeout_is_zero_when_active_and_bounded_when_idle :: proc(t: ^testin
 	idle := ra.View{phase = .Idle}
 	ms := idle_timeout_ms(c, idle)
 	testing.expect(t, ms >= 16 && ms <= 1000)
-	testing.expect_value(t, idle_timeout_ms(c, ra.View{phase = .Live, attempt = 1}), u32(0))
+	live_ms := idle_timeout_ms(c, ra.View{phase = .Live, attempt = 1})
+	testing.expect(t, live_ms >= 16 && live_ms <= 1000)
 	testing.expect_value(t, idle_timeout_ms(c, ra.View{phase = .Closing, attempt = 1}), u32(0))
 	c.state.busy = true
 	testing.expect_value(t, idle_timeout_ms(c, idle), u32(0))

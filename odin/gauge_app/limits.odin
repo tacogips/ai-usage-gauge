@@ -319,9 +319,11 @@ read_limit_observation :: proc(cfg: ^Config, host: Limits_Host, out: ^Limit_Obse
 		if count <= 0 {return}
 		n += int(count)
 	}
-	// The document lives in one block reserved up front, so an allocation
-	// failure rejects the whole read instead of accepting part of it.
-	scratch, serr := make([]u8, LIMIT_PARSE_BYTES, allocator)
+	// The document lives in one block reserved up front, sized proportionally
+	// to the file (capped at LIMIT_PARSE_BYTES), so an allocation failure
+	// rejects the whole read without allocating 8 MiB for a small cache file.
+	parse_bytes := clamp(int(st.st_size) * 64, 64 * 1024, LIMIT_PARSE_BYTES)
+	scratch, serr := make([]u8, parse_bytes, allocator)
 	if serr != nil {return}
 	defer delete(scratch, allocator)
 	arena: mem.Arena

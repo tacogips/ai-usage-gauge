@@ -55,11 +55,13 @@ drop_admitted_source :: proc(sc: ^Scope) {
 	sc.admitted_revision = 0
 }
 
-// Pump sleep for one ordinary turn. Only an Idle driver (no window, no worker
-// asking for 16 ms turns) may sleep longer, bounded by Gekko's maximum.
+// Pump sleep for one ordinary turn. Idle and Live drivers (when no worker,
+// command, replacement or pending settings GPU submission needs 16 ms turns)
+// may sleep longer, bounded by Gekko's maximum; AppKit events wake the pump
+// immediately.
 @(private = "package")
 pump_timeout :: proc(phase: Phase, idle_timeout_ms: u32) -> u32 {
-	if phase != .Idle || idle_timeout_ms <= u32(PUMP_TIMEOUT_MS) {
+	if (phase != .Idle && phase != .Live) || idle_timeout_ms <= u32(PUMP_TIMEOUT_MS) {
 		return u32(PUMP_TIMEOUT_MS)
 	}
 	return min(idle_timeout_ms, u32(MAX_IDLE_PUMP_TIMEOUT_MS))
@@ -509,8 +511,11 @@ do_next :: proc(sc: ^Scope) {
 	sc.closed_attempt = 0
 	in_ := sc.cfg.next(v, sc.cfg.user)
 	sc.next_idle_timeout_ms = 0
-	if sc.s.phase == .Idle && in_.command == .None {
-		sc.next_idle_timeout_ms = in_.idle_timeout_ms
+	if (sc.s.phase == .Idle || sc.s.phase == .Live) && in_.command == .None && in_.replacement == nil {
+		settings_pending := sc.attempt != nil && sc.attempt.settings_candidate.sequence != 0
+		if !settings_pending {
+			sc.next_idle_timeout_ms = in_.idle_timeout_ms
+		}
 	}
 	if in_.panel_present {
 		changed := !sc.have_panel || panel_changed(sc.panel_cur, in_.panel)

@@ -1117,7 +1117,7 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 	// Separate attempt-owned settings painter: its own generation stream,
 	// never disturbing dashboard_paint's. CPU reservation only; binds at
 	// first settings draw. Destroyed in h_close and idempotently here.
-	if e := gp.init(&a.settings_painter, gp.Config{max_quads = MAX_QUADS, max_labels = PANEL_MAX_LABELS}, sc.allocator); e != .None {
+	if e := gp.init(&a.settings_painter, gp.Config{max_quads = SETTINGS_MAX_QUADS, max_labels = PANEL_MAX_LABELS}, sc.allocator); e != .None {
 		r = Prepare_Result{code = .Paint, paint = e}
 		unwind(sc, a)
 		return

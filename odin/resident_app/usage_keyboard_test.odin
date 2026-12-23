@@ -504,13 +504,21 @@ do_next_tracks_idle_timeout_and_quiet_in_flight :: proc(t: ^testing.T) {
 		win.window_unwind_begin(&window)
 		_ = win.window_cleanup(&window)
 	}
-	// Idle timeout is kept only for an Idle driver with no command.
+	// Idle timeout is kept for Idle and Live drivers with no command and no
+	// pending Settings GPU submission, and cleared while Closing or commanding.
 	g_next = Input{idle_timeout_ms = 500}
 	sc.s.phase = .Idle
 	do_next(&sc)
 	testing.expect_value(t, sc.next_idle_timeout_ms, u32(500))
 	sc.s.phase = .Live
 	sc.s.outstanding = 1
+	do_next(&sc)
+	testing.expect_value(t, sc.next_idle_timeout_ms, u32(500))
+	a.settings_candidate.sequence = 1
+	do_next(&sc)
+	testing.expect_value(t, sc.next_idle_timeout_ms, u32(0))
+	a.settings_candidate = {}
+	sc.s.phase = .Closing
 	do_next(&sc)
 	testing.expect_value(t, sc.next_idle_timeout_ms, u32(0))
 	sc.s.phase = .Idle

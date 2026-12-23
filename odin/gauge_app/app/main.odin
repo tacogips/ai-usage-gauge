@@ -245,7 +245,9 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 	}
 	finish_step(c, ev, eff)
 	// A display edit may rewrite the limits file: reread off the UI thread.
-	limits_worker_request(&c.limits_worker)
+	if has_limits_file(c) {
+		limits_worker_request(&c.limits_worker)
+	}
 	return eff
 }
 
@@ -800,12 +802,21 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	// Worker completion: poll only, never wait.
 	if gauge.completion_ready(&c.worker) {
 		if res, got := gauge.take_completion(&c.worker); got {
-			adopt_codex_quota(c, res)
+			was_ready := c.state.status == .Ready && c.state.has_projection
+			had_feedback := c.feedback_len > 0
+			codex_changed := adopt_codex_quota(c, res)
 			// A newer period request may be waiting in the single worker slot.
 			if res.outcome == .Ok && res.projection != nil && res.projection.history_days != c.history_days && c.state.pending {
 				res.outcome = .Canceled
 			}
-			_ = do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
+			// Fast-path reuse in an already-Ready state with no feedback to
+			// clear and no quota change produces an identical snapshot; skip
+			// redundant bank rebuild, admit_source and redraw.
+			skip_publish := was_ready && res.outcome == .Ok && res.reused && !had_feedback && !codex_changed && !c.publish_pending
+			eff := do_step(c, gauge.Event{kind = .Complete, result = res, now_mono = now_mono_secs()})
+			if skip_publish && eff.publish == .Ready {
+				c.publish_pending = false
+			}
 		}
 	}
 
@@ -817,7 +828,9 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	}
 	if now := ctx_now_secs(c); now / 60 != c.limits_minute {
 		if c.limits_minute != 0 {
-			limits_worker_request(&c.limits_worker)
+			if has_limits_file(c) {
+				limits_worker_request(&c.limits_worker)
+			}
 			if c.cached_limits.valid || c.cached_codex_quota.weekly.present || c.cached_codex_quota.five_hour.present { c.publish_pending = true }
 		}
 		c.limits_minute = now / 60
@@ -843,7 +856,9 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			}
 		}
 		c.start_sent = true
-		limits_worker_request(&c.limits_worker)
+		if has_limits_file(c) {
+			limits_worker_request(&c.limits_worker)
+		}
 		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
 	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
 		_ = do_step(c, gauge.Event{kind = .Due, now_mono = now_mono_secs()})
@@ -920,30 +935,37 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 // Committed Codex log quota handoff: any live, uncanceled, current-epoch
 // completion under the current binding replaces the cache, present or empty,
 // whatever the spend outcome. Failed, canceled, stale or foreign-binding
-// completions leave the cache untouched.
-adopt_codex_quota :: proc(c: ^Ctx, res: gauge.Result) {
+// completions leave the cache untouched. Returns true when the cache changed.
+adopt_codex_quota :: proc(c: ^Ctx, res: gauge.Result) -> bool {
 	st := &c.state
 	live := st.busy && !st.canceled && !st.stopping && res.id == st.issued_job &&
 		res.epoch == st.running_epoch && res.epoch == st.settings_epoch
 	if live && res.codex_quota_committed && res.codex_binding_key == binding_key_now(c) {
+		changed := c.cached_codex_quota != res.codex_quota || c.cached_codex_binding != res.codex_binding_key
 		c.cached_codex_quota = res.codex_quota
 		c.cached_codex_binding = res.codex_binding_key
-		c.publish_pending = true
+		if changed { c.publish_pending = true }
+		return changed
 	}
+	return false
 }
 
 // Longest sleep the next pump may take. Zero (the 16 ms floor) whenever any
-// work is active or queued; only a fully idle app sleeps until the next
-// refresh or minute boundary, clamped to [16, 1000] ms.
+// work is active, queued, or closing/draining; an idle app (menu-only or with
+// an open idle window) sleeps until the next refresh or minute boundary,
+// clamped to [16, 1000] ms. AppKit events still wake nextEventMatchingMask
+// immediately.
 idle_timeout_ms :: proc(c: ^Ctx, v: ra.View) -> u32 {
-	if v.phase != .Idle || c.state.busy || limits_worker_in_flight(&c.limits_worker) { return 0 }
+	if (v.phase != .Idle && v.phase != .Live) || c.state.busy || limits_worker_in_flight(&c.limits_worker) { return 0 }
 	if c.publish_pending || c.open_requested || c.want_quit || c.pending_n != 0 || c.sources_request || c.synth_pending { return 0 }
 	ms := i64(1000)
 	if c.state.deadline_secs != 0 {
 		ms = min(ms, (c.state.deadline_secs - now_mono_secs()) * 1000)
 	}
-	now := ctx_now_secs(c)
-	ms = min(ms, (60 - now % 60) * 1000)
+	if has_limits_file(c) || c.cached_limits.valid || c.cached_codex_quota.weekly.present || c.cached_codex_quota.five_hour.present {
+		now := ctx_now_secs(c)
+		ms = min(ms, (60 - now % 60) * 1000)
+	}
 	return u32(clamp(ms, 16, 1000))
 }
 
@@ -1331,9 +1353,11 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		fmt.eprintfln("gauge: worker start failed")
 		return 1
 	}
-	if !limits_worker_start(ctx) {
-		fmt.eprintfln("gauge: limits reader start failed")
-		return 1
+	if has_limits_file(ctx) {
+		if !limits_worker_start(ctx) {
+			fmt.eprintfln("gauge: limits reader start failed")
+			return 1
+		}
 	}
 	// Joined before the worker, banks, config, session and lock go away.
 	defer limits_worker_stop(&ctx.limits_worker)

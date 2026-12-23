@@ -312,6 +312,7 @@ Result :: struct {
 	diagnostic:            Diagnostic,
 	projection_slot:       i8,
 	projection:            ^Projection,
+	reused:                bool, // true when fast-path reused the cached projection unchanged
 	codex_quota_committed: bool, // true iff S.refresh committed a scan (present or empty quota)
 	codex_quota:           Codex_Quota,
 	codex_binding_key:     u64,

@@ -6,6 +6,7 @@ package main
 // the local time zone.
 
 import "core:mem"
+import "core:strings"
 import "core:sync"
 import "core:thread"
 import "core:time"
@@ -121,12 +122,82 @@ approve_limits :: proc(ctx: rawptr, path: string, allocator: mem.Allocator) -> b
 	return !c.automatic || ob.recheck_limits(c.session, path, allocator) == .None
 }
 
+// True when an explicit read-only rate-limits file is configured.
+has_limits_file :: proc(c: ^Ctx) -> bool {
+	return c != nil && c.cfg.limits_explicit && c.cfg.rate_limits != ""
+}
+
+Limits_Stat :: struct {
+	valid:      bool,
+	dev:        p.dev_t,
+	ino:        p.ino_t,
+	size:       p.off_t,
+	mtime_sec:  int,
+	mtime_nsec: int,
+	ctime_sec:  int,
+	ctime_nsec: int,
+}
+
 // Production read sequence, run on the Limits_Worker thread (tests may call
 // it directly). Only an explicitly supplied or approved file may be read; the
 // check happens before any recheck, open, fstat or read.
 limits_read :: proc(c: ^Ctx) -> (res: Limits_Result) {
 	gauge.read_limit_observation(&c.cfg, {ctx = c, approve = approve_limits}, &res, c.allocator)
 	return
+}
+
+// Stat-cached read used by the persistent Limits_Worker thread: skips file
+// reads and JSON parsing when the approved file's identity and timestamps
+// match the last valid parse.
+limits_read_cached :: proc(lw: ^Limits_Worker) -> (res: Limits_Result) {
+	c := lw.ctx
+	if !has_limits_file(c) {
+		lw.cache_stat = {}
+		lw.cache_obs = {}
+		return
+	}
+	if !approve_limits(c, c.cfg.rate_limits, c.allocator) {
+		lw.cache_stat = {}
+		lw.cache_obs = {}
+		return
+	}
+	name, name_err := strings.clone_to_cstring(c.cfg.rate_limits, c.allocator)
+	if name_err == nil {
+		defer delete(name, c.allocator)
+		fd := p.open(name, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+		if fd >= 0 {
+			st: p.stat_t
+			ok := p.fstat(fd, &st) == .OK && p.S_ISREG(st.st_mode) && st.st_size > 0 && st.st_size <= gauge.LIMIT_FILE_MAX
+			_ = p.close(fd)
+			if ok {
+				cur := Limits_Stat{
+					valid      = true,
+					dev        = st.st_dev,
+					ino        = st.st_ino,
+					size       = st.st_size,
+					mtime_sec  = int(st.st_mtim.tv_sec),
+					mtime_nsec = int(st.st_mtim.tv_nsec),
+					ctime_sec  = int(st.st_ctim.tv_sec),
+					ctime_nsec = int(st.st_ctim.tv_nsec),
+				}
+				if lw.cache_stat.valid && lw.cache_stat == cur && lw.cache_obs.valid {
+					return lw.cache_obs
+				}
+				res = limits_read(c)
+				if res.valid {
+					lw.cache_stat = cur
+					lw.cache_obs = res
+				} else {
+					lw.cache_stat = {}
+					lw.cache_obs = {}
+				}
+				return
+			}
+		}
+	}
+	lw.cache_stat = {}
+	lw.cache_obs = {}
+	return limits_read(c)
 }
 
 // Coalesced off-UI reader: any number of requests while one is pending or
@@ -142,6 +213,8 @@ Limits_Worker :: struct {
 	shutdown:   bool,
 	has_result: bool,
 	result:     Limits_Result,
+	cache_stat: Limits_Stat,
+	cache_obs:  Limits_Result,
 	ctx:        ^Ctx,
 }
 
@@ -207,7 +280,7 @@ limits_worker_loop :: proc(data: rawptr) {
 		lw.running = true
 		sync.unlock(&lw.mutex)
 
-		res := limits_read(lw.ctx)
+		res := limits_read_cached(lw)
 
 		sync.lock(&lw.mutex)
 		lw.running = false

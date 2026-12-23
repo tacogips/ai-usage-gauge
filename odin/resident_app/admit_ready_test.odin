@@ -277,7 +277,8 @@ apply_content_transfers_admitted_source_once_and_falls_back :: proc(t: ^testing.
 
 @(test)
 pump_timeout_is_bounded_and_idle_only :: proc(t: ^testing.T) {
-	testing.expect_value(t, pump_timeout(.Live, 500), u32(PUMP_TIMEOUT_MS))
+	testing.expect_value(t, pump_timeout(.Live, 500), u32(500))
+	testing.expect_value(t, pump_timeout(.Live, 5000), u32(MAX_IDLE_PUMP_TIMEOUT_MS))
 	testing.expect_value(t, pump_timeout(.Closing, 5000), u32(PUMP_TIMEOUT_MS))
 	testing.expect_value(t, pump_timeout(.Draining, 5000), u32(PUMP_TIMEOUT_MS))
 	testing.expect_value(t, pump_timeout(.Idle, 0), u32(PUMP_TIMEOUT_MS))

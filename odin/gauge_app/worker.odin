@@ -151,7 +151,7 @@ init_worker :: proc(w: ^Worker, cfg: ^Config, allocator: mem.Allocator) -> bool 
 		w.slots = nil; w.cache = nil
 		return false
 	}
-	mem.dynamic_arena_init(&w.scratch_arena, a, a, 1024 * 1024, 256 * 1024)
+	mem.dynamic_arena_init(&w.scratch_arena, a, a, 64 * 1024, 64 * 1024)
 	w.scratch_ready = true
 	return true
 }
@@ -392,76 +392,62 @@ Pre_Report :: struct {
 }
 
 @(private)
-Pre_Capture :: struct {
-	events:  []S.Event,
-	reports: []Pre_Report,
-}
-
-@(private)
 event_bytes :: proc(ev: ^S.Event) -> int {
 	return size_of(S.Event) + len(ev.session_id) + len(ev.request_id) + len(ev.message_id) +
 		len(ev.model) + len(ev.directory) + len(ev.effort)
 }
 
 @(private)
-events_equal :: proc(a, b: ^S.Event) -> bool {
-	return a.source == b.source && a.timestamp == b.timestamp &&
-		a.session_id == b.session_id && a.request_id == b.request_id &&
-		a.message_id == b.message_id && a.model == b.model &&
-		a.directory == b.directory && a.has_directory == b.has_directory &&
-		a.effort == b.effort && a.has_effort == b.has_effort &&
-		a.input_tokens == b.input_tokens && a.output_tokens == b.output_tokens &&
-		a.cache_creation_tokens == b.cache_creation_tokens &&
-		a.cache_read_tokens == b.cache_read_tokens &&
-		a.cache_creation_5m_tokens == b.cache_creation_5m_tokens &&
-		a.cache_creation_1h_tokens == b.cache_creation_1h_tokens
-}
-
-@(private)
-report_summary :: proc(r: ^S.FileReport) -> Pre_Report {
-	return Pre_Report{path_len = len(r.path), source = r.source, counts = r.counts, tail_state = r.tail_state}
-}
-
-// capture_pre copies the view into scratch. It fails closed (false) when
-// the copy would exceed the cap or any allocation fails.
-@(private)
-capture_pre :: proc(pv: S.View, scratch: mem.Allocator, cap_bytes: int) -> (pc: Pre_Capture, ok: bool) {
+view_within_cap :: proc(pv: S.View, cap_bytes: int) -> bool {
 	total := size_of(Pre_Report) * len(pv.reports)
+	if total > cap_bytes { return false }
 	for &ev in pv.events {
 		total += event_bytes(&ev)
-		if total > cap_bytes { return {}, false }
-	}
-	if total > cap_bytes { return {}, false }
-	evs, e1 := make([]S.Event, len(pv.events), scratch)
-	if e1 != nil { return {}, false }
-	reps, e2 := make([]Pre_Report, len(pv.reports), scratch)
-	if e2 != nil { return {}, false }
-	for i in 0 ..< len(pv.events) {
-		src := &pv.events[i]
-		d := src^
-		cloned: mem.Allocator_Error
-		if d.session_id, cloned = strings.clone(src.session_id, scratch); cloned != nil { return {}, false }
-		if d.request_id, cloned = strings.clone(src.request_id, scratch); cloned != nil { return {}, false }
-		if d.message_id, cloned = strings.clone(src.message_id, scratch); cloned != nil { return {}, false }
-		if d.model, cloned = strings.clone(src.model, scratch); cloned != nil { return {}, false }
-		if d.directory, cloned = strings.clone(src.directory, scratch); cloned != nil { return {}, false }
-		if d.effort, cloned = strings.clone(src.effort, scratch); cloned != nil { return {}, false }
-		evs[i] = d
-	}
-	for i in 0 ..< len(pv.reports) { reps[i] = report_summary(&pv.reports[i]) }
-	return Pre_Capture{events = evs, reports = reps}, true
-}
-
-@(private)
-capture_matches :: proc(pc: Pre_Capture, sv: S.View) -> bool {
-	if len(pc.events) != len(sv.events) || len(pc.reports) != len(sv.reports) { return false }
-	for i in 0 ..< len(sv.events) {
-		if !events_equal(&pc.events[i], &sv.events[i]) { return false }
-	}
-	for i in 0 ..< len(sv.reports) {
-		if pc.reports[i] != report_summary(&sv.reports[i]) { return false }
+		if total > cap_bytes { return false }
 	}
 	return true
+}
+
+// reset_projection zeroes only the scalar metadata of a Projection, leaving
+// unused cells and identity pool bytes untouched (avoiding 640 KiB memset and
+// physical page faults on sparse projections).
+@(private)
+reset_projection :: proc(p: ^Projection) {
+	p.history_days = 0
+	p.codex_quota = {}
+	p.limits = {}
+	p.now_secs = 0
+	p.now_nanos = 0
+	p.has_spend = false
+	p.spend = {}
+	p.used = 0
+	p.cell_count = 0
+	p.today_ordinal = 0
+	p.sel_start = {}
+	p.sel_end = {}
+}
+
+// copy_projection copies only the active prefix of cells and identity pool.
+@(private)
+copy_projection :: proc(dst, src: ^Projection) {
+	dst.history_days = src.history_days
+	dst.codex_quota = src.codex_quota
+	dst.limits = src.limits
+	dst.now_secs = src.now_secs
+	dst.now_nanos = src.now_nanos
+	dst.has_spend = src.has_spend
+	dst.spend = src.spend
+	dst.used = src.used
+	dst.cell_count = src.cell_count
+	dst.today_ordinal = src.today_ordinal
+	dst.sel_start = src.sel_start
+	dst.sel_end = src.sel_end
+	if src.cell_count > 0 {
+		copy(dst.cells[:src.cell_count], src.cells[:src.cell_count])
+	}
+	if src.used > 0 {
+		copy(dst.pool[:src.used], src.pool[:src.used])
+	}
 }
 
 @(private)
@@ -644,20 +630,21 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 
 	// Fast-path candidate: the published pre-refresh view is exactly the
 	// one the cached projection was built from, every row precedes the
-	// cached cutoff, and every other input is unchanged. The owned bounded
-	// copy (captured before refresh) proves input equivalence independently
-	// of FileReport.step.
-	pre: Pre_Capture
-	pre_captured := false
+	// cached cutoff, and every other input is unchanged. Comparing scanner
+	// content_generation avoids deep-cloning up to 16 MiB of events/strings
+	// on every idle refresh.
+	pre_content_gen := u64(0)
 	fast_candidate := false
 	if w.has_last_ok && w.last_ok_key == rkey {
 		if pv, perr := S.view(&w.scanner); perr == .None && pv.generation == w.last_ok_scan_gen &&
 		   !instant_lt_pair(now_secs, now_nanos, w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos) &&
 		   all_before(pv.events, w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos) {
-			fast_candidate = true
 			cap_bytes := REUSE_COMPARE_MAX_BYTES
 			if w.test_cap_override > 0 { cap_bytes = w.test_cap_override }
-			pre, pre_captured = capture_pre(pv, scratch, cap_bytes)
+			if view_within_cap(pv, cap_bytes) {
+				fast_candidate = true
+				pre_content_gen = S.content_generation(&w.scanner)
+			}
 		}
 	}
 
@@ -670,7 +657,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	if e == .LimitExceeded && coarse_since != exact_since {
 		cov.since = exact_since
 		rkey.since_secs = exact_since.secs
-		pre_captured = false
+		fast_candidate = false
 		e = S.refresh(&w.scanner, locs[:], cov, stop, 2)
 	}
 	if e != .None {
@@ -695,10 +682,10 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		return fail_result(job, .Scan, 9, "No scan data; retry")
 	}
 
-	// Fast path: unchanged snapshot input -> reuse the cached projection.
-	if fast_candidate && pre_captured && rkey == w.last_ok_key &&
-	   capture_matches(pre, sv) && all_before(sv.events, w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos) {
-		proj^ = w.cache^
+	// Fast path: unchanged snapshot input (all-.Reuse scan) -> reuse the cached projection.
+	if fast_candidate && rkey == w.last_ok_key &&
+	   pre_content_gen != 0 && S.content_generation(&w.scanner) == pre_content_gen {
+		copy_projection(proj, w.cache)
 		proj.now_secs = now_secs
 		proj.now_nanos = now_nanos
 		proj.codex_quota = q.quota
@@ -706,7 +693,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		w.last_cutoff_secs, w.last_cutoff_nanos, w.has_cutoff = now_secs, now_nanos, true
 		w.last_ok_scan_gen = sv.generation
 		w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos = now_secs, now_nanos
-		return Result{id = job.id, epoch = job.epoch, outcome = .Ok}
+		return Result{id = job.id, epoch = job.epoch, outcome = .Ok, reused = true}
 	}
 
 	malformed: u64
@@ -823,7 +810,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 
 	// The snapshot is ordered by UTC day, machine, agent and model.
 	res := Result{id = job.id, epoch = job.epoch, outcome = .Ok}
-	proj^ = {}
+	reset_projection(proj)
 	proj.codex_quota = q.quota
 	proj.limits = log_limits(w.limits_host, S.Instant{secs = now_secs, nanos = now_nanos}, q.quota)
 	proj.now_secs = now_secs
@@ -856,7 +843,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 	}
 	// Quality + projection success: advance the cached reuse state.
-	w.cache^ = proj^
+	copy_projection(w.cache, proj)
 	w.has_last_ok = true
 	w.last_ok_scan_gen = sv.generation
 	w.last_ok_cutoff_secs, w.last_ok_cutoff_nanos = now_secs, now_nanos
@@ -1203,6 +1190,7 @@ group_index :: proc(p: ^Projection, day: i64, key: [3]string) -> (int, u32) {
 	}
 	if n >= MAX_CELLS { return -1, 2 }
 	cell := &p.cells[n]
+	cell^ = {}
 	cell.date_ordinal = day
 	for value, i in key {
 		found := false

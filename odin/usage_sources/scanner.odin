@@ -208,9 +208,10 @@ Scanner :: struct {
 	allocator:    mem.Allocator,
 	limits:       Limits,
 	initialized:  bool,
-	has_snapshot: bool,
-	generation:   u64,
-	chunk:        []u8,
+	has_snapshot:       bool,
+	generation:         u64,
+	content_generation: u64,
+	chunk:              []u8,
 	line:         []u8,
 	scratch:      []u8,
 	scratch_bytes: u64,
@@ -293,6 +294,13 @@ view :: proc(s: ^Scanner) -> (View, Error) {
 	if !s.initialized { return {}, .InvalidState }
 	if !s.has_snapshot { return {}, .NoSnapshot }
 	return View{generation = s.generation, events = s.current.events, reports = s.current.reports[:]}, .None
+}
+
+// Monotonic counter that advances only when a committed refresh changed the
+// published events or file reports (stays unchanged across all-.Reuse refreshes).
+content_generation :: proc(s: ^Scanner) -> u64 {
+	if s == nil || !s.initialized || !s.has_snapshot { return 0 }
+	return s.content_generation
 }
 
 @(private)
@@ -1504,67 +1512,86 @@ refresh_attempt :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop
 		}
 	}
 
-	// Merge local winners. Temporary merge arrays are charged against
-	// max_total_bytes alongside every bank before they are allocated: compact
-	// refs (<= entries), compact winners (<= entries) and the events slice.
-	total_entries: u64
-	for &f in b.files { total_entries += u64(len(f.locals)) }
-	merge_bytes := total_entries * u64(2 * size_of(ref_rec) + size_of(Event))
-	{
-		live := total_live_bytes(s)
-		if live > s.limits.max_total_bytes || merge_bytes > s.limits.max_total_bytes - live {
-			free_bank(b, a); return .LimitExceeded
-		}
-	}
-	refs: [dynamic]ref_rec
-	refs.allocator = a
-	if reserve(&refs, int(total_entries)) != nil { free_bank(b, a); return .AllocationFailure }
-	for fi in 0..<len(b.files) {
-		for li in 0..<len(b.files[fi].locals) {
-			append(&refs, ref_rec{fi = u32(fi), li = u32(li)})
-		}
-	}
-	slice.sort_by_with_data(refs[:], ref_less, b)
-	winners: [dynamic]ref_rec
-	winners.allocator = a
-	if reserve(&winners, len(refs)) != nil { delete(refs); free_bank(b, a); return .AllocationFailure }
-	i := 0
-	for i < len(refs) {
-		j := i + 1
-		best := refs[i]
-		for j < len(refs) && same_identity(ref_event(b, refs[j])^, ref_event(b, refs[i])^) {
-			if stop_requested(s, stop) { delete(winners); delete(refs); free_bank(b, a); return .Cancelled }
-			if winner_replaced(ref_event(b, refs[j]).source, ref_event(b, best).timestamp, ref_event(b, refs[j]).timestamp) {
-				best = refs[j]
+	// Fast path: when every resolved file reused s.current in identical order,
+	// the merged & sorted events slice is mathematically unchanged. Skip
+	// ref/winner sorting and allocation; move s.current.events at commit.
+	all_reused := s.has_snapshot && len(b.files) == len(s.current.files)
+	if all_reused {
+		for &f, fi in b.files {
+			if f.borrowed_from != fi + 1 {
+				all_reused = false
+				break
 			}
-			j += 1
 		}
-		append(&winners, best)
-		i = j
 	}
-	delete(refs)
-	slice.sort_by_with_data(winners[:], ref_final_less, b)
-	evs: []Event
-	if len(winners) > 0 {
-		err: mem.Allocator_Error
-		evs, err = make([]Event, len(winners), a)
-		if err != nil { delete(winners); free_bank(b, a); return .AllocationFailure }
-		for w, k in winners { evs[k] = ref_event(b, w)^ }
+
+	if !all_reused {
+		// Merge local winners. Temporary merge arrays are charged against
+		// max_total_bytes alongside every bank before they are allocated: compact
+		// refs (<= entries), compact winners (<= entries) and the events slice.
+		total_entries: u64
+		for &f in b.files { total_entries += u64(len(f.locals)) }
+		merge_bytes := total_entries * u64(2 * size_of(ref_rec) + size_of(Event))
+		{
+			live := total_live_bytes(s)
+			if live > s.limits.max_total_bytes || merge_bytes > s.limits.max_total_bytes - live {
+				free_bank(b, a); return .LimitExceeded
+			}
+		}
+		refs: [dynamic]ref_rec
+		refs.allocator = a
+		if reserve(&refs, int(total_entries)) != nil { free_bank(b, a); return .AllocationFailure }
+		for fi in 0..<len(b.files) {
+			for li in 0..<len(b.files[fi].locals) {
+				append(&refs, ref_rec{fi = u32(fi), li = u32(li)})
+			}
+		}
+		slice.sort_by_with_data(refs[:], ref_less, b)
+		winners: [dynamic]ref_rec
+		winners.allocator = a
+		if reserve(&winners, len(refs)) != nil { delete(refs); free_bank(b, a); return .AllocationFailure }
+		i := 0
+		for i < len(refs) {
+			j := i + 1
+			best := refs[i]
+			for j < len(refs) && same_identity(ref_event(b, refs[j])^, ref_event(b, refs[i])^) {
+				if stop_requested(s, stop) { delete(winners); delete(refs); free_bank(b, a); return .Cancelled }
+				if winner_replaced(ref_event(b, refs[j]).source, ref_event(b, best).timestamp, ref_event(b, refs[j]).timestamp) {
+					best = refs[j]
+				}
+				j += 1
+			}
+			append(&winners, best)
+			i = j
+		}
+		delete(refs)
+		slice.sort_by_with_data(winners[:], ref_final_less, b)
+		evs: []Event
+		if len(winners) > 0 {
+			err: mem.Allocator_Error
+			evs, err = make([]Event, len(winners), a)
+			if err != nil { delete(winners); free_bank(b, a); return .AllocationFailure }
+			for w, k in winners { evs[k] = ref_event(b, w)^ }
+		}
+		delete(winners)
+		b.events = evs
 	}
-	delete(winners)
-	b.events = evs
 
 	if stop_requested(s, stop) { free_bank(b, a); return .Cancelled }
 
-	{
+	zc := s.zone_id
+	zone_cloned := false
+	if !all_reused || s.zone_id != coverage.zone_id {
 		live := total_live_bytes(s)
 		need := u64(len(coverage.zone_id))
 		if live > s.limits.max_total_bytes || need > s.limits.max_total_bytes - live {
 			free_bank(b, a); return .LimitExceeded
 		}
+		zerr: mem.Allocator_Error
+		zc, zerr = strings.clone(coverage.zone_id, a)
+		if zerr != nil { free_bank(b, a); return .AllocationFailure }
+		zone_cloned = true
 	}
-	zc, zerr := strings.clone(coverage.zone_id, a)
-	if zerr != nil { free_bank(b, a); return .AllocationFailure }
 
 	// Commit: no failure is possible past this point. Borrowed (.Reuse) files
 	// move their heap from the old bank to the new one; the old bank then
@@ -1575,6 +1602,10 @@ refresh_attempt :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop
 			f.borrowed_from = 0
 		}
 	}
+	if all_reused {
+		b.events = s.current.events
+		s.current.events = nil
+	}
 	old := s.current
 	s.current = s.staging
 	s.staging = {}
@@ -1582,8 +1613,11 @@ refresh_attempt :: proc(s: ^Scanner, files: []Location, coverage: Coverage, stop
 	s.staging.reports.allocator = a
 	free_bank(&old, a)
 	s.generation += 1
-	if s.zone_id != "" { delete(s.zone_id, a) }
-	s.zone_id = zc
+	if !all_reused { s.content_generation += 1 }
+	if zone_cloned {
+		if s.zone_id != "" { delete(s.zone_id, a) }
+		s.zone_id = zc
+	}
 	s.has_since = coverage.has_since
 	s.since = coverage.since
 	s.has_snapshot = true
