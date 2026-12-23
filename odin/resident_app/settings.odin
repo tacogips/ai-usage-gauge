@@ -190,7 +190,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			title := "✓  On" if usage_on(p,id) else "Off"
 			if width >= 570 && id < USAGE_ALL {
 				col,_,_ := usage_cell(id)
-				names_on := [3]string{"✓  Visible","✓  Icon","✓  Icon + value"}
+				names_on := [3]string{"Visible","Icon","Icon + value"}
 				if usage_on(p,id) {title = names_on[col]}
 				if col == 1 && id != USAGE_BUDGET_ICON && usage_on(p,id+1) && !usage_on(p,id) {title = "Included with value"}
 			}

@@ -159,9 +159,12 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				r = {r.left+1,r.top+1,r.width-2,r.height-2}
 			}
 			is_toggle := id < USAGE_ALL || id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT
-			if !settings_button(w,r,usage_on(p,id),sc) {return false}
 			if is_toggle && r.width >= 96 {
+				// Keep cell background neutral; the iPhone toggle switch itself shows ON/OFF.
+				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.BUTTON, sc) {return false}
 				if !settings_toggle_switch(w, r, usage_on(p, id), usage_enabled(p, id), sc, 34, 18, false) {return false}
+			} else {
+				if !settings_button(w,r,usage_on(p,id),sc) {return false}
 			}
 		}
 	} else {
