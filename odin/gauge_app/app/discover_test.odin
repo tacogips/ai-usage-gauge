@@ -7,7 +7,6 @@ import "core:os"
 import "core:testing"
 import gauge ".."
 import ob "../onboarding"
-import tm "../../tray_model"
 
 @(test)
 discover_finds_existing_vendors_and_sets_default_masks :: proc(t: ^testing.T) {
@@ -50,8 +49,8 @@ discover_finds_existing_vendors_and_sets_default_masks :: proc(t: ^testing.T) {
 
 	menu, pie, ratio := detected_default_masks(mask, &cfg, context.allocator)
 	testing.expect_value(t, menu, gauge.VENDOR_MENU_MASK)
-	testing.expect_value(t, pie, tm.CHART_ELIGIBLE_MASK)
-	testing.expect_value(t, ratio, tm.CHART_ELIGIBLE_MASK)
+	testing.expect_value(t, pie, DEFAULT_WEEKLY_ICON_MASK)
+	testing.expect_value(t, ratio, DEFAULT_WEEKLY_ICON_MASK)
 }
 
 @(test)

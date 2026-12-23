@@ -198,16 +198,19 @@ discover_local_config :: proc(home: string, state_dir: string, anchor: ^ob.Ancho
 	return built, true
 }
 
-// Compute first-launch default icon and menu masks: all toggle switches start
-// ON by default so every available metric is shown in both the menu bar icon
-// (with value) and the dropdown menu until the user toggles any off.
+// Weekly-only default menu bar icon/value mask (plus Budget):
+// Budget (0), Claude weekly (2), Codex weekly (5), Gemini/AGY weekly (8), Muse weekly (11).
+DEFAULT_WEEKLY_ICON_MASK :: tm.BUDGET_BIT | u32(1 << 2 | 1 << 5 | 1 << 8 | 1 << 11)
+
+// Compute first-launch default icon and menu masks: all dropdown menu rows
+// start ON, while menu bar icons/values default to Budget + weekly windows.
 detected_default_masks :: proc(configured_mask: u32, cfg: ^gauge.Config, a: mem.Allocator) -> (menu_mask, pie_mask, ratio_mask: u32) {
 	_ = configured_mask
 	_ = cfg
 	_ = a
 	menu_mask = gauge.VENDOR_MENU_MASK
-	pie_mask = gauge.normalize_pie_mask(tm.CHART_ELIGIBLE_MASK)
-	ratio_mask = gauge.normalize_ratio_mask(tm.CHART_ELIGIBLE_MASK)
+	pie_mask = gauge.normalize_pie_mask(DEFAULT_WEEKLY_ICON_MASK)
+	ratio_mask = gauge.normalize_ratio_mask(DEFAULT_WEEKLY_ICON_MASK)
 	return
 }
 
