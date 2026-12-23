@@ -920,13 +920,24 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	}
 	gutter := dst.Rect_I{plot.x-dst.GUTTER, plot.y, dst.GUTTER - 6, 16}
 	peak_label := usd_short(b, peak_cost, true) if ci == 0 else token_label(b, peak_tok)
-	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
+	axis_ink := Color{0.82, 0.85, 0.90, 1} if b.resident else b_muted(b)
+	if b.resident {
+		grid := Color{1, 1, 1, 0.08}
+		b_fill(b, dst.Rect_I{plot.x, plot.y, plot.w, 1}, grid)
+		b_fill(b, dst.Rect_I{plot.x, plot.y + plot.h / 2, plot.w, 1}, grid)
+		mid_cost := mid_cost_of(peak_cost)
+		mid_label := usd_short(b, mid_cost, true) if ci == 0 else token_label(b, peak_tok / 2)
+		mid_rect := dst.Rect_I{plot.x - dst.GUTTER, plot.y + plot.h / 2 - 8, dst.GUTTER - 6, 16}
+		b_label(b, mid_label, mid_rect, mid_rect, SIZE_SMALL, axis_ink, .Right)
+	}
+	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, axis_ink, .Right)
 	zero := dst.Rect_I{plot.x-dst.GUTTER, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
-	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
+	b_label(b, "$0" if (b.resident && ci == 0) else "0", zero, zero, SIZE_SMALL, axis_ink, .Right)
 
 	hw := dst.history_width(plot_doc.w, n, b.resident)
 	step := max(i64(1), (56 + (hw / n) - 1) / (hw / n))
 	tick_clip := dst.Rect_I{plot.x, plot.y + plot.h, plot.w, dst.CHART_TICK_H}
+	P := len(b.src.catalog)
 	b_push(b, plot)
 	for i in i64(0) ..< n {
 		x0, x1, ok := dst.column_span(i, n, hw)
@@ -955,7 +966,23 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 				bar.x += (bar.w-48)/2
 				bar.w = 48
 			}
-			b_target(b, bar, id, color)
+			if b.resident && P > 0 {
+				if b.st.provider > 0 {
+					b_target(b, bar, id, b_swatch(b, int(b.st.provider) - 1))
+				} else {
+					b_target(b, bar, id, color)
+					draw_stacked_segments(b, bar, ci, int(i), false, P, peak_cost, peak_tok)
+				}
+			} else {
+				b_target(b, bar, id, color)
+			}
+			if b.resident && col.w >= 44 {
+				val_lbl := usd_short(b, d.t.cost, true) if ci == 0 else token_label(b, d.tokens)
+				ly := bar.y - 16
+				if ly < plot.y + 2 { ly = bar.y + 2 }
+				lrect := dst.Rect_I{col.x, ly, col.w, 14}
+				b_label(b, val_lbl, lrect, plot, 10, INK, .Center)
+			}
 		}
 		if b.st.pin == i {
 			b_ring(b, col, 2, Color{0.99, 0.82, 0.45, 1} if b.resident else C_PIN)
@@ -1003,11 +1030,22 @@ compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, 
 	}
 	gutter := dst.Rect_I{plot.x - dst.GUTTER, plot.y, dst.GUTTER - 6, 16}
 	peak_label := usd_short(b, peak_cost, true) if ci == 0 else token_label(b, peak_tok)
-	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
+	axis_ink := Color{0.82, 0.85, 0.90, 1} if b.resident else b_muted(b)
+	if b.resident {
+		grid := Color{1, 1, 1, 0.08}
+		b_fill(b, dst.Rect_I{plot.x, plot.y, plot.w, 1}, grid)
+		b_fill(b, dst.Rect_I{plot.x, plot.y + plot.h / 2, plot.w, 1}, grid)
+		mid_cost := mid_cost_of(peak_cost)
+		mid_label := usd_short(b, mid_cost, true) if ci == 0 else token_label(b, peak_tok / 2)
+		mid_rect := dst.Rect_I{plot.x - dst.GUTTER, plot.y + plot.h / 2 - 8, dst.GUTTER - 6, 16}
+		b_label(b, mid_label, mid_rect, mid_rect, SIZE_SMALL, axis_ink, .Right)
+	}
+	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, axis_ink, .Right)
 	zero := dst.Rect_I{plot.x - dst.GUTTER, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
-	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
+	b_label(b, "$0" if (b.resident && ci == 0) else "0", zero, zero, SIZE_SMALL, axis_ink, .Right)
 
 	pw := plot_doc.w
+	P := len(b.src.catalog)
 	b_push(b, plot)
 	for i in i64(0) ..< nb {
 		d := v.subday_buckets[i]
@@ -1031,7 +1069,23 @@ compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, 
 				bar.x += (bar.w - 48) / 2
 				bar.w = 48
 			}
-			b_fill(b, bar, color)
+			if b.resident && P > 0 {
+				if b.st.provider > 0 {
+					b_fill(b, bar, b_swatch(b, int(b.st.provider) - 1))
+				} else {
+					b_fill(b, bar, color)
+					draw_stacked_segments(b, bar, ci, int(i), true, P, peak_cost, peak_tok)
+				}
+			} else {
+				b_fill(b, bar, color)
+			}
+			if b.resident && (x1 - x0) >= 44 {
+				val_lbl := usd_short(b, d.t.cost, true) if ci == 0 else token_label(b, d.tokens)
+				ly := bar.y - 16
+				if ly < plot.y + 2 { ly = bar.y + 2 }
+				lrect := dst.Rect_I{plot.x + x0, ly, x1 - x0, 14}
+				b_label(b, val_lbl, lrect, plot, 10, INK, .Center)
+			}
 		}
 	}
 	b_pop(b)
@@ -1060,6 +1114,49 @@ compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, 
 		if cell.x < plot.x { cell.x = plot.x }
 		if cell.x + cell.w > plot.x + plot.w { cell.x = plot.x + plot.w - cell.w }
 		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), .Center)
+	}
+}
+
+@(private)
+mid_cost_of :: proc(d: uw.Decimal) -> uw.Decimal {
+	if d.mag < 2 { return {} }
+	m := d.mag / 2
+	s := d.scale
+	for s > 0 && m % 10 == 0 {
+		m /= 10
+		s -= 1
+	}
+	return uw.Decimal{mag = m, scale = s, neg = d.neg}
+}
+
+// Stack per-series colored segments from the bottom of `bar` upward so every
+// agent/model/machine contribution is visible in its sidebar swatch color.
+@(private)
+draw_stacked_segments :: proc(b: ^Builder, bar: dst.Rect_I, ci, idx: int, subday: bool, P: int, peak_cost: uw.Decimal, peak_tok: u64) {
+	cur_bottom := bar.y + bar.h
+	for j in 0 ..< P {
+		sv := &b.src.views[view_index(P, b.st.range, i64(j) + 1)]
+		s: Summary
+		if subday {
+			if idx >= len(sv.subday_buckets) { continue }
+			s = sv.subday_buckets[idx]
+		} else {
+			s = sv.days[idx]
+		}
+		if !s.present { continue }
+		seg_h: i64
+		ok: bool
+		if ci == 0 {
+			seg_h, ok = dst.bar_len(dst.PLOT_H, s.t.cost.mag, s.t.cost.scale, peak_cost.mag, peak_cost.scale)
+		} else {
+			seg_h, ok = dst.bar_len(dst.PLOT_H, u128(s.tokens), 0, u128(peak_tok), 0)
+		}
+		if !ok || seg_h <= 0 { continue }
+		top := max(bar.y, cur_bottom - seg_h)
+		h := cur_bottom - top
+		if h <= 0 { break }
+		b_fill(b, dst.Rect_I{bar.x, top, bar.w, h}, b_swatch(b, j))
+		cur_bottom = top
 	}
 }
 
