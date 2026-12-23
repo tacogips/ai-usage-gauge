@@ -42,7 +42,8 @@ decode_antigravity :: proc(line: string, scratch: []u8, depth: int) -> (Antigrav
  if !valid { return {}, .Malformed }
  used += len(stamp)
  raw, found, ok = json_field(line, "model", keys, depth)
- if !ok || !found { return {}, .Malformed }
+ if !ok { return {}, .Malformed }
+ if !found || raw == "null" { return {}, .Unrelated }
  row.model, valid = json_decode_string(raw, values[used:])
  if !valid || len(row.model) == 0 { return {}, .Malformed }
  suffixes := [6]string{"xhigh", "high", "medium", "low", "max", "minimal"}

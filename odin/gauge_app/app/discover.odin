@@ -16,8 +16,10 @@ import ob "../onboarding"
 import tm "../../tray_model"
 
 // Keep total discovered files strictly below gauge.MAX_FILES (128):
-// 3 providers * 40 = 120 <= 128.
+// 3 providers * 40 = 120 <= 128. Skip runaway single files (> 64 MiB) that
+// would exceed Scanner's memory/entry caps and block the whole dashboard.
 DISCOVER_MAX_PER_PROVIDER :: 40
+DISCOVER_MAX_FILE_BYTES   :: i64(64 * 1024 * 1024)
 
 // Chart bitmasks per provider (matching tray_model.CHARTS).
 CLAUDE_ICON_BITS :: u32(1 << 1 | 1 << 2)
@@ -53,6 +55,7 @@ stat_regular_nofollow :: proc(path: string, anchor: ^ob.Anchor, a: mem.Allocator
 	defer delete(cpath, a)
 	st: p.stat_t
 	if p.lstat(cpath, &st) != .OK || !p.S_ISREG(st.st_mode) { return 0, false }
+	if i64(st.st_size) > DISCOVER_MAX_FILE_BYTES { return 0, false }
 	return i64(st.st_mtim.tv_sec), true
 }
 
