@@ -41,6 +41,7 @@ GATES = {
     "odin/gauge_app/Prefs.lean": (G + "verify:settings-persistence", "proof"),
     "tests/login/Login.lean": ("tests/login/verify.py", "proof"),
     "odin/resident_app/proofs/SettingsGesture.lean": ("tests/settings_gesture.py", "proof"),
+    "odin/resident_app/proofs/SettingsGeometry.lean": ("odin/resident_app/check.py", "proof"),
     "odin/resident_app/proofs/Verified.lean": ("odin/resident_app/check.py", "proof"),
     "odin/resident_app/proofs/Eval.lean": ("odin/resident_app/check.py", "driver"),
     "odin/dashboard_scene/proofs/Verified.lean": ("odin/dashboard_scene/check.py", "proof"),

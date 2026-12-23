@@ -4,6 +4,7 @@ package resident_app
 
 	import "core:time"
 	import "core:math"
+	import "base:runtime"
 	import "base:intrinsics"
 	import NS "core:sys/darwin/Foundation"
 	import ObjC "core:sys/darwin/ObjectiveC"
@@ -31,6 +32,9 @@ package resident_app
 		hooks: win.Hooks,
 		driver: Budget_Fixture_Driver,
 		user: rawptr,
+		// Gekko calls the tick with the default context, so the test runner
+		// logger is kept here or driver assertions would be silent.
+		logger: runtime.Logger,
 		start: time.Tick,
 		submitted, timed_out, in_turn, timer_installed: bool,
 		gpu: win.Gpu_Snapshot,
@@ -144,6 +148,40 @@ package resident_app
 		f := budget_fixture_current
 		if f == nil { return }
 		return f.ticks, f.ready_ticks, f.phase, f.visible, f.panel_active, f.dirty, f.fault
+	}
+
+	// Restores only the logger. The allocators stay those of the caller.
+	budget_fixture_drive :: proc(driver: Budget_Fixture_Driver, logger: runtime.Logger, event: Budget_Fixture_Event, window: ^win.Window, panel: ^Settings_Panel, user: rawptr) -> bool {
+		context.logger = logger
+		return driver(event, window, panel, user)
+	}
+
+	// Frame and input state printed with a failing fixture assertion.
+	Budget_Fixture_Frame :: struct {
+		live, published, submitted: [2]f64,
+		metrics: win.Metrics,
+		metrics_valid: bool,
+		geometry, ax_generation: u64,
+		visible, ax_visible: bool,
+		candidate: u32,
+		pending: int,
+		gpu: win.Gpu_Snapshot,
+	}
+
+	budget_fixture_frame :: proc() -> (s: Budget_Fixture_Frame) {
+		f := budget_fixture_current
+		if f == nil || f.scope.attempt == nil { return }
+		a := f.scope.attempt
+		s.live[0], s.live[1] = budget_fixture_size()
+		s.published = {a.settings_w, a.settings_h}
+		s.submitted = {a.settings_submitted_w, a.settings_submitted_h}
+		s.metrics, s.metrics_valid = win.current_metrics(a.win)
+		s.geometry, s.ax_generation = a.settings_geometry, a.ax_generation
+		s.visible, s.ax_visible = a.settings_visible, a.ax_visible
+		s.candidate = a.settings_candidate.sequence
+		s.pending = int(a.mb.panel_key_count)
+		s.gpu = win.gpu_snapshot(a.win)
+		return
 	}
 
 	// These helpers are available only in fixture builds. The click uses the
@@ -261,7 +299,7 @@ package resident_app
 			f.visible, f.panel_active, f.fault, f.dirty = a.settings_visible, panel_active_now(a), a.mb.fault, a.settings_dirty
 			f.candidate, f.draws = u64(a.settings_candidate.sequence), u64(a.mb.draws)
 			f.phase, f.quitting, f.usage_open = int(f.scope.s.phase), f.scope.s.quitting, a.panel.usage_open
-			if f.driver != nil { _ = f.driver(.Timeout, a.win, &a.settings_submitted_panel, f.user) }
+			if f.driver != nil { _ = budget_fixture_drive(f.driver, f.logger, .Timeout, a.win, &a.settings_submitted_panel, f.user) }
 			win.request_close(a.win)
 			return
 		}
@@ -280,7 +318,7 @@ package resident_app
 			{
 				f.submitted = true
 				f.ready_ticks += 1
-				keep_running := f.driver != nil && f.driver(.Submitted, a.win, &a.settings_submitted_panel, f.user)
+				keep_running := f.driver != nil && budget_fixture_drive(f.driver, f.logger, .Submitted, a.win, &a.settings_submitted_panel, f.user)
 				// Preserve the state after the driver, which can invalidate the
 				// submitted panel or request a close during this same tick.
 				f.gpu = win.gpu_snapshot(a.win)
@@ -372,6 +410,7 @@ package resident_app
 		f.submitted, f.timed_out, f.in_turn, f.timer_installed = false, false, false, false
 		f.ticks, f.ready_ticks, f.quit_tick = 0, 0, 0
 		f.driver, f.user = driver, user
+		f.logger = context.logger
 		f.start = time.tick_now()
 		f.hooks = attempt_hooks()
 		hooks := f.hooks

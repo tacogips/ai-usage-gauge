@@ -66,9 +66,26 @@ VET = ["-vet", "-vet-packages:resident_app,policy,replay,api_test,main"]
 # Lower bounds on the number of @(test) procedures per package (one table to update).
 # The exact executed names are discovered from the sources and the `Finished N tests`
 # line of every test stage must equal the discovered count.
-MIN_TESTS = {"policy": 21, "app": 34, "api": 3}
+MIN_TESTS = {"policy": 21, "app": 40, "api": 3}
 # Native smoke scenarios are staged and run one per process, never in the inline suites.
 SMOKE_FILES = {"native_smoke_test.odin", "dashboard_surface_live_test.odin"}
+# Settings resize publication: proof, model and replay. The replay runs only in its
+# own define-gated stage, so it is not part of the inline app suites.
+GEOMETRY_PROOF = PKG / "proofs" / "SettingsGeometry.lean"
+GEOMETRY_MODEL = PKG / "model" / "settings_geometry.qnt"
+GEOMETRY_REPLAY_FILE = "settings_geometry_replay_test.odin"
+GEOMETRY_REPLAY = "resident_app.settings_geometry_replay"
+GEOMETRY_REGRESSION = "resident_app.settings_geometry_revokes_queued_input"
+GEOMETRY_DEFINE = "-define:SETTINGS_GEOMETRY_REPLAY=true"
+GEOMETRY_WITNESSES = (
+    "drainBeforePublishTest", "pointerKeyBeforeResizeTest", "draftBeforeResizeTest",
+    "recoveryAfterEnlargeTest", "identicalRepaintKeepsPressTest", "awayAndBackTest",
+)
+GEOMETRY_REVOCATION = """\tif !settings_size_current(a) {
+\t\tif settings_input_pending(a) { revoke_settings_input(a) }
+\t\treturn false
+\t}
+"""
 TEST_RE = re.compile(r"@\(test\)\s*\n\s*(\w+)\s*::\s*proc", re.M)
 
 
@@ -728,6 +745,105 @@ def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict)
                                  match=r"(?s)Model checking completed\. No error has been found\..*?\n[1-9][0-9,]* states generated, [1-9][0-9,]* distinct states found, 0 states left on queue\.\s+The depth of the complete state graph search is (?:1[2-9]|[2-9][0-9]|[1-9][0-9]{2,})\..*?\[ok\] No violation found")
 
 
+# ---- Settings resize publication ---------------------------------------------------------
+
+def geometry_lean(run: "Run", mir: Path, lean: Path, lenv: dict) -> Path:
+    """Prove, audit and emit the decision vectors. Returns the vector file path."""
+    raven = mir / ".raven" / "raven"
+    proofs = mir / PKG / "proofs"
+    env = dict(lenv)
+    env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "geometry-olean"),
+                "RAVEN_LEAN_OUT": str(run.R / "geometry-lean-out")})
+    run.stage("geometry-lean-prove", [str(raven), "lean", "prove", str(mir / GEOMETRY_PROOF)], cwd=mir, env=env)
+    run.stage("geometry-lean-audit", [sys.executable, "-B", "lean-odin/audit_axioms.py", "axioms", str(GEOMETRY_PROOF)],
+              cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
+    vectors = run.R / "geometry-vectors.txt"
+    ok, out = run.stage("geometry-lean-vectors", [str(lean), "-DwarningAsError=true", "--run", str(GEOMETRY_PROOF)],
+                        cwd=mir, env=lenv, match=r"^end [1-9]\d*$")
+    if ok:
+        vectors.write_text("\n".join(l for l in out.splitlines() if l.startswith(("V ", "end "))) + "\n",
+                           encoding="utf-8")
+    return vectors
+
+
+def geometry_steps(paths: list[Path]) -> list[str]:
+    """Decode witness traces into `op usage_page live_w live_h visible delivered` lines."""
+    def field(state: dict, name: str):
+        return next(v for k, v in state.items() if k == name or k.endswith("::" + name))
+
+    def number(value) -> int:
+        return int(value["#bigint"]) if isinstance(value, dict) else int(value)
+
+    lines: list[str] = []
+    for path in paths:
+        lines.append(f"trace {path.name.split('::')[-1].split('.')[0]}")
+        for state in json.loads(path.read_text(encoding="utf-8"))["states"]:
+            live = field(state, "live")
+            lines.append(f"{field(state, 'op')} {int(field(state, 'usagePage'))} {number(live['w'])} "
+                         f"{number(live['h'])} {int(field(state, 'visible'))} {number(field(state, 'delivered'))}")
+    return lines
+
+
+def geometry_quint(run: "Run") -> Path:
+    """Typecheck, directed witnesses, random walks and TLC. Returns the decoded step file."""
+    model = str(ROOT / GEOMETRY_MODEL)
+    traces = run.R / "geometry-traces"
+    traces.mkdir()
+    main_module = ["--main", "settings_geometry"]
+    try:
+        with quint_scratch(run) as (qenv, work):
+            dirs = {s: work / s for s in ("tc", "dir", "rnd", "tlc")}
+            for d in dirs.values():
+                d.mkdir(parents=True)
+            run.stage("geometry-quint-typecheck", ["quint", "typecheck", model], cwd=dirs["tc"], env=qenv)
+            run.stage("geometry-quint-directed", ["quint", "test", model, *main_module, "--backend", "rust",
+                                                  "--match", ".*Test$", f"--out-itf={traces}/{{test}}.itf.json"],
+                      cwd=dirs["dir"], env=qenv, match=r"[1-9]\d* passing")
+            run.stage("geometry-quint-random", ["quint", "run", model, *main_module, "--backend", "rust",
+                                                "--invariant", "safe", "--max-samples", "200", "--max-steps", "30",
+                                                "--seed", "20261223"], cwd=dirs["rnd"], env=qenv)
+            with socket.socket() as probe:
+                probe.bind(("127.0.0.1", 0))
+                endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
+            run.stage("geometry-quint-tlc", ["quint", "verify", model, *main_module, "--backend", "tlc",
+                                             "--server-endpoint", endpoint, "--invariant", "safe", "--max-steps", "20"],
+                      cwd=dirs["tlc"], env=qenv, timeout=3000, match=r"\[ok\] No violation found")
+    except QuintScratchError as ex:
+        run.problem(str(ex))
+    paths = sorted(traces.glob("*.itf.json"))
+    have = {p.name.split("::")[-1].split(".")[0] for p in paths}
+    if have != set(GEOMETRY_WITNESSES):
+        run.problem(f"geometry witnesses {sorted(have)}, want {sorted(GEOMETRY_WITNESSES)}")
+    steps = run.R / "geometry-steps.txt"
+    steps.write_text("\n".join(geometry_steps(paths)) + "\n", encoding="utf-8")
+    return steps
+
+
+def geometry_replay(run: "Run", env: dict) -> None:
+    match = rf"settings-geometry replay ok traces={len(GEOMETRY_WITNESSES)} steps=[1-9]\d* vectors=[1-9]\d*"
+    for mode, opt in MODES:
+        run.odin_test(f"geometry-replay-{mode}", PKG, opt, GEOMETRY_REPLAY, define=[GEOMETRY_DEFINE], env=env,
+                      match=match)
+
+
+def geometry_control(run: "Run", env: dict) -> None:
+    """Without the mismatch revocation the regression and the replay must both fail."""
+    names = f"{GEOMETRY_REPLAY},{GEOMETRY_REGRESSION}"
+    pristine = make_ctl_tree(run, "geometry-pristine")
+    ok, _, _ = run.odin_test("ctl-geometry-pristine", pristine / PKG, "-debug", names, define=[GEOMETRY_DEFINE],
+                             env=env, match=r"settings-geometry replay ok")
+    if not ok:
+        run.problem("control tree does not reproduce the passing geometry baseline")
+        return
+    tree = make_ctl_tree(run, "geometry-revocation")
+    if mutate(run, tree / PKG / "dashboard.odin", GEOMETRY_REVOCATION, "", "geometry-revocation"):
+        ok, _, _ = run.odin_test("ctl-geometry-revocation", tree / PKG, "-debug", names, define=[GEOMETRY_DEFINE],
+                                 env=env, expect=1,
+                                 match=r"^(?=[\s\S]*stale input reached the host)(?=[\s\S]*settings-geometry divergence)")
+        if not ok:
+            run.problem("control geometry-revocation: not detected by BOTH the regression and the replay")
+
+
 # ---- main -------------------------------------------------------------------------------
 
 def main() -> int:
@@ -772,7 +888,8 @@ def main() -> int:
         "policy/transition.odin", "policy/transition_test.odin", "types.odin", "admit.odin", "app.odin", "tray.odin",
         "dashboard.odin", "tray_test.odin", "native_smoke_test.odin", "consumer/main.odin", "api_test/public_test.odin",
         "replay/replay_test.odin", "proofs/Verified.lean", "proofs/Eval.lean", "model/resident.qnt", "design.md",
-        "design-review.md", "implementation.md", "ownership.md",
+        "design-review.md", "implementation.md", "ownership.md", "settings_geometry.odin",
+        "proofs/SettingsGeometry.lean", "model/settings_geometry.qnt", GEOMETRY_REPLAY_FILE,
     ]
     for rel in required:
         if not (ROOT / PKG / rel).is_file():
@@ -799,7 +916,7 @@ def main() -> int:
     # 2a. Policy tests (independent of tray_host). Exact count from the discovered sources.
     suites = {
         "policy": discover_tests(ROOT / PKG / "policy", "policy"),
-        "app": discover_tests(ROOT / PKG, "resident_app", SMOKE_FILES),
+        "app": discover_tests(ROOT / PKG, "resident_app", SMOKE_FILES | {GEOMETRY_REPLAY_FILE}),
         "api": discover_tests(ROOT / PKG / "api_test", "api_test"),
     }
     for key, names in suites.items():
@@ -841,6 +958,10 @@ def main() -> int:
                 vectors_path.write_text(body + "\n", encoding="utf-8")
         else:
             run.problem("Verified.olean missing at the module root")
+    geometry_vectors = geometry_lean(run, mir, lean, lenv) if ok_raven else run.R / "geometry-vectors.txt"
+    geometry_trace_steps = geometry_quint(run)
+    geometry_env = {"SETTINGS_GEOMETRY_STEPS": str(geometry_trace_steps),
+                    "SETTINGS_GEOMETRY_VECTORS": str(geometry_vectors)}
     ui_ok, _ = ui_boundary(run, mir, lenv["RAVEN_BUILD_ROOT"])
 
     # 2c. Quint: typecheck, directed, random, near, TLC. Scratch HOME with copied runtimes.
@@ -922,6 +1043,7 @@ def main() -> int:
                         run.problem(f"api_test-{mode}: closure includes {bad}")
             else:
                 run.problem(f"test-api-{mode}: no dependency export")
+        geometry_replay(run, geometry_env)
         consumers = {}
         for mode, opt in MODES:
             ok, exe = run.odin_build(f"consumer-{mode}", PKG / "consumer", opt)
@@ -975,6 +1097,7 @@ def main() -> int:
         run.problem("negative controls skipped: baseline not clean")
     else:
         controls(run, mir, vec_manifest, itf_manifest, vectors_path, lenv, renv)
+        geometry_control(run, geometry_env)
     return finish(run, before)
 
 

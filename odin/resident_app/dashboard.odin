@@ -336,6 +336,8 @@ Attempt :: struct {
 	test_clears:                             u64,
 	test_settings_clears:                    u64,
 	test_last_settings_clear:                [4]f32,
+	// Read only under ODIN_TEST by settings_live_size.
+	test_live_size:                          Maybe([2]f64),
 }
 
 // The resident dashboard's one backdrop request: behind-window blur with a
@@ -638,16 +640,7 @@ h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	if a == nil || a.mb.fault {
 		return
 	}
-	a.tool_pressed = .None
-	a.usage_pressed = 0
-	a.settings_pressed = .None
-	invalidate_settings_ax(a)
-	a.settings_visible = false
-	a.settings_candidate = {}
-	a.settings_geometry += 1
-	a.mb.panel_keys = {}
-	a.mb.panel_key_count = 0
-	a.mb.panel_overflow = false
+	revoke_settings_input(a)
 	a.mb.resizes += 1
 	// Finding 2: always forward to the dashboard scene, even while the
 	// settings page suppresses dashboard inputs, so returning via Back does
@@ -708,6 +701,10 @@ publish_settings_ax :: proc(a: ^Attempt) {
 
 settings_submitted :: proc(a: ^Attempt) -> bool {
 	if a.win == nil || a.mb.closed || a.mb.fault || !panel_active_now(a) { return false }
+	if !settings_size_current(a) {
+		if settings_input_pending(a) { revoke_settings_input(a) }
+		return false
+	}
 	if a.settings_candidate.sequence != 0 && win.gpu_snapshot(a.win).submitted >= a.settings_candidate.sequence {
 		if a.settings_candidate.attempt == a.serial && a.settings_candidate.geometry == a.settings_geometry && !panel_changed(a.settings_candidate.panel, a.panel) && a.settings_candidate.width == a.settings_w && a.settings_candidate.height == a.settings_h && a.settings_candidate.scale == a.settings_scale {
             same_ax := a.settings_visible && a.ax_visible && budget_accessibility_same(
@@ -852,7 +849,7 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 			// Text edits typed before the first frame is submitted (or while a new
 			// one is in flight) are queued against the current panel, not lost.
 			if (key.kind == .Digit || key.kind == .Dot || key.kind == .Backspace) && a.panel_present &&
-			   !a.panel.usage_open && a.settings_w >= SETTINGS_MIN_WIDTH && a.settings_h >= SETTINGS_MIN_HEIGHT {
+			   !a.panel.usage_open && a.settings_w >= SETTINGS_MIN_WIDTH && a.settings_h >= SETTINGS_MIN_HEIGHT && settings_size_current(a) {
 				k := key
 				k.attempt, k.epoch, k.geometry = a.serial, a.panel.interaction_epoch, a.settings_geometry
 				k.usage_open, k.submitted_focus, k.submitted_draft_focus = false, a.panel.usage_focus, a.panel.focus

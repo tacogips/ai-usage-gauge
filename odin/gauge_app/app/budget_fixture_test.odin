@@ -21,6 +21,18 @@ import gauge ".."
   return app_next(v, f.c)
  }
 
+ // Records the position first so a failure names both its message and state.
+ budget_expect :: proc(f: ^Budget_Host_Fixture, condition: bool, stage, message: string, loc := #caller_location) -> bool {
+  f.stage = stage
+  if condition {return true}
+  c := f.c
+  return testing.expect(f.t, false, fmt.tprintf("%s: step=%d stage=%s dispatched=%d epoch=%d expected_epoch=%d feedback=%q frame=%v", message, f.step, f.stage, f.dispatched-f.baseline, c.state.settings_epoch, f.epoch, string(c.panel.feedback[:c.panel.feedback_len]), ra.budget_fixture_frame()), loc = loc)
+ }
+
+ budget_controls_absent :: proc() -> bool {
+  return ra.budget_fixture_ax_control("Budget icon") == nil && ra.budget_fixture_ax_control("Budget percentage") == nil
+ }
+
  budget_host_driver :: proc(event: ra.Budget_Fixture_Event, window: ^win.Window, panel: ^ra.Settings_Panel, user: rawptr) -> bool {
   f := (^Budget_Host_Fixture)(user)
   if event == .Timeout {
@@ -120,7 +132,9 @@ import gauge ".."
    f.width = ra.budget_fixture_width()
    if !testing.expect(f.t, win.resize_content_by(window, 80, 40)) {return false}
   case 7:
-   if ra.budget_fixture_width() == f.width {return true}
+   // The first stale observation hides the old frame before the new one
+   // submits, which reads as a zero width.
+   if width := ra.budget_fixture_width(); width == 0 || width == f.width {return true}
    replacement := ra.budget_fixture_ax_control("Budget percentage")
    if !testing.expect(f.t, replacement != nil && replacement != f.stale && !ra.budget_fixture_ax_press(f.stale), "resize must invalidate the old native element") {return false}
    if !testing.expect(f.t, ra.budget_fixture_ax_matches(replacement, ra.USAGE_BUDGET_PERCENT, false, true), "resized native frame must match the submitted control") {return false}
@@ -137,13 +151,12 @@ import gauge ".."
    return true
   case 9, 12:
    // AppKit may deliver the resize callback after setContentSize returns.
-   // Keep the native press queued until the actual geometry changes.
+   // Keep waiting until the actual geometry changes.
    if f.stage == "await resize" {
     w, h := ra.budget_fixture_size()
     if (f.step == 9 && w == f.width) || (f.step == 12 && h == f.height) {return true}
-    f.stage = "check invalidation"
-    if !testing.expect(f.t, (f.step == 9 && w < 300) || (f.step == 12 && h < 300), "native resize must cross the minimum") {return false}
-    if !testing.expect(f.t, ra.budget_fixture_ax_control("Budget icon") == nil && ra.budget_fixture_ax_control("Budget percentage") == nil, "below minimum resize must clear native controls") {return false}
+    if !budget_expect(f, (f.step == 9 && w < 300) || (f.step == 12 && h < 300), "check invalidation", "native resize must cross the minimum") {return false}
+    if !budget_expect(f, budget_controls_absent(), "check invalidation", "below minimum resize must clear native controls") {return false}
     f.stage = "resize complete"
     f.step += 1
     return true
@@ -153,57 +166,72 @@ import gauge ".."
    f.width, f.height = ra.budget_fixture_size()
    f.epoch = c.state.settings_epoch
    f.baseline = f.dispatched
+   before := gauge.default_settings(0)
+   read_usage(f.fd, &before)
    icon := ra.budget_fixture_ax_control("Budget icon")
-   f.stage = "queue AX press"
-   if !testing.expect(f.t, icon != nil && ra.budget_fixture_pending_keys() == 0 && ra.budget_fixture_ax_press(icon), "accepted AX press must enter an empty mailbox") {return false}
+   if !budget_expect(f, icon != nil && ra.budget_fixture_pending_keys() == 0 && ra.budget_fixture_ax_press(icon), "queue AX press", "accepted AX press must enter an empty mailbox") {return false}
    // AX presses remain in the accessibility bridge until the host drains them.
-   if !testing.expect(f.t, ra.budget_fixture_pending_keys() == 0, "native press must not bypass the accessibility bridge") {return false}
+   if !budget_expect(f, ra.budget_fixture_pending_keys() == 0, "hold AX press", "native press must not bypass the accessibility bridge") {return false}
    f.submitted = win.gpu_snapshot(window).submitted
-   f.stage = "resize below minimum"
-   if f.step == 9 {
-    if !testing.expect(f.t, win.resize_content_by(window, 299 - f.width, 0)) {return false}
-   } else {
-    if !testing.expect(f.t, win.resize_content_by(window, 0, 299 - f.height)) {return false}
-   }
+   resized := win.resize_content_by(window, 299 - f.width, 0) if f.step == 9 else win.resize_content_by(window, 0, 299 - f.height)
+   if !budget_expect(f, resized, "resize below minimum", "resize request must be accepted") {return false}
+   // Force the race on this tick. The bounds are new and no frame cycle has
+   // published them, whatever the window server speed.
+   w, h := ra.budget_fixture_size()
+   if !budget_expect(f, (f.step == 9 && w < 300) || (f.step == 12 && h < 300), "bounds before publication", "native bounds must change before metrics are published") {return false}
+   gauge.panel_set_feedback(&c.panel, "")
+   c.state_fd = -1
+   forced := ra.budget_fixture_next()
+   c.state_fd = f.fd
+   if !budget_expect(f, forced && f.dispatched == f.baseline && c.state.settings_epoch == f.epoch && c.panel.feedback_len == 0, "drain before publication", "stale geometry press must not reach the host") {return false}
+   if !budget_expect(f, budget_controls_absent(), "drain before publication", "first stale observation must remove native controls") {return false}
+   after := gauge.default_settings(0)
+   read_usage(f.fd, &after)
+   if !budget_expect(f, usage_masks(after) == usage_masks(before), "drain before publication", "stale geometry press must not change the saved record") {return false}
    f.stage = "await resize"
    return true
   case 10, 13:
+   f.stage = "await small submission"
    if win.gpu_snapshot(window).submitted <= f.submitted {return true}
-   if !testing.expect(f.t, ra.budget_fixture_ax_control("Budget icon") == nil && ra.budget_fixture_ax_control("Budget percentage") == nil, "submitted small frame must expose no Budget controls") {return false}
+   // An older frame in flight can advance the counter. Wait for the small one.
+   if frame := ra.budget_fixture_frame(); frame.submitted != frame.live {return true}
+   if !budget_expect(f, budget_controls_absent(), "check small frame", "submitted small frame must expose no Budget controls") {return false}
    // An attempted save through this invalid descriptor must report failure.
    // Clear prior feedback so a discarded stale press cannot hide that attempt.
    gauge.panel_set_feedback(&c.panel, "")
    c.state_fd = -1
    drained := ra.budget_fixture_next()
    c.state_fd = f.fd
-   if !testing.expect(f.t, drained && c.panel.feedback_len == 0, "undersized queued press must not attempt a save") {return false}
+   if !budget_expect(f, drained && c.panel.feedback_len == 0, "drain small frame", "undersized queued press must not attempt a save") {return false}
    saved := gauge.default_settings(0)
    read_usage(f.fd, &saved)
-   if !testing.expect(f.t, f.dispatched == f.baseline && c.state.settings_epoch == f.epoch && usage_masks(saved) == usage_masks(c.state.settings), "undersized queued press must cause zero host dispatch and saves") {return false}
+   if !budget_expect(f, f.dispatched == f.baseline && c.state.settings_epoch == f.epoch && usage_masks(saved) == usage_masks(c.state.settings), "check small frame record", "undersized queued press must cause zero host dispatch and saves") {return false}
    f.submitted = win.gpu_snapshot(window).submitted
    w, h := ra.budget_fixture_size()
-   if !testing.expect(f.t, win.resize_content_by(window, f.width - w, f.height - h)) {return false}
-   if !testing.expect(f.t, ra.budget_fixture_ax_control("Budget icon") == nil && ra.budget_fixture_ax_control("Budget percentage") == nil, "controls must remain absent until a supported frame submits") {return false}
+   if !budget_expect(f, win.resize_content_by(window, f.width - w, f.height - h), "restore size", "restore request must be accepted") {return false}
+   if !budget_expect(f, budget_controls_absent(), "before recovery submission", "controls must remain absent until a supported frame submits") {return false}
   case 11, 14:
+   f.stage = "await recovery submission"
    if win.gpu_snapshot(window).submitted <= f.submitted {return true}
    if ra.budget_fixture_ax_control("Budget icon") == nil || ra.budget_fixture_ax_control("Budget percentage") == nil {return true}
-   if !testing.expect(f.t, ra.budget_fixture_ax_control("Budget icon") != nil && ra.budget_fixture_ax_control("Budget percentage") != nil, "supported Usage submission must restore native controls") {return false}
+   if !budget_expect(f, ra.budget_fixture_ax_control("Budget icon") != nil && ra.budget_fixture_ax_control("Budget percentage") != nil, "check recovery", "supported Usage submission must restore native controls") {return false}
+   if !budget_expect(f, ra.budget_fixture_next() && f.dispatched == f.baseline && c.state.settings_epoch == f.epoch, "drain after recovery", "recovery must not replay a revoked press") {return false}
    if f.step == 14 {
     // Retain the published pre-seed tree: a submission alone does not imply
     // that the replacement accessibility snapshot has been published.
     ra.budget_fixture_ax_release(f.stale)
     f.stale = ra.budget_fixture_ax_retain(ra.budget_fixture_ax_control("Budget percentage"))
-    if !testing.expect(f.t, f.stale != nil) {return false}
+    if !budget_expect(f, f.stale != nil, "retain before seed", "percentage control must be retained") {return false}
     // Seed a private flag-only starting point while retaining the Budget ratio bit.
     c.state.settings.cost_only = true
-    if !testing.expect(f.t, save_usage(f.fd, c.state.settings)) {return false}
+    if !budget_expect(f, save_usage(f.fd, c.state.settings), "seed record", "seeded record must be saved") {return false}
     // A changed displayed selection invalidates input captured against the
     // previous state, just as a committed host edit does.
     c.interaction_epoch += 1
     f.epoch = c.state.settings_epoch
     f.interaction_epoch = c.interaction_epoch
     f.submitted = win.gpu_snapshot(window).submitted
-    if !testing.expect(f.t, ra.budget_fixture_next()) {return false}
+    if !budget_expect(f, ra.budget_fixture_next(), "publish seed", "seeded panel must reach the resident") {return false}
    }
   case 15:
    f.stage = "await seeded submission"
