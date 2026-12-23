@@ -668,11 +668,13 @@ run_agy_pty :: proc(
 	mutex: ^sync.Mutex,
 	a: mem.Allocator,
 ) -> (status_bytes: []u8, ok: bool) {
-	dir_tpl := fmt.aprintf("/tmp/gauge-agy-%d", time.time_to_unix_nano(time.now()), allocator = a)
+	dir_tpl := fmt.aprintf("/tmp/gauge-agy-%d", int(posix.geteuid()), allocator = a)
 	defer delete(dir_tpl, a)
 	c_dir, derr := strings.clone_to_cstring(dir_tpl, a)
 	if derr != nil { return nil, false }
 	defer delete(c_dir, a)
+	// Remove any leftover directory from an earlier SIGKILL/crash before recreating.
+	_ = os.remove_all(dir_tpl)
 	if posix.mkdir(c_dir, {.IRUSR, .IWUSR, .IXUSR}) != .OK { return nil, false }
 	defer _ = os.remove_all(dir_tpl)
 
