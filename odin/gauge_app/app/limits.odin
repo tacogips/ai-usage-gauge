@@ -146,16 +146,23 @@ limits_read :: proc(c: ^Ctx) -> (res: Limits_Result) {
 	return
 }
 
-// Fast, non-blocking stat check used on the main pump tick (~1s idle) so
-// external updates to rate-limits.json are detected and reloaded immediately
-// instead of waiting up to 60 seconds.
+// Fast, zero-allocation stat check used on the main pump tick (~1s idle) so
+// external updates or removals of rate-limits.json are detected immediately.
 limits_file_changed :: proc(c: ^Ctx) -> bool {
 	if !has_limits_file(c) { return false }
-	name, err := strings.clone_to_cstring(c.cfg.rate_limits, c.allocator)
-	if err != nil { return false }
-	defer delete(name, c.allocator)
+	path := c.cfg.rate_limits
+	if len(path) == 0 || len(path) > gauge.MAX_PATH_BYTES { return false }
+	buf: [gauge.MAX_PATH_BYTES + 1]u8
+	copy(buf[:len(path)], path)
+	buf[len(path)] = 0
 	st: p.stat_t
-	if p.lstat(name, &st) != .OK || !p.S_ISREG(st.st_mode) { return false }
+	if p.lstat(cstring(&buf[0]), &st) != .OK || !p.S_ISREG(st.st_mode) {
+		if c.last_limits_stat.valid {
+			c.last_limits_stat = {}
+			return true
+		}
+		return false
+	}
 	cur := Limits_Stat{
 		valid      = true,
 		dev        = st.st_dev,

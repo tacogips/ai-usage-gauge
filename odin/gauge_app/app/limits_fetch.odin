@@ -1071,7 +1071,7 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 	if derr != nil { return false }
 	defer delete(cdst, a)
 
-	fd := posix.open(ctmp, {.WRONLY, .CREAT, .TRUNC, .NOFOLLOW, .CLOEXEC}, {.IRUSR, .IWUSR})
+	fd := posix.open(ctmp, {.WRONLY, .CREAT, .EXCL, .NOFOLLOW, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if fd < 0 { return false }
 	written := 0
 	pbytes := transmute([]u8)payload
@@ -1084,7 +1084,15 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 		}
 		written += int(w)
 	}
-	_ = posix.close(fd)
+	if posix.fsync(fd) != .OK {
+		_ = posix.close(fd)
+		_ = posix.unlink(ctmp)
+		return false
+	}
+	if posix.close(fd) != .OK {
+		_ = posix.unlink(ctmp)
+		return false
+	}
 	if posix.rename(ctmp, cdst) != 0 {
 		_ = posix.unlink(ctmp)
 		return false
