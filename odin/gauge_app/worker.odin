@@ -451,6 +451,20 @@ copy_projection :: proc(dst, src: ^Projection) {
 }
 
 @(private)
+token_quality_acceptable :: proc(s: snap.Summary) -> bool {
+	if s.token_quality == .Exact { return true }
+	if s.token_quality != .Partial { return false }
+	// Oversized JSONL lines (>1 MiB tool outputs, base64 images, request blobs)
+	// are routine non-usage records in agent logs and never clear on retry.
+	// Allow Partial when Oversized is the only token-quality defect.
+	non_oversized_defects :: snap.Reason_Stale | snap.Reason_MissingInput |
+		snap.Reason_NotAdmitted | snap.Reason_IncompleteCoverage |
+		snap.Reason_Malformed | snap.Reason_MissingContext |
+		snap.Reason_Pending | snap.Reason_Discarding
+	return (s.reasons & non_oversized_defects) == 0
+}
+
+@(private)
 all_before :: proc(events: []S.Event, secs: i64, nanos: u32) -> bool {
 	for &ev in events {
 		if !instant_lt_pair(ev.timestamp.secs, ev.timestamp.nanos, secs, nanos) { return false }
@@ -792,7 +806,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		set_reason_counts(&d, "Usage totals unavailable; retry", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
-	if view.selected.token_quality != .Exact || view.active.token_quality != .Exact {
+	if !token_quality_acceptable(view.selected) || !token_quality_acceptable(view.active) {
 		d := Diagnostic{stage = .Quality, code = 2, unpriced = unpriced, malformed = malformed}
 		set_reason_counts(&d, "Partial usage data; showing no totals until a complete scan succeeds", unpriced, malformed)
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}

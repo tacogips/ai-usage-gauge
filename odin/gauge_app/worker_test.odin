@@ -907,3 +907,27 @@ core_worker_loop_does_not_start_queued_job_after_shutdown :: proc(t: ^testing.T)
 	testing.expect(t, !w.scanner_ready && !completion_ready(&w) && !w.has_req)
 	testing.expect(t, w.slot_owner[0] == .Free && w.slot_owner[1] == .Free)
 }
+
+@(test)
+core_oversized_non_usage_line_does_not_withhold_totals :: proc(t: ^testing.T) {
+	cfg, dir, paths := core_cfg(t, "core-oversized", {"a.jsonl"})
+	defer os.remove_all(dir)
+	defer destroy_config(&cfg)
+	good := row_at("r1", "2024-01-01T11:59:00Z", "claude-opus-4", 100_000)
+	// Exceeds default 1 MiB max_line_bytes (like a base64 image or api-request-blob).
+	big_len := 1024 * 1024 + 4096
+	buf := make([]u8, len(good) + big_len + 64)
+	defer delete(buf)
+	n := copy(buf, good)
+	n += copy(buf[n:], `{"type":"api-request-blob","data":"`)
+	for i in 0 ..< big_len { buf[n + i] = 'x' }
+	n += big_len
+	n += copy(buf[n:], "\"}\n")
+	g1_write(t, paths[0], string(buf[:n]))
+	w: Worker
+	if !testing.expect(t, init_worker(&w, &cfg, context.allocator)) { return }
+	defer destroy_worker(&w)
+	r := core_run(&w, &cfg, 1, G1_NOON + 30, SRC_CLAUDE_BIT)
+	testing.expectf(t, r.outcome == .Ok, "expected Ok with oversized line, got %v diag=%v", r.outcome, r.diagnostic)
+	testing.expect(t, r.projection != nil && r.projection.cell_count == 1 && r.projection.cells[0].input == 100_000)
+}
