@@ -42,6 +42,7 @@ FETCH_INTERVAL_SECS     :: i64(240)
 FETCH_MIN_MANUAL_SECS   :: i64(60)
 FETCH_MAX_BACKOFF_SECS  :: i64(1800)
 FETCH_MAX_OUT_BYTES     :: 128 * 1024
+FETCH_MAX_RETRIES       :: 2
 
 Fetch_Window :: struct {
 	kind:              string, // "fiveHour" or "weekly"
@@ -1061,6 +1062,14 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 	}
 	strings.write_byte(&b, '}')
 	payload := strings.to_string(b)
+	pbytes := transmute([]u8)payload
+	if len(pbytes) == 0 || len(pbytes) > gauge.LIMIT_FILE_MAX { return false }
+
+	// Validate with the production reader parser before touching the target file.
+	check_obs: gauge.Limit_Observation
+	if !gauge.parse_limit_cache(pbytes, &check_obs, a) || !check_obs.valid {
+		return false
+	}
 
 	tmp_path := fmt.aprintf("%s.tmp.%d", path, time.time_to_unix_nano(time.now()), allocator = a)
 	defer delete(tmp_path, a)
@@ -1074,7 +1083,6 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 	fd := posix.open(ctmp, {.WRONLY, .CREAT, .EXCL, .NOFOLLOW, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if fd < 0 { return false }
 	written := 0
-	pbytes := transmute([]u8)payload
 	for written < len(pbytes) {
 		w := posix.write(fd, raw_data(pbytes[written:]), uint(len(pbytes)) - uint(written))
 		if w <= 0 {
@@ -1093,6 +1101,21 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 		_ = posix.unlink(ctmp)
 		return false
 	}
+
+	// Read-back verification of the written temp file before atomic rename.
+	readback, rberr := os.read_entire_file(tmp_path, a)
+	if rberr != nil || len(readback) != len(pbytes) {
+		if readback != nil { delete(readback, a) }
+		_ = posix.unlink(ctmp)
+		return false
+	}
+	defer delete(readback, a)
+	rb_obs: gauge.Limit_Observation
+	if !gauge.parse_limit_cache(readback, &rb_obs, a) || !rb_obs.valid {
+		_ = posix.unlink(ctmp)
+		return false
+	}
+
 	if posix.rename(ctmp, cdst) != 0 {
 		_ = posix.unlink(ctmp)
 		return false
@@ -1145,11 +1168,8 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 	now := time.time_to_unix(time.now())
 	min_interval := i64(5) if manual else FETCH_INTERVAL_SECS
 
-	tasks: [5]Fetch_Task
-	threads: [5]^thread.Thread
 	due: [5]bool
 	due_count := 0
-
 	for i in 0 ..< 5 {
 		sl := &lw.fetch.slots[i]
 		if !manual && sl.retry_at > now { continue }
@@ -1157,64 +1177,84 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 		sl.last_attempt = now
 		due[i] = true
 		due_count += 1
-		tasks[i] = Fetch_Task{
-			provider = i,
-			now = now,
-			shutdown = &lw.shutdown,
-			mutex = &lw.mutex,
-			allocator = c.allocator,
-		}
 	}
 	if due_count == 0 { return false }
 
-	// Fetch all due providers concurrently; fall back to inline if only one or thread creation fails.
-	for i in 0 ..< 5 {
-		if !due[i] { continue }
-		if due_count == 1 {
-			fetch_task_proc(&tasks[i])
-		} else {
-			th := thread.create_and_start_with_data(&tasks[i], fetch_task_proc, nil, .Normal, false, "gauge-fetch")
-			if th != nil {
-				threads[i] = th
-			} else {
+	for attempt in 0 ..< FETCH_MAX_RETRIES {
+		sync.lock(&lw.mutex)
+		stop := lw.shutdown
+		sync.unlock(&lw.mutex)
+		if stop { return false }
+
+		tasks: [5]Fetch_Task
+		threads: [5]^thread.Thread
+		attempt_now := time.time_to_unix(time.now())
+		for i in 0 ..< 5 {
+			if !due[i] { continue }
+			tasks[i] = Fetch_Task{
+				provider = i,
+				now = attempt_now,
+				shutdown = &lw.shutdown,
+				mutex = &lw.mutex,
+				allocator = c.allocator,
+			}
+		}
+
+		// Fetch all due providers concurrently; fall back to inline if only one or thread creation fails.
+		for i in 0 ..< 5 {
+			if !due[i] { continue }
+			if due_count == 1 {
 				fetch_task_proc(&tasks[i])
+			} else {
+				th := thread.create_and_start_with_data(&tasks[i], fetch_task_proc, nil, .Normal, false, "gauge-fetch")
+				if th != nil {
+					threads[i] = th
+				} else {
+					fetch_task_proc(&tasks[i])
+				}
 			}
 		}
-	}
-	for i in 0 ..< 5 {
-		if threads[i] != nil {
-			thread.join(threads[i])
-			thread.destroy(threads[i])
-			threads[i] = nil
-		}
-	}
-
-	updates: [5]Fetch_Observation
-	any_updated := false
-	defer for i in 0 ..< 5 { fetch_observation_destroy(&updates[i], c.allocator) }
-
-	for i in 0 ..< 5 {
-		if !due[i] { continue }
-		sl := &lw.fetch.slots[i]
-		if tasks[i].ok && tasks[i].obs.valid {
-			sl.throttles = 0
-			sl.retry_at = 0
-			updates[i] = tasks[i].obs
-			any_updated = true
-		} else {
-			fetch_observation_destroy(&tasks[i].obs, c.allocator)
-			if tasks[i].rate_limited {
-				sl.throttles = min(sl.throttles + 1, 20)
-				delay := min(FETCH_INTERVAL_SECS * (i64(1) << (sl.throttles - 1)), FETCH_MAX_BACKOFF_SECS)
-				sl.retry_at = now + delay
+		for i in 0 ..< 5 {
+			if threads[i] != nil {
+				thread.join(threads[i])
+				thread.destroy(threads[i])
+				threads[i] = nil
 			}
 		}
-	}
 
-	// Single atomic file update for all concurrently fetched providers + immediate UI publish.
-	if any_updated && upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
-		publish_fetched_now(lw)
-		return true
+		updates: [5]Fetch_Observation
+		any_updated := false
+		defer for i in 0 ..< 5 { fetch_observation_destroy(&updates[i], c.allocator) }
+
+		for i in 0 ..< 5 {
+			if !due[i] { continue }
+			sl := &lw.fetch.slots[i]
+			if tasks[i].ok && tasks[i].obs.valid {
+				sl.throttles = 0
+				sl.retry_at = 0
+				updates[i] = tasks[i].obs
+				any_updated = true
+			} else {
+				fetch_observation_destroy(&tasks[i].obs, c.allocator)
+				if tasks[i].rate_limited {
+					sl.throttles = min(sl.throttles + 1, 20)
+					delay := min(FETCH_INTERVAL_SECS * (i64(1) << (sl.throttles - 1)), FETCH_MAX_BACKOFF_SECS)
+					sl.retry_at = attempt_now + delay
+					due[i] = false // never retry a 429-throttled provider immediately
+				}
+			}
+		}
+
+		if !any_updated { return false }
+		// Single atomic file update (with read-back JSON validation) + immediate UI publish.
+		if upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
+			publish_fetched_now(lw)
+			return true
+		}
+		// Write or read-back JSON validation failed: bounded retry with brief backoff.
+		if attempt + 1 < FETCH_MAX_RETRIES {
+			time.sleep(500 * time.Millisecond)
+		}
 	}
 	return false
 }
