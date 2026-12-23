@@ -256,7 +256,26 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			}
 			add(labels[:],&n,title,box,13,ds.INK,0)
 		}
-		add(labels[:],&n,label_text(buf,n,{value}),r,13,ds.INK if panel_enabled(p,target) else ds.DIM,10)
+		// These fields append at the end. Shape the caret with the value so
+		// proportional digits and the decimal point share the same text layout.
+		caret := ""
+		if p.active && p.usage_focus == 0 && (target == .Budget || target == .Interval) && p.focus == panel_focus(target) {
+			if target == .Budget && (p.budget_blank || p.budget_len == 0) {
+				value = ""
+			}
+			caret = "|"
+		}
+		dx := f64(10)
+		tint := ds.INK if panel_enabled(p,target) else ds.DIM
+		if target == .Apply {
+			dx = max(f64(8), (f64(r.width) - 36.0) / 2.0)
+			tint = {1, 1, 1, 1}
+		} else if target == .Cancel_Edit {
+			dx = max(f64(8), (f64(r.width) - 48.0) / 2.0)
+		} else if target == .Cancel_Refresh {
+			dx = max(f64(8), (f64(r.width) - 76.0) / 2.0)
+		}
+		add(labels[:],&n,label_text(buf,n,{value,caret}),r,13,tint,dx)
 	}
 	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
 		r := general_bounds(id,width,height)

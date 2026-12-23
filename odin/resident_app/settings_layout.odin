@@ -152,8 +152,22 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 		if p.focus == panel_focus(target) && !p.usage_open && p.usage_focus == 0 || p.usage_open && target == .Back && p.usage_focus == USAGE_BACK {
 			if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 		}
-		selected := target == .Apply || target >= .Claude && target <= .Agy && p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0
-		if !settings_button(w,r,selected,sc) {return false}
+		if target == .Apply {
+			// Primary CTA button: solid accent blue fill with bright edge.
+			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.38,0.68,1.0,1},sc,true) ||
+			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.14,0.48,0.96,1},sc) {return false}
+		} else if target == .Cancel_Edit || target == .Cancel_Refresh {
+			// Secondary action button: distinct raised border, clearly separate from text inputs.
+			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.46,0.49,0.55,1},sc,true) ||
+			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.26,0.28,0.33,1},sc) {return false}
+		} else if target == .Budget || target == .Interval {
+			// Text input field: darker recessed well with subtle border.
+			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.30,0.33,0.38,1},sc,true) ||
+			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.10,0.11,0.14,1},sc) {return false}
+		} else {
+			selected := target >= .Claude && target <= .Agy && p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0
+			if !settings_button(w,r,selected,sc) {return false}
+		}
 	}
 	return true
 }
