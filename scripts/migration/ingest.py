@@ -94,6 +94,12 @@ ROLES = {
     general theorems and no postulates or sorry. Check .raven/gauge-PACKAGE-check.log
     for compilation failures. Return when.approved and payload.findings. Never edit
     correct previously accepted files on a retry.""",
+    "design-revision": """Neon: revise design.md from the design-review.md findings and any
+    proof or compilation failure in .raven/gauge-PACKAGE-check.log. Resolve each one and
+    preserve earlier fixes. Besides design.md, edit only design proofs already assigned
+    under proofs/, without weakening or removing a theorem. Do not write design-review.md,
+    approve your own work or edit implementation code. The revision returns to independent
+    design review.""",
     "implement": """Muse Ember: implement all production code per approved design. Preserve
     design, review and proofs. Include implementation.md. Address every prior issue.
     No placeholder or isolated demo can pass. Do not return after one small edit.""",
@@ -163,7 +169,7 @@ def restart(name, events):
         return
     if entry in ("review", "accepted"):
         entry = "verify"
-    if entry in ("design", "design-review", "implement", "test", "verify"):
+    if entry in ("design", "design-review", "design-revision", "implement", "test", "verify"):
         return session, entry
 
 

@@ -7,3 +7,6 @@ Use one main-thread accessory scope and one status item. Pump with a bounded wai
 Provide odin/resident_app/check.py with debug and speed tests, -vet, leak checks, external consumer and a time-bounded native smoke in a separate process. Drive the actual tray and dashboard together through open, present, close, update while idle, reopen, present and quit. Exercise a failed attempt followed by recovery. Require distinct attempts, completed frames and clean shutdown. Distinguish injected input from real native evidence. Run successful baselines before targeted negative controls. Reject missing evidence, unexpected failures and timeouts. Store fresh logs and binaries under unique .raven paths and scratch under the hashed Odin build root. Mark all test-only Odin files #+test.
 
 Run python3 -B .riela/workflows/resident-app/routes.py from the repository root to exercise approval, retry and rejection with mock workers. Live execution requires the four Gauge packages and the Gekko resident driver above. Repeat verification with pinned dependencies before release.
+
+A rejected design review goes to the Neon `design-revision` step, which revises
+the design and returns it to independent design review.

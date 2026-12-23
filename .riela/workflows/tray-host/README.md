@@ -4,3 +4,6 @@ Build odin/tray_host, an actual main-thread host for odin/tray_model and vendor/
 Include a separate short-lived real macOS consumer process using Gekko accessory attach, pump, update and detach without touching existing applications. Prove mapping bounds and safe revision routing with Lean via Raven, replay directed and random Quint Rust traces against actual portable transitions including stale cases. Provide odin/tray_host/check.py with fresh baseline, debug and speed tests, fault injection, native smoke, proof and replay checks and targeted negative controls after successful baselines. Fail on missing evidence, leaks, timeout, unrelated failures or absent real dependencies. Keep all products under unique .raven directories. Never edit other packages.
 
 Use odin/tray_host/ for all new design, review and evidence documents. Read prior review and .raven/tray-host-check.log on retries. Follow AGENTS.md, odin-coding and odin-package-design. No git writes. Keep scratch under .raven, never in the home directory. No dependencies outside existing submodules. If your own commands are refused keep writing the assigned files and mark checks unverified. The command node runs verification independently.
+
+A rejected design review goes to the Neon `design-revision` step, which revises
+the design and returns it to independent design review.

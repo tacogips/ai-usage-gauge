@@ -34,6 +34,7 @@ def check():
                 assert nodes[role]["agentSandbox"] == "workspace-write"
                 assert nodes[role]["effort"] == "high"
             for key, model in {"design": "gpt-6.3-astra", "design-review": "gemini-4-neon",
+                               "design-revision": "gemini-4-neon",
                                "implement": "muse-ember-1.1", "test": "muse-ember-1.1",
                                "review": "gemini-4-neon"}.items():
                 assert nodes[key]["model"] == model
@@ -41,11 +42,17 @@ def check():
                 assert fresh + "/" in prompt and ".raven/reference/" not in prompt
                 assert "cases.tsv" in prompt
                 assert "odin/" + pkg in prompt and "PACKAGE" not in prompt
+            revision = nodes["design-revision"]
+            assert revision["executionBackend"] == "antigravity-agent"
+            assert revision["agentSandbox"] == "workspace-write"
+            assert revision["effort"] == "medium"
+            assert revision["promptTemplateFile"] == "prompts/design-revision.md"
+            assert [e["toStepId"] for e in steps["design-revision"]["transitions"]] == ["design-review"]
             assert nodes["verify"]["command"]["arguments"][-1] == pkg
             assert graph["entryStepId"] == "design"
             for node, flag, yes, no in [("verify", "passed", "review", "implement"),
                                          ("review", "approved", "accepted", "implement"),
-                                         ("design-review", "approved", "implement", "design")]:
+                                         ("design-review", "approved", "implement", "design-revision")]:
                 assert [(e["label"], e["toStepId"]) for e in steps[node]["transitions"]] == [
                     (flag, yes), ("!(" + flag + ")", no)]
             print(wf, "valid")

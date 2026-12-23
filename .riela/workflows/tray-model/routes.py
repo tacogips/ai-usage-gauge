@@ -13,16 +13,18 @@ def run(action, *extra):
 assert json.loads(run("validate").stdout)["valid"]
 steps = ["design", "design-review", "implement", "test", "verify", "review", "accepted"]
 inspection = json.loads(run("inspect").stdout)
-assert set(inspection["stepIds"]) == set(steps)
+assert set(inspection["stepIds"]) == set(steps) | {"design-revision"}
 yes = {"when":{"approved":True}, "payload":{"passed":True,"accepted":True}}
 no = {"when":{"approved":False}, "payload":{"passed":False}}
-good = dict.fromkeys(steps,yes)
+good = dict.fromkeys([*steps,"design-revision"],yes)
 retry = dict(good, **{s:[no,yes,yes] for s in ("design-review","verify","review")})
-expected = steps[:2] + steps[:5] + steps[2:6] + steps[2:]
+expected = steps[:2] + ["design-revision","design-review"] + steps[2:5] + steps[2:6] + steps[2:]
 Path(".raven").mkdir(exist_ok=True)
 with tempfile.TemporaryDirectory(dir=".raven") as tmp:
     path = Path(tmp)/"scenario.json"
-    for scenario, order in [(good,steps), (retry,expected), (dict(good,review=[no]*20),None)]:
+    for scenario, order, rejected in [(good,steps,None), (retry,expected,None),
+            (dict(good,review=[no]*20),None,"review"),
+            (dict(good,**{"design-review":[no]*20}),None,"design-review")]:
         path.write_text(json.dumps(scenario))
         p = run("run", "--mock-scenario", str(path))
         result = json.loads(p.stdout)
@@ -31,7 +33,10 @@ with tempfile.TemporaryDirectory(dir=".raven") as tmp:
             assert result["failureKind"] == "maxStepsExceeded"
             diag = result["stepBudgetDiagnostic"]
             counts = diag["perStepExecutionCounts"]
-            assert counts.get("accepted", 0) == 0 and counts["review"] > 1
+            assert counts.get("accepted", 0) == 0 and counts[rejected] > 1
+            if rejected == "design-review":
+                assert counts["design"] == 1 and counts["design-revision"] > 1
+                assert counts.get("implement", 0) == 0
             assert diag["executionCount"] == inspection["defaultMaxSteps"]
             print(name, "blocked after repeated rejection", counts, flush=True)
         else:

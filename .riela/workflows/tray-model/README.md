@@ -5,3 +5,6 @@ Port the application menu model and icon generation. Inspect the frozen Rust imp
 Work from a reviewed invariant. Require independent Lean theorems via .raven/raven lean prove and executable oracle comparisons to production decisions, standalone Quint Rust backend directed and random ITF replay against actual Odin transitions, rejection and boundary coverage, and clean baseline before targeted negative controls. Write odin/tray_model/check.py runnable from repo root with mise exec -- python -B odin/tray_model/check.py, failing on missing checks, proof failures, leaks, unexpected exits and ineffective controls. Run Odin tests with -vet and bad memory fatal in debug and speed. Use -custom-attribute:raven_checked,raven_wrap for usage_windows imports. Never recursively invoke mise run test from check.py. Read .raven/tray-model-check.log and individual logs on retries. State any missing evidence.
 
 Run `python3 -B .riela/workflows/tray-model/routes.py` to exercise retries and review limits. Start with `riela workflow run tray-model --workflow-definition-dir .riela/workflows`.
+
+A rejected design review goes to the Neon `design-revision` step, which revises
+the design and returns it to independent design review.

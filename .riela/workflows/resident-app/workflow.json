@@ -16,6 +16,10 @@
       "nodeFile": "nodes/node-design-review.json"
     },
     {
+      "id": "design-revision",
+      "nodeFile": "nodes/node-design-revision.json"
+    },
+    {
       "id": "implement",
       "nodeFile": "nodes/node-implement.json"
     },
@@ -57,8 +61,18 @@
           "label": "approved"
         },
         {
-          "toStepId": "design",
+          "toStepId": "design-revision",
           "label": "!(approved)"
+        }
+      ]
+    },
+    {
+      "id": "design-revision",
+      "nodeId": "design-revision",
+      "role": "worker",
+      "transitions": [
+        {
+          "toStepId": "design-review"
         }
       ]
     },

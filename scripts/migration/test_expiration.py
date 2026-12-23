@@ -23,7 +23,7 @@ def expired(entry):
 
 class Expiration(unittest.TestCase):
     def test_resume(self):
-        for entry in ("implement", "test", "design", "design-review", "verify", "review", "accepted"):
+        for entry in ("implement", "test", "design", "design-review", "design-revision", "verify", "review", "accepted"):
             expected = "verify" if entry in ("review", "accepted") else entry
             events = expired(entry)
             self.assertEqual(durable.restart("gauge-usage_sources", events), ("gauge-usage_sources-session-2", expected))

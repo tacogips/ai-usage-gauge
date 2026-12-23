@@ -22,7 +22,8 @@ sh scripts/migration/start.sh
 ```
 
 The queue holds a checkout lock and records one JSONL log per session
-under .raven/usage-migration. A rejected design goes back to Astra.
+under .raven/usage-migration. Astra writes the initial design. A rejected
+design goes to Neon for revision, then back to independent design review.
 Riela 0.3.15 runs implementation and revisions with Muse Ember 1.1
 (`muse-agent`, `muse-ember-1.1`). Install the Muse CLI and sign in before
 starting the queue. A separate Ember step writes independent tests. Neon reviews the code.

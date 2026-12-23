@@ -5,6 +5,9 @@ Verify normal, empty, loading, error, undersized, hover, wheel and resize views.
 
 Use odin/dashboard_paint/ for all new design, review and evidence documents. Read prior review and .raven/dashboard-paint-check.log on retries. Follow AGENTS.md, odin-coding and odin-package-design. No git writes. Keep scratch under .raven, never in the home directory. No dependencies outside existing submodules. If your own commands are refused keep writing the assigned files and mark checks unverified. The command node runs verification independently.
 
+A rejected design review goes to the Neon `design-revision` step, which revises
+the design and returns it to independent design review.
+
 ## Clip regression
 
 Use [the narrow chart fixture](clip.odin.in) in the package test. The default
