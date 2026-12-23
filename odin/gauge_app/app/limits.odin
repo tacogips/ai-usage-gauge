@@ -51,7 +51,7 @@ local_tz_label :: proc(secs: i64, buf: []u8) -> string {
 	t := p.time_t(secs)
 	res: p.tm
 	if p.localtime_r(&t, &res) == nil || res.tm_zone == nil { return "UTC" }
-	z := string(res.tm_zone)
+	z := string(cstring(res.tm_zone))
 	if len(z) == 0 { return "UTC" }
 	n := min(len(z), len(buf))
 	copy(buf[:n], z[:n])
