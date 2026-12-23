@@ -1,0 +1,330 @@
+#+private
+package dashboard_scene
+
+import dst "state"
+import po "panel_order"
+import ui "../../vendor/gekko/ui"
+
+rounded :: proc(b: ^Builder, r: dst.Rect_I, radius: int, c: Color) {
+	if r.w <= 0 || r.h <= 0 || r.y >= b.vp.h || r.y+r.h <= 0 { return }
+	sc := int(b.st.vp.scale)
+	k := min(radius, int(r.w/2), int(r.h/2))
+	if k <= 0 || sc < 1 || sc > 4 || b_tight(b) { b_fill(b,r,c); return }
+	b_fill(b, {r.x,r.y+i64(k),r.w,r.h-2*i64(k)}, c)
+	x, y, w, h := f32(r.x), f32(r.y), f32(r.w), f32(r.h)
+	u := 1/f32(sc)
+	// Rows with identical inset and full coverage are one rectangle; only
+	// the anti-aliased boundary rows need separate edge pixels.
+	n := k*sc
+	for j := 0; j < n; {
+		row, ok := ui.corner_row(n,j)
+		if !ok { b_fail(b,.Inconsistent); return }
+		run := 1
+		if row.edge >= 1 {
+			for j+run < n {
+				nx, nok := ui.corner_row(n,j+run)
+				if !nok { b_fail(b,.Inconsistent); return }
+				if nx.inset != row.inset || nx.edge < 1 {break}
+				run += 1
+			}
+		}
+		d := u*f32(row.inset)
+		rh := u*f32(run)
+		edge := c
+		edge[3] *= row.edge
+		for top in ([2]f32{y+f32(j)*u, y+h-f32(j+run)*u}) {
+			if row.edge >= 1 {
+				op(b, Op{kind=.Fill,rect={x+d,top,w-2*d,rh},color=c})
+				continue
+			}
+			if w > 2*(d+u) {
+				op(b, Op{kind=.Fill,rect={x+d+u,top,w-2*(d+u),u},color=c})
+			}
+			op(b, Op{kind=.Fill,rect={x+d,top,u,u},color=edge})
+			op(b, Op{kind=.Fill,rect={x+w-d-u,top,u,u},color=edge})
+		}
+		j += run
+	}
+}
+
+glass_panel :: proc(b: ^Builder, r: dst.Rect_I) {
+	rounded(b, abs_to_screen(b,r), PANEL_RADIUS, GLASS)
+}
+
+card_fill :: proc(b: ^Builder, r: dst.Rect_I) {
+	if b.resident { rounded(b,r,CARD_RADIUS,TILE) } else { b_fill(b,r,C_CARD) }
+}
+
+panel_text :: proc(b: ^Builder, s: string, r: dst.Rect_I, size: f64, c: Color, align := Align.Left) {
+	b_label(b,s,abs_to_screen(b,r),b.vp,size,c,align)
+}
+
+sidebar_button :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, name: string, selected, focused: bool, swatch := -1) {
+	r := abs_to_screen(b,slot)
+	if r.y+r.h <= 0 || r.y >= b.vp.h { return }
+	if selected {
+		rounded(b,r,BUTTON_RADIUS+1,SELECT_BORDER)
+		rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},BUTTON_RADIUS,SELECT_FILL)
+	} else {
+		rounded(b,r,BUTTON_RADIUS,BUTTON)
+	}
+	b_target(b,r,id,{})
+	if swatch >= 0 {
+		rounded(b,{r.x+10,r.y+11,8,8},4,b_swatch(b,swatch))
+		b_label(b,name,{r.x+26,r.y,r.w-32,r.h},r,13,INK,.Left)
+	} else {
+		b_label(b,name,r,r,12,INK if selected else DIM,.Center)
+	}
+	if focused {
+		b_ring(b,r,2,FOCUS_RING)
+		b_ring(b,{r.x+2,r.y+2,r.w-4,r.h-4},2,C_WHITE)
+	}
+}
+
+compose_sidebar :: proc(b: ^Builder) {
+	l := b.l
+	compact := l.w < 740
+	glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
+	panel_text(b,"Filters",{32,25,198,32},16,INK)
+	b_fill(b,abs_to_screen(b,{32,66,201,1}),DIVIDER)
+	panel_text(b,"Date Range",{32,77,102,24},13,DIM)
+	for action,j in ([3]Toolbar{.Previous,.Next,.Latest}) {
+		slot := toolbar_slot(l.w,action)
+		enabled := j==0 || b.src.history_days > 0
+		icons := [3]string{"‹","›","»"}
+		rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
+		panel_text(b,icons[j],slot,18,INK if enabled else Color{0.48,0.50,0.54,1},.Center)
+	}
+	names := [3]string{"Today","Week","Month"}
+	for label, j in names {
+		i := i64(j)
+		id := reg_id(b,.Range,.Cost,i,"")
+		sidebar_button(b,dst.range_slot(l,i),id,label,i64(b.st.range)==i,b.st.focus==dst.Focus{.Range,i})
+	}
+	b_fill(b,abs_to_screen(b,{32,152,201,1}),DIVIDER)
+	group := toolbar_slot(l.w,.Group)
+	rounded(b,abs_to_screen(b,group),BUTTON_RADIUS,BUTTON)
+	panel_text(b,group_title(b),{group.x+10,group.y,104,28},13,INK)
+	panel_text(b,"↻",{group.x+114,group.y,24,28},15,DIM,.Center)
+	sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0,b.st.focus==dst.Focus{.Provider,0})
+	names_all := [3]string{"All agents","All models","All machines"}; filter := names_all[int(b.src.grouping)]
+	for key, j in b.src.catalog {
+		i := i64(j)+1
+		if b.st.provider == i { filter = key }
+		id := reg_id(b,.Provider,.Cost,i-1,key)
+		sidebar_button(b,dst.provider_slot(l,i),id,key,b.st.provider==i,b.st.focus==dst.Focus{.Provider,i},j)
+	}
+	x, w := l.left-16, l.cw+32
+	if !compact {glass_panel(b,{x,14,w,46})}
+	first := b.src.dates[DAYS-int(dst.days_in_range(b.st.range))]
+	last := b.src.dates[DAYS-1]
+	if compact && b.src.history_days > 0 {panel_text(b,fmts(b,"%02d/%02d–%02d/%02d",first.month,first.day,last.month,last.day),{94,25,l.w-190,30},11,DIM)}
+	if !compact {
+		prefix: string
+		if b.src.history_days > 0 {
+			prefix = fmts(b,"%04d/%02d/%02d – %04d/%02d/%02d UTC  ·  ",first.year,first.month,first.day,last.year,last.month,last.day)
+		} else if b.st.range == .Today {
+			prefix = fmts(b,"Today  ·  %02d/%02d UTC  ·  ",last.month,last.day)
+		} else {
+			prefix = fmts(b,"%s  ·  %02d/%02d – %02d/%02d UTC  ·  ",names[int(b.st.range)],first.month,first.day,last.month,last.day)
+		}
+		panel_text(b,join_temp(b, prefix, filter),{l.left,14,l.cw-74,46},13,DIM)
+	}
+	for action in ([2]Toolbar{.Settings,.Refresh}) {
+		slot := toolbar_slot(l.w,action)
+		rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
+		panel_text(b,"⚙" if action == .Settings else "↻",slot,18,INK,.Center)
+	}
+	glass_panel(b,l.sections[.Overview])
+	ov := l.sections[.Overview]
+	panel_text(b,"Overview",{ov.x+16,ov.y+10,ov.w-64,32},15,INK)
+	if b.src.subscriptions.count > 0 { subscription_panel(b) }
+	if b.mode != .Empty {
+		chart := l.sections[.Charts]
+		for top in l.chart_top { glass_panel(b,{chart.x,top-16,chart.w,dst.CHART_H+26}) }
+		glass_panel(b,l.sections[.Detail])
+	}
+	for id in po.DEFAULT {
+		r := l.sections[id]
+		if r.w == 0 || b.mode == .Empty && (id == .Charts || id == .Detail) {continue}
+		color := MINT if b.st.drag.source == id else DIM
+		for i in 0..<3 {
+			b_fill(b,abs_to_screen(b,{r.x+r.w-32,r.y+20+4*i64(i),14,2}),color)
+		}
+	}
+	if g := b.st.drag; g.over != .None {
+		row := l.rows[g.over]
+		switch g.side {
+		case .Before: row.h = 4
+		case .After: row.y += row.h-4; row.h = 4
+		case .Left: row.w = (row.w-dst.GAP)/2
+		case .Right:
+			offset := (row.w-dst.GAP)/2+dst.GAP
+			row.x += offset
+			row.w -= offset
+		}
+		b_ring(b,abs_to_screen(b,row),2,MINT)
+	}
+}
+
+overview :: proc(b: ^Builder) {
+	v := current_view(b)
+	t := v.total.t
+	budget := b.src.budget
+	for i in i64(0)..<4 {
+		r := abs_to_screen(b,dst.card_slot(b.l,i))
+		card_fill(b,r)
+		title, value, caption: string
+		amount := INK
+		switch i {
+		case 0:
+			title, value = "Total Cost", usd(b,t.cost)
+			caption = "Today" if b.st.range == .Today else fmts(b,"Last %d days",dst.days_in_range(b.st.range))
+		case 1:
+			title = "Weekly Budget" if budget.weekly else "Daily Budget"
+			if r.w >= 250 && (!budget.configured || !budget.measured) {
+				progress_ring(b,r.x+36,r.y+40,0,DIM,"—")
+				r.x += 60
+				r.w -= 60
+			}
+			if !budget.configured {
+				value, caption = "Not set", "Set a limit in Settings"
+			} else if !budget.measured {
+				value, caption = usd(b,budget.limit), "Spend unavailable"
+			} else {
+				d, cap := budget.spend, budget.limit
+				value = fmts(b,"%s / %s",usd_short(b,d,false),usd(b,cap))
+				width := i64(100)
+				filled := width
+				color := MINT
+				if d.mag != 0 && d.neg { b_fail(b,.Malformed); return }
+				ok, valid := dst.dec_le(d.mag,d.scale,cap.mag,cap.scale)
+				if !valid { b_fail(b,.Malformed); return }
+				if ok {
+					length, measured := dst.bar_len(width,d.mag,d.scale,cap.mag,cap.scale)
+					if !measured { b_fail(b,.Inconsistent); return }
+					filled = length
+				} else {
+					color = {1,0.38,0.41,1}
+					amount = color
+				}
+				if r.w >= 250 {
+					label := fmts(b,"%d%%",filled)
+					caption = "Used"
+					if amount != INK { label,caption = ">100%", "Over budget" }
+					progress_ring(b,r.x+36,r.y+40,filled,color,label)
+					r.x += 60
+					r.w -= 60
+				} else {
+					rounded(b,{r.x+12,r.y+62,r.w-24,6},3,{0.32,0.33,0.36,1})
+					rounded(b,{r.x+12,r.y+62,(r.w-24)*filled/100,6},3,color)
+				}
+			}
+		case 2:
+			title, value = "Total Tokens", token_label(b,v.total.tokens)
+			caption = fmts(b,"In %s / Out %s",token_label(b,t.input),token_label(b,t.output))
+		case 3:
+			title, value = "Cache Tokens", token_label(b,t.read+t.creation)
+			caption = fmts(b,"Read %s / Created %s",token_label(b,t.read),token_label(b,t.creation))
+		}
+		b_label(b,title,{r.x+12,r.y+6,r.w-24,19},r,12,DIM,.Left)
+		b_label(b,value,{r.x+12,r.y+25,r.w-24,29},r,18,amount,.Left)
+		b_label(b,caption,{r.x+12,r.y+55,r.w-24,18},r,12,DIM,.Left)
+	}
+}
+
+quota_primary :: proc(w,h: i16) -> i16 {
+	if w < 0 {return h}
+	if h < 0 {return w}
+	return min(w,h)
+}
+
+subscription_panel :: proc(b: ^Builder) {
+	l := b.l
+	section := l.sections[.Subscription]
+	top := section.y
+	glass_panel(b,l.sections[.Subscription])
+	panel_text(b,"Subscription Usage",{section.x+16,top+8,section.w-64,30},15,INK)
+	names := [5]string{"Claude Code","Codex","Gemini","Kiro","Muse"}
+	for item,i in b.src.subscriptions.items[:b.src.subscriptions.count] {
+		slot := dst.Rect_I{section.x+16+i64(i)%l.sub_cols*(l.sub_width+dst.GAP),top+44+i64(i)/l.sub_cols*112,l.sub_width,100}
+		rounded(b,abs_to_screen(b,slot),CARD_RADIUS,TILE)
+		name := names[item.provider]
+		if item.stale { name = fmts(b,"%s  ·  Not current",name) }
+		panel_text(b,name,{slot.x+12,slot.y+7,slot.w-24,20},13,INK)
+		if slot.w >= 220 {
+			v := quota_primary(item.weekly_or_credit,item.five_hour)
+			text := fmts(b,"%d%%",v) if v >= 0 else "—"
+			progress_ring(b,slot.x+36,abs_to_screen(b,slot).y+58,i64(max(v,0)),usage_color(max(v,0)),text)
+			slot.x += 60
+			slot.w -= 60
+		}
+		for value,j in ([2]i16{item.weekly_or_credit,item.five_hour}) {
+			credit := item.provider == 3
+			if credit && j == 1 {break}
+			y := slot.y+48 if credit else slot.y+33+30*i64(j)
+			row := "Credits" if credit else ("Weekly" if j == 0 else "5-Hour")
+			panel_text(b,row,{slot.x+12,y,62,20},12,DIM)
+			width := slot.w-132
+			track := abs_to_screen(b,{slot.x+74,y+7,width,6})
+			rounded(b,track,3,{0.32,0.33,0.36,1})
+			label := "—"
+			if value >= 0 {
+				track.w = width*i64(value)/100
+				rounded(b,track,3,usage_color(value))
+				label = fmts(b,"%d%%",value)
+			}
+			panel_text(b,label,{slot.x+slot.w-56,y,44,20},12,INK,.Right)
+		}
+	}
+}
+
+// Coalesce adjacent pixels with identical coverage and colour into a
+// single decoration. A row crosses each radial boundary at most once.
+progress_ring :: proc(b: ^Builder, cx,cy: i64, pct: i64, tint: Color, text: string) {
+	if cy+24 <= 0 || cy-24 >= b.vp.h { return }
+	if b_tight(b) {
+		// Square outline: a track plus the tint when anything is filled.
+		sq := dst.Rect_I{cx-24,cy-24,48,48}
+		b_ring(b,sq,5,tint if pct > 0 else Color{0.32,0.33,0.36,1})
+		b_label(b,text,{cx-22,cy-12,44,24},b.vp,12,INK,.Center)
+		return
+	}
+	scale := int(b.st.vp.scale)
+	radius := 24*scale
+	unit := 1/f32(scale)
+	sweep := ui.clockwise_sweep(f64(pct)/100)
+	for row in 0..<2*radius {
+		span, ok := ui.ring_row(radius,5*scale,row)
+		if !ok { b_fail(b,.Inconsistent); return }
+		for side in ([2]int{-1,1}) {
+			start := span.first
+			last: Color
+			for x in span.first..=span.end {
+				c := Color{0.32,0.33,0.36,1}
+				if ui.sweep_contains(sweep,f64(side)*(f64(x)+0.5),f64(row-radius)+0.5) { c = tint }
+				if x == span.first { c[3] *= span.inner }
+				if x == span.end-1 { c[3] *= span.outer }
+				if x != start && (c != last || x == span.end) {
+					left := start if side > 0 else -x
+					if last[3] > 0 {
+						op(b,Op{kind=.Fill,rect={f32(cx)+f32(left)*unit,f32(cy-24)+f32(row)*unit,f32(x-start)*unit,unit},color=last})
+					}
+					start = x
+				}
+				last = c
+			}
+		}
+	}
+	b_label(b,text,{cx-22,cy-12,44,24},b.vp,12,INK,.Center)
+}
+
+usage_color :: proc(remaining: i16) -> Color {
+	if remaining < 25 { return RESIDENT_HOVER }
+	if remaining < 70 { return {0.64,0.87,0.23,1} }
+	return {0.21,0.83,0.45,1}
+}
+
+group_title :: proc(b: ^Builder) -> string {
+	titles := [3]string{"Agents","Models","Machines"}; return titles[int(b.src.grouping)]
+}

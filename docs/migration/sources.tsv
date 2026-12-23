@@ -1,0 +1,348 @@
+path	areas	title	open_boxes	done_boxes
+.riela/workflows/ccusage-gauge-final-review/nodes/node-codex-final-review.json	ship	node-codex-final-review.json	0	0
+.riela/workflows/ccusage-gauge-final-review/nodes/node-workflow-output.json	ship	node-workflow-output.json	0	0
+.riela/workflows/ccusage-gauge-final-review/prompts/codex-final-review.md	ship	codex-final-review.md	0	0
+.riela/workflows/ccusage-gauge-final-review/prompts/workflow-output.md	ship	workflow-output.md	0	0
+.riela/workflows/ccusage-gauge-final-review/workflow.json	remote,views,ship	workflow.json	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/nodes/node-codex-final-review.json	remote,ship	node-codex-final-review.json	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/nodes/node-codex-implement.json	remote,ship	node-codex-implement.json	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/nodes/node-codex-verify.json	snapshot,remote,ship	node-codex-verify.json	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/nodes/node-workflow-output.json	remote,ship	node-workflow-output.json	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/prompts/codex-final-review.md	remote,ship	codex-final-review.md	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/prompts/codex-implement.md	snapshot,storage,remote,query,views,ship	codex-implement.md	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/prompts/codex-verify.md	snapshot,remote,views,ship	codex-verify.md	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/prompts/workflow-output.md	remote,ship	workflow-output.md	0	0
+.riela/workflows/ccusage-gauge-remote-implementation/workflow.json	remote,ship	workflow.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-codex-final-review.json	remote,ship	node-codex-final-review.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-codex-implement.json	remote,ship	node-codex-implement.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-codex-proposal-review.json	remote,ship	node-codex-proposal-review.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-codex-review.json	remote,ship	node-codex-review.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-codex-verify.json	remote,ship	node-codex-verify.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-fable-proposal.json	remote,ship	node-fable-proposal.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/nodes/node-workflow-output.json	remote,ship	node-workflow-output.json	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/codex-final-review.md	remote,ship	codex-final-review.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/codex-implement.md	remote,query,views,ship	codex-implement.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/codex-proposal-review.md	remote,ship	codex-proposal-review.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/codex-review.md	sources,storage,remote,views,resident,ship	codex-review.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/codex-verify.md	snapshot,storage,remote,ship	codex-verify.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/fable-proposal.md	remote,query,resident,ship	fable-proposal.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/prompts/workflow-output.md	remote,ship	workflow-output.md	0	0
+.riela/workflows/ccusage-gauge-remote-validation-loop/workflow.json	remote,query,ship	workflow.json	0	0
+crates/ai-usage-app/Cargo.toml	foundation	asset or build input	-	-
+crates/ai-usage-app/assets/chatgpt-template.png	ship	asset or build input	-	-
+crates/ai-usage-app/assets/claude-template.png	ship	asset or build input	-	-
+crates/ai-usage-app/src/bin/ai-usage-gauge-ui.rs	query,views,resident,ship	ai-usage-gauge-ui.rs	0	0
+crates/ai-usage-app/src/child_manager.rs	views,resident	child_manager.rs	0	0
+crates/ai-usage-app/src/control_protocol.rs	remote,query,resident,ship	control_protocol.rs	0	0
+crates/ai-usage-app/src/control_server.rs	snapshot,storage,query,views,resident	control_server.rs	0	0
+crates/ai-usage-app/src/dashboard_colors.rs	snapshot,remote,views	dashboard_colors.rs	0	0
+crates/ai-usage-app/src/dashboard_model.rs	snapshot,storage,limits,remote,query,views,resident	dashboard_model.rs	0	0
+crates/ai-usage-app/src/launch_at_login.rs	resident	launch_at_login.rs	0	0
+crates/ai-usage-app/src/lib.rs	limits,views,resident,ship	lib.rs	0	0
+crates/ai-usage-app/src/main.rs	query,views,resident	main.rs	0	0
+crates/ai-usage-app/src/runtime.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	runtime.rs	0	0
+crates/ai-usage-app/src/sandbox_bookmarks.rs	sources,query,views,resident,ship	sandbox_bookmarks.rs	0	0
+crates/ai-usage-app/src/settings_model.rs	snapshot,limits,views,resident,ship	settings_model.rs	0	0
+crates/ai-usage-app/src/state_lock.rs	resident	state_lock.rs	0	0
+crates/ai-usage-app/src/tray_icons.rs	snapshot,limits,views,resident,ship	tray_icons.rs	0	0
+crates/ai-usage-app/src/tray_menu.rs	snapshot,limits,views,resident	tray_menu.rs	0	0
+crates/ai-usage-app/src/tray_runtime.rs	snapshot,storage,limits,remote,query,views,resident,ship	tray_runtime.rs	0	0
+crates/ai-usage-app/src/ui/backend.rs	snapshot,storage,limits,remote,query,views,resident	backend.rs	0	0
+crates/ai-usage-app/src/ui/command_paths.rs	limits,query,views,resident	command_paths.rs	0	0
+crates/ai-usage-app/src/ui/dashboard.rs	snapshot,storage,limits,remote,views,resident,ship	dashboard.rs	0	0
+crates/ai-usage-app/src/ui/dashboard_grid.rs	snapshot,limits,remote,views,ship	dashboard_grid.rs	0	0
+crates/ai-usage-app/src/ui/dashboard_layout.rs	snapshot,limits,remote,views,resident,ship	dashboard_layout.rs	0	0
+crates/ai-usage-app/src/ui/dashboard_panes.rs	snapshot,storage,limits,remote,views,resident	dashboard_panes.rs	0	0
+crates/ai-usage-app/src/ui/dashboard_sidebar.rs	snapshot,limits,remote,views,resident	dashboard_sidebar.rs	0	0
+crates/ai-usage-app/src/ui/mod.rs	limits,views,resident	mod.rs	0	0
+crates/ai-usage-app/src/ui/settings.rs	snapshot,limits,views,resident,ship	settings.rs	0	0
+crates/ai-usage-app/src/vendor_login.rs	limits,query,resident,ship	vendor_login.rs	0	0
+crates/ai-usage-app/tests/app_cli_and_sync_tests.rs	views,resident	app_cli_and_sync_tests.rs	0	0
+crates/ai-usage-app/tests/dashboard_model_and_ui_backend_tests.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	dashboard_model_and_ui_backend_tests.rs	0	0
+crates/ai-usage-app/tests/menu_and_settings_model_tests.rs	snapshot,limits,remote,views,resident,ship	menu_and_settings_model_tests.rs	0	0
+crates/ai-usage-app/tests/resident_control_and_menu_tests.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	resident_control_and_menu_tests.rs	0	0
+crates/ai-usage-app/tests/tray_icons_tests.rs	snapshot,limits,views,resident,ship	tray_icons_tests.rs	0	0
+crates/ai-usage-cli/Cargo.toml	query	asset or build input	-	-
+crates/ai-usage-cli/src/cli.rs	snapshot,storage,limits,remote,query,views,resident,ship	cli.rs	0	0
+crates/ai-usage-cli/src/client.rs	snapshot,storage,limits,remote,query,views	client.rs	0	0
+crates/ai-usage-cli/src/main.rs	snapshot,limits,query,views,resident,ship	main.rs	0	0
+crates/ai-usage-cli/src/rendering.rs	limits,query	rendering.rs	0	0
+crates/ai-usage-cli/src/runtime.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	runtime.rs	0	0
+crates/ai-usage-cli/tests/cli_tests.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	cli_tests.rs	0	0
+crates/ai-usage-core/Cargo.toml	foundation	asset or build input	-	-
+crates/ai-usage-core/src/aggregation/blocks.rs	sources,snapshot,remote,views	blocks.rs	0	0
+crates/ai-usage-core/src/aggregation/buckets.rs	snapshot,storage,remote,views	buckets.rs	0	0
+crates/ai-usage-core/src/aggregation/collector.rs	sources,snapshot,storage,remote,views,resident	collector.rs	0	0
+crates/ai-usage-core/src/aggregation/merge.rs	snapshot,storage,remote,views,ship	merge.rs	0	0
+crates/ai-usage-core/src/aggregation/mod.rs	snapshot	mod.rs	0	0
+crates/ai-usage-core/src/aggregation/rolling.rs	snapshot,storage,remote,query,views,resident	rolling.rs	0	0
+crates/ai-usage-core/src/aggregation/snapshot_scan.rs	sources,snapshot,storage,remote,views	snapshot_scan.rs	0	0
+crates/ai-usage-core/src/aggregation/snapshot_service.rs	sources,snapshot,storage,remote,query,views,resident	snapshot_service.rs	0	0
+crates/ai-usage-core/src/cache/aggregation_cache.rs	sources,snapshot,storage,remote,query,views	aggregation_cache.rs	0	0
+crates/ai-usage-core/src/cache/dashboard_state_store.rs	snapshot,storage,limits,remote,query,views	dashboard_state_store.rs	0	0
+crates/ai-usage-core/src/cache/directory_name_store.rs	snapshot,storage,remote,query,views,resident	directory_name_store.rs	0	0
+crates/ai-usage-core/src/cache/lifecycle.rs	snapshot,storage,remote,query	lifecycle.rs	0	0
+crates/ai-usage-core/src/cache/mod.rs	snapshot,storage,views	mod.rs	0	0
+crates/ai-usage-core/src/cache/session_store.rs	sources,snapshot,storage,remote,query,views	session_store.rs	0	0
+crates/ai-usage-core/src/config/bootstrap_log.rs	sources,storage,views,resident	bootstrap_log.rs	0	0
+crates/ai-usage-core/src/config/configuration.rs	storage,remote,views	configuration.rs	0	0
+crates/ai-usage-core/src/config/mod.rs	storage	mod.rs	0	0
+crates/ai-usage-core/src/dashboard/api_client.rs	query,views	api_client.rs	0	0
+crates/ai-usage-core/src/dashboard/assets.rs	query,views,resident,ship	assets.rs	0	0
+crates/ai-usage-core/src/dashboard/desktop_executable.rs	query,views	desktop_executable.rs	0	0
+crates/ai-usage-core/src/dashboard/http_server.rs	storage,remote,query,views,resident,ship	http_server.rs	0	0
+crates/ai-usage-core/src/dashboard/machine_routes.rs	sources,snapshot,storage,remote,query,views,resident,ship	machine_routes.rs	0	0
+crates/ai-usage-core/src/dashboard/mod.rs	snapshot,remote,query,views,ship	mod.rs	0	0
+crates/ai-usage-core/src/dashboard/query.rs	snapshot,storage,remote,query,views	query.rs	0	0
+crates/ai-usage-core/src/dashboard/router.rs	snapshot,storage,limits,remote,query,views,ship	router.rs	0	0
+crates/ai-usage-core/src/dashboard/router_helpers.rs	snapshot,storage,remote,query,views	router_helpers.rs	0	0
+crates/ai-usage-core/src/dashboard/sessions.rs	snapshot,remote,query,views	sessions.rs	0	0
+crates/ai-usage-core/src/lib.rs	sources,snapshot,storage,limits,remote,views	lib.rs	0	0
+crates/ai-usage-core/src/paths.rs	snapshot,storage,limits,remote,views,ship	paths.rs	0	0
+crates/ai-usage-core/src/pricing/antigravity.rs	sources,snapshot,storage	antigravity.rs	0	0
+crates/ai-usage-core/src/pricing/engine.rs	sources,snapshot,storage	engine.rs	0	0
+crates/ai-usage-core/src/pricing/fallback_table.rs	snapshot	fallback_table.rs	0	0
+crates/ai-usage-core/src/pricing/litellm_cache.rs	snapshot,storage,query,views	litellm_cache.rs	0	0
+crates/ai-usage-core/src/pricing/mod.rs	sources,snapshot,storage	mod.rs	0	0
+crates/ai-usage-core/src/rate_limits/claude.rs	limits,query,views,ship	claude.rs	0	0
+crates/ai-usage-core/src/rate_limits/codex.rs	sources,limits,query,views	codex.rs	0	0
+crates/ai-usage-core/src/rate_limits/command_paths.rs	limits,query,views,ship	command_paths.rs	0	0
+crates/ai-usage-core/src/rate_limits/formatting.rs	snapshot,limits,views	formatting.rs	0	0
+crates/ai-usage-core/src/rate_limits/gemini.rs	sources,limits,query,views,ship	gemini.rs	0	0
+crates/ai-usage-core/src/rate_limits/kiro.rs	limits,query,views,ship	kiro.rs	0	0
+crates/ai-usage-core/src/rate_limits/mod.rs	limits	mod.rs	0	0
+crates/ai-usage-core/src/rate_limits/muse.rs	limits,views,ship	muse.rs	0	0
+crates/ai-usage-core/src/rate_limits/rustfmt.toml	limits	asset or build input	-	-
+crates/ai-usage-core/src/rate_limits/service.rs	sources,snapshot,storage,limits,query,resident,ship	service.rs	0	0
+crates/ai-usage-core/src/rate_limits/store.rs	limits	store.rs	0	0
+crates/ai-usage-core/src/rate_limits/transport.rs	limits,query	transport.rs	0	0
+crates/ai-usage-core/src/remote/ccusage_client.rs	snapshot,storage,remote,query	ccusage_client.rs	0	0
+crates/ai-usage-core/src/remote/diagnostics.rs	storage,remote,resident,ship	diagnostics.rs	0	0
+crates/ai-usage-core/src/remote/integration_regressions.rs	snapshot,storage,remote,query,views,resident,ship	integration_regressions.rs	0	0
+crates/ai-usage-core/src/remote/mod.rs	remote,query	mod.rs	0	0
+crates/ai-usage-core/src/remote/mutation_owner.rs	sources,snapshot,remote,resident,ship	mutation_owner.rs	0	0
+crates/ai-usage-core/src/remote/registry.rs	sources,snapshot,remote,views,resident,ship	registry.rs	0	0
+crates/ai-usage-core/src/remote/source_plan.rs	sources,remote	source_plan.rs	0	0
+crates/ai-usage-core/src/remote/ssh_runner.rs	sources,storage,remote,ship	ssh_runner.rs	0	0
+crates/ai-usage-core/src/scanner/antigravity.rs	sources,snapshot,storage,query,views	antigravity.rs	0	0
+crates/ai-usage-core/src/scanner/claude.rs	sources,snapshot,storage,views	claude.rs	0	0
+crates/ai-usage-core/src/scanner/codex.rs	sources,snapshot,storage,views	codex.rs	0	0
+crates/ai-usage-core/src/scanner/file_scan.rs	sources,storage,views	file_scan.rs	0	0
+crates/ai-usage-core/src/scanner/log_reader.rs	sources,views	log_reader.rs	0	0
+crates/ai-usage-core/src/scanner/mod.rs	sources,snapshot,storage,views	mod.rs	0	0
+crates/ai-usage-core/src/state/app_state.rs	snapshot,limits,remote,views,resident	app_state.rs	0	0
+crates/ai-usage-core/src/state/mod.rs	limits,views	mod.rs	0	0
+crates/ai-usage-core/src/state/pie_chart_selection.rs	snapshot,limits,views	pie_chart_selection.rs	0	0
+crates/ai-usage-core/src/state/reset_window.rs	snapshot,limits,views	reset_window.rs	0	0
+crates/ai-usage-core/src/types.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	types.rs	0	0
+crates/ai-usage-core/src/version.rs	foundation	version.rs	0	0
+crates/ai-usage-core/tests/aggregation_tests.rs	sources,snapshot,storage,limits,remote,views,resident	aggregation_tests.rs	0	0
+crates/ai-usage-core/tests/config_state_logging_tests.rs	sources,snapshot,limits,remote,query,views,resident,ship	config_state_logging_tests.rs	0	0
+crates/ai-usage-core/tests/dashboard_router_tests.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	dashboard_router_tests.rs	0	0
+crates/ai-usage-core/tests/paths_types_tests.rs	snapshot,storage,limits,remote,views,resident,ship	paths_types_tests.rs	0	0
+crates/ai-usage-core/tests/pricing_tests.rs	snapshot,storage,query	pricing_tests.rs	0	0
+crates/ai-usage-core/tests/rate_limits_tests.rs	sources,snapshot,storage,limits,query,views	rate_limits_tests.rs	0	0
+crates/ai-usage-core/tests/remote_ssh_tests.rs	sources,snapshot,storage,remote,query,resident,ship	remote_ssh_tests.rs	0	0
+crates/ai-usage-core/tests/scanner_tests.rs	sources,snapshot,storage,ship	scanner_tests.rs	0	0
+crates/ai-usage-core/tests/sessions_and_refresh_tests.rs	sources,snapshot,storage,limits,remote,query,views,resident,ship	sessions_and_refresh_tests.rs	0	0
+crates/ai-usage-core/tests/sqlite_stores_tests.rs	sources,snapshot,storage,remote,query,views	sqlite_stores_tests.rs	0	0
+design-docs/e2e/menubar-computer-use.md	snapshot,storage,limits,remote,query,views,resident,ship	Menu-bar Computer Use E2E Scenarios	0	0
+design-docs/e2e/results/2026-07-16-computer-use.md	snapshot,storage,query,views,resident,ship	Computer Use E2E Result — 2026-07-16	0	0
+design-docs/product-hunt/2026-11-15/01-dashboard.png	views	asset or build input	-	-
+design-docs/product-hunt/2026-11-15/02-subscription-usage.png	limits	asset or build input	-	-
+design-docs/product-hunt/2026-11-15/03-model-directory-filters.png	views	asset or build input	-	-
+design-docs/product-hunt/2026-11-15/04-macos-menu-bar.png	resident	asset or build input	-	-
+design-docs/product-hunt/2026-11-15/README.md	snapshot,limits,remote,query,views,resident,ship	Product Hunt refresh — 2026-11-15	0	0
+design-docs/product-hunt/2026-11-15/menu-bar-source.png	resident	asset or build input	-	-
+design-docs/product-hunt/2026-11-15/thumbnail.png	foundation	asset or build input	-	-
+design-docs/promo/ai-usage-gauge-promo-30s.mp4	foundation	asset or build input	-	-
+design-docs/references/README.md	foundation	References	0	0
+design-docs/screenshots/dashboard.png	views	asset or build input	-	-
+design-docs/screenshots/menu-bar-menu.png	resident	asset or build input	-	-
+design-docs/screenshots/menu-bar-status.png	resident	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/01-all-machines-today.png	remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/02-daily-stack-by-model.png	remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/03-daily-stack-by-machine.png	remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/04-all-machines-breakdown-table.png	remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/05-filter-machine-a.png	remote,views,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/06-filter-machine-b.png	remote,views,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/07-filter-local.png	remote,views,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/08-filter-model-1.png	remote,views,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/09-filter-agent-codex.png	remote,views,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/10-machine-configuration-healthy.png	storage,remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/11-degraded-machine-b-stale.png	remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/12-recovered-machine-b.png	remote,ship	asset or build input	-	-
+design-docs/screenshots/remote-machine-validation/README.md	snapshot,storage,remote,views,ship	Multi-machine Docker validation captures	0	0
+design-docs/specs/architecture.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	ccusage-gauge Architecture	0	0
+design-docs/specs/client-commands.md	sources,snapshot,storage,remote,query,views,resident,ship	Dashboard Client Command Design	0	0
+design-docs/specs/command.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Command-Line Contract	0	0
+design-docs/specs/design-cache-load-query-performance.md	sources,snapshot,storage,remote,query,views	Cache Load and Filter-Switch Query Performance	0	0
+design-docs/specs/design-dashboard-dark-flat-effort-grouping.md	sources,snapshot,storage,remote,query,views,resident,ship	Dashboard Dark Flat Theme, Foldable Panes, Active Range Buttons, Effort Grouping, and Distinct Model Colors	0	0
+design-docs/specs/design-dashboard-light-theme-and-flat-icons.md	snapshot,storage,limits,remote,views,resident,ship	Optional Light Theme and Flat Icons	0	0
+design-docs/specs/design-mac-app-store-sandbox.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Design: Mac App Store Sandboxed Edition (`mas`)	0	0
+design-docs/specs/design-machine-session-source-directories.md	sources,snapshot,storage,remote,query,views,resident,ship	Design: Per-machine Session-source Directories	0	0
+design-docs/specs/design-pure-gpui-migration.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Design: v0.9.0 Pure GPUI Migration, Zero-GPU Menu-Bar Architecture, and Translucent Bento UI	0	0
+design-docs/specs/design-remote-machine-collection.md	sources,snapshot,storage,remote,query,views,resident,ship	Design: Remote Machine ccusage Collection	0	0
+design-docs/specs/design-rust-tauri-migration.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Design: Pure Rust + Tauri v2 Migration	0	0
+design-docs/specs/design-subscription-rate-limits.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Subscription Rate Limits and Selectable Pie Charts	0	0
+design-docs/specs/notes.md	foundation	Notes	0	0
+design-docs/tauri-dashboard.md	remote,query,views,resident,ship	Tauri desktop dashboard	0	0
+design-docs/user-qa/2026-07-16-remote-machines-decisions.md	sources,snapshot,storage,remote,query,views,resident,ship	Remote Machine Collection - User Decisions (2026-07-16)	0	0
+design-docs/user-qa/2026-09-29-dashboard-theme-effort-decisions.md	snapshot,storage,remote,views,resident,ship	Dashboard Theme and Effort Grouping - Decisions and Open Questions (2026-09-29)	0	0
+design-docs/user-qa/2026-10-31-ratio-text-decisions.md	snapshot,limits,views,resident,ship	Configurable Ratio Text - Decisions (2026-10-31)	0	0
+design-docs/user-qa/2026-10-31-subscription-rate-limit-decisions.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Subscription Rate Limits and Pie Selection - Decisions and Open Questions (2026-10-31)	0	0
+design-docs/user-qa/2026-12-11-gpui-migration-decisions.md	query,views,ship	Decisions & Scope Notes: v0.9.0 Pure GPUI Migration (`../emaki`)	0	0
+design-docs/user-qa/README.md	foundation	User QA	0	0
+design-docs/user-qa/pending-example.md	ship	Pending Question Example	0	0
+design-docs/user-qa/qa-example.md	ship	Answered Question Example	0	0
+frontend/bun.lock	views	asset or build input	-	-
+frontend/index.html	views	asset or build input	-	-
+frontend/package.json	query,views	package.json	0	0
+frontend/src/App.tsx	snapshot,storage,limits,remote,query,views,resident,ship	App.tsx	0	0
+frontend/src/CollapsibleSection.tsx	views,resident	CollapsibleSection.tsx	0	0
+frontend/src/DashboardComponents.tsx	snapshot,remote,views,resident	DashboardComponents.tsx	0	0
+frontend/src/DashboardLayout.tsx	views,resident	DashboardLayout.tsx	0	0
+frontend/src/MachineAdminPanel.tsx	storage,remote,views,resident	MachineAdminPanel.tsx	0	0
+frontend/src/PieChartPanel.tsx	snapshot,limits,views,resident,ship	PieChartPanel.tsx	0	0
+frontend/src/RangeControls.tsx	views,resident	RangeControls.tsx	0	0
+frontend/src/RateLimitPanel.tsx	snapshot,limits,views	RateLimitPanel.tsx	0	0
+frontend/src/UsageChart.tsx	storage,remote,query,views	UsageChart.tsx	0	0
+frontend/src/api.ts	snapshot,storage,limits,remote,query,views,resident	api.ts	0	0
+frontend/src/assets/chatgpt-template.png	views,ship	asset or build input	-	-
+frontend/src/assets/claude-template.png	views,ship	asset or build input	-	-
+frontend/src/chartPan.ts	query,views,ship	chartPan.ts	0	0
+frontend/src/colorScheme.ts	views	colorScheme.ts	0	0
+frontend/src/costSeriesState.ts	snapshot,remote,query,views	costSeriesState.ts	0	0
+frontend/src/currentViewMetrics.ts	views	currentViewMetrics.ts	0	0
+frontend/src/dashboardAutoRefresh.ts	views	dashboardAutoRefresh.ts	0	0
+frontend/src/dashboardDirectoryState.ts	snapshot,storage,remote,query,views,ship	dashboardDirectoryState.ts	0	0
+frontend/src/dashboardLayoutState.ts	views	dashboardLayoutState.ts	0	0
+frontend/src/dashboardLoadingState.ts	views	dashboardLoadingState.ts	0	0
+frontend/src/dashboardStatePersistence.ts	views,ship	dashboardStatePersistence.ts	0	0
+frontend/src/effort.ts	snapshot,views	effort.ts	0	0
+frontend/src/index.tsx	views	index.tsx	0	0
+frontend/src/machineActions.ts	storage,remote,query,views	machineActions.ts	0	0
+frontend/src/machineAdminControls.ts	remote,views,resident	machineAdminControls.ts	0	0
+frontend/src/machineForm.ts	remote,views,resident	machineForm.ts	0	0
+frontend/src/machineObservability.ts	snapshot,remote,views	machineObservability.ts	0	0
+frontend/src/machineScope.ts	storage,remote,query,views	machineScope.ts	0	0
+frontend/src/rangeControls.ts	views,resident	rangeControls.ts	0	0
+frontend/src/rateLimits.ts	snapshot,limits,query,views	rateLimits.ts	0	0
+frontend/src/sectionCollapseState.ts	views	sectionCollapseState.ts	0	0
+frontend/src/seriesColors.ts	snapshot,storage,remote,views	seriesColors.ts	0	0
+frontend/src/styles.css	views	asset or build input	-	-
+frontend/src/usageChartGeometry.ts	views	usageChartGeometry.ts	0	0
+frontend/src/usageChartSeries.ts	snapshot,storage,remote,views	usageChartSeries.ts	0	0
+frontend/tests/api.test.ts	snapshot,storage,remote,query,views,resident	api.test.ts	0	0
+frontend/tests/appMarkupGuards.test.ts	snapshot,storage,limits,views,resident	appMarkupGuards.test.ts	0	0
+frontend/tests/colorScheme.test.ts	views	colorScheme.test.ts	0	0
+frontend/tests/costSeriesState.test.ts	snapshot,remote,query,views	costSeriesState.test.ts	0	0
+frontend/tests/currentViewMetrics.test.ts	snapshot,storage,remote,views	currentViewMetrics.test.ts	0	0
+frontend/tests/dashboardAutoRefresh.test.ts	views	dashboardAutoRefresh.test.ts	0	0
+frontend/tests/dashboardDirectoryState.test.ts	snapshot,storage,remote,query,views,ship	dashboardDirectoryState.test.ts	0	0
+frontend/tests/dashboardLayoutState.test.ts	views	dashboardLayoutState.test.ts	0	0
+frontend/tests/dashboardLoadingState.test.ts	remote,views	dashboardLoadingState.test.ts	0	0
+frontend/tests/dashboardStatePersistence.test.ts	storage,remote,views	dashboardStatePersistence.test.ts	0	0
+frontend/tests/effort.test.ts	snapshot,views	effort.test.ts	0	0
+frontend/tests/flatThemeStyles.test.ts	views,resident	flatThemeStyles.test.ts	0	0
+frontend/tests/machineActions.test.ts	storage,remote,query,views,ship	machineActions.test.ts	0	0
+frontend/tests/machineAdminPanel.test.ts	remote,views,resident	machineAdminPanel.test.ts	0	0
+frontend/tests/machineForm.test.ts	remote,views,resident,ship	machineForm.test.ts	0	0
+frontend/tests/machineObservability.test.ts	snapshot,remote,views,ship	machineObservability.test.ts	0	0
+frontend/tests/machineScope.test.ts	remote,query,views	machineScope.test.ts	0	0
+frontend/tests/rangeControls.test.ts	views,resident	rangeControls.test.ts	0	0
+frontend/tests/rateLimits.test.ts	snapshot,limits,query,views	rateLimits.test.ts	0	0
+frontend/tests/sectionCollapseState.test.ts	limits,views	sectionCollapseState.test.ts	0	0
+frontend/tests/seriesColors.test.ts	snapshot,storage,remote,views	seriesColors.test.ts	0	0
+frontend/tests/usageChart.test.ts	snapshot,storage,remote,views	usageChart.test.ts	0	0
+frontend/tsconfig.json	query,views	tsconfig.json	0	0
+frontend/uno.config.ts	views	uno.config.ts	0	0
+frontend/vite.config.ts	views	vite.config.ts	0	0
+impl-plans/README.md	foundation	Implementation Plans	0	0
+impl-plans/active/ccusage-gauge.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	ccusage-gauge Menubar and Dashboard	75	0
+impl-plans/active/dashboard-project-directory-filtering.md	sources,snapshot,storage,remote,query,views,resident,ship	Per-machine Project-directory Filtering and Chart Splitting	0	48
+impl-plans/active/explicit-subdirectory-display-names.md	snapshot,storage,remote,query,views,resident,ship	Explicit Subdirectory Display Names and Global Label Uniqueness	0	58
+impl-plans/active/gpui-01-workspace-and-app-scaffold.md	snapshot,limits,remote,query,views,resident,ship	GPUI-01: Workspace Upgrade, Tauri Removal, and `crates/ai-usage-app` Scaffold	0	4
+impl-plans/active/gpui-02-frontend-tauri-removal.md	query,views,resident,ship	GPUI-02: Frontend Tauri Dependency and Legacy IPC Removal	0	4
+impl-plans/active/gpui-03-core-sessions-and-refresh-outcomes.md	sources,snapshot,storage,remote,query,views,resident,ship	GPUI-03: Core Distinct Sessions KPI and Coalesced Refresh Outcomes	0	3
+impl-plans/active/gpui-04-packaging-scripts-and-linux-ci.md	query,views,resident,ship	GPUI-04: Packaging Scripts and Clean-Checkout Linux CI Workflow	0	3
+impl-plans/active/gpui-05-resident-daemon-and-tray.md	snapshot,storage,limits,remote,query,views,resident,ship	GPUI-05: Zero-GPU Resident Daemon, Exclusive Control Server, and Native Tray Runtime	0	3
+impl-plans/active/gpui-06-gpui-bento-ui.md	snapshot,storage,limits,remote,query,views,resident,ship	GPUI-06: Translucent Bento GPUI Dashboard, Settings UI, and Unified UI Backend	0	3
+impl-plans/active/gpui-07-app-wiring-and-full-gate.md	storage,query,views,resident,ship	GPUI-07: Binary Mode Wiring, CLI/Sync Integration Tests, and Full Release Verification Gate	0	3
+impl-plans/active/gpui-migration-20261211-dispatch.json	snapshot,storage,limits,remote,query,views,resident,ship	gpui-migration-20261211-dispatch.json	0	0
+impl-plans/active/kiro-usage-20261202-dispatch.json	sources,snapshot,storage,limits,remote,query,views,resident,ship	kiro-usage-20261202-dispatch.json	0	0
+impl-plans/active/mac-app-store-sandbox-plan.md	sources,snapshot,limits,remote,query,views,resident,ship	Implementation Plan: Mac App Store Sandboxed Edition (`mas`)	11	0
+impl-plans/active/machine-session-source-directories.md	sources,snapshot,storage,remote,query,views,resident,ship	Per-machine Codex and Claude Session-source Directories	0	48
+impl-plans/active/ratio-text-20261031-dispatch.json	snapshot,limits,remote,query,views,resident,ship	ratio-text-20261031-dispatch.json	0	0
+impl-plans/active/remote-machine-collection.md	sources,snapshot,storage,remote,query,views,resident,ship	Provider-Neutral Remote-Machine Observability and Startup Logging	0	66
+impl-plans/active/remote-machine-findings-session-629.md	snapshot,storage,remote,query,views,resident,ship	Remote-Machine Review Findings F-001 through F-004	0	30
+impl-plans/active/rl-01-core-contracts-service.md	sources,snapshot,storage,limits,query,views,resident,ship	rl-01: Rate-Limit Core Contracts, Transport, and Service	0	3
+impl-plans/active/rl-02-pie-selection-state.md	snapshot,storage,limits,remote,query,views,resident,ship	rl-02: Pie Chart Selection Model and Persisted State Fields	3	0
+impl-plans/active/rl-03-frontend-dashboard.md	snapshot,storage,limits,remote,query,views,resident,ship	rl-03: Dashboard Rate-Limit Panel and Selectable Pie Charts (frontend)	6	0
+impl-plans/active/rl-04-readme.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	rl-04: README Section for Subscription Rate Limits and Pie Selection	2	0
+impl-plans/active/rl-05-claude-fetcher.md	limits,remote,query,views,ship	rl-05: Claude Code Credential Provider and Usage Fetcher	3	0
+impl-plans/active/rl-06-codex-fetcher.md	sources,limits,query,views,ship	rl-06: Codex Credential Provider, Usage Fetcher, and Session JSONL Fallback	3	0
+impl-plans/active/rl-07-http-routes.md	snapshot,limits,remote,query,views,resident,ship	rl-07: GET /api/rate-limits on Both Routing Surfaces	3	0
+impl-plans/active/rl-08-menubar-views.md	snapshot,limits,query,views,resident,ship	rl-08: Menu-Bar Pie Strip, Pie Chart Submenu, and Rate-Limit Menu Rows	3	0
+impl-plans/active/rl-09-integration-wiring.md	snapshot,storage,limits,remote,query,views,resident,ship	rl-09: Production Factory, Runtime Wiring, and Integration Non-Disclosure Test	4	0
+impl-plans/active/rl-10-menubar-wiring.md	snapshot,storage,limits,remote,query,views,resident,ship	rl-10: Menu-Bar Hook-In for Rate Limits and Selectable Pies	5	0
+impl-plans/active/rl-11-codex-window-validation-repair.md	sources,limits,views,resident,ship	rl-11: Repair - Codex Live Window Validation Must Report invalid_response	4	0
+impl-plans/active/rl-12-asset-rebuild-full-gate.md	snapshot,storage,limits,remote,query,views,resident,ship	rl-12: Dashboard Asset Rebuild and Full Verification Gate	4	0
+impl-plans/active/rust-01-workspace-foundation.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Plan rust-01-workspace-foundation: Cargo Workspace, Shared Domain Contracts, and Path Resolution	0	0
+impl-plans/active/rust-02-config-state-logging.md	sources,snapshot,storage,limits,remote,views,resident,ship	Plan rust-02-config-state-logging: ConfigStore, StateStore, ResetWindow, PieChartSelection, and BootstrapLogger	0	0
+impl-plans/active/rust-03-incremental-scanner.md	sources,snapshot,storage,remote,views,ship	Plan rust-03-incremental-scanner: Native Byte-Offset JSONL Scanner for Claude, Codex, and Antigravity	0	0
+impl-plans/active/rust-04-pricing-engine.md	sources,snapshot,storage,remote,query,views,ship	Plan rust-04-pricing-engine: Rust USD Pricing Engine (LiteLLM Cache, Fallback Table, Antigravity Schedule)	0	0
+impl-plans/active/rust-05-sqlite-stores.md	sources,snapshot,storage,remote,query,views,resident,ship	Plan rust-05-sqlite-stores: Swift-Compatible UsageAggregationCache, Legacy Upgrade/Backfill, DashboardStateStore, and DirectoryNameStore	0	0
+impl-plans/active/rust-06-rate-limits.md	sources,snapshot,storage,limits,query,views,resident,ship	Plan rust-06-rate-limits: Subscription Rate-Limit Service (Claude, Codex, Gemini PTY)	0	0
+impl-plans/active/rust-07-remote-ssh-registry.md	sources,snapshot,storage,remote,query,views,resident,ship	Plan rust-07-remote-ssh-registry: Machine Registry v1-v3, Session Source Plans, SSH Runner, and Remote CCUsage Decoders	0	0
+impl-plans/active/rust-08-tray-icon-renderer.md	snapshot,storage,limits,views,resident,ship	Plan rust-08-tray-icon-renderer: Pure-Rust 2x Retina macOS Template Tray Status Icon Rasterizer	0	0
+impl-plans/active/rust-09-local-aggregation-snapshot.md	sources,snapshot,storage,remote,query,views,resident,ship	Plan rust-09-local-aggregation-snapshot: Local Usage Engine, Regenerative 5h Blocks + BlockAnchor, Exact Rolling Totals, and MachineCollector	0	0
+impl-plans/active/rust-10-dashboard-router-http.md	snapshot,storage,limits,remote,query,views,resident,ship	Plan rust-10-dashboard-router-http: DashboardQueryService, MachineDashboardRouter, Loopback HTTP Server, API Client, and Desktop Executable Resolver	0	0
+impl-plans/active/rust-11-cli-binary.md	sources,snapshot,storage,remote,query,views,resident,ship	Plan rust-11-cli-binary: Headless Pure-Rust `ccusage-gauge` CLI Binary	0	0
+impl-plans/active/rust-12-tauri-tray-app.md	snapshot,storage,limits,remote,query,views,resident,ship	Plan rust-12-tauri-tray-app: Single-Process Tauri v2 macOS Menu-Bar Tray and Embedded Dashboard Application	0	0
+impl-plans/active/rust-13-tooling-scripts-packaging.md	sources,snapshot,storage,remote,query,views,resident,ship	Plan rust-13-tooling-scripts-packaging: Mise Tasks, Packaging/Homebrew Scripts, Smoke Suites, CI, and Emulation	0	0
+impl-plans/active/rust-14-swift-removal-and-docs.md	sources,storage,remote,query,views,resident,ship	Plan rust-14-swift-removal-and-docs: Remove All Swift Artifacts, Synchronize Documentation, and Run Final Verification Gate	0	0
+impl-plans/active/rust-tauri-migration-20261126-dispatch.json	sources,snapshot,storage,limits,remote,query,views,resident,ship	rust-tauri-migration-20261126-dispatch.json	0	0
+impl-plans/active/subscription-rate-limits-20261031-dispatch.json	snapshot,storage,limits,remote,query,views,resident,ship	subscription-rate-limits-20261031-dispatch.json	0	0
+impl-plans/active/subscription-rate-limits-overview.md	snapshot,limits,query,views,resident,ship	Subscription Rate Limits and Selectable Pie Charts - Plan Overview	0	0
+impl-plans/completed/cache-load-query-performance.md	sources,snapshot,storage,remote,query,views,ship	Cache Load and Filter-Switch Query Performance	0	26
+impl-plans/completed/client-commands.md	snapshot,storage,remote,query,views,resident,ship	Dashboard Client Commands	0	17
+impl-plans/completed/dashboard-03-dark-flat-theme.md	snapshot,remote,query,views,resident,ship	EDF-03: Dark Flat Theme Stylesheet	0	3
+impl-plans/completed/dashboard-09-model-colors.md	snapshot,storage,remote,query,views,ship	EDF-09: Distinct Model Colors with Vendor Families and Effort Shades	0	3
+impl-plans/completed/dashboard-11-app-split-wiring.md	snapshot,storage,remote,query,views,resident,ship	EDF-11: App.tsx Split, Range Active State, Fold Shell, and Wiring	0	7
+impl-plans/completed/dashboard-12-finalize-assets-gate.md	snapshot,storage,remote,query,views,resident,ship	EDF-12: Serial Reconciliation, Asset Regeneration, and Final Gate	0	4
+impl-plans/completed/dashboard-dark-flat-effort-20260929-dispatch.json	sources,snapshot,storage,remote,query,views,resident,ship	dashboard-dark-flat-effort-20260929-dispatch.json	0	0
+impl-plans/completed/dashboard-dark-flat-effort-overview.md	snapshot,storage,remote,query,views,resident,ship	Dashboard Dark Flat Theme and Effort Grouping - Plan Overview	0	0
+impl-plans/completed/effort-01-swift-record-contract.md	snapshot,storage,remote,query,views,ship	EDF-01: Swift Effort Record Contract	0	3
+impl-plans/completed/effort-02-dashboard-ui-state.md	snapshot,storage,remote,query,views,ship	EDF-02: Dashboard UI State - modelEffort Stack and Fold Flags	0	2
+impl-plans/completed/effort-04-frontend-contract.md	snapshot,storage,remote,query,views,resident,ship	EDF-04: Frontend Effort Contract	0	2
+impl-plans/completed/effort-05-codex-effort-parsing.md	sources,snapshot,storage,remote,query,views,ship	EDF-05: Codex Effort Parsing	0	4
+impl-plans/completed/effort-06-reconciliation-merge-keys.md	snapshot,storage,remote,query,views,ship	EDF-06: Effort in Reconciliation, Coalescing, and Snapshot Merge	0	3
+impl-plans/completed/effort-07-aggregation-cache.md	snapshot,storage,remote,query,views,ship	EDF-07: Aggregate Cache Effort Column and One-Time Local Backfill Trigger	0	2
+impl-plans/completed/effort-08-cost-series-api.md	snapshot,remote,query,views,ship	EDF-08: Cost-Series effortBreakdown Query and HTTP Contract	0	3
+impl-plans/completed/effort-10-frontend-effort-series.md	snapshot,storage,remote,query,views,ship	EDF-10: Frontend modelEffort Series Identity, Ordering, and Request Path	0	2
+impl-plans/completed/kiro-01-core-types-and-fetcher.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Plan kiro-01-core-types-and-fetcher: Core Types, Kiro CLI Fetcher, Service Expiry, and Serialized Cache Store	0	0
+impl-plans/completed/kiro-02-frontend-dashboard.md	snapshot,limits,query,views,resident,ship	Plan kiro-02-frontend-dashboard: SolidJS Dashboard Kiro Support and Asset Rebuild	0	0
+impl-plans/completed/kiro-03-cli-rate-limits.md	snapshot,storage,limits,remote,query,views,resident,ship	Plan kiro-03-cli-rate-limits: CLI Rate-Limits Commands and Kiro Output Rendering	0	0
+impl-plans/completed/kiro-04-tauri-tray-and-icons.md	snapshot,storage,limits,query,views,resident,ship	Plan kiro-04-tauri-tray-and-icons: Tauri Tray Icons, Menu Integration, and Main Modularization	0	0
+impl-plans/completed/kiro-05-docs-and-full-gate.md	sources,storage,limits,remote,query,views,resident,ship	Plan kiro-05-docs-and-full-gate: User Documentation, Live Kiro Verification, and Full Workspace Gate	0	0
+impl-plans/completed/kiro-06-core-file-length-splits.md	sources,snapshot,storage,limits,remote,query,views,resident,ship	Plan kiro-06-core-file-length-splits: Zero-Behavior-Change Core Module Splits (< 1000 Lines)	0	0
+impl-plans/completed/light-theme-flat-icons-20260930-dispatch.json	snapshot,storage,remote,views,resident,ship	light-theme-flat-icons-20260930-dispatch.json	0	0
+impl-plans/completed/light-theme-flat-icons-overview.md	snapshot,storage,views,resident,ship	Optional Light Theme and Flat Icons - Plan Overview	0	0
+impl-plans/completed/ltf-01-light-series-color-tests.md	snapshot,storage,remote,views,resident,ship	LTF-01: Light Series Color Tests	0	5
+impl-plans/completed/ltf-02-app-icon-renderer.md	snapshot,views,resident,ship	LTF-02: Flat App Icon Renderer and Regenerated Icons	0	5
+impl-plans/completed/ltf-03-menubar-ring-gauge.md	snapshot,storage,limits,views,resident,ship	LTF-03: Menu-Bar Ring Gauge Glyph	0	6
+impl-plans/completed/ltf-04-finalize-assets-gate.md	snapshot,storage,query,views,resident,ship	LTF-04: Finalize, Bundled Assets, Visual Check, and Gate	7	0
+impl-plans/completed/ratio-text-overview.md	snapshot,limits,views,resident,ship	Configurable Ratio Text - Plan Overview	0	0
+impl-plans/completed/rt-01-appcore-ratio-text.md	snapshot,storage,limits,query,views,resident,ship	rt-01: AppCore Ratio-Text Selection, Persisted Fields, and Title Composition	0	6
+impl-plans/completed/rt-02-frontend-ratio-visibility.md	snapshot,storage,limits,query,views,ship	rt-02: Dashboard Per-Pie Ratio-Text Visibility	0	4
+impl-plans/completed/rt-03-menubar-ratio-text.md	snapshot,limits,query,views,resident,ship	rt-03: Menu-Bar Ratio-Text Submenu and Status-Title Wiring	0	5
+impl-plans/completed/rt-04-asset-rebuild-full-gate.md	snapshot,limits,query,views,resident,ship	rt-04: Dashboard Asset Rebuild and Full Verification Gate	0	4
+impl-plans/templates/plan-template.md	foundation	<Feature Name>	2	0
+src/lib.rs	query,views,resident	lib.rs	0	0
+src/main.rs	query,views,resident	main.rs	0	0
+verification/AppInvariants.lean	snapshot,storage,limits,remote,query,views,resident,ship	AppInvariants.lean	0	0
+verification/Smoke.lean	ship	Smoke.lean	0	0
+verification/aeneas/Proof.lean	ship	Proof.lean	0	0
+verification/aeneas/README.md	storage,query,resident,ship	Optional Rust verification	0	0
+verification/aeneas/check.sh	ship	asset or build input	-	-

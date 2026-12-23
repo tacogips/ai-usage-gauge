@@ -1,0 +1,258 @@
+package main
+
+// Typed ITF replay driver for odin/usage_windows/model/usage_windows.qnt.
+//
+// This file is a template (`.odin.in`) so that `odin test` and `odin check`
+// on the package never try to compile it from the wrong directory. The
+// verification script copies it to `.raven/usage_windows_replay/main.odin`,
+// next to the generated `usage_windows_types.gen.odin` and
+// `usage_windows_adapter.gen.odin`, which provide Action, Expected, Row and
+// the decoders. Nothing generated is ever written outside `.raven`.
+//
+// Contract with the model:
+//   * Only decoded ACTION INPUTS are applied to production code. Expected
+//     results are never read to produce actual results.
+//   * The driver keeps its own copy of the rows an action sequence has
+//     appended, builds production inputs from them, and compares every
+//     observable of the model state after initialisation and after each step.
+//   * Encodings: t = seconds into the day [0, 86400); cost c in cents is the
+//     Decimal c * 10^-2; directory 0 = absent, 1 = "dir-1", 2 = "dir-2".
+//   * fault is the numeric Error value of the production call.
+//
+// Build flags: -custom-attribute:raven_checked,raven_wrap (the production
+// package aliases the Raven kernel, which carries @(raven_checked)).
+
+import "core:os"
+import q "../../quint-odin"
+import uw "../../odin/usage_windows"
+
+DAY_SECONDS :: i64(86_400)
+
+State :: struct {
+	raw:           [dynamic]Row,
+	sessions:      [dynamic]Row,
+	prev_raw:      [dynamic]Row,
+	prev_sessions: [dynamic]Row,
+	result:        i64,
+	fault:         i64,
+	steps:         i64,
+}
+
+dir_of :: proc(id: i64) -> uw.OptString {
+	switch id {
+	case 1:
+		return uw.some_string("dir-1")
+	case 2:
+		return uw.some_string("dir-2")
+	}
+	return uw.OptString{}
+}
+
+dir_names :: proc(ids: []i64) -> []string {
+	out := make([]string, len(ids), context.temp_allocator)
+	for id, i in ids {
+		switch id {
+		case 1:
+			out[i] = "dir-1"
+		case 2:
+			out[i] = "dir-2"
+		case:
+			// Id 0 (absent) never appears in a selector list; an unknown id
+			// maps to a name no row carries so a tampered id changes results.
+			out[i] = "dir-unknown"
+		}
+	}
+	return out
+}
+
+cost_of :: proc(cents: i64) -> uw.Decimal {
+	d, _ := uw.decimal_make(u128(cents), 2, false)
+	return d
+}
+
+to_cents :: proc(d: uw.Decimal) -> i64 {
+	if d.scale > 2 || d.neg {
+		return -1 // unreachable on the model's safe domain
+	}
+	v := i64(d.mag)
+	if d.scale == 0 {
+		v *= 100
+	} else if d.scale == 1 {
+		v *= 10
+	}
+	return v
+}
+
+events_of :: proc(rows: []Row) -> []uw.PricedEvent {
+	out := make([]uw.PricedEvent, len(rows), context.temp_allocator)
+	for r, i in rows {
+		out[i] = uw.PricedEvent {
+			timestamp  = uw.Instant{secs = r.t},
+			agent      = "agent",
+			model      = "model",
+			session_id = "s",
+			directory  = dir_of(r.d),
+			cost       = cost_of(r.c),
+		}
+	}
+	return out
+}
+
+sessions_of :: proc(rows: []Row) -> []uw.SessionRecord {
+	out := make([]uw.SessionRecord, len(rows), context.temp_allocator)
+	for r, i in rows {
+		out[i] = uw.SessionRecord {
+			timestamp = uw.Instant{secs = r.t},
+			agent     = "agent",
+			model     = "model",
+			cost      = cost_of(r.c),
+			machine   = uw.LOCAL_MACHINE,
+			directory = dir_of(r.d),
+		}
+	}
+	return out
+}
+
+record :: proc(s: ^State, d: uw.Decimal, err: uw.Error) {
+	s.fault = i64(err)
+	s.result = 0 if err != .None else to_cents(d)
+}
+
+snapshot_prev :: proc(s: ^State) {
+	clear(&s.prev_raw)
+	append(&s.prev_raw, ..s.raw[:])
+	clear(&s.prev_sessions)
+	append(&s.prev_sessions, ..s.sessions[:])
+}
+
+apply_init :: proc(s: ^State, a: Action) -> bool {
+	if _, ok := a.(Action_Init); !ok {
+		return false
+	}
+	clear(&s.raw)
+	clear(&s.sessions)
+	clear(&s.prev_raw)
+	clear(&s.prev_sessions)
+	s.result = 0
+	s.fault = 0
+	s.steps = 0
+	return true
+}
+
+apply_step :: proc(s: ^State, a: Action) -> bool {
+	snapshot_prev(s)
+	s.steps += 1
+	switch act in a {
+	case Action_Init:
+		return false // Init is only valid as the first state
+	case Action_AddRaw:
+		append(&s.raw, Row{t = act.t, c = act.c, d = act.d})
+		s.result = 0
+		s.fault = 0
+	case Action_AddSession:
+		append(&s.sessions, Row{t = act.t, c = act.c, d = act.d})
+		s.result = 0
+		s.fault = 0
+	case Action_Exact:
+		events := events_of(s.raw[:])
+		d, err := uw.exact_event_cost(
+			events,
+			uw.Instant{secs = act.lo},
+			uw.Instant{secs = act.hi},
+			dir_names(act.dirs),
+			context.temp_allocator,
+		)
+		record(s, d, err)
+	case Action_Today:
+		events := events_of(s.raw[:])
+		sessions := sessions_of(s.sessions[:])
+		days := [1]uw.DayBoundary{{date = uw.Date{1970, 1, 1}, start = uw.Instant{secs = 0}, end = uw.Instant{secs = DAY_SECONDS}}}
+		inputs := uw.RollingInputs {
+			local_raw_events   = events,
+			session_metrics    = sessions,
+			today              = uw.Date{1970, 1, 1},
+			retention_floor    = uw.Date{1969, 12, 1},
+			has_watermark      = act.has_wm,
+			live_day_watermark = uw.Instant{secs = act.wm},
+		}
+		d, err := uw.selected_period_cost(
+			uw.Cycle{kind = .Daily},
+			uw.Instant{secs = act.lo},
+			uw.Instant{secs = act.hi},
+			inputs,
+			uw.DayTable{days[:]},
+			dir_names(act.dirs),
+			context.temp_allocator,
+		)
+		record(s, d, err)
+	case Action_Bucket:
+		if uw.floor_multiple_fits(act.value, uw.BUCKET_SECONDS) {
+			s.result = uw.floor_multiple(act.value, uw.BUCKET_SECONDS)
+			s.fault = 0
+		} else {
+			s.result = 0
+			s.fault = i64(uw.Error.InvalidBucket)
+		}
+	case Action_Choose:
+		// The production source selector; result is the Source ordinal.
+		src := uw.choose_source(act.is_today, act.interior, act.has_wm, act.legacy, act.has_raw, act.has_sess)
+		s.result = i64(src)
+		s.fault = 0
+	}
+	// The temp arena is released by the runner after each step; freeing it here
+	// would invalidate the action text the runner formats for failure reports.
+	return true
+}
+
+compare :: proc(s: ^State, expected: Expected, diffs: ^[dynamic]q.Field_Diff) -> bool {
+	ok := q.check_field(diffs, "result", expected.result, s.result)
+	ok = q.check_field(diffs, "fault", expected.fault, s.fault) && ok
+	ok = q.check_field(diffs, "steps", expected.steps, s.steps) && ok
+	ok = q.check_list(diffs, "raw", expected.raw, s.raw[:]) && ok
+	ok = q.check_list(diffs, "sessions", expected.sessions, s.sessions[:]) && ok
+	ok = q.check_list(diffs, "prev_raw", expected.prev_raw, s.prev_raw[:]) && ok
+	ok = q.check_list(diffs, "prev_sessions", expected.prev_sessions, s.prev_sessions[:]) && ok
+	return ok
+}
+
+action_name :: proc(a: Action) -> string {
+	switch _ in a {
+	case Action_Init:
+		return "Init"
+	case Action_AddRaw:
+		return "AddRaw"
+	case Action_AddSession:
+		return "AddSession"
+	case Action_Exact:
+		return "Exact"
+	case Action_Today:
+		return "Today"
+	case Action_Bucket:
+		return "Bucket"
+	case Action_Choose:
+		return "Choose"
+	}
+	return "?"
+}
+
+cleanup :: proc(s: ^State) {
+	delete(s.raw)
+	delete(s.sessions)
+	delete(s.prev_raw)
+	delete(s.prev_sessions)
+	s^ = {}
+}
+
+main :: proc() {
+	driver := q.Driver(State, Expected, Action) {
+		name            = "usage_windows",
+		decode_action   = decode_action,
+		decode_expected = decode_expected,
+		apply_init      = apply_init,
+		apply_step      = apply_step,
+		compare         = compare,
+		action_name     = action_name,
+		cleanup         = cleanup,
+	}
+	os.exit(q.run_cli(driver))
+}

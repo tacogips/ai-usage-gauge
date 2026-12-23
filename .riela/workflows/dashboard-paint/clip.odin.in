@@ -1,0 +1,40 @@
+test_clip_cuts_ink :: proc(t: ^testing.T) {
+	for scale in ([?]i64{1, 2}) {
+		s: scene.Scene
+		fx, ok := make_scene(t, &s, 320, 800, scale, .Japanese)
+		if !ok {return}
+		defer fixture_destroy(&fx)
+		defer scene.destroy(&s)
+		p: Painter
+		if !new_capture_painter(t, &p) {return}
+		defer destroy(&p)
+		x, y, found := scene.find_target_point(&s, dst.Target{.Range, 2, .Cost})
+		if !testing.expect(t, found, "30 day control missing") {return}
+		_, down := scene.on_pointer(&s, .Down, x, y)
+		_, up := scene.on_pointer(&s, .Up, x, y)
+		testing.expect_value(t, down, scene.Error.None)
+		testing.expect_value(t, up, scene.Error.None)
+		before := scene.observe(&s)
+		testing.expect_value(t, before.state.range, dst.Range.Days30)
+		layout, valid := dst.layout_compute(320, 800, i64(before.providers))
+		if !testing.expect(t, valid, "invalid chart layout") {return}
+		plot := layout.plot[0]
+		// At 24 pt/day the centered tick at day index 11 lands on
+		// the right plot edge, with a 20 pt margin still inside the image.
+		offset := dst.col_edge(11, 30, dst.history_width(plot.w, 30)) + 12 - plot.w
+		_, err := scene.on_wheel(&s, f64(plot.x + 1), f64(plot.y - before.state.sy + 1), f64(before.state.sx - offset), 0, true)
+		testing.expect_value(t, err, scene.Error.None)
+		testing.expect_value(t, scene.observe(&s).state.sx, offset)
+		day := dst.Target{.Day, 11, .Cost}
+		px, py, visible := scene.find_target_point(&s, day)
+		if !testing.expect(t, visible, "partial day bar missing") {return}
+		first, e1 := scene.pick(&s, px, py)
+		testing.expect_value(t, e1, scene.Error.None)
+		testing.expect_value(t, first.target, day)
+		check_view(t, &p, &s, true)
+		last, e2 := scene.pick(&s, px, py)
+		testing.expect_value(t, e2, scene.Error.None)
+		testing.expect_value(t, last, first)
+		testing.expectf(t, last_clipped_pixels > 0, "no clipped tick ink at scale %d", scale)
+	}
+}

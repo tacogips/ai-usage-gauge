@@ -1,0 +1,7 @@
+{
+  "spec": "odin/usage_windows/model/usage_windows.qnt",
+  "module": "usage_windows",
+  "package": "main",
+  "prefix": "usage_windows",
+  "action": { "var": "last" }
+}

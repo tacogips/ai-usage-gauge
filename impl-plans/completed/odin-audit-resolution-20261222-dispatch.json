@@ -1,0 +1,177 @@
+{
+  "taskId": "odin-audit-resolution-20261222",
+  "workflowMode": "issue-resolution",
+  "implementationBranch": "migration/odin",
+  "baseBranch": "migration/odin",
+  "remote": "origin",
+  "originalHead": "425a267a5fbe0093b0691ca67e34b998022565cf",
+  "designDocPaths": [
+    "design-docs/specs/design-odin-audit-resolution.md",
+    "design-docs/user-qa/codex-quota-policy.md"
+  ],
+  "evidenceRoot": "tmp/odin-audit-resolution-20261222",
+  "acceptedDependencies": [
+    {
+      "planId": "plan-usage-windows",
+      "planPath": "impl-plans/completed/plan-usage-windows.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 usage_windows audit fixes and Lean proofs"
+    },
+    {
+      "planId": "plan-usage-sources",
+      "planPath": "impl-plans/completed/plan-usage-sources.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 usage_sources scanner, retry_cache, metadata recheck, and Lean proofs"
+    },
+    {
+      "planId": "plan-dashboard-surface",
+      "planPath": "impl-plans/completed/plan-dashboard-surface.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 dashboard_surface audit fixes and proofs"
+    },
+    {
+      "planId": "plan-login-and-build",
+      "planPath": "impl-plans/completed/plan-login-and-build.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 login_item and release-build (-o:speed) fixes"
+    },
+    {
+      "planId": "plan-usage-snapshot",
+      "planPath": "impl-plans/completed/plan-usage-snapshot.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 usage_snapshot projection, synthetic $0 normalization, and Lean proofs"
+    },
+    {
+      "planId": "plan-tray-model",
+      "planPath": "impl-plans/completed/plan-tray-model.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 tray_model audit fixes and Lean proofs"
+    },
+    {
+      "planId": "plan-dashboard-scene",
+      "planPath": "impl-plans/completed/plan-dashboard-scene.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 dashboard_scene cached shaped-line text path, render_equal optimization, and audit fixes"
+    },
+    {
+      "planId": "plan-onboarding",
+      "planPath": "impl-plans/completed/plan-onboarding.md",
+      "commit": "97c1418607a9a708ede68838351653f9821266d9",
+      "provides": "Wave 1 onboarding hardening and audit fixes"
+    },
+    {
+      "planId": "plan-gauge-app-core",
+      "planPath": "impl-plans/completed/plan-gauge-app-core.md",
+      "commit": "6aa12321a793875ea5f4b180efd3bfe35c1aa84a",
+      "provides": "Wave 2 gauge_app core: MAX_CELLS=1024 ranked overflow folding, 2-slot 4-owner Projection with step_ptr/worker_release_slot, codex_quota_committed handoff, enable_newly_configured preserving 10-byte settings-v1, DESIGN-CUTOFF-002..005, and Lean/Quint/TLC proofs"
+    },
+    {
+      "planId": "plan-tray-host",
+      "planPath": "impl-plans/completed/plan-tray-host.md",
+      "commit": "6aa12321a793875ea5f4b180efd3bfe35c1aa84a",
+      "provides": "Wave 2 tray_host enter() guards, commit_attach detach rollback, fixture revision fix, TrayHost.lean/Eval.lean/oracle reconciliation, and check.py .raven fix"
+    },
+    {
+      "planId": "plan-dashboard-paint",
+      "planPath": "impl-plans/completed/plan-dashboard-paint.md",
+      "commit": "6aa12321a793875ea5f4b180efd3bfe35c1aa84a",
+      "provides": "Wave 2 dashboard_paint cached text alignment, direct vp read, hooks_test.odin:59 stale c[.Scratch] fix, recovery_test.odin click/pin warm capture, and Verified.lean metrics_exact bounds"
+    },
+    {
+      "planId": "plan-resident-app",
+      "planPath": "impl-plans/completed/plan-resident-app.md",
+      "commit": "2b3e17c889df756274ee772b30d5e51b23ebe022",
+      "provides": "Wave 3a resident_app (MAX_QUADS=32768, MAX_LABELS=1024, MAX_SESSIONS=1024, focus/first-mouse/settings/ax_bridge/Kiro/fractional-bounds/control-char fixes, W3-SOURCE-LIVE-GROUPING via ds.replace_source_data, Gekko-bounded idle_timeout_ms [16,1000], deferred_display Drift #4 proofs) plus dashboard_paint TI-02 fractional 2x drawable & check.py make_tree fix"
+    },
+    {
+      "planId": "plan-gauge-app-host",
+      "planPath": "impl-plans/active/plan-gauge-app-host.md",
+      "commit": "9893cd524475b363e72789357d67c694f3a609f2",
+      "provides": "Wave 3b gauge_app/app host integration accepted in Wave 2 integration-review (working tree on top of checkpoint 9893cd5): 2-slot step_ptr + worker_settle, off-UI recheck_config & Limits_Worker with W3-LIMITS-READ-AUTHORIZATION and W3-LIMITS-PUBLICATION-CLOCK, W3-PANEL-CLOSING-ACTIVE, atomic settings/lock hardening, enable_newly_configured preserving 10-byte settings-v1, sm_real PATH_MAX fail-closed, adaptive idle_timeout_ms, and mise.toml:377 -define:ODIN_TEST_INLINE=true."
+    }
+  ],
+  "reviewContext": {
+    "issueReference": "inline:odin-audit-resolution",
+    "userProblem": "Complete the final 1 of 14 plans (plan-ci-lean-inventory) against accepted design-docs/specs/design-odin-audit-resolution.md after Wave 1 (8 plans, 97c1418/14c18e8), Wave 2 (3 plans, 6aa1232/6a64a83), Wave 3a plan-resident-app (2b3e17c/425a267), and Wave 3b plan-gauge-app-host (accepted in Wave 2 integration-review on checkpoint 9893cd5) were completed.",
+    "requiredOutcomes": [
+      "Complete plan-ci-lean-inventory (wire verify:usage-scalar with KernelCorrespondence.lean + UsageWindowsProofs.lean + odin test odin/usage_windows, verify:tray-model, verify:tray-host, verify:dashboard-paint, verify:login, verify:onboarding, verify:settings-clarity, verify:settings-persistence, and tests/test_lean_inventory.py into mise.toml [tasks.test], preserving -define:ODIN_TEST_INLINE=true at mise.toml:377; enforce 100% coverage of all 28 tracked *.lean files with Menu.lean positive control and 4 negative controls for tactic admit, sorry, custom axiom, and unmapped files; apply Amendment 2026-12-23 round 2 bounded-pump synchronization to stage 1 case 7 s3 day_click in odin/resident_app/dashboard_surface_live_test.odin so verify:dashboard-surface passes with Wave 1 render_equal intact; and verify python3 -B odin/tray_model/check.py, python3 -B tests/test_lean_inventory.py, mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and fail-fast W3-STATIC-CHECK-EXIT-STATUS static odin check across all 18 packages)."
+    ],
+    "nonGoals": [
+      "Pushing commits or merging/integrating remote branches (gitPush=false; local commits on migration/odin only).",
+      "Re-executing or modifying completed Wave 1 (97c1418), Wave 2 (6aa1232), Wave 3a (2b3e17c), or Wave 3b (plan-gauge-app-host) production packages (except the single test file odin/resident_app/dashboard_surface_live_test.odin authorized by Amendment 2026-12-23 round 2).",
+      "Modifying vendor/gekko or vendor/raven or disabling Wave 1 dashboard_scene render_equal optimization.",
+      "Changing the 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1) or editing/exempting odin/gauge_app/Menu.lean."
+    ],
+    "constraints": [
+      "Follow AGENTS.md: work from reviewed invariants/theorems, keep runtime code independent of verification tooling, keep generated traces/binaries under .raven, and preserve package boundaries (deps.py, tests/ui_boundary.py).",
+      "All 17 library-package odin check commands MUST include -no-entry-point -vet -vet-shadowing -vet-cast and propagate failures via || exit $? (executable package odin/gauge_app/app omits -no-entry-point).",
+      "Preserve exact 10-byte settings-v1 wire format (PREFS_LEN :: 10, PREFS_VERSION :: 1), synchronous fsync durability on Settings writes, and mise.toml:377 -define:ODIN_TEST_INLINE=true.",
+      "Run all verification commands in the foreground to terminal exit with zero verificationGaps; pass ODIN_TEST_FAIL_ON_BAD_MEMORY=true where specified.",
+      "Keep plan-ci-lean-inventory scoped strictly to its 3 concrete writePaths (mise.toml, tests/test_lean_inventory.py, odin/resident_app/dashboard_surface_live_test.odin) with zero sharedPaths and zero artifactRoots."
+    ],
+    "designDecisionsAndRationale": [
+      {
+        "decision": "W3-LEAN-INVENTORY-ADMIT: Syntax-/audit-aware proof-placeholder and custom-axiom detection in tests/test_lean_inventory.py",
+        "rationale": "Reuses lean-odin/Audit.lean / .raven/raven lean prove where applicable and preserves valid Lean identifiers such as GaugeMenu.admit in odin/gauge_app/Menu.lean (positive control) while catching synthetic tactic admit, sorry, custom axiom, and unmapped *.lean files (4 negative controls)."
+      },
+      {
+        "decision": "W3-STATIC-CHECK-EXIT-STATUS: Explicit `|| exit $?` per-iteration failure propagation in 18-package static odin check",
+        "rationale": "Prevents a failing library odin check from being masked by subsequent loop iterations or && errexit suppression under zsh -e and bash -e; verified via injected exit-42 stub in both shells."
+      },
+      {
+        "decision": "Amendment 2026-12-23 round 1 (blocked-wave-scope-or-contract): Keep -define:ODIN_TEST_INLINE=true at mise.toml:377 inside [tasks.\"verify:menu-usage\"]",
+        "rationale": "Already implemented and accepted in plan-gauge-app-host so all 40 resident_app tests including open_settings_fronts_a_live_window_unless_closing run on the main thread matching NS.Thread.isMainThreadStatic() in vendor/gekko/window/appkit.odin:107."
+      },
+      {
+        "decision": "Amendment 2026-12-23 round 2 (blocked-wave-scope-or-contract): Authorize odin/resident_app/dashboard_surface_live_test.odin in plan-ci-lean-inventory for stage 1 case 7 s3 day_click bounded-pump sync",
+        "rationale": "Wave 1 dashboard_scene/scene.odin:116-123 (render_equal) intentionally skips redundant GPU redraws when only press/chart/rx/ry change. Stage 1 case 7 s3 day_click intentionally produces no visual change (s2_click_unchanged) yet waited on v.draw_sequence > c.base_seq, hitting the 60s SURFACE_DEADLINE. Synchronizing with a bounded 10-pump counter (day_turns >= 10 && frame_done(v), matching case 2 gap_turns >= 10 and stage 3 case 2 iso_turns >= 8) keeps Wave 1 render_equal intact and preserves all s3_click_released/s3_click_wheel/s3_click_wheel_restore assertions."
+      }
+    ],
+    "intentionalTradeoffs": [
+      "Preserve Wave 1 dashboard_scene render_equal optimization (no redundant redraw on no-op chart click) by updating only the live test's synchronization wait rather than forcing unnecessary redraws in production.",
+      "Preserve synchronous fsync on explicit user Settings writes and documented odin/gauge_app/quota.md behavior pending design-docs/user-qa/codex-quota-policy.md."
+    ],
+    "supportedEdgeCases": [
+      "100% Lean inventory coverage across all 28 tracked *.lean files with odin/gauge_app/Menu.lean passing as positive control and all 4 negative controls plus fail-fast 18-package static odin check.",
+      "verify:dashboard-surface live-window test completes all stages 0-8 (GAUGE_SURFACE_OK in both none and speed modes) while Wave 1 render_equal suppresses redundant redraws on no-op chart clicks."
+    ],
+    "outOfScopeEdgeCases": [
+      "Modifying vendor/gekko, vendor/raven, odin/dashboard_scene/scene.odin, odin/dashboard_surface/, or any production file in odin/resident_app/.",
+      "Editing or exempting odin/gauge_app/Menu.lean to work around a naive token scan.",
+      "Remote git push or Homebrew tap release publishing."
+    ],
+    "sourcePaths": [
+      "design-docs/specs/design-odin-audit-resolution.md",
+      "design-docs/user-qa/codex-quota-policy.md",
+      "impl-plans/active/plan-ci-lean-inventory.md"
+    ]
+  },
+  "plans": [
+    {
+      "planId": "plan-ci-lean-inventory",
+      "planPath": "impl-plans/active/plan-ci-lean-inventory.md",
+      "dependsOn": [],
+      "writePaths": [
+        "mise.toml",
+        "tests/test_lean_inventory.py",
+        "odin/resident_app/dashboard_surface_live_test.odin"
+      ],
+      "sharedPaths": [],
+      "artifactRoots": [],
+      "acceptanceCriteria": [
+        "Amendment 2026-12-23 round 2: Update stage 1 case 7 (s3 day_click) in odin/resident_app/dashboard_surface_live_test.odin to wait on bounded live pumps (day_turns >= 10 && frame_done(v), matching gap_turns/iso_turns) instead of v.draw_sequence > c.base_seq so mise run verify:dashboard-surface passes (GAUGE_SURFACE_OK in none and speed modes) with Wave 1 dashboard_scene render_equal intact and all s3_click_released/s3_click_wheel/s3_click_wheel_restore assertions preserved.",
+        "Wire verify:usage-scalar (KernelCorrespondence.lean + UsageWindowsProofs.lean + odin test odin/usage_windows), verify:tray-model, verify:tray-host, verify:dashboard-paint, verify:login, verify:onboarding, verify:settings-clarity, verify:settings-persistence, and tests/test_lean_inventory.py into mise.toml [tasks.test], preserving -define:ODIN_TEST_INLINE=true at mise.toml:377.",
+        "Implement W3-LEAN-INVENTORY-ADMIT in tests/test_lean_inventory.py: enforce 100% coverage of git ls-files '*.lean' (all 28 tracked files), detect actual proof placeholders (sorry or tactic-position admit) and custom axiom declarations while recognizing valid Lean identifiers such as GaugeMenu.admit in odin/gauge_app/Menu.lean (reusing lean-odin/Audit.lean / .raven/raven lean prove where applicable), pass positive control Menu.lean without exemption/edits, and pass all 4 negative controls (tactic admit, sorry, custom axiom, unmapped *.lean file).",
+        "All 6 verification gates including python3 -B odin/tray_model/check.py, python3 -B tests/test_lean_inventory.py, mise run verify:usage-scalar, mise run test, python3 -B tests/gauge_bundle.py, and fail-fast W3-STATIC-CHECK-EXIT-STATUS static odin check across all 18 packages (with -no-entry-point and || exit $? on all 17 library packages) exit 0."
+      ],
+      "verification": [
+        "python3 -B odin/tray_model/check.py",
+        "python3 -B tests/test_lean_inventory.py",
+        "mise run verify:usage-scalar",
+        "mise run test",
+        "python3 -B tests/gauge_bundle.py",
+        "for pkg in odin/dashboard_paint odin/dashboard_scene odin/dashboard_scene/chart_pan odin/dashboard_scene/panel_order odin/dashboard_scene/state odin/dashboard_surface odin/gauge_app odin/gauge_app/onboarding odin/resident_app odin/resident_app/policy odin/tray_host odin/tray_host/portable odin/tray_model odin/usage_snapshot odin/usage_snapshot/windows odin/usage_sources odin/usage_windows; do odin check \"$pkg\" -no-entry-point -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap || exit $?; done && odin check odin/gauge_app/app -vet -vet-shadowing -vet-cast -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap"
+      ]
+    }
+  ]
+}
