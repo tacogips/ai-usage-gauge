@@ -200,6 +200,11 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			if !usage_enabled(p,id) {title = "Locked"}
 			add(labels[:],&n,title,r,9 if compact else 12,ds.INK if usage_on(p,id) && usage_enabled(p,id) else ds.DIM,3 if compact else 8)
 		}
+		if last := usage_bounds(USAGE_ALL,width,height); last.height > 0 && f64(last.top+last.height)+24 <= height {
+			help := "Expanded menu: dropdown rows  •  Menu bar icon: gauge icon  •  Value: % next to icon (saves at once)."
+			if width < 570 {help = "Menu: dropdown  •  Icon: menu bar  •  Value: % text."}
+			add(labels[:],&n,help,{l.x,last.top+last.height+8,l.w,18},11 if width >= 570 else 9,ds.DIM,0)
+		}
 		return labels,n
 	}
 	add(labels[:],&n,"Budget & refresh",{l.x,l.top-24,l.w,23},14,ds.INK,0)
@@ -226,8 +231,14 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			value = "Weekly   ⇄" if p.cycle_weekly else "Daily   ⇄"
 		case .Claude,.Codex,.Agy:
 			names := [3]string{"Claude","Codex","Antigravity"}
+			hints := [3]string{
+				"Scan ~/.claude/projects logs and show in menu/icon.",
+				"Scan ~/.codex/sessions logs and show in menu/icon.",
+				"Scan ~/.gemini/antigravity-cli logs and show in menu/icon.",
+			}
 			index := int(target)-int(Panel_Target.Claude)
 			title = names[index]
+			hint = hints[index]
 			value = "✓  Enabled" if p.enabled_mask & (u32(1)<<uint(index)) != 0 else "Disabled"
 			if !panel_enabled(p,target) {
 				value = "Not configured"

@@ -198,62 +198,16 @@ discover_local_config :: proc(home: string, state_dir: string, anchor: ^ob.Ancho
 	return built, true
 }
 
-// Compute first-launch default icon and menu masks: every vendor detected on
-// disk (or observed in rate-limits.json) is enabled in both menu bar icon and
-// dropdown menu by default; absent vendors stay hidden.
+// Compute first-launch default icon and menu masks: all toggle switches start
+// ON by default so every available metric is shown in both the menu bar icon
+// (with value) and the dropdown menu until the user toggles any off.
 detected_default_masks :: proc(configured_mask: u32, cfg: ^gauge.Config, a: mem.Allocator) -> (menu_mask, pie_mask, ratio_mask: u32) {
-	pie_mask = tm.BUDGET_BIT
-	ratio_mask = tm.BUDGET_BIT
-	if configured_mask & gauge.SRC_CLAUDE_BIT != 0 {
-		menu_mask |= CLAUDE_MENU_BITS
-		pie_mask |= CLAUDE_ICON_BITS
-		ratio_mask |= CLAUDE_ICON_BITS
-	}
-	if configured_mask & gauge.SRC_CODEX_BIT != 0 {
-		menu_mask |= CODEX_MENU_BITS
-		pie_mask |= CODEX_ICON_BITS
-		ratio_mask |= CODEX_ICON_BITS
-	}
-	if configured_mask & gauge.SRC_AGY_BIT != 0 {
-		menu_mask |= AGY_MENU_BITS
-		pie_mask |= AGY_ICON_BITS
-		ratio_mask |= AGY_ICON_BITS
-	}
-	// Also enable any provider present in the approved rate-limits.json cache.
-	if cfg != nil && cfg.limits_explicit && cfg.rate_limits != "" {
-		obs: gauge.Limit_Observation
-		gauge.read_limit_observation(cfg, {}, &obs, a)
-		if obs.valid {
-			if obs.observed_present[0] {
-				menu_mask |= CLAUDE_MENU_BITS
-				pie_mask |= CLAUDE_ICON_BITS
-				ratio_mask |= CLAUDE_ICON_BITS
-			}
-			if obs.observed_present[1] {
-				menu_mask |= CODEX_MENU_BITS
-				pie_mask |= CODEX_ICON_BITS
-				ratio_mask |= CODEX_ICON_BITS
-			}
-			if obs.observed_present[2] {
-				menu_mask |= AGY_MENU_BITS
-				pie_mask |= AGY_ICON_BITS
-				ratio_mask |= AGY_ICON_BITS
-			}
-			if obs.observed_present[3] {
-				menu_mask |= KIRO_BITS
-				pie_mask |= KIRO_BITS
-				ratio_mask |= KIRO_BITS
-			}
-			if obs.observed_present[4] {
-				menu_mask |= MUSE_BITS
-				pie_mask |= MUSE_BITS
-				ratio_mask |= MUSE_BITS
-			}
-		}
-	}
-	menu_mask &= gauge.VENDOR_MENU_MASK
-	pie_mask = gauge.normalize_pie_mask(pie_mask)
-	ratio_mask = gauge.normalize_ratio_mask(ratio_mask)
+	_ = configured_mask
+	_ = cfg
+	_ = a
+	menu_mask = gauge.VENDOR_MENU_MASK
+	pie_mask = gauge.normalize_pie_mask(tm.CHART_ELIGIBLE_MASK)
+	ratio_mask = gauge.normalize_ratio_mask(tm.CHART_ELIGIBLE_MASK)
 	return
 }
 

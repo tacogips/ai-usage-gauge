@@ -49,13 +49,9 @@ discover_finds_existing_vendors_and_sets_default_masks :: proc(t: ^testing.T) {
 	testing.expect(t, cfg.limits_explicit && cfg.rate_limits == limits_file)
 
 	menu, pie, ratio := detected_default_masks(mask, &cfg, context.allocator)
-	testing.expect(t, menu & CLAUDE_MENU_BITS == CLAUDE_MENU_BITS)
-	testing.expect(t, menu & CODEX_MENU_BITS == CODEX_MENU_BITS)
-	testing.expect(t, menu & AGY_MENU_BITS == AGY_MENU_BITS)
-	testing.expect(t, menu & KIRO_BITS == 0)
-	testing.expect(t, menu & MUSE_BITS == 0)
-	testing.expect(t, pie & (tm.BUDGET_BIT | CLAUDE_ICON_BITS | CODEX_ICON_BITS | AGY_ICON_BITS) == (tm.BUDGET_BIT | CLAUDE_ICON_BITS | CODEX_ICON_BITS | AGY_ICON_BITS))
-	testing.expect(t, ratio & (tm.BUDGET_BIT | CLAUDE_ICON_BITS | CODEX_ICON_BITS | AGY_ICON_BITS) == (tm.BUDGET_BIT | CLAUDE_ICON_BITS | CODEX_ICON_BITS | AGY_ICON_BITS))
+	testing.expect_value(t, menu, gauge.VENDOR_MENU_MASK)
+	testing.expect_value(t, pie, tm.CHART_ELIGIBLE_MASK)
+	testing.expect_value(t, ratio, tm.CHART_ELIGIBLE_MASK)
 }
 
 @(test)
