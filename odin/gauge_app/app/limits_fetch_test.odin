@@ -22,6 +22,15 @@ limits_fetch_parse_claude_codex_gemini_kiro_muse :: proc(t: ^testing.T) {
 		testing.expect(t, obs.credits.present && obs.credits.enabled && obs.credits.used == 12.5 && obs.credits.limit == 30.0)
 	}
 
+	// 1b. Claude OAuth usage with explicit JSON null for five_hour and +00:00 offset
+	{
+		body := `{"five_hour":null,"seven_day":{"utilization":0.0,"utilization_precise":0.0,"resets_at":"2026-12-27T17:00:00+00:00"},"extra_usage":null}`
+		obs, ok := parse_claude_usage(transmute([]u8)body, "max", now, a)
+		defer fetch_observation_destroy(&obs, a)
+		testing.expect(t, ok && obs.valid && obs.window_count == 1)
+		testing.expect(t, obs.windows[0].kind == "weekly" && obs.windows[0].remaining_percent == 100.0 && obs.windows[0].has_reset)
+	}
+
 	// 2. Codex live usage
 	{
 		body := `{"plan_type":"promax","rate_limit":{"primary_window":{"used_percent":76.0,"limit_window_seconds":604800,"reset_at":1766786348}},"credits":{"has_credits":true,"unlimited":false,"balance":"3298.68"}}`

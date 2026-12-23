@@ -115,6 +115,13 @@ parse_rfc3339_secs :: proc(v: json.Value) -> (i64, bool) {
 }
 
 @(private = "file")
+json_is_null :: proc(v: json.Value) -> bool {
+	if v == nil { return true }
+	_, is_null := v.(json.Null)
+	return is_null
+}
+
+@(private = "file")
 json_f64 :: proc(v: json.Value) -> (f64, bool) {
 	#partial switch val in v {
 	case f64:
@@ -161,11 +168,11 @@ parse_claude_usage :: proc(body: []u8, plan_type: string, now_secs: i64, a: mem.
 	specs := [2]struct{key: string, secs: u64}{{"five_hour", 18_000}, {"seven_day", 604_800}}
 	for sp in specs {
 		wv, exists := root[sp.key]
-		if !exists || wv == nil { continue }
+		if !exists || json_is_null(wv) { continue }
 		wobj, w_ok := wv.(json.Object)
 		if !w_ok { fetch_observation_destroy(&out, a); return {}, false }
 		uv, u_exists := wobj["utilization"]
-		if !u_exists || uv == nil { continue }
+		if !u_exists || json_is_null(uv) { continue }
 		used, u_ok := json_f64(uv)
 		if !u_ok { fetch_observation_destroy(&out, a); return {}, false }
 		rsecs, has_r := parse_rfc3339_secs(wobj["resets_at"])
@@ -195,14 +202,14 @@ parse_claude_usage :: proc(body: []u8, plan_type: string, now_secs: i64, a: mem.
 
 @(private = "file")
 parse_epoch_or_rel :: proc(obj: json.Object, abs_key, rel_key: string, now_secs: i64) -> (i64, bool) {
-	if av, exists := obj[abs_key]; exists && av != nil {
+	if av, exists := obj[abs_key]; exists && !json_is_null(av) {
 		if n, ok := json_f64(av); ok && math.abs(n) < 1e15 {
 			secs := i64(n / 1000.0) if math.abs(n) >= 1e12 else i64(n)
 			return secs, true
 		}
 		if s, ok := parse_rfc3339_secs(av); ok { return s, true }
 	}
-	if rv, exists := obj[rel_key]; exists && rv != nil {
+	if rv, exists := obj[rel_key]; exists && !json_is_null(rv) {
 		if n, ok := json_f64(rv); ok && n > 0 && n < 1e12 {
 			return now_secs + i64(n), true
 		}
@@ -224,7 +231,7 @@ parse_codex_live_usage :: proc(body: []u8, now_secs: i64, a: mem.Allocator) -> (
 	if rl, rl_ok := root["rate_limit"].(json.Object); rl_ok {
 		for key in ([2]string{"primary_window", "secondary_window"}) {
 			wv, exists := rl[key]
-			if !exists || wv == nil { continue }
+			if !exists || json_is_null(wv) { continue }
 			wobj, w_ok := wv.(json.Object)
 			if !w_ok { continue }
 			used, u_ok := json_f64(wobj["used_percent"])
@@ -247,7 +254,7 @@ parse_codex_live_usage :: proc(body: []u8, now_secs: i64, a: mem.Allocator) -> (
 				enabled = en if has_en else unlim,
 				unlimited = unlim if has_unlim else false,
 			}
-			if bv, b_exists := cv["balance"]; b_exists && bv != nil {
+			if bv, b_exists := cv["balance"]; b_exists && !json_is_null(bv) {
 				if bf, bf_ok := json_f64(bv); bf_ok {
 					c.has_balance = true; c.balance = bf
 				} else if bs, bs_ok := bv.(string); bs_ok {
@@ -1017,7 +1024,7 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 			if obj, is_obj := old_val.(json.Object); is_obj {
 				for k, i in keys {
 					if updates[i].valid { continue }
-					if pv, exists := obj[k]; exists && pv != nil {
+					if pv, exists := obj[k]; exists && !json_is_null(pv) {
 						if enc, merr := json.marshal(pv, {}, a); merr == nil {
 							existing_raw[i] = string(enc)
 							existing_has[i] = true
