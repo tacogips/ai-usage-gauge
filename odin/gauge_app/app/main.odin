@@ -506,9 +506,11 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent, v: ra.View = {}) {
 	}
 	switch intent.kind {
 	case .Refresh:
+		if has_limits_file(c) { limits_worker_request(&c.limits_worker, true) }
 		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case .ClearRefreshOverride:
 		gauge.rearm_deadline(s, now_mono_secs())
+		if has_limits_file(c) { limits_worker_request(&c.limits_worker, true) }
 		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case .OpenSettings:
         c.interaction_epoch += 1

@@ -1099,11 +1099,12 @@ publish_fetched_now :: proc(lw: ^Limits_Worker) {
 	sync.unlock(&lw.mutex)
 }
 
-limits_fetch_due :: proc(lw: ^Limits_Worker) -> bool {
+limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 	c := lw.ctx
 	if c == nil || !c.automatic || !has_limits_file(c) { return false }
 	now := time.time_to_unix(time.now())
 	any_updated := false
+	min_interval := i64(5) if manual else FETCH_INTERVAL_SECS
 
 	for i in 0 ..< 5 {
 		sync.lock(&lw.mutex)
@@ -1112,8 +1113,8 @@ limits_fetch_due :: proc(lw: ^Limits_Worker) -> bool {
 		if stop { break }
 
 		sl := &lw.fetch.slots[i]
-		if sl.retry_at > now { continue }
-		if sl.last_attempt != 0 && (now - sl.last_attempt) < FETCH_INTERVAL_SECS { continue }
+		if !manual && sl.retry_at > now { continue }
+		if sl.last_attempt != 0 && (now - sl.last_attempt) < min_interval { continue }
 		sl.last_attempt = now
 
 		obs: Fetch_Observation

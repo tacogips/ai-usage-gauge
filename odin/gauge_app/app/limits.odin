@@ -208,8 +208,9 @@ Limits_Worker :: struct {
 	thread:     ^thread.Thread,
 	started:    bool,
 	joined:     bool,
-	pending:    bool,
-	running:    bool,
+	pending:        bool,
+	manual_refresh: bool,
+	running:        bool,
 	shutdown:   bool,
 	has_result: bool,
 	result:     Limits_Result,
@@ -245,10 +246,11 @@ limits_worker_stop :: proc(lw: ^Limits_Worker) {
 	}
 }
 
-limits_worker_request :: proc(lw: ^Limits_Worker) {
+limits_worker_request :: proc(lw: ^Limits_Worker, manual := false) {
 	if !lw.started {return}
 	sync.lock(&lw.mutex)
 	lw.pending = true
+	if manual { lw.manual_refresh = true }
 	sync.cond_broadcast(&lw.cond)
 	sync.unlock(&lw.mutex)
 }
@@ -278,6 +280,8 @@ limits_worker_loop :: proc(data: rawptr) {
 			return
 		}
 		lw.pending = false
+		manual := lw.manual_refresh
+		lw.manual_refresh = false
 		lw.running = true
 		sync.unlock(&lw.mutex)
 
@@ -291,7 +295,7 @@ limits_worker_loop :: proc(data: rawptr) {
 		sync.unlock(&lw.mutex)
 
 		if lw.ctx != nil && lw.ctx.automatic {
-			_ = limits_fetch_due(lw)
+			_ = limits_fetch_due(lw, manual)
 		}
 
 		sync.lock(&lw.mutex)
