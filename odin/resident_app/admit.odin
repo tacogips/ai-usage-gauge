@@ -78,8 +78,8 @@ clean_key :: proc(k: string, scratch: mem.Allocator) -> (out: string, ok: bool) 
 // sanitized into `scratch`. The caller-borrowed snapshot is never mutated; agent
 // keys stay strict (a control character in an agent key is an invalid snapshot).
 @(private = "package")
-sanitized_projection :: proc(s: ^Snapshot, grouping: ds.Grouping, scratch: mem.Allocator) -> (input: ds.Source_Input, ok: bool) {
-	input = ready_projection(s, grouping)
+sanitized_projection :: proc(s: ^Snapshot, grouping: ds.Grouping, scratch: mem.Allocator, granularity: ds.Granularity = .Daily) -> (input: ds.Source_Input, ok: bool) {
+	input = ready_projection(s, grouping, granularity)
 	dirty := false
 	for r in input.sessions {
 		if !key_clean(r.model) || !key_clean(r.machine) {

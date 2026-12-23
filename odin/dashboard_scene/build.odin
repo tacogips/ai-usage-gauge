@@ -893,6 +893,11 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
 	title := dst.Rect_I{plot_doc.x-dst.GUTTER, b.l.chart_top[ci], plot_doc.w+dst.GUTTER, dst.CHART_TITLE_H}
+	// Sub-day granularity (15m / 1h / 6h) rendering when active.
+	if b.src.granularity != .Daily && len(v.subday_buckets) > 0 {
+		compose_subday_chart(b, ci, v, color, plot_doc, plot, title)
+		return
+	}
 	heading := "Daily cost (USD)" if ci == 0 else "Daily tokens"
 	if b.resident && b.st.hover.kind == .Day && b.st.hover.metric == metric {
 		i := int(b.st.hover.index)
@@ -975,6 +980,85 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		}
 		cell := dst.Rect_I{plot.x - b.st.sx + a, plot.y + plot.h + 2, c - a, 18}
 		if b.resident && (cell.x+cell.w/2 < plot.x+8 || cell.x+cell.w/2 > plot.x+plot.w-8) { continue }
+		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), .Center)
+	}
+}
+
+@(private)
+compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, plot_doc, plot, title: dst.Rect_I) {
+	gran_label := "15m" if b.src.granularity == .Min15 else ("1h" if b.src.granularity == .Hourly else "6h")
+	heading := fmts(b, "%s cost (USD)", gran_label) if ci == 0 else fmts(b, "%s tokens", gran_label)
+	b_label(b, heading, abs_to_screen(b, title), b.vp, SIZE_BODY, C_TEXT, .Left)
+	b_fill(b, plot, PLOT_DARK if b.resident else C_PLOT)
+	b_fill(b, dst.Rect_I{plot.x, plot.y + plot.h, plot.w, 1}, C_GRID)
+
+	nb := i64(len(v.subday_buckets))
+	peak_cost: uw.Decimal
+	peak_tok: u64
+	for i in 0 ..< int(nb) {
+		if uw.decimal_cmp(v.subday_buckets[i].t.cost, peak_cost) > 0 {
+			peak_cost = v.subday_buckets[i].t.cost
+		}
+		peak_tok = max(peak_tok, v.subday_buckets[i].tokens)
+	}
+	gutter := dst.Rect_I{plot.x - dst.GUTTER, plot.y, dst.GUTTER - 6, 16}
+	peak_label := usd_short(b, peak_cost, true) if ci == 0 else token_label(b, peak_tok)
+	b_label(b, peak_label, gutter, gutter, SIZE_SMALL, b_muted(b), .Right)
+	zero := dst.Rect_I{plot.x - dst.GUTTER, plot.y + plot.h - 16, dst.GUTTER - 6, 16}
+	b_label(b, "0", zero, zero, SIZE_SMALL, b_muted(b), .Right)
+
+	pw := plot_doc.w
+	b_push(b, plot)
+	for i in i64(0) ..< nb {
+		d := v.subday_buckets[i]
+		var_len: i64
+		bok: bool
+		if ci == 0 {
+			var_len, bok = dst.bar_len(dst.PLOT_H, d.t.cost.mag, d.t.cost.scale, peak_cost.mag, peak_cost.scale)
+		} else {
+			var_len, bok = dst.bar_len(dst.PLOT_H, u128(d.tokens), 0, u128(peak_tok), 0)
+		}
+		if !bok {
+			b_fail(b, .Inconsistent)
+			break
+		}
+		if var_len > 0 {
+			x0 := (i * pw) / nb
+			x1 := ((i + 1) * pw) / nb
+			bw := max(i64(2), x1 - x0 - 1)
+			bar := dst.Rect_I{plot.x + x0, plot.y + plot.h - var_len, bw, var_len}
+			if b.resident && bar.w > 48 {
+				bar.x += (bar.w - 48) / 2
+				bar.w = 48
+			}
+			b_fill(b, bar, color)
+		}
+	}
+	b_pop(b)
+
+	// X-axis ticks (HH:MM UTC for 1-day, MM-DD for multi-day)
+	tick_clip := dst.Rect_I{plot.x, plot.y + plot.h, plot.w, dst.CHART_TICK_H}
+	span_secs := nb * v.subday_step_secs
+	multi_day := span_secs > 86400
+	step := max(i64(1), (nb * 64 + pw - 1) / max(i64(1), pw))
+	if !multi_day && v.subday_step_secs == 900 { step = max(step, 12) } // every 3h for 15m
+	if !multi_day && v.subday_step_secs == 3600 { step = max(step, 3) } // every 3h for 1h
+	for i := i64(0); i < nb; i += step {
+		ts := v.subday_start_secs + i * v.subday_step_secs
+		day_secs := ((ts % 86400) + 86400) % 86400
+		hh := day_secs / 3600
+		mm := (day_secs % 3600) / 60
+		tick: string
+		if multi_day {
+			dt := uw.date_from_ordinal(ts / 86400)
+			tick = fmts(b, "%02d-%02d", dt.month, dt.day)
+		} else {
+			tick = fmts(b, "%02d:%02d", hh, mm)
+		}
+		cx := plot.x + (i * pw) / nb
+		cell := dst.Rect_I{cx - 22, plot.y + plot.h + 2, 44, 18}
+		if cell.x < plot.x { cell.x = plot.x }
+		if cell.x + cell.w > plot.x + plot.w { cell.x = plot.x + plot.w - cell.w }
 		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), .Center)
 	}
 }

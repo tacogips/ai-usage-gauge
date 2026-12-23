@@ -422,6 +422,7 @@ reset_projection :: proc(p: ^Projection) {
 	p.spend = {}
 	p.used = 0
 	p.cell_count = 0
+	p.subday_count = 0
 	p.today_ordinal = 0
 	p.sel_start = {}
 	p.sel_end = {}
@@ -439,11 +440,15 @@ copy_projection :: proc(dst, src: ^Projection) {
 	dst.spend = src.spend
 	dst.used = src.used
 	dst.cell_count = src.cell_count
+	dst.subday_count = src.subday_count
 	dst.today_ordinal = src.today_ordinal
 	dst.sel_start = src.sel_start
 	dst.sel_end = src.sel_end
 	if src.cell_count > 0 {
 		copy(dst.cells[:src.cell_count], src.cells[:src.cell_count])
+	}
+	if src.subday_count > 0 {
+		copy(dst.subday_cells[:src.subday_count], src.subday_cells[:src.subday_count])
 	}
 	if src.used > 0 {
 		copy(dst.pool[:src.used], src.pool[:src.used])
@@ -746,7 +751,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 			sources_mask = sources_mask,
 			coverage = cov,
 		}},
-		sections = snap.Section_Mask{.Daily},
+		sections = snap.Section_Mask{.Daily, .Sessions},
 	}
 	tk, berr := snap.begin(&w.owner, req)
 	if berr != .None {
@@ -841,6 +846,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	} else if d.stage != .None {
 		return Result{id = job.id, epoch = job.epoch, outcome = .Err, diagnostic = d}
 	}
+	build_subday_cells(proj, view.sessions, max(first_ord, last_ord - 6), last_ord)
 
 	// Conservation (finding 6): folded cells == selected totals, and in
 	// daily mode today's cells == active totals, across every lane + cost.
@@ -1074,6 +1080,71 @@ rank_before :: proc(a, b: ^snap.DailyRow) -> bool {
 	if ao != bo { return ao < bo }
 	if a.machine != b.machine { return a.machine < b.machine }
 	return a.agent < b.agent
+}
+
+// build_subday_cells packs 15-minute UTC session buckets for the recent window
+// [min_ord..=max_ord] into proj.subday_cells, coalescing directory/effort and
+// reusing interned identity spans from proj.cells. Best-effort bounded: never
+// fails the projection if the subday cap is reached.
+@(private)
+build_subday_cells :: proc(proj: ^Projection, sessions: []snap.SessionRow, min_ord, max_ord: i64) {
+	if len(sessions) == 0 { return }
+	min_secs := min_ord * SW.SECONDS_PER_DAY
+	max_secs := (max_ord + 1) * SW.SECONDS_PER_DAY
+	// Scan in reverse (newest buckets first) so Today/Yesterday always fit first.
+	for i := len(sessions) - 1; i >= 0; i -= 1 {
+		row := &sessions[i]
+		if row.bucket < min_secs || row.bucket >= max_secs { continue }
+		// Find matching (machine, agent, model) key already interned in proj.cells.
+		key: [3]Identity_Span
+		found_key := false
+		for ci in 0 ..< proj.cell_count {
+			c := &proj.cells[ci]
+			if identity_text(proj.pool[:], c.key[0]) == row.machine &&
+			   identity_text(proj.pool[:], c.key[1]) == row.agent &&
+			   identity_text(proj.pool[:], c.key[2]) == row.model {
+				key = c.key
+				found_key = true
+				break
+			}
+		}
+		if !found_key { continue }
+		// Coalesce into existing (bucket, key) cell if present.
+		idx := -1
+		for si in 0 ..< proj.subday_count {
+			sc := &proj.subday_cells[si]
+			if sc.date_ordinal == row.bucket && sc.key == key {
+				idx = si
+				break
+			}
+		}
+		if idx < 0 {
+			if proj.subday_count >= MAX_SUBDAY_CELLS { break }
+			idx = proj.subday_count
+			proj.subday_count += 1
+			proj.subday_cells[idx] = Cell{date_ordinal = row.bucket, key = key}
+		}
+		c := &proj.subday_cells[idx]
+		t := row.totals
+		one := Fold_Row{
+			input = c.input, output = c.output, creation = c.creation, read = c.read,
+			total_tokens = c.total_tokens, cost = c.cost, has_cost = true, estimated = c.estimated,
+		}
+		fr := Fold_Row{
+			input = t.input, output = t.output, creation = t.creation, read = t.read,
+			total_tokens = t.total_tokens, cost = t.cost, has_cost = t.has_cost,
+			estimated = t.estimated > 0,
+		}
+		if fold_add(&one, fr) == 0 {
+			c.input, c.output, c.creation, c.read, c.total_tokens = one.input, one.output, one.creation, one.read, one.total_tokens
+			c.cost = one.cost
+			c.estimated = one.estimated
+		}
+	}
+	// Restore ascending bucket order for deterministic downstream folding.
+	for i, j := 0, proj.subday_count - 1; i < j; i, j = i + 1, j - 1 {
+		proj.subday_cells[i], proj.subday_cells[j] = proj.subday_cells[j], proj.subday_cells[i]
+	}
 }
 
 // build_cells fills proj from the in-window daily rows. When the rows fit

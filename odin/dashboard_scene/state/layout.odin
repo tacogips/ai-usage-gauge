@@ -225,7 +225,13 @@ panel_hit :: proc(l: Layout, x,y: i64, down: bool, source: po.Panel) -> (po.Pane
 }
 
 range_slot :: proc(l: Layout, i: i64) -> Rect_I {
-	if l.sidebar { return {32+i*69, l.range_top, 63, 29} }
+	if l.sidebar {
+		// Slots 0=Today, 1=Week, 2=Month leave slot x=83..130 for the Yesterday button.
+		xs := [3]i64{32, 134, 185}
+		ws := [3]i64{47, 47, 48}
+		if i >= 0 && i < 3 { return {xs[i], 104, ws[i], 26} }
+		return {32 + i * 69, 104, 47, 26}
+	}
 	row := i / l.per_row_range
 	col := i % l.per_row_range
 	return Rect_I{MARGIN + col * (RANGE_W + BTN_GAP), l.range_top + row * (BTN_H + BTN_GAP), RANGE_W, BTN_H}

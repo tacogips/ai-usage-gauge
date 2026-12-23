@@ -500,3 +500,49 @@ resident_formatting_keeps_figures_whole :: proc(t: ^testing.T) {
 	testing.expect(t, has_label(v, "$989.65"), "chart peak (987.65432199 + the fixture's 2.0001) is rounded to cents")
 	testing.expect(t, has_label(v, "$123.46 / $500"), "budget card keeps the limit whole")
 }
+
+@(test)
+resident_granularity_yesterday_arrows_and_group_scroll_reset :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make(
+		fixture_row(day_instant(31, 9, 15), "A", "1.25", 100, 20, 0, 0, false, "m-alpha", {}),
+		fixture_row(day_instant(31, 14, 30), "B", "2.50", 200, 40, 0, 0, false, "m-beta", {}),
+	)
+	defer fixture_destroy(&f)
+
+	// 1. 15m granularity renders sub-day chart headings and buckets without leaks.
+	in15 := fixture_input(f)
+	in15.granularity = .Min15
+	in15.subday_sessions = in15.sessions
+	testing.expect_value(t, replace_source(&s, in15), Error.None)
+	testing.expect(t, has_label(view(&s), "15m cost (USD)"), "15m cost heading")
+	testing.expect(t, has_label(view(&s), "15m tokens"), "15m tokens heading")
+	testing.expect(t, has_label(view(&s), "Yest"), "Yesterday button visible")
+	testing.expect(t, has_label(view(&s), "15m"), "15m granularity button visible")
+
+	// 2. Yesterday mode (Today range + history_days = 1) shows Yesterday caption.
+	testing.expect_value(t, select_range(&s, .Today), Error.None)
+	in_yest := fixture_input(f)
+	in_yest.history_days = 1
+	testing.expect_value(t, replace_source(&s, in_yest), Error.None)
+	testing.expect(t, has_label(view(&s), "Yesterday"), "Yesterday caption")
+
+	// 3. Left/Right arrows switch Range and Provider when focused.
+	_, _ = on_active(&s, true)
+	_, _ = on_key(&s, 48, {}, false) // Tab -> Range 0 (Today)
+	testing.expect_value(t, observe(&s).state.focus, dst.Focus{.Range, 0})
+	out_r, err_r := on_key(&s, 124, {}, false) // Right -> Week
+	testing.expect(t, err_r == .None && out_r.reject == .None)
+	testing.expect_value(t, observe(&s).state.range, dst.Range.Days7)
+
+	// 4. Switching Agents -> Models while scrolled resets sy to 0 so all models are visible.
+	s.st.sy = 240
+	in_models := fixture_input(f)
+	in_models.grouping = .Models
+	testing.expect_value(t, replace_source(&s, in_models), Error.None)
+	testing.expect_value(t, observe(&s).state.sy, i64(0))
+	testing.expect(t, has_label(view(&s), "m-alpha") && has_label(view(&s), "m-beta"), "all models visible")
+}

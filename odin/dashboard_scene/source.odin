@@ -34,6 +34,7 @@ Error :: enum u8 {
 }
 
 Grouping :: enum u8 {Agents, Models, Machines}
+Granularity :: enum u8 {Daily, Min15, Hourly, SixHour}
 
 @(private)
 group_key :: proc(p: uw.SeriesPoint, grouping: Grouping) -> string {
@@ -65,14 +66,16 @@ Budget :: struct {
 // The caller-owned input. Everything is borrowed for the duration of
 // replace_source only.
 Source_Input :: struct {
-	history_days: i64,
-	grouping: Grouping,
-	budget: Budget,
-	subscriptions: Subscriptions,
-	table:    uw.DayTable, // exactly 30 UTC days
-	offsets:  []uw.OffsetSegment, // zero-offset segments covering the interval
-	sessions: []uw.SessionRecord,
-	end:      uw.Instant, // exclusive end, equal to the last day's end
+	history_days:    i64,
+	grouping:        Grouping,
+	granularity:     Granularity, // default .Daily (0)
+	budget:          Budget,
+	subscriptions:   Subscriptions,
+	table:           uw.DayTable, // exactly 30 UTC days
+	offsets:         []uw.OffsetSegment, // zero-offset segments covering the interval
+	sessions:        []uw.SessionRecord,
+	subday_sessions: []uw.SessionRecord, // optional 15-minute UTC session buckets
+	end:             uw.Instant, // exclusive end, equal to the last day's end
 }
 
 // Exact sums for one (range, provider) view cell.
@@ -84,17 +87,21 @@ Summary :: struct {
 }
 
 View_Data :: struct {
-	days:  [DAYS]Summary, // displayed days 0..N-1 (oldest first)
-	total: Summary,
-	rows:  []Summary, // catalog order; All views hold every provider, a provider view holds only its own row
-	row_base: int, // catalog index of rows[0]
-	empty: bool,
+	days:              [DAYS]Summary, // displayed days 0..N-1 (oldest first)
+	total:             Summary,
+	rows:              []Summary, // catalog order; All views hold every provider, a provider view holds only its own row
+	row_base:          int, // catalog index of rows[0]
+	empty:             bool,
+	subday_start_secs: i64,
+	subday_step_secs:  i64,
+	subday_buckets:    []Summary, // non-nil only when granularity != .Daily
 }
 
 Source_Data :: struct {
-	history_days: i64,
-	grouping: Grouping,
-	budget: Budget,
+	history_days:  i64,
+	grouping:      Grouping,
+	granularity:   Granularity,
+	budget:        Budget,
 	subscriptions: Subscriptions,
 	allocator:     mem.Allocator,
 	first_ordinal: i64, // date ordinal of the oldest of the 30 days
@@ -117,6 +124,9 @@ source_destroy :: proc(s: ^Source_Data) {
 	for &v in s.views {
 		if v.rows != nil {
 			delete(v.rows, a)
+		}
+		if v.subday_buckets != nil {
+			delete(v.subday_buckets, a)
 		}
 	}
 	if s.views != nil {
@@ -352,6 +362,7 @@ source_build :: proc(
 	if in_.history_days < 0 {return {}, .Malformed}
 	res.history_days = in_.history_days
 	res.grouping = in_.grouping
+	res.granularity = in_.granularity
 	res.budget = in_.budget
 	res.subscriptions = in_.subscriptions
 	if res.subscriptions.count < 0 || res.subscriptions.count > len(res.subscriptions.items) { return {}, .Malformed }
@@ -436,7 +447,78 @@ source_build :: proc(
 			res.empty[vi] = res.views[vi].empty
 		}
 	}
+	if in_.granularity != .Daily {
+		src_rows := in_.subday_sessions if len(in_.subday_sessions) > 0 else in_.sessions
+		if e := fold_subday_views(&res, src_rows, in_.granularity, in_.grouping, allocator); e != .None {
+			return {}, e
+		}
+	}
 	return res, .None
+}
+
+@(private)
+subday_step :: proc(g: Granularity) -> i64 {
+	switch g {
+	case .Min15:   return 900
+	case .Hourly:  return 3600
+	case .SixHour: return 21600
+	case .Daily:   return 86400
+	}
+	return 86400
+}
+
+@(private)
+subday_key :: proc(r: uw.SessionRecord, g: Grouping) -> string {
+	switch g {
+	case .Agents:   return r.agent
+	case .Models:   return r.model
+	case .Machines: return r.machine
+	}
+	return ""
+}
+
+@(private)
+fold_subday_views :: proc(res: ^Source_Data, rows: []uw.SessionRecord, gran: Granularity, grouping: Grouping, allocator: mem.Allocator) -> Error {
+	step := subday_step(gran)
+	P := len(res.catalog)
+	end_ord := res.first_ordinal + DAYS // exclusive
+	for r in dst.Range {
+		span_days := dst.days_in_range(r)
+		// Keep sub-day bucket counts crisp and bounded for Month:
+		// 15m/1h show the newest 7 days at most (96 buckets for Today, 168 for Week 1h).
+		if gran == .Min15 && span_days > 1 { span_days = 1 }
+		if gran == .Hourly && span_days > 7 { span_days = 7 }
+		start_secs := (end_ord - span_days) * 86400
+		end_secs := end_ord * 86400
+		nbuckets := int((end_secs - start_secs) / step)
+		if nbuckets <= 0 { continue }
+		for p in 0 ..= i64(P) {
+			vi := view_index(P, r, p)
+			buckets, berr := make([]Summary, nbuckets, allocator)
+			if berr != nil { return .Alloc }
+			res.views[vi].subday_start_secs = start_secs
+			res.views[vi].subday_step_secs = step
+			res.views[vi].subday_buckets = buckets
+		}
+		for row in rows {
+			ts := row.timestamp.secs
+			if ts < start_secs || ts >= end_secs { continue }
+			bi := int((ts - start_secs) / step)
+			if bi < 0 || bi >= nbuckets { continue }
+			j, found := catalog_index(res.catalog, subday_key(row, grouping))
+			if !found { continue }
+			est := row.quality == .SessionEstimated
+			vi_all := view_index(P, r, 0)
+			if e := summary_add(&res.views[vi_all].subday_buckets[bi], row.cost, row.input_tokens, row.output_tokens, row.cache_creation_tokens, row.cache_read_tokens, est); e != .None {
+				return e
+			}
+			vi_p := view_index(P, r, i64(j) + 1)
+			if e := summary_add(&res.views[vi_p].subday_buckets[bi], row.cost, row.input_tokens, row.output_tokens, row.cache_creation_tokens, row.cache_read_tokens, est); e != .None {
+				return e
+			}
+		}
+	}
+	return .None
 }
 
 // Index of `key` in the byte-sorted catalog.

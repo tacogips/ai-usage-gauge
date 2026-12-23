@@ -397,18 +397,35 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	// valid_projection bounds both terms by the fixed projection capacities.
 	stride :: size_of(type_of(b.sessions[0]))
 	extra := (int(proj.used) + stride - 1) / stride
-	sessions, serr := make(Session_Slice, proj.cell_count + extra, c.allocator)
-	if serr != nil || (proj.cell_count > 0 && sessions == nil) {
+	total_rows := proj.cell_count + proj.subday_count
+	sessions, serr := make(Session_Slice, total_rows + extra, c.allocator)
+	if serr != nil || (total_rows > 0 && sessions == nil) {
 		delete(days, c.allocator)
 		delete(offs, c.allocator)
 		return false
 	}
-	keys := mem.slice_to_bytes(sessions[proj.cell_count:])[:proj.used]
+	keys := mem.slice_to_bytes(sessions[total_rows:])[:proj.used]
 	copy(keys, proj.pool[:proj.used])
 	for ci in 0 ..< proj.cell_count {
 		cell := &proj.cells[ci]
 		r := &sessions[ci]
 		r.timestamp.secs = cell.date_ordinal * 86400
+		r.timestamp.nanos = 0
+		r.agent = gauge.identity_text(keys, cell.key[1])
+		r.model = gauge.identity_text(keys, cell.key[2])
+		set_decimal(&r.cost, cell.cost.mag, cell.cost.scale, cell.cost.neg)
+		r.input_tokens = cell.input
+		r.output_tokens = cell.output
+		r.cache_creation_tokens = cell.creation
+		r.cache_read_tokens = cell.read
+		r.total_tokens = cell.total_tokens
+		r.quality = .SessionEstimated if cell.estimated else .Timestamped
+		r.machine = gauge.identity_text(keys, cell.key[0])
+	}
+	for si in 0 ..< proj.subday_count {
+		cell := &proj.subday_cells[si]
+		r := &sessions[proj.cell_count + si]
+		r.timestamp.secs = cell.date_ordinal
 		r.timestamp.nanos = 0
 		r.agent = gauge.identity_text(keys, cell.key[1])
 		r.model = gauge.identity_text(keys, cell.key[2])
@@ -430,6 +447,7 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	b.snap.source.end.nanos = proj.sel_end.nanos
 	b.sessions = sessions
 	b.snap.source.sessions = sessions[:proj.cell_count]
+	b.snap.source.subday_sessions = sessions[proj.cell_count : total_rows] if proj.subday_count > 0 else nil
 	return true
 }
 
@@ -741,7 +759,8 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 
 	if !c.panel.active && !c.want_quit && !v.quitting {
 		lag := c.history_days
-		if v.toolbar == .Latest {lag = 0}
+		if v.toolbar == .Latest { lag = 0 }
+		if v.toolbar == .Yesterday { lag = 1 }
 		if v.period_days >= -30 && v.period_days <= 30 {
 			lag = max(0,lag-v.period_days)
 		}
@@ -753,7 +772,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			_ = do_step(c,gauge.Event{kind=.Refresh})
 		}
 		switch v.toolbar {
-		case .None, .Group, .Previous, .Next, .Latest:
+		case .None, .Group, .Group_Prev, .Previous, .Next, .Latest, .Yesterday, .Gran_15m, .Gran_1h, .Gran_6h, .Gran_Day:
 		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
 		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh}, v)
 		}

@@ -702,6 +702,21 @@ apply_key :: proc(n: ^State, src: Source, act: Key_Action) -> (r: Result) {
 		n.press = {}
 		reveal(n, src)
 	case .Left, .Right, .Home, .End:
+		if n.resident && (act == .Left || act == .Right) {
+			if n.focus.kind == .Range {
+				step: i64 = -1 if act == .Left else 1
+				next := (n.focus.index + step + RANGES) % RANGES
+				select_filter(n, src, .Range, next)
+				return
+			}
+			if n.focus.kind == .Provider {
+				total := src.providers + 1
+				step: i64 = -1 if act == .Left else 1
+				next := (n.focus.index + step + total) % total
+				select_filter(n, src, .Provider, next)
+				return
+			}
+		}
 		if n.focus.kind != .Day || !history_on(n^, src) {
 			r.reject = .Ignored
 			return

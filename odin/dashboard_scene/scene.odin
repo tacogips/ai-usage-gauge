@@ -345,6 +345,28 @@ replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error {
 	return source_commit(s, fresh)
 }
 
+// Select a date range directly (used by resident toolbar actions like Yesterday).
+select_range :: proc(s: ^Scene, r: dst.Range) -> Error {
+	if s == nil || !s.initialized { return .Closed }
+	if s.busy { return .Busy }
+	if s.st.status != .Ready || s.st.range == r { return .None }
+	s.busy = true
+	defer s.busy = false
+	cand := s.st
+	cand.range = r
+	cand.pin = -1
+	cand.cursor = dst.days_in_range(r) - 1
+	cand.rx, cand.ry, cand.sy, cand.sx = 0, 0, 0, 0
+	mx, _ := dst.max_offsets(cand, source_info(&s.src))
+	cand.sx = mx
+	cand.away_from_end = false
+	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		return e
+	}
+	s.st = cand
+	return .None
+}
+
 // Shared commit path. Always consumes `fresh`: moved into the scene on success,
 // destroyed on failure. `fresh^` is zero afterwards in both cases.
 @(private)
@@ -395,7 +417,8 @@ source_commit :: proc(s: ^Scene, fresh_in: ^Source_Data) -> (e: Error) {
 			cand.cursor = clamp(c, 0, n - 1)
 		}
 		mx,my := dst.max_offsets(cand,source_info(&fresh))
-		cand.sy = min(my,s.st.sy)
+		// Reset vertical scroll on grouping change so the top of the new filter list is visible.
+		cand.sy = 0 if prev.grouping != fresh.grouping else min(my,s.st.sy)
 		cand.focus = {}
 		cand.sx,cand.away_from_end = mx,false
 		if mx > 0 {

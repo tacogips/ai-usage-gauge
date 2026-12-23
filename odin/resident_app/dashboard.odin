@@ -309,6 +309,7 @@ Attempt :: struct {
 	usage_pressed: u8,
 	tool_pressed: ds.Toolbar,
 	grouping: ds.Grouping,
+	granularity: ds.Granularity,
 	tool_generation: u64,
 	settings_candidate: Settings_Submission,
 	settings_submitted_panel: Settings_Panel,
@@ -788,7 +789,11 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 					case .Previous,.Next:
 						days := dst.days(ds.observe(&a.sc).state)
 						a.mb.period_days = -days if hit == .Previous else days
-					case .None,.Settings,.Refresh,.Group,.Latest: a.mb.toolbar = hit
+					case .Yesterday:
+						_ = ds.select_range(&a.sc, .Today)
+						a.mb.toolbar = .Yesterday
+					case .None,.Settings,.Refresh,.Group,.Group_Prev,.Latest,.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day:
+						a.mb.toolbar = hit
 					}
 					a.mb.inputs += 1
 				}
@@ -817,7 +822,9 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	if err == .None && out.reject == .None {
 		st := ds.observe(&a.sc).state
 		if out.period != 0 {a.mb.period_days = out.period*dst.days(st)}
-		if st.range != before {a.mb.toolbar = .Latest}
+		if a.sc.src.history_days > 0 && (st.range != before || (k == .Up && st.range == .Today && st.focus == {.Range, 0})) {
+			a.mb.toolbar = .Latest
+		}
 	}
 	if k == .Up && err == .None && out.reject == .None {
 		a.scope.panel_order = ds.observe(&a.sc).state.order
@@ -927,7 +934,16 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 	}
 	before := ds.observe(&a.sc).state.range
 	out, err := ds.on_key(&a.sc, e.key_code, mods, e.is_repeat)
-	if err == .None && out.reject == .None && ds.observe(&a.sc).state.range != before { a.mb.toolbar = .Latest }
+	if err == .None && out.reject == .Ignored && mods == {} && (e.key_code == 123 || e.key_code == 124) {
+		// Left/Right arrow with no chart bar or filter control focused cycles Agents/Models/Machines.
+		if a.mb.toolbar == .None {
+			a.mb.toolbar = .Group_Prev if e.key_code == 123 else .Group
+			a.tool_generation = ds.observe(&a.sc).state.generation
+			a.mb.inputs += 1
+			return true
+		}
+	}
+	if err == .None && out.reject == .None && ds.observe(&a.sc).state.range != before && a.sc.src.history_days > 0 { a.mb.toolbar = .Latest }
 	return hook_outcome(a, out, err, .Input) && out.reject == .None
 }
 
@@ -967,25 +983,37 @@ attempt_hooks :: proc() -> win.Hooks {
 // Applies the accepted snapshot to the attempt's one scene.
 @(private = "package")
 drain_group :: proc(a: ^Attempt) {
-	if a.mb.toolbar != .Group { return }
+	act := a.mb.toolbar
+	if act != .Group && act != .Group_Prev && act != .Gran_15m && act != .Gran_1h && act != .Gran_6h && act != .Gran_Day { return }
 	a.mb.toolbar = .None
 	sc := a.scope
 	if sc.s.phase != .Live || sc.s.quitting || a.mb.fault || a.mb.closed || a.mb.quit ||
 	   panel_active_now(a) || !sc.have_accepted || sc.accepted.content != .Ready ||
 	   a.tool_generation != ds.observe(&a.sc).state.generation { return }
-	previous := a.grouping
-	a.grouping = ds.Grouping((int(previous)+1)%3)
+	prev_group := a.grouping
+	prev_gran := a.granularity
+	#partial switch act {
+	case .Group:      a.grouping = ds.Grouping((int(prev_group) + 1) % 3)
+	case .Group_Prev: a.grouping = ds.Grouping((int(prev_group) + 2) % 3)
+	case .Gran_15m:   a.granularity = .Min15
+	case .Gran_1h:    a.granularity = .Hourly
+	case .Gran_6h:    a.granularity = .SixHour
+	case .Gran_Day:   a.granularity = .Daily
+	}
+	if a.grouping == prev_group && a.granularity == prev_gran { return }
 	if apply_content(a,&sc.accepted,sc.allocator) != .None {
-		a.grouping = previous
+		a.grouping = prev_group
+		a.granularity = prev_gran
 		return
 	}
 	a.mb.changed = true
 }
 
 @(private = "package")
-ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping)) -> type_of(s.source) {
+ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping), granularity: ds.Granularity = .Daily) -> type_of(s.source) {
 	input := s.source
 	input.grouping = grouping
+	input.granularity = granularity
 	input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
 	                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
 	if s.tray.response_present {
@@ -1023,7 +1051,7 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 		if sc := a.scope; sc != nil && sc.has_admitted_source {
 			// The admitted source is valid only for the accepted revision and the
 			// grouping it was built for; anything else is stale.
-			if sc.admitted_revision == sc.accepted.revision && sc.admitted_revision == s.revision && sc.admitted_source.grouping == a.grouping {
+			if sc.admitted_revision == sc.accepted.revision && sc.admitted_revision == s.revision && sc.admitted_source.grouping == a.grouping && sc.admitted_source.granularity == a.granularity {
 				// Transfer is single-use: replace_source_data consumes it either way.
 				err := ds.replace_source_data(&a.sc, &sc.admitted_source)
 				sc.admitted_source = {}
@@ -1038,7 +1066,7 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 		defer mem.dynamic_arena_destroy(&arena)
 		scratch := mem.dynamic_arena_allocator(&arena)
 		for {
-			input, ok := sanitized_projection(s, a.grouping, scratch)
+			input, ok := sanitized_projection(s, a.grouping, scratch, a.granularity)
 			if !ok {
 				return .Alloc
 			}

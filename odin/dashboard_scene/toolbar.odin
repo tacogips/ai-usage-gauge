@@ -2,13 +2,28 @@ package dashboard_scene
 
 import dst "state"
 
-Toolbar :: enum u8 {None, Settings, Refresh, Group, Previous, Next, Latest}
+Toolbar :: enum u8 {
+	None, Settings, Refresh, Group, Previous, Next, Latest,
+	Group_Prev, Yesterday, Gran_15m, Gran_1h, Gran_6h, Gran_Day,
+}
 
 @(private)
 toolbar_slot :: proc(width: i64, action: Toolbar) -> dst.Rect_I {
-	if action >= .Previous {return {139+33*(i64(action)-i64(Toolbar.Previous)),75,28,26}}
-	if action == .Group { return {32,166,144,28} }
-	return {width-(88 if action == .Settings else 54),23,28,28}
+	switch action {
+	case .None:       return {}
+	case .Settings:   return {width - 88, 23, 28, 28}
+	case .Refresh:    return {width - 54, 23, 28, 28}
+	case .Previous, .Next, .Latest:
+		return {139 + 33 * (i64(action) - i64(Toolbar.Previous)), 75, 28, 26}
+	case .Yesterday:  return {83, 104, 47, 26}
+	case .Gran_15m:   return {32, 136, 47, 24}
+	case .Gran_1h:    return {83, 136, 47, 24}
+	case .Gran_6h:    return {134, 136, 47, 24}
+	case .Gran_Day:   return {185, 136, 48, 24}
+	case .Group_Prev: return {32, 166, 24, 28}
+	case .Group:      return {56, 166, 120, 28}
+	}
+	return {}
 }
 
 toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
@@ -23,8 +38,8 @@ toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
 	if !ok || !l.sidebar { return .None }
 	sy := s.st.sy if scrolls else 0
 	history := s.src.history_days if scrolls else s.held.history_days
-	for action in ([6]Toolbar{.Settings,.Refresh,.Group,.Previous,.Next,.Latest}) {
-		if action == .Group && !scrolls {continue}
+	for action in ([12]Toolbar{.Settings,.Refresh,.Group,.Group_Prev,.Previous,.Next,.Latest,.Yesterday,.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day}) {
+		if (action == .Group || action == .Group_Prev || action == .Yesterday || action >= .Gran_15m) && !scrolls {continue}
 		if (action == .Latest || action == .Next) && history == 0 {continue}
 		r := toolbar_slot(l.w,action)
 		if x >= f64(r.x) && x < f64(r.x+r.w) && y >= f64(r.y-sy) && y < f64(r.y+r.h-sy) {

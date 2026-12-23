@@ -14,6 +14,7 @@ MAX_PATH_BYTES :: 2048
 MAX_CONVERSATION_BYTES :: 256
 MAX_REASON_BYTES :: 160
 MAX_CELLS :: IDENTITY_GROUP_LIMIT
+MAX_SUBDAY_CELLS :: 2048
 DAYS :: 30
 GUARD_DAYS :: 7
 REUSE_COMPARE_MAX_BYTES :: 16 * 1024 * 1024
@@ -278,9 +279,11 @@ Projection :: struct {
 	has_spend:    bool,
 	spend:        SW.Decimal, // active-cycle spend
 	cells:        [MAX_CELLS]Cell,
+	subday_cells: [MAX_SUBDAY_CELLS]Cell, // 15-minute UTC buckets (date_ordinal stores bucket_secs)
 	pool:         [IDENTITY_POOL_BYTES]u8,
 	used:         u32,
 	cell_count:   int,
+	subday_count: int,
 	today_ordinal: i64,
 	sel_start:    SW.Instant, // 30-day window start (UTC midnight)
 	sel_end:      SW.Instant, // exclusive midnight after the selected last day
@@ -342,9 +345,14 @@ IDENTITY_LIMITS :: [3]u32{IDENTITY_MACHINE_BYTES, IDENTITY_AGENT_BYTES, IDENTITY
 
 valid_projection :: proc(p: ^Projection) -> bool {
 	limits := IDENTITY_LIMITS
-	if p.cell_count < 0 || p.cell_count > MAX_CELLS || p.used > IDENTITY_POOL_BYTES { return false }
-	if p.cell_count == 0 && p.used != 0 { return false }
+	if p.cell_count < 0 || p.cell_count > MAX_CELLS || p.subday_count < 0 || p.subday_count > MAX_SUBDAY_CELLS || p.used > IDENTITY_POOL_BYTES { return false }
+	if p.cell_count == 0 && p.subday_count == 0 && p.used != 0 { return false }
 	for &cell in p.cells[:p.cell_count] {
+		for span, i in cell.key {
+			if !identity_span_valid(span, p.used, limits[i]) { return false }
+		}
+	}
+	for &cell in p.subday_cells[:p.subday_count] {
 		for span, i in cell.key {
 			if !identity_span_valid(span, p.used, limits[i]) { return false }
 		}
