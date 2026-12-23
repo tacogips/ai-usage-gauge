@@ -7,7 +7,9 @@ a distributable app that discovers and prices real records, refreshes on its
 own, and explains missing or stale values.
 
 See the [macOS comparison](macos-comparison.md) for observed dashboard totals,
-settings behavior and the remaining menu, icon and application checks.
+settings behavior and the remaining menu, icon and application checks, and the
+[Rust vs Odin release build analysis](rust-vs-odin-release-analysis.md) for
+binary/bundle size and runtime CPU/memory comparisons.
 
 ## Evidence and decisions
 
