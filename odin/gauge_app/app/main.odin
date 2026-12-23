@@ -283,9 +283,10 @@ build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	// package name); gauge values convert field by field below.
 	tray := &b.snap.tray
 	tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
-	tray.pie_mask = s.settings.pie_mask
-	tray.ratio_mask = s.settings.ratio_mask
-	tray.menu_mask = s.settings.menu_mask
+	hidden := disabled_source_chart_bits(c.configured_mask, s.settings.enabled_mask)
+	tray.pie_mask = gauge.normalize_pie_mask(s.settings.pie_mask &~ hidden)
+	tray.ratio_mask = gauge.normalize_ratio_mask(s.settings.ratio_mask &~ hidden)
+	tray.menu_mask = s.settings.menu_mask &~ hidden
 	tray.show_cost = s.settings.show_cost
 	tray.cost_only = s.settings.cost_only
 	tray.default_refresh = s.settings.refresh_secs
@@ -1213,7 +1214,7 @@ run_automatic :: proc(allocator: mem.Allocator) -> int {
 		return 1
 	}
 	h := Host_Dialogs{allocator = allocator}
-	r := ob.resolve(nil, allocator, host_dialogs(&h), host_env())
+	r := resolve_or_discover(allocator, host_dialogs(&h), host_env())
 	host_release_pick(&h)
 	switch r.status {
 	case .Ready:
@@ -1260,9 +1261,13 @@ setup_failure_text :: proc(r: ob.Result) -> string {
 // snapshot: revision 1 Loading in bank 0. Shared by production and the native
 // fixtures so both start with the same banks and revision.
 restore_and_seed :: proc(ctx: ^Ctx) -> bool {
-	if st := read_usage(ctx.state_fd,&ctx.saved); st == .Invalid || st == .Unreadable {
-		fmt.eprintfln("gauge: menu-usage-v1 %v; using defaults",st)
-		ctx.usage_blocked = st == .Unreadable
+	usage_st := read_usage(ctx.state_fd,&ctx.saved)
+	if usage_st == .Invalid || usage_st == .Unreadable {
+		fmt.eprintfln("gauge: menu-usage-v1 %v; using defaults",usage_st)
+		ctx.usage_blocked = usage_st == .Unreadable
+	} else if usage_st == .Missing && ctx.automatic {
+		ctx.saved.menu_mask, ctx.saved.pie_mask, ctx.saved.ratio_mask =
+			detected_default_masks(ctx.configured_mask, &ctx.cfg, ctx.allocator)
 	}
 	if st := read_prefs(ctx.state_fd,&ctx.saved); st == .Invalid || st == .Unreadable {
 		fmt.eprintfln("gauge: settings-v1 %v; using defaults",st)
