@@ -742,10 +742,12 @@ run_agy_pty :: proc(
 		if !reaped {
 			_ = posix.kill(-pid, .SIGKILL)
 			_ = posix.kill(pid, .SIGKILL)
+			_ = posix.close(master)
+			master = -1
 			_ = posix.waitpid(pid, &status, {})
 		}
 	}
-	_ = posix.close(master)
+	if master >= 0 { _ = posix.close(master) }
 	if len(found_bytes) == 0 { return nil, false }
 	return found_bytes, true
 }
@@ -1084,13 +1086,24 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 
 // ---- Periodic live refresh called from Limits_Worker -----------------------
 
+// Publish a freshly written rate-limits.json immediately to the Limits_Worker
+// mailbox so the UI updates as soon as fast HTTP providers (Claude/Codex) finish.
+@(private = "file")
+publish_fetched_now :: proc(lw: ^Limits_Worker) {
+	fresh := limits_read_cached(lw)
+	sync.lock(&lw.mutex)
+	if !lw.shutdown {
+		lw.result = fresh
+		lw.has_result = true
+	}
+	sync.unlock(&lw.mutex)
+}
+
 limits_fetch_due :: proc(lw: ^Limits_Worker) -> bool {
 	c := lw.ctx
 	if c == nil || !c.automatic || !has_limits_file(c) { return false }
 	now := time.time_to_unix(time.now())
-	updated := false
-	updates: [5]Fetch_Observation
-	defer for i in 0 ..< 5 { fetch_observation_destroy(&updates[i], c.allocator) }
+	any_updated := false
 
 	for i in 0 ..< 5 {
 		sync.lock(&lw.mutex)
@@ -1116,8 +1129,13 @@ limits_fetch_due :: proc(lw: ^Limits_Worker) -> bool {
 		if ok && obs.valid {
 			sl.throttles = 0
 			sl.retry_at = 0
+			updates: [5]Fetch_Observation
 			updates[i] = obs
-			updated = true
+			if upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
+				any_updated = true
+				publish_fetched_now(lw)
+			}
+			fetch_observation_destroy(&updates[i], c.allocator)
 		} else {
 			fetch_observation_destroy(&obs, c.allocator)
 			if rl {
@@ -1127,8 +1145,5 @@ limits_fetch_due :: proc(lw: ^Limits_Worker) -> bool {
 			}
 		}
 	}
-	if updated {
-		return upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator)
-	}
-	return false
+	return any_updated
 }

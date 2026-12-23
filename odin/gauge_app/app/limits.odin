@@ -291,15 +291,7 @@ limits_worker_loop :: proc(data: rawptr) {
 		sync.unlock(&lw.mutex)
 
 		if lw.ctx != nil && lw.ctx.automatic {
-			if limits_fetch_due(lw) {
-				fresh := limits_read_cached(lw)
-				sync.lock(&lw.mutex)
-				if !lw.shutdown {
-					lw.result = fresh
-					lw.has_result = true
-				}
-				sync.unlock(&lw.mutex)
-			}
+			_ = limits_fetch_due(lw)
 		}
 
 		sync.lock(&lw.mutex)
