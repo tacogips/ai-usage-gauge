@@ -1071,7 +1071,9 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 		return false
 	}
 
-	tmp_path := fmt.aprintf("%s.tmp.%d", path, time.time_to_unix_nano(time.now()), allocator = a)
+	// Fixed temp name (single-process, single-writer): unlink any stale leftover
+	// from an earlier SIGKILL/power-loss so temp files can never accumulate.
+	tmp_path := fmt.aprintf("%s.tmp", path, allocator = a)
 	defer delete(tmp_path, a)
 	ctmp, terr := strings.clone_to_cstring(tmp_path, a)
 	if terr != nil { return false }
@@ -1080,6 +1082,7 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 	if derr != nil { return false }
 	defer delete(cdst, a)
 
+	_ = posix.unlink(ctmp)
 	fd := posix.open(ctmp, {.WRONLY, .CREAT, .EXCL, .NOFOLLOW, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if fd < 0 { return false }
 	written := 0

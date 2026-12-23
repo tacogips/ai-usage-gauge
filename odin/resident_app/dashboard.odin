@@ -484,6 +484,7 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
  a.ax_attached = true
 	a.win = w
 	a.mb.init_accepted += 1
+	_ = win.request_focus(w)
 	return true
 }
 
