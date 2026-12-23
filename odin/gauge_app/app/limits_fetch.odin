@@ -20,10 +20,8 @@ import "core:sys/posix"
 import "core:time"
 import gauge ".."
 
-@(private = "file")
 foreign import libutil "system:util"
 
-@(private = "file")
 foreign import libc_sys "system:System"
 
 @(private = "file")
