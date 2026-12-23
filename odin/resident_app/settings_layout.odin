@@ -103,12 +103,15 @@ TOGGLE_KNOB          :: ui.Color{1.0,  1.0,  1.0,  1.0}
 TOGGLE_KNOB_DIM      :: ui.Color{0.78, 0.80, 0.84, 0.85}
 TOGGLE_KNOB_SHADOW   :: ui.Color{0.0,  0.0,  0.0,  0.22}
 
-settings_toggle_switch :: proc(w: ^ui.Window, r: ui.Rect, on, enabled: bool, sc: int, track_w: f32 = 44, track_h: f32 = 24, shadow := true) -> bool {
+settings_toggle_switch :: proc(w: ^ui.Window, r: ui.Rect, on, enabled: bool, sc: int, track_w: f32 = 44, track_h: f32 = 24, shadow := true, focused := false) -> bool {
 	if r.width < track_w + 4 || r.height < track_h { return true }
 	tx := r.left + r.width - track_w - 6
 	ty := r.top + (r.height - track_h) / 2
 	track := ui.Rect{tx, ty, track_w, track_h}
 	radius := int(track_h / 2)
+	if focused {
+		if !settings_box(w, {tx - 2, ty - 2, track_w + 4, track_h + 4}, radius + 2, ds.FOCUS_RING, sc) { return false }
+	}
 	track_col := TOGGLE_TRACK_ON if on else TOGGLE_TRACK_OFF
 	if !enabled {
 		track_col = TOGGLE_TRACK_ON_DIM if on else TOGGLE_TRACK_OFF_DIM
@@ -195,7 +198,9 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 		if target == .None || p.usage_open && target != .Back || !panel_enabled(p,target) {continue}
 		if target == .Cancel_Refresh && !p.in_flight {continue}
 		r := panel_bounds(target,width,height)
-		if p.focus == panel_focus(target) && !p.usage_open && p.usage_focus == 0 || p.usage_open && target == .Back && p.usage_focus == USAGE_BACK {
+		is_source_toggle := target >= .Claude && target <= .Agy
+		is_focused := p.focus == panel_focus(target) && !p.usage_open && p.usage_focus == 0 || p.usage_open && target == .Back && p.usage_focus == USAGE_BACK
+		if is_focused && !is_source_toggle {
 			if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 		}
 		if target == .Apply {
@@ -210,10 +215,10 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 			// Text input field: darker recessed well with subtle border.
 			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.30,0.33,0.38,1},sc,true) ||
 			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.10,0.11,0.14,1},sc) {return false}
-		} else if target >= .Claude && target <= .Agy {
+		} else if is_source_toggle {
 			// iPhone-style toggle switch right-aligned inside the Data sources row.
 			on := p.enabled_mask & (u32(1)<<uint(int(target)-int(Panel_Target.Claude))) != 0
-			if !settings_toggle_switch(w, r, on, true, sc, 46, 26) {return false}
+			if !settings_toggle_switch(w, r, on, true, sc, 46, 26, true, is_focused) {return false}
 		} else {
 			if !settings_button(w,r,false,sc) {return false}
 		}
