@@ -545,4 +545,13 @@ resident_granularity_yesterday_arrows_and_group_scroll_reset :: proc(t: ^testing
 	testing.expect_value(t, replace_source(&s, in_models), Error.None)
 	testing.expect_value(t, observe(&s).state.sy, i64(0))
 	testing.expect(t, has_label(view(&s), "m-alpha") && has_label(view(&s), "m-beta"), "all models visible")
+
+	// 5. Folding the Filters left pane hides sidebar labels and expands content width.
+	testing.expect(t, !observe(&s).state.sidebar_folded)
+	testing.expect_value(t, toggle_sidebar(&s), Error.None)
+	testing.expect(t, observe(&s).state.sidebar_folded)
+	testing.expect(t, !has_label(view(&s), "Filters"), "Filters panel hidden when folded")
+	testing.expect(t, has_label(view(&s), "»"), "expand button visible when folded")
+	testing.expect_value(t, toggle_sidebar(&s), Error.None)
+	testing.expect(t, !observe(&s).state.sidebar_folded && has_label(view(&s), "Filters"), "Filters restored")
 }

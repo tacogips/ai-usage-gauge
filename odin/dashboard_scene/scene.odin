@@ -63,13 +63,14 @@ Layout_Key :: struct {
 	subscriptions:   int,
 	order:           po.Order,
 	empty:           bool,
+	sidebar_folded:  bool,
 }
 
 @(private)
-layout_cached :: proc(s: ^Scene, w, h, providers: i64, resident: bool, subscriptions: int, order: po.Order, empty: bool) -> (dst.Layout, bool) {
-	key := Layout_Key{w, h, providers, resident, subscriptions, order, empty}
+layout_cached :: proc(s: ^Scene, w, h, providers: i64, resident: bool, subscriptions: int, order: po.Order, empty: bool, sidebar_folded := false) -> (dst.Layout, bool) {
+	key := Layout_Key{w, h, providers, resident, subscriptions, order, empty, sidebar_folded}
 	if !s.lay_valid || s.lay_key != key {
-		s.lay, s.lay_ok = dst.layout_compute(w, h, providers, resident, subscriptions, order, empty)
+		s.lay, s.lay_ok = dst.layout_compute(w, h, providers, resident, subscriptions, order, empty, sidebar_folded)
 		s.lay_key, s.lay_valid = key, true
 	}
 	return s.lay, s.lay_ok
@@ -343,6 +344,28 @@ replace_source_data :: proc(s: ^Scene, fresh: ^Source_Data) -> Error {
 	s.busy = true
 	defer s.busy = false
 	return source_commit(s, fresh)
+}
+
+// Fold or expand the resident Filters left pane and recompute layout.
+toggle_sidebar :: proc(s: ^Scene) -> Error {
+	if s == nil || !s.initialized { return .Closed }
+	if s.busy { return .Busy }
+	if !s.resident || s.st.status != .Ready { return .None }
+	s.busy = true
+	defer s.busy = false
+	cand := s.st
+	cand.sidebar_folded = !cand.sidebar_folded
+	cand.focus = {}
+	cand.hover = {}
+	cand.press = {}
+	mx, my := dst.max_offsets(cand, source_info(&s.src))
+	cand.sy = min(my, cand.sy)
+	cand.sx = mx if !cand.away_from_end else min(mx, cand.sx)
+	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		return e
+	}
+	s.st = cand
+	return .None
 }
 
 // Select a date range directly (used by resident toolbar actions like Yesterday).
@@ -627,7 +650,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 	if s == nil || !s.initialized || !s.resident || s.st.status != .Ready || !inside(s,x,y) {return .None,.Before}
 	mode := dst.mode_of(s.st,source_info(&s.src))
 	if mode != .Normal && mode != .Empty {return .None,.Before}
-	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty)
+	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty,s.st.sidebar_folded)
 	if !ok || !l.sidebar {return .None,.Before}
 	return dst.panel_hit(l,i64(x),i64(y)+s.st.sy,down,s.st.drag.source)
 }
@@ -635,7 +658,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 @(private)
 plot_day :: proc(s: ^Scene,x,y: f64) -> dst.Target {
 	if inside(s,x,y) && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order, false)
+		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded)
 		if lok {
 			for p,metric in l.plot {
 				px := f64(p.x)

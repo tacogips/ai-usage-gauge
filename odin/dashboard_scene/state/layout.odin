@@ -73,7 +73,7 @@ ceil_div :: proc(a, b: i64) -> i64 {
 	return (a + b - 1) / b
 }
 
-layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}, empty := false) -> (l: Layout, ok: bool) {
+layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}, empty := false, sidebar_folded := false) -> (l: Layout, ok: bool) {
 	if !size_ok(w, h) || w > MAX_EXTENT || h > MAX_EXTENT || providers < 0 || providers > MAX_PROVIDERS {
 		return {}, false
 	}
@@ -108,13 +108,13 @@ layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions :=
 	l.content_h = l.rows_top + providers * l.row_h + MARGIN
 	if resident {
 		l.sidebar = true
-		l.left = 282
+		l.left = 32 if sidebar_folded else 282
 		l.cw = w-l.left-32
 		l.cols, l.card_w = 2, (l.cw-GAP)/2
 		l.range_top, l.prov_top = 108, 206
 		top := i64(74)
 		// Keep the same panel order and hit geometry below the filters.
-		if w < 740 {
+		if w < 740 && !sidebar_folded {
 			l.left, l.cw = 32, w-64
 			top = l.prov_top + providers*36 + 28
 		}
@@ -139,7 +139,7 @@ layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions :=
 			l.rows[id] = row
 			top += row.h+16
 		}
-		l.content_h = max(top, l.prov_top+providers*36+48)
+		l.content_h = top if sidebar_folded else max(top, l.prov_top+providers*36+48)
 	}
 	return l, true
 }

@@ -83,78 +83,92 @@ sidebar_button :: proc(b: ^Builder, slot: dst.Rect_I, id: ui.ID, name: string, s
 
 compose_sidebar :: proc(b: ^Builder) {
 	l := b.l
+	folded := b.st.sidebar_folded
 	compact := l.w < 740
-	glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
-	panel_text(b,"Filters",{32,25,198,32},16,INK)
-	b_fill(b,abs_to_screen(b,{32,66,201,1}),DIVIDER)
-	panel_text(b,"Date Range",{32,77,102,24},13,DIM)
-	for action,j in ([3]Toolbar{.Previous,.Next,.Latest}) {
-		slot := toolbar_slot(l.w,action)
-		enabled := j==0 || b.src.history_days > 0
-		icons := [3]string{"‹","›","»"}
-		rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
-		panel_text(b,icons[j],slot,18,INK if enabled else Color{0.48,0.50,0.54,1},.Center)
-	}
 	names := [3]string{"Today","Week","Month"}
-	for label, j in names {
-		i := i64(j)
-		id := reg_id(b,.Range,.Cost,i,"")
-		sel := i64(b.st.range)==i && !(j == 0 && b.src.history_days == 1)
-		sidebar_button(b,dst.range_slot(l,i),id,label,sel,b.st.focus==dst.Focus{.Range,i})
+	names_all := [3]string{"All agents","All models","All machines"}; filter := names_all[int(b.src.grouping)]
+	if b.st.provider > 0 && int(b.st.provider) <= len(b.src.catalog) {
+		filter = b.src.catalog[b.st.provider - 1]
 	}
-	{
-		yest_slot := toolbar_slot(l.w,.Yesterday)
-		yest_sel := b.st.range == .Today && b.src.history_days == 1
-		r := abs_to_screen(b,yest_slot)
-		if r.y+r.h > 0 && r.y < b.vp.h {
-			if yest_sel {
-				rounded(b,r,BUTTON_RADIUS+1,SELECT_BORDER)
-				rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},BUTTON_RADIUS,SELECT_FILL)
-			} else {
-				rounded(b,r,BUTTON_RADIUS,BUTTON)
-			}
-			b_label(b,"Yest",r,r,12,INK if yest_sel else DIM,.Center)
+
+	if !folded {
+		glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
+		panel_text(b,"Filters",{32,25,168,32},16,INK)
+		toggle_slot := toolbar_slot(l.w,.Sidebar_Toggle,false)
+		rounded(b,abs_to_screen(b,toggle_slot),BUTTON_RADIUS,BUTTON)
+		panel_text(b,"«",toggle_slot,15,DIM,.Center)
+		b_fill(b,abs_to_screen(b,{32,66,201,1}),DIVIDER)
+		panel_text(b,"Date Range",{32,77,102,24},13,DIM)
+		for action,j in ([3]Toolbar{.Previous,.Next,.Latest}) {
+			slot := toolbar_slot(l.w,action)
+			enabled := j==0 || b.src.history_days > 0
+			icons := [3]string{"‹","›","»"}
+			rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
+			panel_text(b,icons[j],slot,18,INK if enabled else Color{0.48,0.50,0.54,1},.Center)
 		}
-	}
-	{
-		gran_actions := [4]Toolbar{.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day}
-		gran_labels := [4]string{"15m","1h","6h","Day"}
-		gran_values := [4]Granularity{.Min15,.Hourly,.SixHour,.Daily}
-		for ga, gi in gran_actions {
-			slot := toolbar_slot(l.w,ga)
-			sel := b.src.granularity == gran_values[gi]
-			r := abs_to_screen(b,slot)
+		for label, j in names {
+			i := i64(j)
+			id := reg_id(b,.Range,.Cost,i,"")
+			sel := i64(b.st.range)==i && !(j == 0 && b.src.history_days == 1)
+			sidebar_button(b,dst.range_slot(l,i),id,label,sel,b.st.focus==dst.Focus{.Range,i})
+		}
+		{
+			yest_slot := toolbar_slot(l.w,.Yesterday)
+			yest_sel := b.st.range == .Today && b.src.history_days == 1
+			r := abs_to_screen(b,yest_slot)
 			if r.y+r.h > 0 && r.y < b.vp.h {
-				if sel {
+				if yest_sel {
 					rounded(b,r,BUTTON_RADIUS+1,SELECT_BORDER)
 					rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},BUTTON_RADIUS,SELECT_FILL)
 				} else {
 					rounded(b,r,BUTTON_RADIUS,BUTTON)
 				}
-				b_label(b,gran_labels[gi],r,r,11,INK if sel else DIM,.Center)
+				b_label(b,"Yest",r,r,12,INK if yest_sel else DIM,.Center)
 			}
 		}
-	}
-	group_prev := toolbar_slot(l.w,.Group_Prev)
-	group := toolbar_slot(l.w,.Group)
-	rounded(b,abs_to_screen(b,{group_prev.x,group_prev.y,group_prev.w+group.w,group.h}),BUTTON_RADIUS,BUTTON)
-	panel_text(b,"‹",group_prev,15,DIM,.Center)
-	panel_text(b,group_title(b),{group.x+4,group.y,group.w-28,28},13,INK,.Center)
-	panel_text(b,"›",{group.x+group.w-24,group.y,24,28},15,DIM,.Center)
-	sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0,b.st.focus==dst.Focus{.Provider,0})
-	names_all := [3]string{"All agents","All models","All machines"}; filter := names_all[int(b.src.grouping)]
-	for key, j in b.src.catalog {
-		i := i64(j)+1
-		if b.st.provider == i { filter = key }
-		id := reg_id(b,.Provider,.Cost,i-1,key)
-		sidebar_button(b,dst.provider_slot(l,i),id,key,b.st.provider==i,b.st.focus==dst.Focus{.Provider,i},j)
+		{
+			gran_actions := [4]Toolbar{.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day}
+			gran_labels := [4]string{"15m","1h","6h","Day"}
+			gran_values := [4]Granularity{.Min15,.Hourly,.SixHour,.Daily}
+			for ga, gi in gran_actions {
+				slot := toolbar_slot(l.w,ga)
+				sel := b.src.granularity == gran_values[gi]
+				r := abs_to_screen(b,slot)
+				if r.y+r.h > 0 && r.y < b.vp.h {
+					if sel {
+						rounded(b,r,BUTTON_RADIUS+1,SELECT_BORDER)
+						rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},BUTTON_RADIUS,SELECT_FILL)
+					} else {
+						rounded(b,r,BUTTON_RADIUS,BUTTON)
+					}
+					b_label(b,gran_labels[gi],r,r,11,INK if sel else DIM,.Center)
+				}
+			}
+		}
+		group_prev := toolbar_slot(l.w,.Group_Prev)
+		group := toolbar_slot(l.w,.Group)
+		rounded(b,abs_to_screen(b,{group_prev.x,group_prev.y,group_prev.w+group.w,group.h}),BUTTON_RADIUS,BUTTON)
+		panel_text(b,"‹",group_prev,15,DIM,.Center)
+		panel_text(b,group_title(b),{group.x+4,group.y,group.w-28,28},13,INK,.Center)
+		panel_text(b,"›",{group.x+group.w-24,group.y,24,28},15,DIM,.Center)
+		sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0,b.st.focus==dst.Focus{.Provider,0})
+		for key, j in b.src.catalog {
+			i := i64(j)+1
+			id := reg_id(b,.Provider,.Cost,i-1,key)
+			sidebar_button(b,dst.provider_slot(l,i),id,key,b.st.provider==i,b.st.focus==dst.Focus{.Provider,i},j)
+		}
 	}
 	x, w := l.left-16, l.cw+32
-	if !compact {glass_panel(b,{x,14,w,46})}
+	if !compact || folded {glass_panel(b,{x,14,w,46})}
+	if folded {
+		toggle_slot := toolbar_slot(l.w,.Sidebar_Toggle,true)
+		rounded(b,abs_to_screen(b,toggle_slot),BUTTON_RADIUS,BUTTON)
+		panel_text(b,"»",toggle_slot,15,INK,.Center)
+	}
 	first := b.src.dates[DAYS-int(dst.days_in_range(b.st.range))]
 	last := b.src.dates[DAYS-1]
-	if compact && b.src.history_days > 0 {panel_text(b,fmts(b,"%02d/%02d–%02d/%02d",first.month,first.day,last.month,last.day),{94,25,l.w-190,30},11,DIM)}
-	if !compact {
+	if compact && !folded && b.src.history_days > 0 {panel_text(b,fmts(b,"%02d/%02d–%02d/%02d",first.month,first.day,last.month,last.day),{94,25,l.w-190,30},11,DIM)}
+	if !compact || folded {
 		prefix: string
 		if b.st.range == .Today && b.src.history_days == 1 {
 			prefix = fmts(b,"Yesterday  ·  %02d/%02d UTC  ·  ",last.month,last.day)
@@ -165,7 +179,9 @@ compose_sidebar :: proc(b: ^Builder) {
 		} else {
 			prefix = fmts(b,"%s  ·  %02d/%02d – %02d/%02d UTC  ·  ",names[int(b.st.range)],first.month,first.day,last.month,last.day)
 		}
-		panel_text(b,join_temp(b, prefix, filter),{l.left,14,l.cw-74,46},13,DIM)
+		hx := l.left + 32 if folded else l.left
+		hw := l.cw - 106 if folded else l.cw - 74
+		panel_text(b,join_temp(b, prefix, filter),{hx,14,hw,46},13,DIM)
 	}
 	for action in ([2]Toolbar{.Settings,.Refresh}) {
 		slot := toolbar_slot(l.w,action)

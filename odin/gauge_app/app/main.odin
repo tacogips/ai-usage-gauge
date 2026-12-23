@@ -774,7 +774,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			_ = do_step(c,gauge.Event{kind=.Refresh})
 		}
 		switch v.toolbar {
-		case .None, .Group, .Group_Prev, .Previous, .Next, .Latest, .Yesterday, .Gran_15m, .Gran_1h, .Gran_6h, .Gran_Day:
+		case .None, .Group, .Group_Prev, .Previous, .Next, .Latest, .Yesterday, .Gran_15m, .Gran_1h, .Gran_6h, .Gran_Day, .Sidebar_Toggle:
 		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
 		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh}, v)
 		}

@@ -792,6 +792,8 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 					case .Yesterday:
 						_ = ds.select_range(&a.sc, .Today)
 						a.mb.toolbar = .Yesterday
+					case .Sidebar_Toggle:
+						if ds.toggle_sidebar(&a.sc) == .None { a.mb.changed = true }
 					case .None,.Settings,.Refresh,.Group,.Group_Prev,.Latest,.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day:
 						a.mb.toolbar = hit
 					}
