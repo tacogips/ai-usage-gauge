@@ -61,7 +61,7 @@ stat_regular_nofollow :: proc(path: string, anchor: ^ob.Anchor, a: mem.Allocator
 
 @(private = "file")
 collect_jsonl_recursive :: proc(dir: string, provider: ob.Provider, depth: int, anchor: ^ob.Anchor, out: ^[dynamic]Discovered_File, a: mem.Allocator) {
-	if depth <= 0 || len(out) >= 2048 { return }
+	if depth <= 0 || len(out) >= 16384 { return }
 	entries, rerr := os.read_all_directory_by_path(dir, a)
 	if rerr != nil { return }
 	defer os.file_info_slice_delete(entries, a)
@@ -92,18 +92,20 @@ collect_agy_brain :: proc(brain_dir: string, anchor: ^ob.Anchor, out: ^[dynamic]
 	defer os.file_info_slice_delete(entries, a)
 	for fi in entries {
 		if fi.type != .Directory || len(fi.name) != 36 { continue }
-		full, jerr := strings.concatenate({brain_dir, "/", fi.name, "/.system_generated/logs/transcript.jsonl"}, a)
-		if jerr != nil { continue }
-		conv, cok := ob.conversation_of(full, a)
-		if cok { delete(conv, a) }
-		if cok {
-			if mtime, ok := stat_regular_nofollow(full, anchor, a); ok {
-				if _, aerr := append(out, Discovered_File{path = full, provider = .Antigravity, mtime = mtime}); aerr == nil {
-					continue
+		for fname in ([2]string{"transcript.jsonl", "transcript_full.jsonl"}) {
+			full, jerr := strings.concatenate({brain_dir, "/", fi.name, "/.system_generated/logs/", fname}, a)
+			if jerr != nil { continue }
+			conv, cok := ob.conversation_of(full, a)
+			if cok { delete(conv, a) }
+			if cok {
+				if mtime, ok := stat_regular_nofollow(full, anchor, a); ok {
+					if _, aerr := append(out, Discovered_File{path = full, provider = .Antigravity, mtime = mtime}); aerr == nil {
+						break
+					}
 				}
 			}
+			delete(full, a)
 		}
-		delete(full, a)
 	}
 }
 

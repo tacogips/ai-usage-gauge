@@ -465,7 +465,7 @@ token_quality_acceptable :: proc(s: snap.Summary) -> bool {
 	non_oversized_defects :: snap.Reason_Stale | snap.Reason_MissingInput |
 		snap.Reason_NotAdmitted | snap.Reason_IncompleteCoverage |
 		snap.Reason_Malformed | snap.Reason_MissingContext |
-		snap.Reason_Pending | snap.Reason_Discarding
+		snap.Reason_Pending
 	return (s.reasons & non_oversized_defects) == 0
 }
 
@@ -615,7 +615,7 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	defer delete(locs)
 	for f in cfg.files {
 		if !source_enabled(job.enabled_mask, f.source) { continue }
-		loc := S.Location{path = f.path, source = f.source}
+		loc := S.Location{path = f.path, source = f.source, append_only_eligible = true}
 		if f.source == .Antigravity { loc.conversation = f.conversation }
 		if append(&locs, loc) == 0 {
 			return fail_result(job, .Allocation, 4, "Out of memory; retry")

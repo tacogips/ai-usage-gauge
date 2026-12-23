@@ -215,6 +215,7 @@ Limits_Worker :: struct {
 	result:     Limits_Result,
 	cache_stat: Limits_Stat,
 	cache_obs:  Limits_Result,
+	fetch:      Limits_Fetch_State,
 	ctx:        ^Ctx,
 }
 
@@ -283,11 +284,26 @@ limits_worker_loop :: proc(data: rawptr) {
 		res := limits_read_cached(lw)
 
 		sync.lock(&lw.mutex)
-		lw.running = false
 		if !lw.shutdown {
 			lw.result = res
 			lw.has_result = true
 		}
+		sync.unlock(&lw.mutex)
+
+		if lw.ctx != nil && lw.ctx.automatic {
+			if limits_fetch_due(lw) {
+				fresh := limits_read_cached(lw)
+				sync.lock(&lw.mutex)
+				if !lw.shutdown {
+					lw.result = fresh
+					lw.has_result = true
+				}
+				sync.unlock(&lw.mutex)
+			}
+		}
+
+		sync.lock(&lw.mutex)
+		lw.running = false
 		sync.unlock(&lw.mutex)
 	}
 }
