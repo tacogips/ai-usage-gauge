@@ -104,7 +104,7 @@ default_filter :: proc() -> ra.Filter_State {
 }
 
 valid_filter :: proc(f: ra.Filter_State) -> bool {
-	return f.valid && u8(f.grouping) < 3 && f.range < 3 && u8(f.granularity) < 4
+	return f.valid && u8(f.grouping) < 5 && f.range < 3 && u8(f.granularity) < 4
 }
 
 encode_filter :: proc(f: ra.Filter_State) -> (rec: Filter_Record, ok: bool) {
@@ -115,7 +115,7 @@ encode_filter :: proc(f: ra.Filter_State) -> (rec: Filter_Record, ok: bool) {
 
 decode_filter :: proc(buf: []u8) -> (f: ra.Filter_State, ok: bool) {
 	if len(buf) != size_of(Filter_Record) { return {}, false }
-	if buf[0] != FILTER_VERSION || buf[1] >= 3 || buf[2] >= 3 || buf[3] >= 4 || buf[4] > 1 { return {}, false }
+	if buf[0] != FILTER_VERSION || buf[1] >= 5 || buf[2] >= 3 || buf[3] >= 4 || buf[4] > 1 { return {}, false }
 	return ra.Filter_State{
 		valid          = true,
 		grouping       = ds.Grouping(buf[1]),

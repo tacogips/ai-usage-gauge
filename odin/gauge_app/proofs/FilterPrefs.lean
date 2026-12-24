@@ -9,7 +9,7 @@ namespace GaugeFilterPrefs
 def FILTER_VERSION : Nat := 1
 
 structure FilterPrefs where
-  grouping      : Nat  -- 0 = Agents, 1 = Models, 2 = Machines
+  grouping      : Nat  -- 0 = Agents, 1 = Models, 2 = Machines, 3 = Directories, 4 = Efforts
   range         : Nat  -- 0 = Today, 1 = Days7, 2 = Days30
   granularity   : Nat  -- 0 = Daily, 1 = Min15, 2 = Hourly, 3 = Hour6
   sidebarFolded : Bool
@@ -19,7 +19,7 @@ def defaultPrefs : FilterPrefs :=
   { grouping := 0, range := 1, granularity := 0, sidebarFolded := false }
 
 def valid (f : FilterPrefs) : Bool :=
-  decide (f.grouping < 3 ∧ f.range < 3 ∧ f.granularity < 4)
+  decide (f.grouping < 5 ∧ f.range < 3 ∧ f.granularity < 4)
 
 def encode (f : FilterPrefs) : Option (List Nat) :=
   if valid f then
@@ -30,7 +30,7 @@ def encode (f : FilterPrefs) : Option (List Nat) :=
 def decode (bytes : List Nat) : Option FilterPrefs :=
   match bytes with
   | [v, g, r, gr, sf] =>
-    if v == FILTER_VERSION && g < 3 && r < 3 && gr < 4 && sf <= 1 then
+    if v == FILTER_VERSION && g < 5 && r < 3 && gr < 4 && sf <= 1 then
       some { grouping := g, range := r, granularity := gr, sidebarFolded := sf == 1 }
     else
       none
@@ -95,9 +95,9 @@ theorem decode_rejects_bad_version (v g r gr sf : Nat) (hv : v ≠ FILTER_VERSIO
   simp [decode, hv]
 
 -- 7. Out-of-range grouping, range, granularity, or sidebarFolded is always rejected.
-theorem decode_rejects_bad_grouping (g r gr sf : Nat) (h : g ≥ 3) :
+theorem decode_rejects_bad_grouping (g r gr sf : Nat) (h : g ≥ 5) :
     decode [FILTER_VERSION, g, r, gr, sf] = none := by
-  have hng : ¬(g < 3) := Nat.not_lt.mpr h
+  have hng : ¬(g < 5) := Nat.not_lt.mpr h
   simp [decode, hng]
 
 theorem decode_rejects_bad_range (g r gr sf : Nat) (h : r ≥ 3) :

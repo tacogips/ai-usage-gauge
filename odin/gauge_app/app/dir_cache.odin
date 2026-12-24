@@ -21,9 +21,9 @@ import S "../../usage_sources"
 import snap "../../usage_snapshot"
 import SW "../../usage_snapshot/windows"
 
-CACHE_MAGIC   :: u32(0x47554331) // "GUC1"
-CACHE_VERSION :: u32(1)
-CACHE_FILE    :: "usage-cache-v1.bin"
+CACHE_MAGIC   :: u32(0x47554332) // "GUC2"
+CACHE_VERSION :: u32(2)
+CACHE_FILE    :: "usage-cache-v2.bin"
 // Lookback window for directory walking: 37 days + 2 days buffer.
 CACHE_LOOKBACK_SECS :: i64(39 * 86400)
 
@@ -39,6 +39,8 @@ Cached_Bucket :: struct {
 	bucket_15m: i64,  // UTC 15-minute slot start (seconds)
 	source:     u8,   // 0=Claude, 1=Codex, 2=Antigravity
 	model_id:   u16,  // index into Dir_Cache.models
+	dir_id:     u16,  // index into Dir_Cache.dirs (0 = absent)
+	effort_id:  u16,  // index into Dir_Cache.efforts (0 = absent)
 	input:      u64,
 	output:     u64,
 	creation:   u64,
@@ -55,23 +57,74 @@ File_Entry :: struct {
 }
 
 Dir_Cache :: struct {
-	allocator:  mem.Allocator,
-	home:       string,
-	cache_path: string,
-	loaded:     bool,
-	dirty:      bool,
-	models:     [dynamic]string,
-	model_idx:  map[string]u16,
-	files:      map[u128]File_Entry, // keyed by (dev << 64) | ino
+	allocator:        mem.Allocator,
+	home:             string,
+	state_dir:        string,
+	cache_path:       string,
+	loaded:           bool,
+	dirty:            bool,
+	clear_req:        u32, // atomic flag set by UI thread to clear cache on next worker scan
+	last_remote_sync: i64,
+	models:           [dynamic]string,
+	model_idx:        map[string]u16,
+	dirs:             [dynamic]string, // index 0 = ""
+	dir_idx:          map[string]u16,
+	efforts:          [dynamic]string, // index 0 = ""
+	effort_idx:       map[string]u16,
+	files:            map[u128]File_Entry, // keyed by (dev << 64) | ino
 }
 
 dir_cache_init :: proc(dc: ^Dir_Cache, home, state_dir: string, a: mem.Allocator) {
 	dc.allocator = a
 	dc.home, _ = strings.clone(home, a)
+	dc.state_dir, _ = strings.clone(state_dir, a)
 	dc.cache_path = fmt.aprintf("%s/%s", state_dir, CACHE_FILE, allocator = a)
 	dc.models.allocator = a
 	dc.model_idx.allocator = a
+	dc.dirs.allocator = a
+	dc.dir_idx.allocator = a
+	dc.efforts.allocator = a
+	dc.effort_idx.allocator = a
 	dc.files.allocator = a
+	append(&dc.dirs, "")
+	dc.dir_idx[""] = 0
+	append(&dc.efforts, "")
+	dc.effort_idx[""] = 0
+}
+
+dir_cache_request_clear :: proc(dc: ^Dir_Cache) {
+	if dc == nil { return }
+	sync.atomic_store(&dc.clear_req, 1)
+}
+
+@(private = "file")
+dir_cache_reset_entries :: proc(dc: ^Dir_Cache) {
+	a := dc.allocator
+	for _, &fe in dc.files {
+		delete(fe.buckets)
+	}
+	clear(&dc.files)
+	for m in dc.models { delete(m, a) }
+	clear(&dc.models)
+	clear(&dc.model_idx)
+	for d, i in dc.dirs { if i > 0 { delete(d, a) } }
+	clear(&dc.dirs)
+	clear(&dc.dir_idx)
+	append(&dc.dirs, "")
+	dc.dir_idx[""] = 0
+	for e, i in dc.efforts { if i > 0 { delete(e, a) } }
+	clear(&dc.efforts)
+	clear(&dc.effort_idx)
+	append(&dc.efforts, "")
+	dc.effort_idx[""] = 0
+	dc.loaded = true
+	dc.dirty = true
+	if len(dc.cache_path) > 0 {
+		if cpath, err := strings.clone_to_cstring(dc.cache_path, a); err == nil {
+			_ = p.unlink(cpath)
+			delete(cpath, a)
+		}
+	}
 }
 
 dir_cache_destroy :: proc(dc: ^Dir_Cache) {
@@ -86,7 +139,14 @@ dir_cache_destroy :: proc(dc: ^Dir_Cache) {
 	}
 	delete(dc.models)
 	delete(dc.model_idx)
+	for d, i in dc.dirs { if i > 0 { delete(d, a) } }
+	delete(dc.dirs)
+	delete(dc.dir_idx)
+	for e, i in dc.efforts { if i > 0 { delete(e, a) } }
+	delete(dc.efforts)
+	delete(dc.effort_idx)
 	if len(dc.home) > 0 { delete(dc.home, a) }
+	if len(dc.state_dir) > 0 { delete(dc.state_dir, a) }
 	if len(dc.cache_path) > 0 { delete(dc.cache_path, a) }
 	dc^ = {}
 }
@@ -106,6 +166,58 @@ intern_model :: proc(dc: ^Dir_Cache, name: string) -> (u16, bool) {
 	append(&dc.models, cloned)
 	dc.model_idx[cloned] = id
 	return id, true
+}
+
+// Shorten a full filesystem path to its last two non-empty segments (e.g.,
+// "/Users/taco/gits/tacogips/ai-usage-gauge" -> "tacogips/ai-usage-gauge")
+// for clean sidebar display and compact caching.
+@(private = "file")
+shorten_directory :: proc(raw: string) -> string {
+	s := strings.trim_space(raw)
+	for len(s) > 1 && s[len(s) - 1] == '/' { s = s[:len(s) - 1] }
+	if len(s) == 0 { return "" }
+	slashes := 0
+	start := 0
+	for i := len(s) - 1; i >= 0; i -= 1 {
+		if s[i] == '/' {
+			slashes += 1
+			if slashes == 2 {
+				start = i + 1
+				break
+			}
+		}
+	}
+	out := s[start:]
+	if len(out) > 120 { out = out[len(out) - 120:] }
+	return out
+}
+
+@(private = "file")
+intern_dir :: proc(dc: ^Dir_Cache, raw: string) -> u16 {
+	name := shorten_directory(raw)
+	if len(name) == 0 { return 0 }
+	if id, ok := dc.dir_idx[name]; ok { return id }
+	if len(dc.dirs) >= int(max(u16)) { return 0 }
+	cloned, err := strings.clone(name, dc.allocator)
+	if err != nil { return 0 }
+	id := u16(len(dc.dirs))
+	append(&dc.dirs, cloned)
+	dc.dir_idx[cloned] = id
+	return id
+}
+
+@(private = "file")
+intern_effort :: proc(dc: ^Dir_Cache, raw: string) -> u16 {
+	name := strings.trim_space(raw)
+	if len(name) == 0 || len(name) > int(gauge.IDENTITY_EFFORT_BYTES) { return 0 }
+	if id, ok := dc.effort_idx[name]; ok { return id }
+	if len(dc.efforts) >= int(max(u16)) { return 0 }
+	cloned, err := strings.clone(name, dc.allocator)
+	if err != nil { return 0 }
+	id := u16(len(dc.efforts))
+	append(&dc.efforts, cloned)
+	dc.effort_idx[cloned] = id
+	return id
 }
 
 @(private = "file")
@@ -161,9 +273,11 @@ dir_cache_load :: proc(dc: ^Dir_Cache) {
 	magic, ok1 := buf_get(data, &pos, u32)
 	ver, ok2 := buf_get(data, &pos, u32)
 	m_count, ok3 := buf_get(data, &pos, u32)
+	d_count, okd := buf_get(data, &pos, u32)
+	e_count, oke := buf_get(data, &pos, u32)
 	f_count, ok4 := buf_get(data, &pos, u32)
-	if !ok1 || !ok2 || !ok3 || !ok4 || magic != CACHE_MAGIC || ver != CACHE_VERSION { return }
-	if m_count > 65535 || f_count > 500_000 { return }
+	if !ok1 || !ok2 || !ok3 || !okd || !oke || !ok4 || magic != CACHE_MAGIC || ver != CACHE_VERSION { return }
+	if m_count > 65535 || d_count > 65535 || e_count > 65535 || f_count > 500_000 { return }
 
 	for _ in 0 ..< m_count {
 		slen, ok := buf_get(data, &pos, u16)
@@ -171,6 +285,20 @@ dir_cache_load :: proc(dc: ^Dir_Cache) {
 		name := string(data[pos : pos + int(slen)])
 		pos += int(slen)
 		if _, iok := intern_model(dc, name); !iok { return }
+	}
+	for i in 0 ..< d_count {
+		slen, ok := buf_get(data, &pos, u16)
+		if !ok || pos + int(slen) > len(data) { return }
+		name := string(data[pos : pos + int(slen)])
+		pos += int(slen)
+		if i > 0 { _ = intern_dir(dc, name) }
+	}
+	for i in 0 ..< e_count {
+		slen, ok := buf_get(data, &pos, u16)
+		if !ok || pos + int(slen) > len(data) { return }
+		name := string(data[pos : pos + int(slen)])
+		pos += int(slen)
+		if i > 0 { _ = intern_effort(dc, name) }
 	}
 
 	for _ in 0 ..< f_count {
@@ -213,11 +341,23 @@ dir_cache_save :: proc(dc: ^Dir_Cache) {
 	buf_put(&buf, CACHE_MAGIC)
 	buf_put(&buf, CACHE_VERSION)
 	buf_put(&buf, u32(len(dc.models)))
+	buf_put(&buf, u32(len(dc.dirs)))
+	buf_put(&buf, u32(len(dc.efforts)))
 	buf_put(&buf, u32(len(dc.files)))
 	for m in dc.models {
 		slen := u16(min(len(m), int(max(u16))))
 		buf_put(&buf, slen)
 		append(&buf, ..transmute([]u8)m[:slen])
+	}
+	for d in dc.dirs {
+		slen := u16(min(len(d), int(max(u16))))
+		buf_put(&buf, slen)
+		append(&buf, ..transmute([]u8)d[:slen])
+	}
+	for e in dc.efforts {
+		slen := u16(min(len(e), int(max(u16))))
+		buf_put(&buf, slen)
+		append(&buf, ..transmute([]u8)e[:slen])
 	}
 	for _, &fe in dc.files {
 		buf_put(&buf, fe.key)
@@ -260,9 +400,10 @@ dir_cache_save :: proc(dc: ^Dir_Cache) {
 
 @(private = "file")
 Walk_File :: struct {
-	path:   string,
-	source: S.Source,
-	key:    File_Key,
+	path:    string,
+	machine: string, // "local" or remote machine name
+	source:  S.Source,
+	key:     File_Key,
 }
 
 @(private = "file")
@@ -274,6 +415,7 @@ walk_jsonl_dir :: proc(
 	stop: ^u32,
 	out: ^[dynamic]Walk_File,
 	a: mem.Allocator,
+	machine: string = gauge.MACHINE,
 ) {
 	if depth < 0 || (stop != nil && sync.atomic_load(stop) != 0) { return }
 	entries, err := os.read_all_directory_by_path(dir, a)
@@ -285,7 +427,7 @@ walk_jsonl_dir :: proc(
 		if len(fi.name) == 0 || (fi.name[0] == '.' && !(src == .Antigravity && fi.name == ".system_generated")) { continue }
 		if fi.type == .Directory {
 			if depth > 0 {
-				walk_jsonl_dir(fi.fullpath, src, depth - 1, min_mtime, stop, out, a)
+				walk_jsonl_dir(fi.fullpath, src, depth - 1, min_mtime, stop, out, a, machine)
 			}
 			continue
 		}
@@ -305,9 +447,10 @@ walk_jsonl_dir :: proc(
 		cloned, perr := strings.clone(fi.fullpath, a)
 		if perr != nil { continue }
 		append(out, Walk_File{
-			path   = cloned,
-			source = src,
-			key    = File_Key{
+			path    = cloned,
+			machine = machine,
+			source  = src,
+			key     = File_Key{
 				dev        = u64(st.st_dev),
 				ino        = u64(st.st_ino),
 				size       = i64(st.st_size),
@@ -337,9 +480,18 @@ walk_agy_dirs :: proc(home: string, min_mtime: i64, stop: ^u32, out: ^[dynamic]W
 // ---- Per-file Streaming Parse -> 15m Buckets --------------------------------
 
 @(private = "file")
+Bucket_Key :: struct {
+	bucket_15m: i64,
+	source:     u8,
+	model_id:   u16,
+	dir_id:     u16,
+	effort_id:  u16,
+}
+
+@(private = "file")
 Emit_Ctx :: struct {
 	dc:      ^Dir_Cache,
-	buckets: ^map[u128]Cached_Bucket, // keyed by (bucket_15m << 24) | (source << 16) | model_id
+	buckets: ^map[Bucket_Key]Cached_Bucket,
 	scratch: mem.Allocator,
 }
 
@@ -348,6 +500,8 @@ on_stream_event :: proc(raw: rawptr, ev: S.Stream_Event) {
 	ec := (^Emit_Ctx)(raw)
 	mid, ok := intern_model(ec.dc, ev.model)
 	if !ok { return }
+	did := intern_dir(ec.dc, ev.directory)
+	eid := intern_effort(ec.dc, ev.effort)
 	priced, perr := snap.price_event(
 		ev.source, ev.model, ev.timestamp_secs,
 		ev.input, ev.output, ev.cache_creation, ev.cache_read, ev.cache_5m, ev.cache_1h,
@@ -355,7 +509,7 @@ on_stream_event :: proc(raw: rawptr, ev: S.Stream_Event) {
 	)
 	cost_pico := decimal_to_pico(priced.cost) if (perr == .None && !priced.unpriced) else 0
 	b15 := SW.floor_div_i64(ev.timestamp_secs, 900) * 900
-	k := (u128(u64(b15)) << 24) | (u128(u8(ev.source)) << 16) | u128(mid)
+	k := Bucket_Key{bucket_15m = b15, source = u8(ev.source), model_id = mid, dir_id = did, effort_id = eid}
 	if cur, exists := &ec.buckets^[k]; exists {
 		cur.input += ev.input
 		cur.output += ev.output
@@ -367,6 +521,8 @@ on_stream_event :: proc(raw: rawptr, ev: S.Stream_Event) {
 			bucket_15m = b15,
 			source     = u8(ev.source),
 			model_id   = mid,
+			dir_id     = did,
+			effort_id  = eid,
 			input      = ev.input,
 			output     = ev.output,
 			creation   = ev.cache_creation,
@@ -388,9 +544,12 @@ source_agent_name :: proc(src: u8) -> string {
 
 @(private = "file")
 Agg_Key :: struct {
-	slot:     i64, // date_ordinal (daily) or local_bucket_15m (subday)
-	source:   u8,
-	model_id: u16,
+	slot:       i64, // date_ordinal (daily) or local_bucket_15m (subday)
+	machine_id: u16, // index into machine_names (0 = "local")
+	source:     u8,
+	model_id:   u16,
+	dir_id:     u16,
+	effort_id:  u16,
 }
 
 @(private = "file")
@@ -422,6 +581,9 @@ dir_cache_worker_scan :: proc(
 	dc := (^Dir_Cache)(raw)
 	if dc == nil || len(dc.home) == 0 { return false, false }
 
+	if sync.atomic_exchange(&dc.clear_req, 0) != 0 {
+		dir_cache_reset_entries(dc)
+	}
 	dir_cache_load(dc)
 
 	a := dc.allocator
@@ -454,10 +616,39 @@ dir_cache_worker_scan :: proc(
 	if job.enabled_mask & gauge.SRC_AGY_BIT != 0 {
 		walk_agy_dirs(dc.home, min_mtime, stop, &files, scratch)
 	}
+
+	// Optional remote SSH machines (`machines-v1.json` or `~/.local/ai-usage-gauge/machines.json`).
+	machine_names: [dynamic]string
+	machine_names.allocator = scratch
+	machine_idx: map[string]u16
+	machine_idx.allocator = scratch
+	append(&machine_names, gauge.MACHINE)
+	machine_idx[gauge.MACHINE] = 0
+
+	remotes := load_remote_machines(dc.home, dc.state_dir, scratch)
+	if len(remotes) > 0 {
+		sync_remote_machines_if_due(remotes[:], dc.state_dir, &dc.last_remote_sync, stop, scratch)
+		for rm in remotes {
+			if _, okm := machine_idx[rm.name]; !okm && len(machine_names) < int(max(u16)) {
+				machine_idx[rm.name] = u16(len(machine_names))
+				append(&machine_names, rm.name)
+			}
+			if job.enabled_mask & gauge.SRC_CLAUDE_BIT != 0 {
+				if croot := fmt.aprintf("%s/remote-cache/%s/claude", dc.state_dir, rm.id, allocator = scratch); len(croot) > 0 {
+					walk_jsonl_dir(croot, .Claude, 4, min_mtime, stop, &files, scratch, rm.name)
+				}
+			}
+			if job.enabled_mask & gauge.SRC_CODEX_BIT != 0 {
+				if xroot := fmt.aprintf("%s/remote-cache/%s/codex", dc.state_dir, rm.id, allocator = scratch); len(xroot) > 0 {
+					walk_jsonl_dir(xroot, .Codex, 4, min_mtime, stop, &files, scratch, rm.name)
+				}
+			}
+		}
+	}
 	if stop != nil && sync.atomic_load(stop) != 0 { return false, true }
 
 	// Update cache for any new or modified file.
-	bmap: map[u128]Cached_Bucket
+	bmap: map[Bucket_Key]Cached_Bucket
 	bmap.allocator = scratch
 	for wf in files {
 		if stop != nil && sync.atomic_load(stop) != 0 { return false, true }
@@ -502,12 +693,12 @@ dir_cache_worker_scan :: proc(
 	subday_map: map[Agg_Key]Agg_Val
 	subday_map.allocator = scratch
 
-	// Active cycle bounds in local ordinals (Daily = today_ord; Weekly = Monday..Sunday of today_ord).
-	dow := SW.floor_div_i64(today_ord + 3, 7) // 1970-01-01 was Thursday (+3 -> Monday=0)
-	_ = dow
+	// Active cycle bounds: CustomHours uses rolling [now - N*3600, now];
+	// Daily = today_ord; Weekly = Monday..Sunday of today_ord.
 	week_start_ord := today_ord - (((today_ord + 3) % 7 + 7) % 7)
 	active_start_ord := today_ord if job.cycle == .Daily else week_start_ord
 	active_end_ord := today_ord if job.cycle == .Daily else (week_start_ord + 6)
+	custom_cutoff := now_secs - i64(job.custom_cycle_hours) * 3600 if job.custom_cycle_hours > 0 else 0
 	active_cost_pico: u128
 	active_has_events := false
 
@@ -521,15 +712,21 @@ dir_cache_worker_scan :: proc(
 				best_quota = fe.quota
 			}
 		}
+		mach_id := machine_idx[wf.machine] if len(wf.machine) > 0 else 0
 		for b in fe.buckets {
 			local_secs := b.bucket_15m + tz_secs
 			ord := SW.floor_div_i64(local_secs, SW.SECONDS_PER_DAY)
-			if ord >= active_start_ord && ord <= active_end_ord {
+			if job.custom_cycle_hours > 0 {
+				if b.bucket_15m >= custom_cutoff && b.bucket_15m <= now_secs {
+					active_cost_pico += b.cost_pico
+					active_has_events = true
+				}
+			} else if ord >= active_start_ord && ord <= active_end_ord {
 				active_cost_pico += b.cost_pico
 				active_has_events = true
 			}
 			if ord >= first_ord && ord <= last_ord {
-				dk := Agg_Key{slot = ord, source = b.source, model_id = b.model_id}
+				dk := Agg_Key{slot = ord, machine_id = mach_id, source = b.source, model_id = b.model_id, dir_id = b.dir_id, effort_id = b.effort_id}
 				if cur, okd := &daily_map[dk]; okd {
 					cur.input += b.input
 					cur.output += b.output
@@ -541,7 +738,7 @@ dir_cache_worker_scan :: proc(
 				}
 			}
 			if ord >= subday_first_ord && ord <= last_ord {
-				sk := Agg_Key{slot = local_secs, source = b.source, model_id = b.model_id}
+				sk := Agg_Key{slot = local_secs, machine_id = mach_id, source = b.source, model_id = b.model_id, dir_id = b.dir_id, effort_id = b.effort_id}
 				if cur, oks := &subday_map[sk]; oks {
 					cur.input += b.input
 					cur.output += b.output
@@ -568,7 +765,56 @@ dir_cache_worker_scan :: proc(
 	proj.spend = pico_to_decimal(active_cost_pico)
 	_ = active_has_events
 
-	// Sort daily cells by (ordinal, source, model_id) and pack into proj.cells.
+	// Conservation-preserving overflow folding if (day, source, model, dir, effort)
+	// exceeds MAX_CELLS: first fold directories outside top 12 into 0, then fold
+	// efforts into 0 if still over limit, so exact totals are never dropped.
+	fold_map_to_limit :: proc(m: ^map[Agg_Key]Agg_Val, limit: int, scratch: mem.Allocator) {
+		if len(m^) <= limit { return }
+		Dir_Cost :: struct { id: u16, cost: u128 }
+		dir_totals: map[u16]u128
+		dir_totals.allocator = scratch
+		for k, v in m^ {
+			if k.dir_id != 0 { dir_totals[k.dir_id] = dir_totals[k.dir_id] + v.cost_pico }
+		}
+		dlist: [dynamic]Dir_Cost
+		dlist.allocator = scratch
+		for id, c in dir_totals { append(&dlist, Dir_Cost{id, c}) }
+		slice.sort_by(dlist[:], proc(a, b: Dir_Cost) -> bool { return a.cost > b.cost })
+		keep_dir: map[u16]bool
+		keep_dir.allocator = scratch
+		for i in 0 ..< min(len(dlist), 12) { keep_dir[dlist[i].id] = true }
+
+		folded: map[Agg_Key]Agg_Val
+		folded.allocator = scratch
+		for k, v in m^ {
+			nk := k
+			if nk.dir_id != 0 && !keep_dir[nk.dir_id] { nk.dir_id = 0 }
+			if cur, okf := &folded[nk]; okf {
+				cur.input += v.input; cur.output += v.output; cur.creation += v.creation; cur.read += v.read; cur.cost_pico += v.cost_pico
+			} else {
+				folded[nk] = v
+			}
+		}
+		m^ = folded
+		if len(m^) <= limit { return }
+
+		folded2: map[Agg_Key]Agg_Val
+		folded2.allocator = scratch
+		for k, v in m^ {
+			nk := Agg_Key{slot = k.slot, machine_id = k.machine_id, source = k.source, model_id = k.model_id, dir_id = 0, effort_id = 0}
+			if cur, okf := &folded2[nk]; okf {
+				cur.input += v.input; cur.output += v.output; cur.creation += v.creation; cur.read += v.read; cur.cost_pico += v.cost_pico
+			} else {
+				folded2[nk] = v
+			}
+		}
+		m^ = folded2
+	}
+
+	fold_map_to_limit(&daily_map, gauge.MAX_CELLS, scratch)
+	fold_map_to_limit(&subday_map, gauge.MAX_SUBDAY_CELLS, scratch)
+
+	// Sort daily cells by (ordinal, source, model_id, dir_id, effort_id) and pack into proj.cells.
 	daily_list: [dynamic]Cell_Sort_Item
 	daily_list.allocator = scratch
 	reserve(&daily_list, len(daily_map))
@@ -576,18 +822,27 @@ dir_cache_worker_scan :: proc(
 	slice.sort_by(daily_list[:], proc(a, b: Cell_Sort_Item) -> bool {
 		if a.key.slot != b.key.slot { return a.key.slot < b.key.slot }
 		if a.key.source != b.key.source { return a.key.source < b.key.source }
-		return a.key.model_id < b.key.model_id
+		if a.key.model_id != b.key.model_id { return a.key.model_id < b.key.model_id }
+		if a.key.dir_id != b.key.dir_id { return a.key.dir_id < b.key.dir_id }
+		return a.key.effort_id < b.key.effort_id
 	})
 
 	for item in daily_list {
 		if proj.cell_count >= gauge.MAX_CELLS { break }
+		mach := machine_names[item.key.machine_id] if int(item.key.machine_id) < len(machine_names) else gauge.MACHINE
 		mname := dc.models[item.key.model_id] if int(item.key.model_id) < len(dc.models) else "unknown"
-		key_spans, okk := gauge.pack_identity(proj, gauge.MACHINE, source_agent_name(item.key.source), mname)
+		key_spans, okk := gauge.pack_identity(proj, mach, source_agent_name(item.key.source), mname)
 		if !okk { break }
+		dname := dc.dirs[item.key.dir_id] if int(item.key.dir_id) < len(dc.dirs) else ""
+		ename := dc.efforts[item.key.effort_id] if int(item.key.effort_id) < len(dc.efforts) else ""
+		dspan, _ := gauge.pack_optional_span(proj, dname, gauge.IDENTITY_DIR_BYTES, false)
+		espan, _ := gauge.pack_optional_span(proj, ename, gauge.IDENTITY_EFFORT_BYTES, true)
 		tot := item.val.input + item.val.output + item.val.creation + item.val.read
 		proj.cells[proj.cell_count] = gauge.Cell{
 			date_ordinal = item.key.slot,
 			key          = key_spans,
+			dir_span     = dspan,
+			effort_span  = espan,
 			cost         = pico_to_decimal(item.val.cost_pico),
 			input        = item.val.input,
 			output       = item.val.output,
@@ -598,7 +853,7 @@ dir_cache_worker_scan :: proc(
 		proj.cell_count += 1
 	}
 
-	// Sort subday cells by (local_bucket_15m, source, model_id) and pack into proj.subday_cells.
+	// Sort subday cells by (local_bucket_15m, source, model_id, dir_id, effort_id) and pack into proj.subday_cells.
 	sub_list: [dynamic]Cell_Sort_Item
 	sub_list.allocator = scratch
 	reserve(&sub_list, len(subday_map))
@@ -606,18 +861,27 @@ dir_cache_worker_scan :: proc(
 	slice.sort_by(sub_list[:], proc(a, b: Cell_Sort_Item) -> bool {
 		if a.key.slot != b.key.slot { return a.key.slot < b.key.slot }
 		if a.key.source != b.key.source { return a.key.source < b.key.source }
-		return a.key.model_id < b.key.model_id
+		if a.key.model_id != b.key.model_id { return a.key.model_id < b.key.model_id }
+		if a.key.dir_id != b.key.dir_id { return a.key.dir_id < b.key.dir_id }
+		return a.key.effort_id < b.key.effort_id
 	})
 
 	for item in sub_list {
 		if proj.subday_count >= gauge.MAX_SUBDAY_CELLS { break }
+		mach := machine_names[item.key.machine_id] if int(item.key.machine_id) < len(machine_names) else gauge.MACHINE
 		mname := dc.models[item.key.model_id] if int(item.key.model_id) < len(dc.models) else "unknown"
-		key_spans, okk := gauge.pack_identity(proj, gauge.MACHINE, source_agent_name(item.key.source), mname)
+		key_spans, okk := gauge.pack_identity(proj, mach, source_agent_name(item.key.source), mname)
 		if !okk { break }
+		dname := dc.dirs[item.key.dir_id] if int(item.key.dir_id) < len(dc.dirs) else ""
+		ename := dc.efforts[item.key.effort_id] if int(item.key.effort_id) < len(dc.efforts) else ""
+		dspan, _ := gauge.pack_optional_span(proj, dname, gauge.IDENTITY_DIR_BYTES, false)
+		espan, _ := gauge.pack_optional_span(proj, ename, gauge.IDENTITY_EFFORT_BYTES, true)
 		tot := item.val.input + item.val.output + item.val.creation + item.val.read
 		proj.subday_cells[proj.subday_count] = gauge.Cell{
 			date_ordinal = item.key.slot,
 			key          = key_spans,
+			dir_span     = dspan,
+			effort_span  = espan,
 			cost         = pico_to_decimal(item.val.cost_pico),
 			input        = item.val.input,
 			output       = item.val.output,

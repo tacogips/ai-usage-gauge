@@ -227,7 +227,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			}
 			value = panel_text(p.interval_text[:],p.interval_len)
 		case .Cycle:
-			title,hint = "Reset cycle","Click to switch between daily and weekly."
+			title,hint = "Reset cycle","Daily, Weekly, or rolling Custom hours."
 			value = "Weekly   ⇄" if p.cycle_weekly else "Daily   ⇄"
 		case .Claude,.Codex,.Agy:
 			names := [3]string{"Claude","Codex","Antigravity"}
@@ -296,8 +296,17 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	if p.sources_available {
 		r := general_bounds(SOURCES_CHANGE,width,height)
 		add(labels[:],&n,"Change Sources…",r,12,ds.INK,6)
-		hint := SOURCES_HINT if width >= 570 else "Save quits Gauge."
-		add(labels[:],&n,hint,{l.x+120,r.top,r.left-l.x-126,r.height},10,ds.DIM,0)
+	}
+	if r := cache_clear_bounds(width, height, p.sources_available); r.width > 0 {
+		add(labels[:], &n, "Clear cache", r, 11, ds.INK, 10)
+	}
+	if r := cycle_custom_bounds(width, height); r.width > 0 {
+		digits: [16]u8
+		ctext := "Custom: Off"
+		if p.custom_cycle_hours > 0 {
+			ctext = copy_label_text(&buf[n], {"Roll: ", secs_text(&digits, p.custom_cycle_hours), "h"})
+		}
+		add(labels[:], &n, ctext, r, 12, ds.INK if p.custom_cycle_hours > 0 else ds.DIM, 8)
 	}
 	msg := "Apply saves budget, refresh, cycle, sources. Discard drops them. Toggles save at once."
 	if width < 570 {msg = "Apply saves these edits together. Discard drops them."}

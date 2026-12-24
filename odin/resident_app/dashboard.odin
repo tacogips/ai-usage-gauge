@@ -1015,8 +1015,8 @@ drain_group :: proc(a: ^Attempt) {
 	prev_group := a.grouping
 	prev_gran := a.granularity
 	#partial switch act {
-	case .Group:      a.grouping = ds.Grouping((int(prev_group) + 1) % 3)
-	case .Group_Prev: a.grouping = ds.Grouping((int(prev_group) + 2) % 3)
+	case .Group:      a.grouping = ds.Grouping((int(prev_group) + 1) % len(ds.Grouping))
+	case .Group_Prev: a.grouping = ds.Grouping((int(prev_group) + len(ds.Grouping) - 1) % len(ds.Grouping))
 	case .Gran_15m:   a.granularity = .Min15
 	case .Gran_1h:    a.granularity = .Hourly
 	case .Gran_6h:    a.granularity = .SixHour

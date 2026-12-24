@@ -83,6 +83,7 @@ Ctx :: struct {
 	last_order:      po.Order,
 	last_filter:     ra.Filter_State,
 	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled
+	custom_cycle_hours:  u32, // 0 = Daily/Weekly, >0 = rolling N-hour cycle
 	has_lock:        bool,
 	allocator:       mem.Allocator,
 	panel_attempt:   u64,
@@ -171,6 +172,7 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 		gauge.clear_stop(&c.worker)
 		job := eff.dispatch_job
 		job.history_days = c.history_days
+		job.custom_cycle_hours = c.custom_cycle_hours
 		// Automatic sessions re-verify the enabled selected files before any
 		// content is consumed; that recheck runs on the worker thread
 		// (c.worker.recheck), never here.
@@ -289,7 +291,13 @@ build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	// entry never names usage_windows (its snapshot twin shares the
 	// package name); gauge values convert field by field below.
 	tray := &b.snap.tray
-	tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
+	if c.custom_cycle_hours > 0 {
+		tray.cycle.kind = .CustomHours
+		tray.cycle.hours = c.custom_cycle_hours
+	} else {
+		tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
+		tray.cycle.hours = 0
+	}
 	hidden := disabled_source_chart_bits(c.configured_mask, s.settings.enabled_mask) |
 	          disabled_fetch_chart_bits(c.fetch_disabled_mask)
 	tray.pie_mask = gauge.normalize_pie_mask(s.settings.pie_mask &~ hidden)
@@ -430,6 +438,12 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 		r.total_tokens = cell.total_tokens
 		r.quality = .SessionEstimated if cell.estimated else .Timestamped
 		r.machine = gauge.identity_text(keys, cell.key[0])
+		if cell.dir_span.length > 0 {
+			r.directory = {present = true, value = gauge.identity_text(keys, cell.dir_span)}
+		}
+		if cell.effort_span.length > 0 {
+			r.effort = {present = true, value = gauge.identity_text(keys, cell.effort_span)}
+		}
 	}
 	for si in 0 ..< proj.subday_count {
 		cell := &proj.subday_cells[si]
@@ -446,6 +460,12 @@ fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 		r.total_tokens = cell.total_tokens
 		r.quality = .SessionEstimated if cell.estimated else .Timestamped
 		r.machine = gauge.identity_text(keys, cell.key[0])
+		if cell.dir_span.length > 0 {
+			r.directory = {present = true, value = gauge.identity_text(keys, cell.dir_span)}
+		}
+		if cell.effort_span.length > 0 {
+			r.effort = {present = true, value = gauge.identity_text(keys, cell.effort_span)}
+		}
 	}
 	b.days = days
 	b.offsets = offs
@@ -969,6 +989,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out.panel.show_cost = c.state.settings.show_cost
 	out.panel.sources_available = c.automatic
 	out.panel.fetch_disabled_mask = c.fetch_disabled_mask
+	out.panel.custom_cycle_hours = c.custom_cycle_hours
 	out.panel.refresh_secs = c.state.settings.refresh_secs
 	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
@@ -1323,6 +1344,7 @@ restore_and_seed :: proc(ctx: ^Ctx) -> bool {
 		ctx.prefs_blocked = st == .Unreadable
 	}
 	ctx.fetch_disabled_mask = read_fetch_mask(ctx.state_fd)
+	ctx.custom_cycle_hours = read_custom_cycle_hours(ctx.state_fd)
 	ctx.saved_ready = true
 	ctx.state = gauge.init_state(gauge.live_from_saved(ctx.saved,ctx.configured_mask,ctx.overrides))
 	sync_fetch_skip_mask(ctx)

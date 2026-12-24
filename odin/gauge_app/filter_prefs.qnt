@@ -3,7 +3,7 @@
 // and app restart across valid, missing, or failed-write disk states.
 module filter_prefs {
   type FilterPrefs = {
-    grouping: int,       // 0 = Agents, 1 = Models, 2 = Machines
+    grouping: int,       // 0 = Agents, 1 = Models, 2 = Machines, 3 = Directories, 4 = Efforts
     range: int,          // 0 = Today, 1 = Days7, 2 = Days30
     granularity: int,    // 0 = Daily, 1 = Min15, 2 = Hourly, 3 = Hour6
     sidebarFolded: bool
@@ -17,7 +17,7 @@ module filter_prefs {
   }
 
   pure def isValid(f: FilterPrefs): bool =
-    f.grouping >= 0 and f.grouping < 3 and
+    f.grouping >= 0 and f.grouping < 5 and
     f.range >= 0 and f.range < 3 and
     f.granularity >= 0 and f.granularity < 4
 
@@ -31,7 +31,7 @@ module filter_prefs {
   action init = {
     nondet present = oneOf(Set(false, true))
     nondet corrupt = oneOf(Set(false, true))
-    nondet g = oneOf(Set(0, 1, 2))
+    nondet g = oneOf(Set(0, 1, 2, 3, 4))
     nondet r = oneOf(Set(0, 1, 2))
     nondet gr = oneOf(Set(0, 1, 2, 3))
     nondet sf = oneOf(Set(false, true))
@@ -80,7 +80,7 @@ module filter_prefs {
   }
 
   action setGrouping = {
-    nondet g = oneOf(Set(0, 1, 2))
+    nondet g = oneOf(Set(0, 1, 2, 3, 4))
     nondet ok = oneOf(Set(false, true))
     applyEdit({ ...live, grouping: g }, ok)
   }

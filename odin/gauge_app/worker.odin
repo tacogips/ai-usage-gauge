@@ -456,6 +456,24 @@ pack_identity :: proc(p: ^Projection, machine, agent, model: string) -> (spans: 
 	return spans, true
 }
 
+// Intern an optional string (directory or effort) into `p.pool`, reusing any
+// matching span already present in `p.cells` to keep pool usage minimal.
+pack_optional_span :: proc(p: ^Projection, text: string, limit: u32, is_effort: bool) -> (span: Identity_Span, ok: bool) {
+	if len(text) == 0 { return {}, true }
+	if u32(len(text)) > limit { return {}, false }
+	for ci in 0 ..< p.cell_count {
+		sp := p.cells[ci].effort_span if is_effort else p.cells[ci].dir_span
+		if sp.length == u16(len(text)) && identity_text(p.pool[:], sp) == text {
+			return sp, true
+		}
+	}
+	if u32(len(text)) > IDENTITY_POOL_BYTES - p.used { return {}, false }
+	off := p.used
+	copy(p.pool[off : off + u32(len(text))], text)
+	p.used += u32(len(text))
+	return Identity_Span{offset = off, length = u16(len(text))}, true
+}
+
 // copy_projection copies only the active prefix of cells and identity pool.
 @(private)
 copy_projection :: proc(dst, src: ^Projection) {

@@ -11,7 +11,7 @@ import ra "../../resident_app"
 
 @(test)
 filter_prefs_roundtrip_all_valid :: proc(t: ^testing.T) {
-	for g in 0 ..< 3 {
+	for g in 0 ..< 5 {
 		for r in 0 ..< 3 {
 			for gr in 0 ..< 4 {
 				for sf in ([2]bool{false, true}) {
@@ -40,7 +40,7 @@ filter_prefs_rejects_malformed :: proc(t: ^testing.T) {
 		{1, 0, 1, 0},
 		{1, 0, 1, 0, 0, 0},
 		{2, 0, 1, 0, 0}, // bad version
-		{1, 3, 1, 0, 0}, // bad grouping
+		{1, 5, 1, 0, 0}, // bad grouping
 		{1, 0, 3, 0, 0}, // bad range
 		{1, 0, 1, 4, 0}, // bad granularity
 		{1, 0, 1, 0, 2}, // bad sidebar_folded

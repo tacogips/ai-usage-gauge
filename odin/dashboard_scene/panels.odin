@@ -86,7 +86,7 @@ compose_sidebar :: proc(b: ^Builder) {
 	folded := b.st.sidebar_folded
 	compact := l.w < 740
 	names := [3]string{"Today","Week","Month"}
-	names_all := [3]string{"All agents","All models","All machines"}; filter := names_all[int(b.src.grouping)]
+	names_all := [5]string{"All agents","All models","All machines","All directories","All efforts"}; filter := names_all[int(b.src.grouping)]
 	if b.st.provider > 0 && int(b.st.provider) <= len(b.src.catalog) {
 		filter = b.src.catalog[b.st.provider - 1]
 	}
@@ -380,5 +380,5 @@ usage_color :: proc(remaining: i16) -> Color {
 }
 
 group_title :: proc(b: ^Builder) -> string {
-	titles := [3]string{"Agents","Models","Machines"}; return titles[int(b.src.grouping)]
+	titles := [5]string{"Agents","Models","Machines","Directories","Efforts"}; return titles[int(b.src.grouping)]
 }

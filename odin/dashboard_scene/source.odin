@@ -33,15 +33,17 @@ Error :: enum u8 {
 	Alloc,
 }
 
-Grouping :: enum u8 {Agents, Models, Machines}
+Grouping :: enum u8 {Agents, Models, Machines, Directories, Efforts}
 Granularity :: enum u8 {Daily, Min15, Hourly, SixHour}
 
 @(private)
 group_key :: proc(p: uw.SeriesPoint, grouping: Grouping) -> string {
 	switch grouping {
-	case .Agents: return p.agent
-	case .Models: return p.model
-	case .Machines: return p.machine
+	case .Agents:      return p.agent
+	case .Models:      return p.model
+	case .Machines:    return p.machine
+	case .Directories: return p.directory.value if (p.directory.present && len(p.directory.value) > 0) else "(unknown)"
+	case .Efforts:     return p.effort.value if (p.effort.present && len(p.effort.value) > 0) else "default"
 	}
 	return ""
 }
@@ -326,7 +328,7 @@ source_build :: proc(
 		granularity  = .Daily,
 		start        = first.start,
 		end          = in_.end,
-		by_directory = false,
+		by_directory = in_.grouping == .Directories,
 		by_effort    = true,
 	}
 	series, qerr := uw.cost_series(in_.sessions, nil, q, in_.table, in_.offsets, scratch, scratch)
@@ -478,9 +480,11 @@ subday_step :: proc(g: Granularity) -> i64 {
 @(private)
 subday_key :: proc(r: uw.SessionRecord, g: Grouping) -> string {
 	switch g {
-	case .Agents:   return r.agent
-	case .Models:   return r.model
-	case .Machines: return r.machine
+	case .Agents:      return r.agent
+	case .Models:      return r.model
+	case .Machines:    return r.machine
+	case .Directories: return r.directory.value if (r.directory.present && len(r.directory.value) > 0) else "(unknown)"
+	case .Efforts:     return r.effort.value if (r.effort.present && len(r.effort.value) > 0) else "default"
 	}
 	return ""
 }

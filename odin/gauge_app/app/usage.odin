@@ -9,6 +9,7 @@ import tm "../../tray_model"
 
 USAGE_FILE :: "menu-usage-v1"
 FETCH_FILE :: "fetch-sources-v1"
+CYCLE_FILE :: "budget-cycle-v1"
 VENDORS :: tm.CHART_ELIGIBLE_MASK &~ tm.BUDGET_BIT
 #assert(VENDORS == gauge.VENDOR_MENU_MASK)
 
@@ -46,6 +47,23 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 		}
 		sync_fetch_skip_mask(c)
 		c.publish_pending = true
+	case ra.CACHE_CLEAR:
+		dir_cache_request_clear(&c.dir_cache)
+		gauge.panel_set_feedback(&c.panel, "Cache cleared; rescanning...")
+		_ = do_step(c, gauge.Event{kind = .Refresh})
+	case ra.CYCLE_CUSTOM:
+		presets := [6]u32{0, 5, 12, 24, 48, 72}
+		next_h := u32(0)
+		for p_h, pi in presets {
+			if c.custom_cycle_hours == p_h {
+				next_h = presets[(pi + 1) % len(presets)]
+				break
+			}
+		}
+		c.custom_cycle_hours = next_h
+		if c.has_lock { _ = save_custom_cycle_hours(c.state_fd, next_h) }
+		gauge.panel_set_feedback(&c.panel, "Rolling custom cycle updated" if next_h > 0 else "Using Daily/Weekly reset cycle")
+		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case ra.GENERAL_COST:
 		apply_intent(c,tm.Intent{kind=.SetShowCost,flag=!s.show_cost})
 	case ra.GENERAL_REFRESH:
@@ -70,7 +88,7 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 }
 
 toggle_usage :: proc(c: ^Ctx,id: u8) {
-	if ra.is_general(id) || id == ra.SOURCES_CHANGE || ra.is_fetch_source(id) {apply_general(c,id); return}
+	if ra.is_general(id) || id == ra.SOURCES_CHANGE || ra.is_fetch_source(id) || ra.is_extra_setting(id) {apply_general(c,id); return}
 	if id == ra.USAGE_TAB {gauge.panel_set_feedback(&c.panel,""); c.usage_open = !c.usage_open; return}
 	if !c.usage_open {return}
 	s := c.state.settings
@@ -137,6 +155,24 @@ read_fetch_mask :: proc(dir: p.FD) -> u32 {
 save_fetch_mask :: proc(dir: p.FD, mask: u32) -> bool {
 	buf := [1]u8{u8(mask & (ra.FETCH_KIRO_BIT | ra.FETCH_MUSE_BIT))}
 	return write_setting(dir, FETCH_FILE, buf[:])
+}
+
+read_custom_cycle_hours :: proc(dir: p.FD) -> u32 {
+	fd := p.openat(dir, CYCLE_FILE, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+	if fd < 0 { return 0 }
+	defer p.close(fd)
+	st: p.stat_t
+	if p.fstat(fd, &st) != .OK || !p.S_ISREG(st.st_mode) || st.st_size != 2 || st.st_uid != p.geteuid() { return 0 }
+	buf: [2]u8
+	if !read_full(fd, buf[:]) { return 0 }
+	v := u32(buf[0]) | (u32(buf[1]) << 8)
+	return v if v <= 720 else 0
+}
+
+save_custom_cycle_hours :: proc(dir: p.FD, hours: u32) -> bool {
+	v := hours if hours <= 720 else 0
+	buf := [2]u8{u8(v & 0xff), u8((v >> 8) & 0xff)}
+	return write_setting(dir, CYCLE_FILE, buf[:])
 }
 
 // Provider skip bitmask: bit 0=claude, 1=codex, 2=gemini(agy), 3=kiro, 4=muse.

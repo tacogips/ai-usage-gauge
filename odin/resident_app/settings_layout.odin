@@ -186,9 +186,9 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_box(w,{l.x+l.w/2,y+3*l.pitch+8,1,l.pitch-16},0,ds.DIVIDER,sc) {return false}
 			}
 		}
-		for id in u8(GENERAL_COST)..=u8(FETCH_MUSE) {
+		for id in u8(GENERAL_COST)..=u8(CYCLE_CUSTOM) {
 			if id == SOURCES_CHANGE && !p.sources_available {continue}
-			r := general_bounds(id,width,height)
+			r := cache_clear_bounds(width, height, p.sources_available) if id == CACHE_CLEAR else general_bounds(id, width, height)
 			if r.width <= 0 {continue}
 			if is_fetch_source(id) {
 				tr := ui.Rect{r.left, r.top, r.width - 6, r.height}

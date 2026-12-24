@@ -254,6 +254,8 @@ Outcome :: enum u8 { Ok, Err, Canceled }
 Cell :: struct {
 	date_ordinal: i64,
 	key:          [3]Identity_Span, // machine, agent, model
+	dir_span:     Identity_Span,    // optional directory display name (length 0 if absent)
+	effort_span:  Identity_Span,    // optional effort tag (length 0 if absent)
 	input:        u64,
 	output:       u64,
 	creation:     u64,
@@ -295,6 +297,7 @@ Job :: struct {
 	epoch:        u64, // settings epoch
 	enabled_mask: u32,
 	cycle:        Cycle_Kind,
+	custom_cycle_hours: u32, // 0 = Daily/Weekly; >0 = rolling N-hour cycle
 	has_budget:   bool,
 	budget_cents: u64,
 	binding_key:  u64, // hash of locations+enabled for reinit detection
@@ -327,6 +330,8 @@ IDENTITY_GROUP_LIMIT :: 1024
 IDENTITY_MACHINE_BYTES :: 256
 IDENTITY_AGENT_BYTES :: 24
 IDENTITY_MODEL_BYTES :: 256
+IDENTITY_DIR_BYTES :: 256
+IDENTITY_EFFORT_BYTES :: 32
 IDENTITY_POOL_BYTES :: IDENTITY_GROUP_LIMIT * (IDENTITY_MACHINE_BYTES + IDENTITY_AGENT_BYTES + IDENTITY_MODEL_BYTES)
 #assert(IDENTITY_POOL_BYTES <= max(u32))
 
@@ -351,11 +356,15 @@ valid_projection :: proc(p: ^Projection) -> bool {
 		for span, i in cell.key {
 			if !identity_span_valid(span, p.used, limits[i]) { return false }
 		}
+		if cell.dir_span.length > 0 && !identity_span_valid(cell.dir_span, p.used, IDENTITY_DIR_BYTES) { return false }
+		if cell.effort_span.length > 0 && !identity_span_valid(cell.effort_span, p.used, IDENTITY_EFFORT_BYTES) { return false }
 	}
 	for &cell in p.subday_cells[:p.subday_count] {
 		for span, i in cell.key {
 			if !identity_span_valid(span, p.used, limits[i]) { return false }
 		}
+		if cell.dir_span.length > 0 && !identity_span_valid(cell.dir_span, p.used, IDENTITY_DIR_BYTES) { return false }
+		if cell.effort_span.length > 0 && !identity_span_valid(cell.effort_span, p.used, IDENTITY_EFFORT_BYTES) { return false }
 	}
 	return true
 }

@@ -490,6 +490,45 @@ parse_muse_usage :: proc(raw: string, now_secs: i64, a: mem.Allocator) -> (out: 
 
 // ---- Bounded subprocess & PTY execution ------------------------------------
 
+COMMAND_PATHS_FILE :: "command-paths-v1"
+
+// Lookup an optional user-configured CLI binary path override in
+// `<state_dir>/command-paths-v1` (JSON object mapping binary name -> absolute path).
+@(private = "file")
+lookup_custom_cli_path :: proc(state_dir, name: string, a: mem.Allocator) -> (string, bool) {
+	if len(state_dir) == 0 || len(name) == 0 { return "", false }
+	p := fmt.aprintf("%s/%s", state_dir, COMMAND_PATHS_FILE, allocator = a)
+	defer delete(p, a)
+	data, err := os.read_entire_file(p, a)
+	if err != nil || len(data) == 0 || len(data) > 16 * 1024 {
+		if data != nil { delete(data, a) }
+		return "", false
+	}
+	defer delete(data, a)
+	val, perr := json.parse(data, .JSON, false, a)
+	if perr != .None { return "", false }
+	defer json.destroy_value(val, a)
+	root, ok := val.(json.Object)
+	if !ok { return "", false }
+	raw, exists := root[name].(string)
+	if !exists || len(raw) == 0 || raw[0] != '/' { return "", false }
+	cs, cerr := strings.clone_to_cstring(raw, a)
+	if cerr != nil { return "", false }
+	exec_ok := posix.access(cs, {.X_OK}) == .OK
+	delete(cs, a)
+	if !exec_ok { return "", false }
+	cloned, clerr := strings.clone(raw, a)
+	return cloned, clerr == nil
+}
+
+@(private = "file")
+find_executable_with_override :: proc(state_dir, name: string, a: mem.Allocator) -> (string, bool) {
+	if custom, ok := lookup_custom_cli_path(state_dir, name, a); ok {
+		return custom, true
+	}
+	return find_executable(name, a)
+}
+
 @(private = "file")
 find_executable :: proc(name: string, a: mem.Allocator) -> (string, bool) {
 	dirs: [dynamic]string
@@ -538,7 +577,7 @@ set_nonblock_cloexec :: proc(fd: posix.FD) {
 	_ = posix.fcntl(fd, .SETFD, i32(posix.FD_CLOEXEC))
 }
 
-@(private = "file")
+@(private = "package")
 run_cmd_bounded :: proc(
 	argv: []string,
 	stdin_data: []u8,
@@ -766,7 +805,7 @@ run_agy_pty :: proc(
 // ---- Individual provider live fetchers -------------------------------------
 
 @(private = "file")
-fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, ok: bool) {
+fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, unauthorized: bool, ok: bool) {
 	cred_bytes, rc, cmd_ok := run_cmd_bounded(
 		[]string{"/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w"},
 		nil, 8_000, shutdown, mutex, a,
@@ -775,11 +814,11 @@ fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 		if cred_bytes != nil { delete(cred_bytes, a) }
 		home := os.get_env("HOME", a)
 		defer delete(home, a)
-		if len(home) == 0 { return {}, false, false }
+		if len(home) == 0 { return {}, false, false, false }
 		p := fmt.aprintf("%s/.claude/.credentials.json", home, allocator = a)
 		defer delete(p, a)
 		data, rerr := os.read_entire_file(p, a)
-		if rerr != nil || len(data) == 0 { return {}, false, false }
+		if rerr != nil || len(data) == 0 { return {}, false, false, false }
 		cred_bytes = data
 	}
 	defer {
@@ -788,16 +827,16 @@ fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 	}
 
 	cval, perr := json.parse(cred_bytes, .JSON, false, a)
-	if perr != .None { return {}, false, false }
+	if perr != .None { return {}, false, false, false }
 	defer json.destroy_value(cval, a)
 	croot, rok := cval.(json.Object)
-	if !rok { return {}, false, false }
+	if !rok { return {}, false, false, false }
 	oauth, ook := croot["claudeAiOauth"].(json.Object)
-	if !ook { return {}, false, false }
+	if !ook { return {}, false, false, false }
 	token, tok_ok := oauth["accessToken"].(string)
-	if !tok_ok || len(token) == 0 { return {}, false, false }
+	if !tok_ok || len(token) == 0 { return {}, false, false, false }
 	if exp, eok := json_f64(oauth["expiresAt"]); eok && exp <= f64(now_secs) * 1000.0 {
-		return {}, false, false
+		return {}, false, true, false
 	}
 	plan, _ := oauth["subscriptionType"].(string)
 
@@ -816,40 +855,41 @@ fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 	)
 	if !cok || crc != 0 || len(resp) == 0 {
 		if resp != nil { delete(resp, a) }
-		return {}, false, false
+		return {}, false, false, false
 	}
 	defer delete(resp, a)
 	body, status := split_curl_status(resp)
-	if status == 429 { return {}, true, false }
-	if status < 200 || status >= 300 { return {}, false, false }
+	if status == 429 { return {}, true, false, false }
+	if status == 401 || status == 403 { return {}, false, true, false }
+	if status < 200 || status >= 300 { return {}, false, false, false }
 	obs, ok = parse_claude_usage(body, plan, now_secs, a)
-	return obs, false, ok
+	return obs, false, false, ok
 }
 
 @(private = "file")
-fetch_codex_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, ok: bool) {
+fetch_codex_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, unauthorized: bool, ok: bool) {
 	home := os.get_env("HOME", a)
 	defer delete(home, a)
-	if len(home) == 0 { return {}, false, false }
+	if len(home) == 0 { return {}, false, false, false }
 	p := fmt.aprintf("%s/.codex/auth.json", home, allocator = a)
 	defer delete(p, a)
 	data, rerr := os.read_entire_file(p, a)
-	if rerr != nil || len(data) == 0 { return {}, false, false }
+	if rerr != nil || len(data) == 0 { return {}, false, false, false }
 	defer {
 		mem.zero_slice(data)
 		delete(data, a)
 	}
 
 	cval, perr := json.parse(data, .JSON, false, a)
-	if perr != .None { return {}, false, false }
+	if perr != .None { return {}, false, false, false }
 	defer json.destroy_value(cval, a)
 	croot, rok := cval.(json.Object)
-	if !rok { return {}, false, false }
+	if !rok { return {}, false, false, false }
 	toks, tok_obj_ok := croot["tokens"].(json.Object)
-	if !tok_obj_ok { return {}, false, false }
+	if !tok_obj_ok { return {}, false, false, false }
 	token, tok_ok := toks["access_token"].(string)
 	account, acc_ok := toks["account_id"].(string)
-	if !tok_ok || !acc_ok || len(token) == 0 || len(account) == 0 { return {}, false, false }
+	if !tok_ok || !acc_ok || len(token) == 0 || len(account) == 0 { return {}, false, false, false }
 
 	cfg_str := fmt.aprintf(
 		"url = \"https://chatgpt.com/backend-api/wham/usage\"\nheader = \"authorization: Bearer %s\"\nheader = \"chatgpt-account-id: %s\"\n",
@@ -865,19 +905,20 @@ fetch_codex_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: 
 	)
 	if !cok || crc != 0 || len(resp) == 0 {
 		if resp != nil { delete(resp, a) }
-		return {}, false, false
+		return {}, false, false, false
 	}
 	defer delete(resp, a)
 	body, status := split_curl_status(resp)
-	if status == 429 { return {}, true, false }
-	if status < 200 || status >= 300 { return {}, false, false }
+	if status == 429 { return {}, true, false, false }
+	if status == 401 || status == 403 { return {}, false, true, false }
+	if status < 200 || status >= 300 { return {}, false, false, false }
 	obs, ok = parse_codex_live_usage(body, now_secs, a)
-	return obs, false, ok
+	return obs, false, false, ok
 }
 
 @(private = "file")
-fetch_gemini_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, ok: bool) {
-	bin, found := find_executable("agy", a)
+fetch_gemini_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, ok: bool) {
+	bin, found := find_executable_with_override(state_dir, "agy", a)
 	if !found { return {}, false }
 	defer delete(bin, a)
 	data, rok := run_agy_pty(bin, 12_000, shutdown, mutex, a)
@@ -887,8 +928,8 @@ fetch_gemini_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 }
 
 @(private = "file")
-fetch_kiro_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, ok: bool) {
-	bin, found := find_executable("kiro-cli", a)
+fetch_kiro_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, ok: bool) {
+	bin, found := find_executable_with_override(state_dir, "kiro-cli", a)
 	if !found { return {}, false }
 	defer delete(bin, a)
 	for try_v2 in ([2]bool{true, false}) {
@@ -907,8 +948,8 @@ fetch_kiro_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: m
 }
 
 @(private = "file")
-fetch_muse_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, ok: bool) {
-	bin, found := find_executable("muse", a)
+fetch_muse_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, ok: bool) {
+	bin, found := find_executable_with_override(state_dir, "muse", a)
 	if !found { return {}, false }
 	defer delete(bin, a)
 	out, rc, rok := run_cmd_bounded([]string{bin, "usage", "--json"}, nil, 15_000, shutdown, mutex, a)
@@ -1146,12 +1187,14 @@ publish_fetched_now :: proc(lw: ^Limits_Worker) {
 @(private = "file")
 Fetch_Task :: struct {
 	provider:     int,
+	state_dir:    string,
 	now:          i64,
 	shutdown:     ^bool,
 	mutex:        ^sync.Mutex,
 	allocator:    mem.Allocator,
 	obs:          Fetch_Observation,
 	rate_limited: bool,
+	unauthorized: bool,
 	ok:           bool,
 }
 
@@ -1159,11 +1202,11 @@ Fetch_Task :: struct {
 fetch_task_proc :: proc(data: rawptr) {
 	t := (^Fetch_Task)(data)
 	switch t.provider {
-	case 0: t.obs, t.rate_limited, t.ok = fetch_claude_live(t.now, t.shutdown, t.mutex, t.allocator)
-	case 1: t.obs, t.rate_limited, t.ok = fetch_codex_live(t.now, t.shutdown, t.mutex, t.allocator)
-	case 2: t.obs, t.ok = fetch_gemini_live(t.now, t.shutdown, t.mutex, t.allocator)
-	case 3: t.obs, t.ok = fetch_kiro_live(t.now, t.shutdown, t.mutex, t.allocator)
-	case 4: t.obs, t.ok = fetch_muse_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 0: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_claude_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 1: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_codex_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 2: t.obs, t.ok = fetch_gemini_live(t.state_dir, t.now, t.shutdown, t.mutex, t.allocator)
+	case 3: t.obs, t.ok = fetch_kiro_live(t.state_dir, t.now, t.shutdown, t.mutex, t.allocator)
+	case 4: t.obs, t.ok = fetch_muse_live(t.state_dir, t.now, t.shutdown, t.mutex, t.allocator)
 	}
 }
 
@@ -1200,6 +1243,7 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 			if !due[i] { continue }
 			tasks[i] = Fetch_Task{
 				provider = i,
+				state_dir = c.cfg.state_dir,
 				now = attempt_now,
 				shutdown = &lw.shutdown,
 				mutex = &lw.mutex,
@@ -1233,16 +1277,23 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 		any_updated := false
 		defer for i in 0 ..< 5 { fetch_observation_destroy(&updates[i], c.allocator) }
 
+		unauth_before := sync.atomic_load(&lw.unauthorized_mask)
+		unauth_after := unauth_before
 		for i in 0 ..< 5 {
 			if !due[i] { continue }
 			sl := &lw.fetch.slots[i]
+			bit := u32(1) << uint(i)
 			if tasks[i].ok && tasks[i].obs.valid {
 				sl.throttles = 0
 				sl.retry_at = 0
+				unauth_after &~= bit // invalidate cached auth error only on success
 				updates[i] = tasks[i].obs
 				any_updated = true
 			} else {
 				fetch_observation_destroy(&tasks[i].obs, c.allocator)
+				if tasks[i].unauthorized {
+					unauth_after |= bit
+				}
 				if tasks[i].rate_limited {
 					sl.throttles = min(sl.throttles + 1, 20)
 					delay := min(FETCH_INTERVAL_SECS * (i64(1) << (sl.throttles - 1)), FETCH_MAX_BACKOFF_SECS)
@@ -1251,8 +1302,17 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 				}
 			}
 		}
+		if unauth_after != unauth_before {
+			sync.atomic_store(&lw.unauthorized_mask, unauth_after)
+		}
 
-		if !any_updated { return false }
+		if !any_updated {
+			if unauth_after != unauth_before {
+				publish_fetched_now(lw)
+				return true
+			}
+			return false
+		}
 		// Single atomic file update (with read-back JSON validation) + immediate UI publish.
 		if upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
 			publish_fetched_now(lw)

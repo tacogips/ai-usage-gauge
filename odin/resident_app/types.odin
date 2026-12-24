@@ -122,6 +122,7 @@ Settings_Panel :: struct {
 	interval_text: [8]u8,
 	interval_len:  u8,
 	cycle_weekly:  bool,
+	custom_cycle_hours: u32, // 0 = Daily/Weekly, >0 = rolling N-hour cycle
 	enabled_mask:  u32,
 	configured_mask: u32,
 	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled

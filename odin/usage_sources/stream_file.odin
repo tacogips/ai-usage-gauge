@@ -18,6 +18,8 @@ Stream_Event :: struct {
 	timestamp_secs: i64,
 	source:         Source,
 	model:          string,
+	directory:      string,
+	effort:         string,
 	input:          u64,
 	output:         u64,
 	cache_creation: u64,
@@ -39,7 +41,7 @@ line_may_match :: proc(src: Source, line: string) -> bool {
 	case .Claude:
 		return strings.contains(line, "\"assistant\"") && strings.contains(line, "\"usage\"")
 	case .Codex:
-		return strings.contains(line, "token_count") || strings.contains(line, "turn_context")
+		return strings.contains(line, "token_count") || strings.contains(line, "turn_context") || strings.contains(line, "session_meta")
 	case .Antigravity:
 		return strings.contains(line, "\"MODEL\"") && strings.contains(line, "\"model\"")
 	}
@@ -50,6 +52,8 @@ line_may_match :: proc(src: Source, line: string) -> bool {
 Claude_Seen :: struct {
 	timestamp_secs: i64,
 	model:          string,
+	directory:      string,
+	effort:         string,
 	input:          u64,
 	output:         u64,
 	cache_creation: u64,
@@ -106,6 +110,8 @@ stream_scan_file :: proc(
 		for k, v in claude_dedup {
 			delete(k, allocator)
 			delete(v.model, allocator)
+			if len(v.directory) > 0 { delete(v.directory, allocator) }
+			if len(v.effort) > 0 { delete(v.effort, allocator) }
 		}
 		delete(claude_dedup)
 	}
@@ -121,6 +127,10 @@ stream_scan_file :: proc(
 
 	codex_model := ""
 	defer if len(codex_model) > 0 { delete(codex_model, allocator) }
+	codex_dir := ""
+	defer if len(codex_dir) > 0 { delete(codex_dir, allocator) }
+	codex_effort := ""
+	defer if len(codex_effort) > 0 { delete(codex_effort, allocator) }
 	codex_has_prev := false
 	codex_prev_total: [5]u64
 
@@ -131,6 +141,8 @@ stream_scan_file :: proc(
 		claude_dedup: ^map[string]Claude_Seen,
 		agy_dedup: ^map[i64]Agy_Seen,
 		codex_model: ^string,
+		codex_dir: ^string,
+		codex_effort: ^string,
 		codex_has_prev: ^bool,
 		codex_prev_total: ^[5]u64,
 		out_quota: ^Codex_Quota,
@@ -174,9 +186,15 @@ stream_scan_file :: proc(
 					if cur_tot >= prev_tot {
 						if new_m, merr := strings.clone(row.model, allocator); merr == nil {
 							delete(prev.model, allocator)
+							if len(prev.directory) > 0 { delete(prev.directory, allocator) }
+							if len(prev.effort) > 0 { delete(prev.effort, allocator) }
+							nd, _ := strings.clone(row.directory, allocator) if row.has_directory else "", mem.Allocator_Error.None
+							ne, _ := strings.clone(row.effort, allocator) if row.has_effort else "", mem.Allocator_Error.None
 							claude_dedup^[k] = Claude_Seen{
 								timestamp_secs = row.timestamp.secs,
 								model          = new_m,
+								directory      = nd,
+								effort         = ne,
 								input          = row.input,
 								output         = row.output,
 								cache_creation = row.cache_creation,
@@ -190,9 +208,13 @@ stream_scan_file :: proc(
 					ck, kerr := strings.clone(k, allocator)
 					cm, merr := strings.clone(row.model, allocator)
 					if kerr == nil && merr == nil {
+						nd, _ := strings.clone(row.directory, allocator) if row.has_directory else "", mem.Allocator_Error.None
+						ne, _ := strings.clone(row.effort, allocator) if row.has_effort else "", mem.Allocator_Error.None
 						claude_dedup^[ck] = Claude_Seen{
 							timestamp_secs = row.timestamp.secs,
 							model          = cm,
+							directory      = nd,
+							effort         = ne,
 							input          = row.input,
 							output         = row.output,
 							cache_creation = row.cache_creation,
@@ -210,6 +232,8 @@ stream_scan_file :: proc(
 					timestamp_secs = row.timestamp.secs,
 					source         = .Claude,
 					model          = row.model,
+					directory      = row.directory if row.has_directory else "",
+					effort         = row.effort if row.has_effort else "",
 					input          = row.input,
 					output         = row.output,
 					cache_creation = row.cache_creation,
@@ -221,11 +245,26 @@ stream_scan_file :: proc(
 
 		case .Codex:
 			row := decode_codex(line, scratch^[:], 64)
+			if row.kind == .Session {
+				if row.has_directory && len(row.directory) > 0 {
+					if cd, derr := strings.clone(row.directory, allocator); derr == nil {
+						if len(codex_dir^) > 0 { delete(codex_dir^, allocator) }
+						codex_dir^ = cd
+					}
+				}
+				return
+			}
 			if row.kind == .Turn {
 				if len(row.model) > 0 {
 					if cm, merr := strings.clone(row.model, allocator); merr == nil {
 						if len(codex_model^) > 0 { delete(codex_model^, allocator) }
 						codex_model^ = cm
+					}
+				}
+				if row.has_effort && len(row.effort) > 0 {
+					if ce, eerr := strings.clone(row.effort, allocator); eerr == nil {
+						if len(codex_effort^) > 0 { delete(codex_effort^, allocator) }
+						codex_effort^ = ce
 					}
 				}
 				return
@@ -266,6 +305,8 @@ stream_scan_file :: proc(
 				timestamp_secs = row.timestamp.secs,
 				source         = .Codex,
 				model          = m,
+				directory      = codex_dir^,
+				effort         = codex_effort^,
 				input          = uncached_in,
 				output         = out_tok,
 				cache_read     = cached,
@@ -311,12 +352,12 @@ stream_scan_file :: proc(
 					seg := chunk[pos:nl]
 					if len(line_buf) == 0 {
 						if len(seg) <= STREAM_MAX_LINE {
-							process_line(seg, source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
+							process_line(seg, source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_dir, &codex_effort, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
 						}
 					} else {
 						if len(line_buf) + len(seg) <= STREAM_MAX_LINE {
 							append(&line_buf, ..seg)
-							process_line(line_buf[:], source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
+							process_line(line_buf[:], source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_dir, &codex_effort, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
 						}
 						clear(&line_buf)
 					}
@@ -340,7 +381,7 @@ stream_scan_file :: proc(
 		}
 	}
 	if !skipping && len(line_buf) > 0 && len(line_buf) <= STREAM_MAX_LINE {
-		process_line(line_buf[:], source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
+		process_line(line_buf[:], source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_dir, &codex_effort, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
 	}
 
 	// Flush deduplicated Claude & Antigravity records.
@@ -349,6 +390,8 @@ stream_scan_file :: proc(
 			timestamp_secs = v.timestamp_secs,
 			source         = .Claude,
 			model          = v.model,
+			directory      = v.directory,
+			effort         = v.effort,
 			input          = v.input,
 			output         = v.output,
 			cache_creation = v.cache_creation,

@@ -26,6 +26,8 @@ SOURCES_CHANGE :: USAGE_BACK+4
 // Live CLI rate-limit polling toggles inside Data sources (Kiro & Muse).
 FETCH_KIRO :: SOURCES_CHANGE+1
 FETCH_MUSE :: SOURCES_CHANGE+2
+CACHE_CLEAR :: FETCH_MUSE+1
+CYCLE_CUSTOM :: CACHE_CLEAR+1
 FETCH_KIRO_BIT :: u32(1 << 0)
 FETCH_MUSE_BIT :: u32(1 << 1)
 SOURCES_HINT :: "Save quits Gauge. Reopen to refresh."
@@ -40,6 +42,7 @@ LOGIN_UNAVAILABLE :: 3
 
 is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_LOGIN}
 is_fetch_source :: proc(id: u8) -> bool {return id == FETCH_KIRO || id == FETCH_MUSE}
+is_extra_setting :: proc(id: u8) -> bool {return id == CACHE_CLEAR || id == CYCLE_CUSTOM}
 
 @(private = "package")
 refresh_default_secs :: proc(p: ^Settings_Panel) -> u32 {
@@ -71,6 +74,20 @@ sources_bounds :: proc(w,h: f64) -> ui.Rect {
 	return {l.x+l.w-150,l.top+3*l.pitch+l.gap-24,150,22}
 }
 
+cache_clear_bounds :: proc(w, h: f64, sources := true) -> ui.Rect {
+	if w < 440 || h < SETTINGS_MIN_HEIGHT { return {} }
+	l := settings_layout(w, h)
+	x := (l.x + l.w - 254) if sources else (l.x + l.w - 96)
+	return {x, l.top + 3 * l.pitch + l.gap - 24, 96, 22}
+}
+
+cycle_custom_bounds :: proc(w, h: f64) -> ui.Rect {
+	if w < 570 || h < SETTINGS_MIN_HEIGHT { return {} }
+	cb := panel_bounds(.Cycle, w, h)
+	if cb.width <= 0 { return {} }
+	return {cb.left - 104, cb.top, 96, cb.height}
+}
+
 // Row 4 of the Data sources card: two side-by-side live-fetch toggles (Kiro | Muse).
 fetch_source_bounds :: proc(id: u8, w, h: f64) -> ui.Rect {
 	if w < SETTINGS_MIN_WIDTH || h < 420 || !is_fetch_source(id) { return {} }
@@ -84,6 +101,8 @@ fetch_source_bounds :: proc(id: u8, w, h: f64) -> ui.Rect {
 
 general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if id == SOURCES_CHANGE {return sources_bounds(w,h)}
+	if id == CACHE_CLEAR {return cache_clear_bounds(w,h,true)}
+	if id == CYCLE_CUSTOM {return cycle_custom_bounds(w,h)}
 	if is_fetch_source(id) {return fetch_source_bounds(id,w,h)}
 	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT || !is_general(id) {return {}}
 	l := settings_layout(w,h)
@@ -97,6 +116,7 @@ general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 general_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	switch id {
 	case SOURCES_CHANGE: return p.sources_available
+	case CACHE_CLEAR, CYCLE_CUSTOM: return true
 	case FETCH_KIRO, FETCH_MUSE: return true
 	case GENERAL_COST: return true
 	case GENERAL_REFRESH: return p.refresh_secs != refresh_default_secs(p)
@@ -109,6 +129,7 @@ general_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	switch id {
 	case FETCH_KIRO: return p.fetch_disabled_mask & FETCH_KIRO_BIT == 0
 	case FETCH_MUSE: return p.fetch_disabled_mask & FETCH_MUSE_BIT == 0
+	case CYCLE_CUSTOM: return p.custom_cycle_hours > 0
 	case GENERAL_COST: return p.show_cost
 	case GENERAL_REFRESH: return p.refresh_secs == refresh_default_secs(p)
 	case GENERAL_LOGIN: return p.login == LOGIN_ON
@@ -150,7 +171,7 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
 	if id == USAGE_BACK {return panel_bounds(.Back,w,h)}
-	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) {return general_bounds(id,w,h)}
+	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) || is_extra_setting(id) {return general_bounds(id,w,h)}
 	l := settings_layout(w,h)
 	pw := f64(l.w)
 	start := f64(85)
@@ -175,9 +196,9 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false) -> u8 {
 		if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
 	}
 	if !open {
-		for id in u8(GENERAL_COST)..=u8(FETCH_MUSE) {
+		for id in u8(GENERAL_COST)..=u8(CYCLE_CUSTOM) {
 			if id == SOURCES_CHANGE && !sources { continue }
-			r := general_bounds(id,w,h)
+			r := cache_clear_bounds(w, h, sources) if id == CACHE_CLEAR else general_bounds(id, w, h)
 			if r.width <= 0 || r.height <= 0 { continue }
 			// Sum in f64: an f32 sum can round past the edge into the next cell.
 			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
@@ -193,7 +214,7 @@ usage_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 
 usage_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	if id == 0 {return false}
-	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) {return general_enabled(p,id)}
+	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) || is_extra_setting(id) {return general_enabled(p,id)}
 	col,bit,ok := usage_cell(id)
 	return !ok || col != 1 || p.usage[1]&bit == 0 || p.usage[1] & tm.CHART_ELIGIBLE_MASK != bit
 }

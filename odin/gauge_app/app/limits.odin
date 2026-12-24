@@ -259,7 +259,9 @@ Limits_Worker :: struct {
 	has_result: bool,
 	result:     Limits_Result,
 	// Bitmask of providers skipped by live fetching (bit 0=claude..4=muse).
-	fetch_skip_mask: u32,
+	fetch_skip_mask:   u32,
+	// Bitmask of providers with cached HTTP 401/403 or expired OAuth (cleared only on success).
+	unauthorized_mask: u32,
 	cache_stat: Limits_Stat,
 	cache_obs:  Limits_Result,
 	fetch:      Limits_Fetch_State,
@@ -393,6 +395,17 @@ publish_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 				kept += 1
 			}
 			b.snap.tray.providers = b.providers[:kept]
+		}
+		// Apply cached auth-failure status only when no valid observation exists;
+		// cleared automatically on the next successful fetch for that provider.
+		unauth := sync.atomic_load(&c.limits_worker.unauthorized_mask)
+		if unauth != 0 {
+			for &p in b.snap.tray.providers {
+				if p.status == .Unavailable && (unauth & (u32(1) << uint(p.key))) != 0 {
+					p.status = .Unauthorized
+					suppress_unknown(&p)
+				}
+			}
 		}
 		// Countdowns and staleness follow the live clock, not the scan time.
 		b.snap.tray.now.secs = now
