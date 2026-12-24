@@ -31,3 +31,22 @@ model_override_is_drawn_under_models_only :: proc(t: ^testing.T) {
 	testing.expect_value(t, probe_fills(.Agents, rules[:], t), 0)
 	testing.expect_value(t, probe_fills(.Models, nil, t), 0)
 }
+
+@(test)
+stable_model_colors_are_vendor_scoped_and_catalog_independent :: proc(t: ^testing.T) {
+	opus := stable_series_color(.Models, "claude-opus-5-6")
+	sonnet := stable_series_color(.Models, "claude-sonnet-5-6")
+	codex := stable_series_color(.Models, "gpt-5.6-codex")
+	gemini := stable_series_color(.Models, "gemini-4-neon")
+
+	// Deterministic across calls (independent of catalog order or active filter).
+	testing.expect_value(t, stable_series_color(.Models, "claude-opus-5-6"), opus)
+	testing.expect_value(t, stable_series_color(.Models, "gpt-5.6-codex"), codex)
+
+	// Vendor hue separation: Anthropic warm (R > B), OpenAI cool/mint (G > R), Gemini violet (B > G).
+	testing.expect(t, opus[0] > opus[2])
+	testing.expect(t, sonnet[0] > sonnet[2])
+	testing.expect(t, opus != sonnet)
+	testing.expect(t, codex[1] > codex[0])
+	testing.expect(t, gemini[2] > gemini[1])
+}
