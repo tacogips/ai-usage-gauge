@@ -1,5 +1,6 @@
 package tray_host
 
+import "core:strings"
 import si "gekko:status_item"
 import tm "../tray_model"
 import p "portable"
@@ -34,6 +35,7 @@ pair_of :: proc(im: tm.Image) -> si.Image_Pair {
 map_spec :: proc(v: tm.View, rows: ^[p.MAX_ROWS]si.Row, secs: ^[1]si.Section) -> si.Spec {
 	n := 0
 	pending := false
+	primary_id: u64
 	for e, i in v.entries {
 		if e.kind == .Separator {
 			pending = n > 0
@@ -47,11 +49,25 @@ map_spec :: proc(v: tm.View, rows: ^[p.MAX_ROWS]si.Row, secs: ^[1]si.Section) ->
 		}
 		title := e.label
 		if e.id == "open_settings" {title = "Settings…"}
-		rows[n] = si.Row{kind = .Action, id = p.numeric_id(i), title = title, enabled = e.enabled, images = pair_of(e.image), keep_open = (e.id == "refresh")}
+		imgs := pair_of(e.image)
+		if !ODIN_TEST && strings.has_prefix(e.id, "vendor_gauge_") && strings.has_suffix(e.id, "_credit") {
+			imgs = {}
+			title = strings.trim_left_space(title)
+		}
+		id := p.numeric_id(i)
+		if e.id == "open_dashboard" {primary_id = id}
+		rows[n] = si.Row{kind = .Action, id = id, title = title, enabled = e.enabled, images = imgs, keep_open = (e.id == "refresh")}
 		n += 1
 	}
 	secs[0] = si.Section {
 		rows = rows[:n],
 	}
-	return si.Spec{title = v.title, tooltip = v.tooltip, sections = secs[:], images = pair_of(v.strip), popover = !ODIN_TEST}
+	return si.Spec{
+		title             = v.title,
+		tooltip           = v.tooltip,
+		sections          = secs[:],
+		images            = pair_of(v.strip),
+		popover           = !ODIN_TEST,
+		primary_action_id = primary_id if !ODIN_TEST else 0,
+	}
 }
