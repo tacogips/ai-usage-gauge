@@ -138,4 +138,110 @@ def reopen (live : FilterPrefs) : FilterPrefs := live
 theorem reopen_preserves_filters (live : FilterPrefs) :
     reopen live = live := rfl
 
+/-
+  Saved provider and collapsed panels (`dashboard-view-v1`):
+  [version, grouping, collapsed mask, key length lo, key length hi, key bytes].
+-/
+
+structure ViewPrefs where
+  grouping : Nat
+  mask     : Nat       -- collapsed panels, four bits
+  key      : List Nat  -- provider key bytes; empty means All
+  deriving DecidableEq, Repr
+
+def defaultView : ViewPrefs := { grouping := 0, mask := 0, key := [] }
+
+def validView (v : ViewPrefs) : Bool :=
+  decide (v.grouping < 5 ∧ v.mask < 16 ∧ v.key.length ≤ 256)
+
+def encodeView (v : ViewPrefs) : Option (List Nat) :=
+  if validView v then
+    some (1 :: v.grouping :: v.mask :: (v.key.length % 256) :: (v.key.length / 256) :: v.key)
+  else
+    none
+
+def decodeView (bytes : List Nat) : Option ViewPrefs :=
+  match bytes with
+  | ver :: g :: m :: lo :: hi :: key =>
+    if ver = 1 ∧ g < 5 ∧ m < 16 ∧ key.length = lo + 256 * hi ∧ key.length ≤ 256 then
+      some { grouping := g, mask := m, key := key }
+    else
+      none
+  | _ => none
+
+def restoreView (disk : Option (List Nat)) : ViewPrefs :=
+  match disk with
+  | none => defaultView
+  | some bs => (decodeView bs).getD defaultView
+
+-- A saved key belongs to one grouping.
+def normalizeView (v : ViewPrefs) (g : Nat) : ViewPrefs :=
+  if v.grouping = g then v else { grouping := g, mask := v.mask, key := [] }
+
+theorem view_encode_decode_roundtrip (v : ViewPrefs) (hv : validView v = true) :
+    ∃ bs, encodeView v = some bs ∧ decodeView bs = some v := by
+  refine ⟨1 :: v.grouping :: v.mask :: (v.key.length % 256) :: (v.key.length / 256) :: v.key, ?_, ?_⟩
+  · simp [encodeView, hv]
+  · have h := hv
+    simp [validView] at h
+    have hlen : v.key.length = v.key.length % 256 + 256 * (v.key.length / 256) :=
+      (Nat.mod_add_div _ _).symm
+    simp only [decodeView]
+    exact ite_eq_left ⟨trivial, h.1, h.2.1, hlen, h.2.2⟩
+
+theorem view_decode_valid (bytes : List Nat) (v : ViewPrefs) (h : decodeView bytes = some v) :
+    validView v = true := by
+  match bytes with
+  | ver :: g :: m :: lo :: hi :: key =>
+    simp only [decodeView] at h
+    split at h
+    · rename_i hc
+      cases h
+      simp [validView]
+      exact ⟨hc.2.1, hc.2.2.1, hc.2.2.2.2⟩
+    · cases h
+  | [] | [_] | [_, _] | [_, _, _] | [_, _, _, _] =>
+    simp [decodeView] at h
+
+theorem view_restore_always_valid (disk : Option (List Nat)) :
+    validView (restoreView disk) = true := by
+  cases disk with
+  | none => decide
+  | some bs =>
+    cases h : decodeView bs with
+    | none => simp [restoreView, h]; decide
+    | some v => simpa [restoreView, h] using view_decode_valid bs v h
+
+theorem view_decode_rejects_bad_length (ver g m lo hi : Nat) (key : List Nat)
+    (h : key.length ≠ lo + 256 * hi) : decodeView (ver :: g :: m :: lo :: hi :: key) = none := by
+  simp only [decodeView]
+  exact ite_eq_right (fun c => h c.2.2.2.1)
+
+theorem view_decode_rejects_bad_version (ver g m lo hi : Nat) (key : List Nat)
+    (h : ver ≠ 1) : decodeView (ver :: g :: m :: lo :: hi :: key) = none := by
+  simp only [decodeView]
+  exact ite_eq_right (fun c => h c.1)
+
+theorem view_decode_rejects_bad_grouping (ver g m lo hi : Nat) (key : List Nat)
+    (h : g ≥ 5) : decodeView (ver :: g :: m :: lo :: hi :: key) = none := by
+  simp only [decodeView]
+  exact ite_eq_right (fun c => absurd c.2.1 (Nat.not_lt.mpr h))
+
+theorem view_decode_rejects_bad_mask (ver g m lo hi : Nat) (key : List Nat)
+    (h : m ≥ 16) : decodeView (ver :: g :: m :: lo :: hi :: key) = none := by
+  simp only [decodeView]
+  exact ite_eq_right (fun c => absurd c.2.2.1 (Nat.not_lt.mpr h))
+
+theorem normalize_scopes_key (v : ViewPrefs) (g : Nat) :
+    (normalizeView v g).grouping = g ∧ (v.grouping ≠ g → (normalizeView v g).key = []) := by
+  by_cases h : v.grouping = g <;> simp [normalizeView, h]
+
+theorem normalize_keeps_collapsed (v : ViewPrefs) (g : Nat) :
+    (normalizeView v g).mask = v.mask := by
+  by_cases h : v.grouping = g <;> simp [normalizeView, h]
+
+theorem normalize_idempotent (v : ViewPrefs) (g : Nat) :
+    normalizeView (normalizeView v g) g = normalizeView v g := by
+  by_cases h : v.grouping = g <;> simp [normalizeView, h]
+
 end GaugeFilterPrefs

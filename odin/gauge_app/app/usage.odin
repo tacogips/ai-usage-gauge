@@ -48,10 +48,12 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 		sync_fetch_skip_mask(c)
 		c.publish_pending = true
 	case ra.CACHE_CLEAR:
+		if c.worker.dir_scan == nil {return}
 		dir_cache_request_clear(&c.dir_cache)
-		gauge.panel_set_feedback(&c.panel, "Cache cleared; rescanning...")
 		_ = do_step(c, gauge.Event{kind = .Refresh})
+		gauge.panel_set_feedback(&c.panel, "Cache cleared; rescanning...")
 	case ra.CYCLE_CUSTOM:
+		if c.worker.dir_scan == nil {return}
 		presets := [6]u32{0, 5, 12, 24, 48, 72}
 		next_h := u32(0)
 		for p_h, pi in presets {
@@ -62,8 +64,8 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 		}
 		c.custom_cycle_hours = next_h
 		if c.has_lock { _ = save_custom_cycle_hours(c.state_fd, next_h) }
-		gauge.panel_set_feedback(&c.panel, "Rolling custom cycle updated" if next_h > 0 else "Using Daily/Weekly reset cycle")
 		_ = do_step(c, gauge.Event{kind = .Refresh})
+		gauge.panel_set_feedback(&c.panel, "Rolling custom cycle updated" if next_h > 0 else "Using Daily/Weekly reset cycle")
 	case ra.GENERAL_COST:
 		apply_intent(c,tm.Intent{kind=.SetShowCost,flag=!s.show_cost})
 	case ra.GENERAL_REFRESH:

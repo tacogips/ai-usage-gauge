@@ -9,6 +9,7 @@ import "core:fmt"
 import "core:math"
 import "core:mem"
 import "core:strings"
+import po "panel_order"
 import dst "state"
 import uw "../usage_windows"
 import gtext "../../vendor/gekko/text"
@@ -361,6 +362,9 @@ b_teal :: proc(b: ^Builder) -> Color {
 
 @(private)
 b_swatch :: proc(b: ^Builder, j: int) -> Color {
+	if j >= 0 && j < len(b.src.catalog_colors) && b.src.catalog_colors[j][3] != 0 {
+		return b.src.catalog_colors[j]
+	}
 	if b.resident {
 		return RESIDENT_SWATCHES[j % len(RESIDENT_SWATCHES)]
 	}
@@ -737,7 +741,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		compose_header(&b, false)
 		compose_message(&b, reason, C_TEXT)
 	case .Empty, .Normal:
-		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions, st.order, b.mode == .Empty, st.sidebar_folded)
+		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions, st.order, b.mode == .Empty, st.sidebar_folded, st.collapsed)
 		b.l = l
 		b.sy = st.sy
 		if l.sidebar {
@@ -748,15 +752,21 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 			compose_controls(&b)
 		}
 		if b.mode == .Empty {
-			if l.sidebar {overview(&b)}
+			if l.sidebar && !b_collapsed(&b, .Overview) {overview(&b)}
 			compose_empty(&b)
+			compose_collapse_buttons(&b)
 		} else {
-			compose_cards(&b)
-			compose_chart(&b, 0)
-			compose_chart(&b, 1)
-			compose_detail(&b)
-			compose_breakdown(&b)
-			if b.resident {
+			if !b_collapsed(&b, .Overview) {compose_cards(&b)}
+			if !b_collapsed(&b, .Charts) {
+				compose_chart(&b, 0)
+				compose_chart(&b, 1)
+			}
+			if !b_collapsed(&b, .Detail) {
+				compose_detail(&b)
+				compose_breakdown(&b)
+			}
+			compose_collapse_buttons(&b)
+			if b.resident && !b_collapsed(&b, .Charts) {
 				compose_hover_tooltip(&b)
 			}
 		}
@@ -768,6 +778,24 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		return {}, b.err
 	}
 	return Frame{ops = b.ops, labels = b.labels}, .None
+}
+
+@(private)
+b_collapsed :: proc(b: ^Builder, p: po.Panel) -> bool {
+	return b.l.sidebar && p in b.st.collapsed
+}
+
+// Drawn after every panel body so no body covers its own button.
+@(private)
+compose_collapse_buttons :: proc(b: ^Builder) {
+	if !b.l.sidebar {return}
+	for id in po.DEFAULT {
+		section := b.l.sections[id]
+		if section.w == 0 || b.mode == .Empty && (id == .Charts || id == .Detail) {continue}
+		slot := dst.collapse_slot(section)
+		rounded(b, abs_to_screen(b, slot), BUTTON_RADIUS, BUTTON)
+		panel_text(b, "+" if id in b.st.collapsed else "−", slot, 15, INK, .Center)
+	}
 }
 
 @(private)
@@ -815,8 +843,10 @@ compose_message :: proc(b: ^Builder, msg: string, c: Color) {
 @(private)
 compose_empty :: proc(b: ^Builder) {
 	cell := dst.Rect_I{b.l.left, b.l.cards_top, b.l.cw, 24}
-	if b.l.sidebar {r := b.l.sections[.Overview]; cell = {r.x+124,r.y+14,r.w-182,24}}
-	b_label(b, "No usage for these filters", abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
+	if b.l.sidebar {r := b.l.sections[.Overview]; cell = {r.x+124,r.y+14,r.w-196,24}}
+	msg := "No usage for these filters"
+	if b.src.status_note_len > 0 {msg = join_temp(b, "No usage for these filters  ·  ", string(b.src.status_note[:b.src.status_note_len]))}
+	b_label(b, msg, abs_to_screen(b, cell), b.vp, SIZE_BODY, b_muted(b), .Left)
 }
 
 @(private)
@@ -908,6 +938,8 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
 	title := dst.Rect_I{plot_doc.x-dst.GUTTER, b.l.chart_top[ci], plot_doc.w+dst.GUTTER, dst.CHART_TITLE_H}
+	// The first chart's title stops short of the panel's collapse button.
+	if b.l.sidebar && ci == 0 {title.w -= 56}
 	// Sub-day granularity (15m / 1h / 6h) rendering when active.
 	if b.src.granularity != .Daily && len(v.subday_buckets) > 0 {
 		compose_subday_chart(b, ci, v, color, plot_doc, plot, title)
@@ -1196,7 +1228,7 @@ compose_detail :: proc(b: ^Builder) {
 	} else {
 		head = fmts(b, "%04d-%02d-%02d", date.year, date.month, date.day)
 	}
-	b_label(b, head, dst.Rect_I{r.x + 12, r.y + 8, r.w - 24, 20}, r, SIZE_BODY, C_TEXT, .Left)
+	b_label(b, head, dst.Rect_I{r.x + 12, r.y + 8, r.w - (100 if b.l.sidebar else 24), 20}, r, SIZE_BODY, C_TEXT, .Left)
 	line2 := fmts(b, "%s · %d tokens", usd(b, d.t.cost), d.tokens)
 	b_label(b, line2, dst.Rect_I{r.x + 12, r.y + 30, r.w - 24, 20}, r, SIZE_BODY, C_TEXT, .Left)
 	line3 := fmts(

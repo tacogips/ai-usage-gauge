@@ -73,7 +73,18 @@ ceil_div :: proc(a, b: i64) -> i64 {
 	return (a + b - 1) / b
 }
 
-layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}, empty := false, sidebar_folded := false) -> (l: Layout, ok: bool) {
+// Panels reduced to their header strip. Only the sidebar layout collapses.
+Panel_Set :: bit_set[po.Panel; u8]
+
+// Height of a collapsed panel including the gap below it.
+COLLAPSED_H :: 58
+
+// The collapse/expand button in a panel's header (document coordinates).
+collapse_slot :: proc(section: Rect_I) -> Rect_I {
+	return {section.x+section.w-64, section.y+8, 26, 26}
+}
+
+layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions := 0, order := po.Order{}, empty := false, sidebar_folded := false, collapsed := Panel_Set{}) -> (l: Layout, ok: bool) {
 	if !size_ok(w, h) || w > MAX_EXTENT || h > MAX_EXTENT || providers < 0 || providers > MAX_PROVIDERS {
 		return {}, false
 	}
@@ -128,13 +139,13 @@ layout_compute :: proc(w, h, providers: i64, resident := false, subscriptions :=
 				right := grid.items[i]
 				i += 1
 				width := (row.w-GAP)/2
-				a := place(&l,id,row.x,top,width,subscriptions)
-				b := place(&l,right,row.x+width+GAP,top,row.w-width-GAP,subscriptions)
+				a := place(&l,id,row.x,top,width,subscriptions,collapsed)
+				b := place(&l,right,row.x+width+GAP,top,row.w-width-GAP,subscriptions,collapsed)
 				row.h = max(a,b)-16
 				l.neighbour[id],l.neighbour[right] = right,id
 				l.rows[right] = row
 			} else {
-				row.h = place(&l,id,row.x,top,row.w,subscriptions)-16
+				row.h = place(&l,id,row.x,top,row.w,subscriptions,collapsed)-16
 			}
 			l.rows[id] = row
 			top += row.h+16
@@ -160,7 +171,7 @@ visible_panels :: proc(subscriptions: int, empty: bool) -> bit_set[po.Panel] {
 }
 
 @(private)
-place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int) -> i64 {
+place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int, collapsed: Panel_Set) -> i64 {
 	left, cw := x+16, width-32
 	cols := i64(1) if cw < 512 else i64(2)
 	height: i64
@@ -186,6 +197,19 @@ place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int) ->
 		height = 124+BREAK_HEAD_H+l.providers*l.row_h+40
 	case .None: return 0
 	}
+	if id in collapsed {
+		height = COLLAPSED_H
+		// Zero-height bodies cannot be hit; widths are kept for history.
+		#partial switch id {
+		case .Charts:
+			l.chart_top = {top+20,top+20}
+			for i in 0..<2 {
+				l.plot[i].y = top+20+CHART_TITLE_H
+				l.plot[i].h = 0
+			}
+		case .Detail: l.detail.h = 0
+		}
+	}
 	l.sections[id] = {x,top,width,height-16}
 	return height
 }
@@ -196,6 +220,11 @@ panel_hit :: proc(l: Layout, x,y: i64, down: bool, source: po.Panel) -> (po.Pane
 	for id in po.DEFAULT {
 		r := l.sections[id] if down else l.rows[id]
 		if r.w == 0 || x < r.x || x >= r.x+r.w || y >= r.y+r.h {continue}
+		if down {
+			// The collapse button is not a drag handle.
+			c := collapse_slot(r)
+			if x >= c.x && x < c.x+c.w && y >= c.y && y < c.y+c.h {return .None,.Before}
+		}
 		if y < r.y {
 			if down || source == .None || y < max(i64(60),r.y-16) {continue}
 			anchor := l.neighbour[id] if id == source else id

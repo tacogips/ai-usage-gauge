@@ -69,6 +69,7 @@ State :: struct {
 	drag: po.Gesture,
 	resident: bool,
 	sidebar_folded: bool,
+	collapsed: Panel_Set,
 	subscriptions: int,
 	status:     Status,
 	vp:         Viewport,
@@ -273,7 +274,7 @@ controls_on :: proc(s: State, src: Source) -> bool {
 }
 
 history_on :: proc(s: State, src: Source) -> bool {
-	return s.active && mode_of(s, src) == .Normal
+	return s.active && mode_of(s, src) == .Normal && .Charts not_in s.collapsed
 }
 
 scroll_on :: proc(s: State, src: Source) -> bool {
@@ -287,7 +288,7 @@ days :: proc(s: State) -> i64 {
 // Maximum offsets for the committed mode (independent of the active flag).
 max_offsets :: proc(s: State, src: Source) -> (mx, my: i64) {
 	m := mode_of(s, src)
-	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions, s.order, m == .Empty, s.sidebar_folded)
+	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions, s.order, m == .Empty, s.sidebar_folded, s.collapsed)
 	if !ok || (m != .Normal && m != .Empty) {
 		return 0, 0
 	}
@@ -390,7 +391,7 @@ focus_rect :: proc(l: Layout, n: State) -> (r: Rect_I, ok: bool) {
 // Smallest scroll that brings the focused item into the viewport.
 @(private)
 reveal :: proc(n: ^State, src: Source) {
-	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions, n.order, mode_of(n^,src) == .Empty, n.sidebar_folded)
+	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions, n.order, mode_of(n^,src) == .Empty, n.sidebar_folded, n.collapsed)
 	if !ok {
 		return
 	}

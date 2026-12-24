@@ -62,8 +62,21 @@ Subscriptions :: struct {
 // The budget period is independent of the chart filters.
 Budget :: struct {
 	configured, measured, weekly: bool,
+	custom_hours: u32, // > 0: rolling N-hour budget instead of daily/weekly
 	spend, limit: uw.Decimal,
 }
+
+// User color override for one exact catalog key.
+Color_Rule :: struct {
+	key:   string,
+	color: Color,
+}
+
+Series_Colors :: struct {
+	models, machines: []Color_Rule,
+}
+
+STATUS_NOTE_BYTES :: 160
 
 // The caller-owned input. Everything is borrowed for the duration of
 // replace_source only.
@@ -79,6 +92,8 @@ Source_Input :: struct {
 	sessions:        []uw.SessionRecord,
 	subday_sessions: []uw.SessionRecord, // optional 15-minute UTC session buckets
 	end:             uw.Instant, // exclusive end, equal to the last day's end
+	colors:          Series_Colors, // optional overrides for .Models/.Machines
+	status_note:     string, // optional one-line notice (e.g. remote sync state)
 }
 
 // Exact sums for one (range, provider) view cell.
@@ -114,10 +129,18 @@ Source_Data :: struct {
 	catalog:       []string, // byte-sorted unique agent keys, owned
 	views:         []View_Data, // index range*(providers+1)+provider
 	empty:         []bool,
+	// Override colors resolved by catalog index; alpha 0 means no override.
+	// nil when no rule matched.
+	catalog_colors: []Color,
+	status_note:     [STATUS_NOTE_BYTES]u8,
+	status_note_len: u8,
 }
 
 source_destroy :: proc(s: ^Source_Data) {
 	a := s.allocator
+	if s.catalog_colors != nil {
+		delete(s.catalog_colors, a)
+	}
 	for k in s.catalog {
 		if len(k) > 0 {
 			delete(k, a)
@@ -405,6 +428,29 @@ source_build :: proc(
 			return {}, .Alloc
 		}
 		res.catalog[i] = c
+	}
+	rules: []Color_Rule
+	#partial switch in_.grouping {
+	case .Models:   rules = in_.colors.models
+	case .Machines: rules = in_.colors.machines
+	}
+	for rule in rules {
+		j, found := catalog_index(res.catalog, rule.key)
+		if !found {
+			continue
+		}
+		if res.catalog_colors == nil {
+			colors, aerr := make([]Color, P, allocator)
+			if aerr != nil {
+				return {}, .Alloc
+			}
+			res.catalog_colors = colors
+		}
+		res.catalog_colors[j] = rule.color
+	}
+	if len(in_.status_note) <= len(res.status_note) && single_line_ok(in_.status_note) {
+		copy(res.status_note[:], in_.status_note)
+		res.status_note_len = u8(len(in_.status_note))
 	}
 
 	// Cells: (day, provider) folded in emitted point order across machines,

@@ -152,3 +152,104 @@ sync_filter :: proc(c: ^Ctx, f: ra.Filter_State) {
 	}
 	c.last_filter = f
 }
+
+// ---- Saved provider and collapsed panels ------------------------------------
+
+// [version, grouping, collapsed mask, key length (u16 LE), key bytes]
+VIEW_FILE :: "dashboard-view-v1"
+VIEW_VERSION :: u8(1)
+VIEW_HEADER :: 5
+View_Record :: [VIEW_HEADER + ra.MAX_FIELD_BYTES]u8
+
+default_view :: proc() -> ra.View_State {
+	return ra.View_State{valid = true, grouping = .Agents}
+}
+
+// Mask bits are part of the record format, independent of po.Panel's values.
+@(private = "file")
+panel_bit :: proc(panel: po.Panel) -> u8 {
+	switch panel {
+	case .Overview: return 1 << 0
+	case .Subscription: return 1 << 1
+	case .Charts: return 1 << 2
+	case .Detail: return 1 << 3
+	case .None:
+	}
+	return 0
+}
+
+valid_view :: proc(v: ra.View_State) -> bool {
+	saved := v
+	if !saved.valid || u8(saved.grouping) >= 5 || int(saved.key_len) > len(saved.key) { return false }
+	for panel in saved.collapsed {
+		if panel_bit(panel) == 0 { return false }
+	}
+	return ds.single_line_ok(ra.view_key(&saved), true)
+}
+
+encode_view :: proc(v: ra.View_State) -> (rec: View_Record, n: int, ok: bool) {
+	if !valid_view(v) { return {}, 0, false }
+	saved := v
+	rec[0] = VIEW_VERSION
+	rec[1] = u8(saved.grouping)
+	for panel in saved.collapsed { rec[2] |= panel_bit(panel) }
+	rec[3] = u8(saved.key_len & 0xff)
+	rec[4] = u8(saved.key_len >> 8)
+	copy(rec[VIEW_HEADER:], ra.view_key(&saved))
+	return rec, VIEW_HEADER + int(saved.key_len), true
+}
+
+decode_view :: proc(buf: []u8) -> (v: ra.View_State, ok: bool) {
+	if len(buf) < VIEW_HEADER || buf[0] != VIEW_VERSION || buf[1] >= 5 || buf[2] >= 16 { return {}, false }
+	n := int(buf[3]) | int(buf[4]) << 8
+	if n > ra.MAX_FIELD_BYTES || len(buf) != VIEW_HEADER + n { return {}, false }
+	key := string(buf[VIEW_HEADER:])
+	if !ds.single_line_ok(key, true) { return {}, false }
+	ra.set_view_key(&v, ds.Grouping(buf[1]), key)
+	for panel in ([4]po.Panel{.Overview, .Subscription, .Charts, .Detail}) {
+		if buf[2] & panel_bit(panel) != 0 { v.collapsed += {panel} }
+	}
+	return v, true
+}
+
+read_view :: proc(dir: p.FD) -> ra.View_State {
+	fd := p.openat(dir, VIEW_FILE, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+	if fd < 0 { return default_view() }
+	defer p.close(fd)
+	st: p.stat_t
+	if p.fstat(fd, &st) != .OK || !p.S_ISREG(st.st_mode) ||
+	   st.st_size < VIEW_HEADER || st.st_size > size_of(View_Record) || st.st_uid != p.geteuid() || st.st_nlink != 1 { return default_view() }
+	if st.st_mode & GROUP_OTHER_BITS != {} { return default_view() }
+	buf: View_Record
+	n := int(st.st_size)
+	if !read_full(fd, buf[:n]) { return default_view() }
+	v, ok := decode_view(buf[:n])
+	return v if ok else default_view()
+}
+
+save_view :: proc(dir: p.FD, v: ra.View_State) -> bool {
+	buf, n, ok := encode_view(v)
+	if !ok { return false }
+	return write_setting(dir, VIEW_FILE, buf[:n])
+}
+
+// A key belongs to one grouping; restoring under another keeps only the
+// collapsed panels.
+normalize_view :: proc(v: ra.View_State, grouping: ds.Grouping) -> ra.View_State {
+	out := v
+	if !out.valid { out = default_view() }
+	if out.grouping != grouping {
+		out.grouping = grouping
+		out.key = {}
+		out.key_len = 0
+	}
+	return out
+}
+
+sync_view :: proc(c: ^Ctx, v: ra.View_State) {
+	if !c.has_lock || !valid_view(v) || v == c.last_view { return }
+	if !save_view(c.state_fd, v) {
+		fmt.eprintln("gauge: could not save dashboard view")
+	}
+	c.last_view = v
+}

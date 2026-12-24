@@ -68,13 +68,14 @@ Layout_Key :: struct {
 	order:           po.Order,
 	empty:           bool,
 	sidebar_folded:  bool,
+	collapsed:       dst.Panel_Set,
 }
 
 @(private)
-layout_cached :: proc(s: ^Scene, w, h, providers: i64, resident: bool, subscriptions: int, order: po.Order, empty: bool, sidebar_folded := false) -> (dst.Layout, bool) {
-	key := Layout_Key{w, h, providers, resident, subscriptions, order, empty, sidebar_folded}
+layout_cached :: proc(s: ^Scene, w, h, providers: i64, resident: bool, subscriptions: int, order: po.Order, empty: bool, sidebar_folded := false, collapsed := dst.Panel_Set{}) -> (dst.Layout, bool) {
+	key := Layout_Key{w, h, providers, resident, subscriptions, order, empty, sidebar_folded, collapsed}
 	if !s.lay_valid || s.lay_key != key {
-		s.lay, s.lay_ok = dst.layout_compute(w, h, providers, resident, subscriptions, order, empty, sidebar_folded)
+		s.lay, s.lay_ok = dst.layout_compute(w, h, providers, resident, subscriptions, order, empty, sidebar_folded, collapsed)
 		s.lay_key, s.lay_valid = key, true
 	}
 	return s.lay, s.lay_ok
@@ -373,6 +374,58 @@ toggle_sidebar :: proc(s: ^Scene) -> Error {
 	return .None
 }
 
+// Collapse or expand one panel of a resident dashboard.
+toggle_panel :: proc(s: ^Scene, panel: po.Panel) -> Error {
+	if s == nil || !s.initialized { return .Closed }
+	if s.busy { return .Busy }
+	if !s.resident || s.st.status != .Ready || panel == .None { return .None }
+	s.busy = true
+	defer s.busy = false
+	cand := s.st
+	cand.collapsed ~= {panel}
+	cand.focus = {}
+	cand.hover = {}
+	cand.press = {}
+	cand.drag = {}
+	cand.chart = {}
+	mx, my := dst.max_offsets(cand, source_info(&s.src))
+	cand.sy = min(my, cand.sy)
+	cand.sx = mx if !cand.away_from_end else min(mx, cand.sx)
+	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		return e
+	}
+	s.st = cand
+	s.subday_hover_active = false
+	return .None
+}
+
+// Select a provider by catalog key (restoring a saved filter). A key that is
+// not in the catalog changes nothing.
+select_provider :: proc(s: ^Scene, key: string) -> (found: bool, err: Error) {
+	if s == nil || !s.initialized { return false, .Closed }
+	if s.busy { return false, .Busy }
+	if s.st.status != .Ready { return false, .None }
+	idx, ok := catalog_index(s.src.catalog, key)
+	if !ok { return false, .None }
+	if s.st.provider == i64(idx) + 1 { return true, .None }
+	s.busy = true
+	defer s.busy = false
+	cand := s.st
+	cand.provider = i64(idx) + 1
+	cand.pin = -1
+	cand.cursor = dst.days_in_range(cand.range) - 1
+	cand.rx, cand.ry, cand.sy, cand.sx = 0, 0, 0, 0
+	mx, _ := dst.max_offsets(cand, source_info(&s.src))
+	cand.sx = mx
+	cand.away_from_end = false
+	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		return false, e
+	}
+	s.st = cand
+	s.subday_hover_active = false
+	return true, .None
+}
+
 // Select a date range directly (used by resident toolbar actions like Yesterday).
 select_range :: proc(s: ^Scene, r: dst.Range) -> Error {
 	if s == nil || !s.initialized { return .Closed }
@@ -657,7 +710,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 	if s == nil || !s.initialized || !s.resident || s.st.status != .Ready || !inside(s,x,y) {return .None,.Before}
 	mode := dst.mode_of(s.st,source_info(&s.src))
 	if mode != .Normal && mode != .Empty {return .None,.Before}
-	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty,s.st.sidebar_folded)
+	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty,s.st.sidebar_folded,s.st.collapsed)
 	if !ok || !l.sidebar {return .None,.Before}
 	return dst.panel_hit(l,i64(x),i64(y)+s.st.sy,down,s.st.drag.source)
 }
@@ -665,7 +718,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 @(private)
 plot_day :: proc(s: ^Scene,x,y: f64) -> dst.Target {
 	if inside(s,x,y) && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded)
+		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
 		if lok {
 			for p,metric in l.plot {
 				px := f64(p.x)
@@ -694,7 +747,7 @@ plot_subday :: proc(s: ^Scene, x, y: f64) -> (active: bool, ci: int, idx: int) {
 	v := &s.src.views[view_index(P, s.st.range, s.st.provider)]
 	nb := i64(len(v.subday_buckets))
 	if nb <= 0 { return false, 0, 0 }
-	l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(P), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded)
+	l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(P), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
 	if !lok { return false, 0, 0 }
 	for p, metric in l.plot {
 		px := f64(p.x)

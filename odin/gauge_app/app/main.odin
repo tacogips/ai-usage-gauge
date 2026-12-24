@@ -15,8 +15,10 @@ import "core:mem"
 import "core:fmt"
 import "core:os"
 import "core:strings"
+import "core:sync"
 import "core:sys/posix"
 import gauge ".."
+import ds "../../dashboard_scene"
 import po "../../dashboard_scene/panel_order"
 import ra "../../resident_app"
 import tm "../../tray_model"
@@ -39,12 +41,16 @@ Bank :: struct {
 	days:     Day_Slice,
 	sessions: Session_Slice,
 	offsets:  Offset_Slice,
+	// Borrowed by snap.source: owned color rules and the remote notice.
+	colors:      ds.Series_Colors,
+	status_note: [ds.STATUS_NOTE_BYTES]u8,
 }
 
 bank_free :: proc(b: ^Bank, a: mem.Allocator) {
 	if b.days != nil { delete(b.days, a); b.days = nil }
 	if b.sessions != nil { delete(b.sessions, a); b.sessions = nil }
 	if b.offsets != nil { delete(b.offsets, a); b.offsets = nil }
+	colors_destroy(&b.colors, a)
 	b.snap = {}
 }
 
@@ -82,6 +88,7 @@ Ctx :: struct {
  interaction_epoch: u64,
 	last_order:      po.Order,
 	last_filter:     ra.Filter_State,
+	last_view:       ra.View_State,
 	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled
 	custom_cycle_hours:  u32, // 0 = Daily/Weekly, >0 = rolling N-hour cycle
 	has_lock:        bool,
@@ -104,6 +111,11 @@ Ctx :: struct {
 	// the live clock (W3-LIMITS-PUBLICATION-CLOCK).
 	limits_worker:       Limits_Worker,
 	dir_cache:           Dir_Cache,
+	remote:              Remote_Worker,
+	remote_reports:      Remote_Reports,
+	colors:              ds.Series_Colors, // last good chart-colors-v1.json
+	colors_stamp:        Override_Stamp,
+	last_unauthorized_mask: u32, // mask applied to the latest snapshot
 	cached_limits:       Limits_Result,
 	limits_minute:       i64,
 	last_limits_stat:    Limits_Stat,
@@ -161,6 +173,12 @@ binding_key_now :: proc(c: ^Ctx) -> u64 {
 	return gauge.binding_key_for(&c.cfg, c.state.settings.enabled_mask)
 }
 
+// A rolling cycle needs the directory scanner; without it (explicit sources,
+// fixtures) the saved value is kept but not applied.
+effective_custom_hours :: proc(c: ^Ctx) -> u32 {
+	return c.custom_cycle_hours if c.worker.dir_scan != nil else 0
+}
+
 execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 	// Slot ownership first: promote the accepted slot, release the old one,
 	// strictly before any queued redispatch can lend a slot.
@@ -172,7 +190,7 @@ execute_effects :: proc(c: ^Ctx, eff: gauge.Effects) {
 		gauge.clear_stop(&c.worker)
 		job := eff.dispatch_job
 		job.history_days = c.history_days
-		job.custom_cycle_hours = c.custom_cycle_hours
+		job.custom_cycle_hours = effective_custom_hours(c)
 		// Automatic sessions re-verify the enabled selected files before any
 		// content is consumed; that recheck runs on the worker thread
 		// (c.worker.recheck), never here.
@@ -279,6 +297,7 @@ build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	publish_limits(c, b, ctx_now_secs(c))
 	// Ready with no observation shows five keyed Unavailable slots.
 	if b.snap.content == .Ready { ready_unavailable(b, current_fetch_skip_mask(c)) }
+	apply_unauthorized(c, b)
 	return true
 }
 
@@ -291,9 +310,9 @@ build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	// entry never names usage_windows (its snapshot twin shares the
 	// package name); gauge values convert field by field below.
 	tray := &b.snap.tray
-	if c.custom_cycle_hours > 0 {
+	if custom := effective_custom_hours(c); custom > 0 {
 		tray.cycle.kind = .CustomHours
-		tray.cycle.hours = c.custom_cycle_hours
+		tray.cycle.hours = custom
 	} else {
 		tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
 		tray.cycle.hours = 0
@@ -381,6 +400,11 @@ set_decimal :: proc(dst: ^$T, mag: u128, scale: u8, neg: bool) {
 
 fill_ready :: proc(c: ^Ctx, b: ^Bank, proj: ^gauge.Projection) -> bool {
 	if !gauge.valid_projection(proj) { return false }
+	colors, colors_ok := colors_clone(c.colors, c.allocator)
+	if !colors_ok { return false }
+	b.colors = colors
+	b.snap.source.colors = b.colors
+	b.snap.source.status_note = remote_status_note(b.status_note[:], &c.remote_reports, ctx_now_secs(c))
 	tray := &b.snap.tray
 	tray.now.secs = proj.now_secs
 	tray.now.nanos = proj.now_nanos
@@ -717,9 +741,11 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out: ra.Input
 	sync_order(c,v.panel_order)
 	sync_filter(c,v.filter_state)
+	sync_view(c,v.view_state)
 
 	if v.quitting && !c.quit_sent {
 		c.quit_sent = true
+		remote_worker_signal(&c.remote)
 		gauge.signal_stop(&c.worker)
 		_ = do_step(c, gauge.Event{kind = .Quit})
 	}
@@ -805,7 +831,8 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			_ = do_step(c,gauge.Event{kind=.Refresh})
 		}
 		switch v.toolbar {
-		case .None, .Group, .Group_Prev, .Previous, .Next, .Latest, .Yesterday, .Gran_15m, .Gran_1h, .Gran_6h, .Gran_Day, .Sidebar_Toggle:
+		case .None, .Group, .Group_Prev, .Previous, .Next, .Latest, .Yesterday, .Gran_15m, .Gran_1h, .Gran_6h, .Gran_Day, .Sidebar_Toggle,
+		     .Collapse_Overview, .Collapse_Subscription, .Collapse_Charts, .Collapse_Detail:
 		case .Settings: apply_intent(c, tm.Intent{kind = .OpenSettings}, v)
 		case .Refresh: apply_intent(c, tm.Intent{kind = .Refresh}, v)
 		}
@@ -888,8 +915,23 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 				limits_worker_request(&c.limits_worker)
 			}
 			if c.cached_limits.valid || c.cached_codex_quota.weekly.present || c.cached_codex_quota.five_hour.present { c.publish_pending = true }
+			if remote_note_ages(&c.remote_reports) { c.publish_pending = true }
 		}
 		c.limits_minute = now / 60
+	}
+	// A sign-in failure can change without any new observation.
+	if sync.atomic_load(&c.limits_worker.unauthorized_mask) != c.last_unauthorized_mask {
+		c.last_unauthorized_mask = sync.atomic_load(&c.limits_worker.unauthorized_mask)
+		c.publish_pending = true
+	}
+
+	if !v.quitting {
+		if c.has_lock && c.cfg.state_dir != "" && colors_refresh(c.cfg.state_dir, &c.colors_stamp, &c.colors, c.allocator) {
+			c.publish_pending = true
+		}
+		changed, synced := remote_worker_take(&c.remote, &c.remote_reports)
+		if changed { c.publish_pending = true }
+		if synced { _ = do_step(c, gauge.Event{kind = .Refresh}) }
 	}
 
 	// A source replacement changes the session the limits reader rechecks;
@@ -989,7 +1031,8 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out.panel.show_cost = c.state.settings.show_cost
 	out.panel.sources_available = c.automatic
 	out.panel.fetch_disabled_mask = c.fetch_disabled_mask
-	out.panel.custom_cycle_hours = c.custom_cycle_hours
+	out.panel.custom_cycle_hours = effective_custom_hours(c)
+	out.panel.scan_controls_hidden = c.worker.dir_scan == nil
 	out.panel.refresh_secs = c.state.settings.refresh_secs
 	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
@@ -1053,7 +1096,10 @@ app_action :: proc(intent: tm.Intent, user: rawptr) {
 // quitting instead of waiting for the next ordinary turn.
 app_observe :: proc(ev: ra.Event, user: rawptr) {
 	c := (^Ctx)(user)
-	if ev.view.quitting { gauge.signal_stop(&c.worker) }
+	if ev.view.quitting {
+		remote_worker_signal(&c.remote)
+		gauge.signal_stop(&c.worker)
+	}
 	if ev.stage == .Ended && ev.has_result && ev.result.failure != .None {
 		res := ev.result
 		fmt.eprintfln("gauge: window ended with %v (%v): %s",
@@ -1395,17 +1441,6 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 	ctx.state = gauge.init_state(gauge.live_from_saved(ctx.saved,ctx.configured_mask,ctx.overrides))
 	ctx.panel = {}
 
-	if !gauge.init_worker(&ctx.worker, &ctx.cfg, allocator) {
-		fmt.eprintfln("gauge: worker init failed")
-		return 1
-	}
-	defer gauge.destroy_worker(&ctx.worker)
-	ctx.worker.limits_host = zone_host(ctx.zone)
-	if ctx.automatic {
-		ctx.worker.recheck = worker_recheck
-		ctx.worker.recheck_ctx = ctx
-	}
-
 	if ctx.automatic {
 		// The session already holds the lease and a verified private
 		// descriptor. Borrow the descriptor for settings; never lock again.
@@ -1427,19 +1462,39 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 
 	ctx.last_order = read_order(ctx.state_fd)
 	ctx.last_filter = read_filter(ctx.state_fd)
-	if !restore_and_seed(ctx) { return 1 }
-
+	ctx.last_view = read_view(ctx.state_fd) // raw disk value, for change detection
+	if cfg.state_dir != "" { _ = colors_refresh(cfg.state_dir, &ctx.colors_stamp, &ctx.colors, allocator) }
+	defer colors_destroy(&ctx.colors, allocator)
+	// Initialized after the lock so no early exit above can leak it.
+	if !gauge.init_worker(&ctx.worker, &ctx.cfg, allocator) {
+		fmt.eprintfln("gauge: worker init failed")
+		return 1
+	}
+	ctx.worker.limits_host = zone_host(ctx.zone)
+	if ctx.automatic {
+		ctx.worker.recheck = worker_recheck
+		ctx.worker.recheck_ctx = ctx
+	}
+	// The scanner is installed before the first snapshot, which already
+	// depends on whether rolling cycles are available.
 	when FIXTURE_DIR == "" {
 		if ctx.automatic {
 			if home, hok := user_home_dir(allocator); hok {
 				dir_cache_init(&ctx.dir_cache, home, cfg.state_dir, allocator)
+				remote_worker_init(&ctx.remote, home, cfg.state_dir, allocator)
+				ctx.dir_cache.remote = &ctx.remote
 				delete(home, allocator)
 				ctx.worker.dir_scan = dir_cache_worker_scan
 				ctx.worker.dir_scan_ctx = &ctx.dir_cache
 			}
 		}
 	}
+	// LIFO: the scan thread is joined first, then the remote worker it
+	// borrows, then the cache that holds the pointer to it.
 	defer dir_cache_destroy(&ctx.dir_cache)
+	defer remote_worker_destroy(&ctx.remote)
+	defer gauge.destroy_worker(&ctx.worker)
+	if !restore_and_seed(ctx) { return 1 }
 
 	if !gauge.start_worker(&ctx.worker) {
 		fmt.eprintfln("gauge: worker start failed")
@@ -1460,6 +1515,7 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		instance = 1,
 		initial_order = ctx.last_order,
 		initial_filter = ctx.last_filter,
+		initial_view = normalize_view(ctx.last_view, ctx.last_filter.grouping),
 		initial = &ctx.banks[0].snap,
 		next = app_next,
 		action = app_action,
@@ -1470,9 +1526,12 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 
 	// Signal, join once outside run, drain; banks are released by
 	// the free_banks defer and the lock last (N3).
+	remote_worker_signal(&ctx.remote)
 	gauge.signal_stop(&ctx.worker)
 	gauge.stop_worker(&ctx.worker)
 	limits_worker_stop(&ctx.limits_worker)
+	// After the scan thread, which may still request a sync.
+	remote_worker_destroy(&ctx.remote)
 	_, _ = gauge.take_completion(&ctx.worker)
 
 	if ctx.fatal != "" {

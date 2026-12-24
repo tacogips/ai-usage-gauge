@@ -396,21 +396,26 @@ publish_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 			}
 			b.snap.tray.providers = b.providers[:kept]
 		}
-		// Apply cached auth-failure status only when no valid observation exists;
-		// cleared automatically on the next successful fetch for that provider.
-		unauth := sync.atomic_load(&c.limits_worker.unauthorized_mask)
-		if unauth != 0 {
-			for &p in b.snap.tray.providers {
-				if p.status == .Unavailable && (unauth & (u32(1) << uint(p.key))) != 0 {
-					p.status = .Unauthorized
-					suppress_unknown(&p)
-				}
-			}
-		}
 		// Countdowns and staleness follow the live clock, not the scan time.
 		b.snap.tray.now.secs = now
 		b.snap.tray.now.nanos = 0
 		b.snap.tray.now_offset = local_offset(now, c.zone)
+	}
+}
+
+// Apply the cached auth-failure status where no valid observation exists,
+// including the placeholder slots of ready_unavailable. It is cleared by the
+// next successful fetch for that provider.
+apply_unauthorized :: proc(c: ^Ctx, b: ^Bank) {
+	if !b.snap.tray.response_present {return}
+	unauth := sync.atomic_load(&c.limits_worker.unauthorized_mask)
+	c.last_unauthorized_mask = unauth
+	if unauth == 0 {return}
+	for &p in b.snap.tray.providers {
+		if p.status == .Unavailable && (unauth & (u32(1) << uint(p.key))) != 0 {
+			p.status = .Unauthorized
+			suppress_unknown(&p)
+		}
 	}
 }
 

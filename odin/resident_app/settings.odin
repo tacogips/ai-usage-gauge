@@ -297,10 +297,10 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		r := general_bounds(SOURCES_CHANGE,width,height)
 		add(labels[:],&n,"Change Sources…",r,12,ds.INK,6)
 	}
-	if r := cache_clear_bounds(width, height, p.sources_available); r.width > 0 {
+	if r := cache_clear_bounds(width, height, p.sources_available); r.width > 0 && !p.scan_controls_hidden {
 		add(labels[:], &n, "Clear cache", r, 11, ds.INK, 10)
 	}
-	if r := cycle_custom_bounds(width, height); r.width > 0 {
+	if r := cycle_custom_bounds(width, height); r.width > 0 && !p.scan_controls_hidden {
 		digits: [16]u8
 		ctext := "Custom: Off"
 		if p.custom_cycle_hours > 0 {

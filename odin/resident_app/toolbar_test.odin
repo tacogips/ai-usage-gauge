@@ -49,7 +49,7 @@ toolbar_release_and_subscription_snapshot :: proc(t: ^testing.T) {
 	h.pointer(nil,&a.host,{kind=.Up,x=882,y=34})
 	testing.expect_value(t,a.mb.toolbar,ds.Toolbar.None)
 	sc.accepted,sc.have_accepted,sc.allocator = snap,true,context.allocator
-	for name in ([3]string{"m1","local","Agents"}) {
+	for name in ([5]string{"m1","local","(unknown)","default","Agents"}) {
 		h.pointer(nil,&a.host,{kind=.Down,x=74,y=177})
 		h.pointer(nil,&a.host,{kind=.Up,x=74,y=177})
 		drain_group(&a)

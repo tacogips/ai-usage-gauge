@@ -191,12 +191,23 @@ compose_sidebar :: proc(b: ^Builder) {
 	}
 	glass_panel(b,l.sections[.Overview])
 	ov := l.sections[.Overview]
-	panel_text(b,"Overview",{ov.x+16,ov.y+10,ov.w-64,32},15,INK)
+	panel_text(b,"Overview",{ov.x+16,ov.y+10,ov.w-88,32},15,INK)
+	if b.src.status_note_len > 0 && b.mode != .Empty {
+		note := string(b.src.status_note[:b.src.status_note_len])
+		panel_text(b,note,{ov.x+124,ov.y+14,ov.w-196,24},SIZE_SMALL,{1,0.72,0.3,1},.Right)
+	}
 	if b.src.subscriptions.count > 0 { subscription_panel(b) }
 	if b.mode != .Empty {
 		chart := l.sections[.Charts]
-		for top in l.chart_top { glass_panel(b,{chart.x,top-16,chart.w,dst.CHART_H+26}) }
-		glass_panel(b,l.sections[.Detail])
+		if b_collapsed(b,.Charts) {
+			glass_panel(b,chart)
+			panel_text(b,"Charts",{chart.x+16,chart.y+8,chart.w-88,26},15,INK)
+		} else {
+			for top in l.chart_top { glass_panel(b,{chart.x,top-16,chart.w,dst.CHART_H+26}) }
+		}
+		detail := l.sections[.Detail]
+		glass_panel(b,detail)
+		if b_collapsed(b,.Detail) {panel_text(b,"Details",{detail.x+16,detail.y+8,detail.w-88,26},15,INK)}
 	}
 	for id in po.DEFAULT {
 		r := l.sections[id]
@@ -236,6 +247,7 @@ overview :: proc(b: ^Builder) {
 			caption = "Yesterday" if (b.st.range == .Today && b.src.history_days == 1) else ("Today" if b.st.range == .Today else fmts(b,"Last %d days",dst.days_in_range(b.st.range)))
 		case 1:
 			title = "Weekly Budget" if budget.weekly else "Daily Budget"
+			if budget.custom_hours > 0 {title = fmts(b, "Rolling %dh Budget", budget.custom_hours)}
 			if r.w >= 250 && (!budget.configured || !budget.measured) {
 				progress_ring(b,r.x+36,r.y+40,0,DIM,"—")
 				r.x += 60
@@ -298,7 +310,8 @@ subscription_panel :: proc(b: ^Builder) {
 	section := l.sections[.Subscription]
 	top := section.y
 	glass_panel(b,l.sections[.Subscription])
-	panel_text(b,"Subscription Usage",{section.x+16,top+8,section.w-64,30},15,INK)
+	panel_text(b,"Subscription Usage",{section.x+16,top+8,section.w-88,30},15,INK)
+	if b_collapsed(b,.Subscription) {return}
 	names := [5]string{"Claude Code","Codex","Gemini","Kiro","Muse"}
 	for item,i in b.src.subscriptions.items[:b.src.subscriptions.count] {
 		slot := dst.Rect_I{section.x+16+i64(i)%l.sub_cols*(l.sub_width+dst.GAP),top+44+i64(i)/l.sub_cols*112,l.sub_width,100}

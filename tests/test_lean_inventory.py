@@ -57,6 +57,8 @@ GATES = {
     "odin/dashboard_surface/proofs/Verified.lean": (MIGRATION_VERIFY + ":dashboard_surface", "proof"),
     "odin/gauge_app/proofs/PackedIdentity.lean": ("odin/gauge_app/check.py", "proof"),
     "odin/gauge_app/proofs/QueryRelease.lean": ("odin/gauge_app/check.py", "proof"),
+    "odin/gauge_app/proofs/FilterPrefs.lean": ("odin/gauge_app/check.py", "proof"),
+    "odin/gauge_app/proofs/FoldPlan.lean": ("odin/gauge_app/check.py", "proof"),
     AUDIT_DRIVER: ("lean-odin/audit_axioms.py", "driver"),
 }
 # Scripts that the migration verify.py runs for a package (see its `commands`).

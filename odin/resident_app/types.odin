@@ -28,6 +28,8 @@ MAX_LABEL_BYTES :: 256
 MAX_PATH_BYTES :: 2048
 MAX_FIELD_BYTES :: 256
 MAX_SESSIONS :: 1024
+MAX_SUBDAY_SESSIONS :: 2048
+MAX_COLOR_RULES :: 256
 MAX_OFFSETS :: 64
 REQUIRED_DAYS :: 30
 
@@ -123,6 +125,7 @@ Settings_Panel :: struct {
 	interval_len:  u8,
 	cycle_weekly:  bool,
 	custom_cycle_hours: u32, // 0 = Daily/Weekly, >0 = rolling N-hour cycle
+	scan_controls_hidden: bool, // no directory scanner: hide Clear cache and Custom
 	enabled_mask:  u32,
 	configured_mask: u32,
 	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled
@@ -146,10 +149,34 @@ Filter_State :: struct {
 	sidebar_folded: bool,
 }
 
+// Persisted view state (`dashboard-view-v1`): the provider the user selected,
+// scoped to its grouping, and the collapsed panels. An empty key means All.
+View_State :: struct {
+	valid:     bool,
+	grouping:  ds.Grouping,
+	collapsed: bit_set[po.Panel; u8],
+	key_len:   u16,
+	key:       [MAX_FIELD_BYTES]u8,
+}
+
+// Store a user's selection. A key that does not fit is not recorded.
+set_view_key :: proc(v: ^View_State, grouping: ds.Grouping, key: string) {
+	if len(key) > len(v.key) {return}
+	v.valid = true
+	v.grouping = grouping
+	v.key = {}
+	v.key_len = u16(copy(v.key[:], key))
+}
+
+view_key :: proc(v: ^View_State) -> string {
+	return string(v.key[:v.key_len])
+}
+
 // By-value observation handed to `next` at every ordinary turn.
 View :: struct {
 	panel_order: po.Order,
 	filter_state: Filter_State,
+	view_state: View_State,
 	phase:                                                   Phase,
 	attempt, accepted_revision, applied_revision, draw_sequence: u64,
 	closed_attempt: u64,
@@ -228,6 +255,7 @@ Config :: struct {
 	accessory_begun: bool,
 	initial_order: po.Order,
 	initial_filter: Filter_State,
+	initial_view:   View_State,
 	instance:  u64,
 	initial:   ^Snapshot,
 	next:      proc(view: View, user: rawptr) -> Input,

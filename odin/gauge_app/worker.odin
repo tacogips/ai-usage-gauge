@@ -595,11 +595,12 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 		if off, ok := w.limits_host.offset(w.limits_host.ctx, now_secs); ok { tz_off = off }
 	}
 	if w.dir_scan != nil {
-		ok, handled := w.dir_scan(w.dir_scan_ctx, job, now_secs, now_nanos, tz_off, &w.shutdown_flag, proj)
+		ok, handled := w.dir_scan(w.dir_scan_ctx, job, now_secs, now_nanos, tz_off, &w.cancel_flag, proj)
 		if handled {
-			if stop_requested(stop) || !ok {
+			if stop_requested(stop) {
 				return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
 			}
+			if !ok { return fail_result(job, .Projection, 14, "Usage too large to display; retry") }
 			proj.limits = log_limits(w.limits_host, S.Instant{secs = now_secs, nanos = now_nanos}, proj.codex_quota)
 			return Result{id = job.id, epoch = job.epoch, outcome = .Ok}
 		}

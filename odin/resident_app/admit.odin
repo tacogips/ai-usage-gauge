@@ -74,15 +74,17 @@ clean_key :: proc(k: string, scratch: mem.Allocator) -> (out: string, ok: bool) 
 	return string(buf[:n]), true
 }
 
-// Ready source input for `grouping` whose model and machine identity keys are
-// sanitized into `scratch`. The caller-borrowed snapshot is never mutated; agent
-// keys stay strict (a control character in an agent key is an invalid snapshot).
-@(private = "package")
-sanitized_projection :: proc(s: ^Snapshot, grouping: ds.Grouping, scratch: mem.Allocator, granularity: ds.Granularity = .Daily) -> (input: ds.Source_Input, ok: bool) {
-	input = ready_projection(s, grouping, granularity)
+@(private = "file")
+opt_clean :: proc(o: uw.OptString) -> bool {
+	return !o.present || key_clean(o.value)
+}
+
+// `input` unchanged when every non-agent key is clean, else a cleaned copy.
+@(private = "file")
+clean_rows :: proc(input: []uw.SessionRecord, scratch: mem.Allocator) -> (out: []uw.SessionRecord, ok: bool) {
 	dirty := false
-	for r in input.sessions {
-		if !key_clean(r.model) || !key_clean(r.machine) {
+	for r in input {
+		if !key_clean(r.model) || !key_clean(r.machine) || !opt_clean(r.directory) || !opt_clean(r.effort) {
 			dirty = true
 			break
 		}
@@ -90,11 +92,11 @@ sanitized_projection :: proc(s: ^Snapshot, grouping: ds.Grouping, scratch: mem.A
 	if !dirty {
 		return input, true
 	}
-	rows, err := make([]uw.SessionRecord, len(input.sessions), scratch)
+	rows, err := make([]uw.SessionRecord, len(input), scratch)
 	if err != nil {
 		return input, false
 	}
-	copy(rows, input.sessions)
+	copy(rows, input)
 	for &r in rows {
 		cok: bool
 		if r.model, cok = clean_key(r.model, scratch); !cok {
@@ -103,9 +105,61 @@ sanitized_projection :: proc(s: ^Snapshot, grouping: ds.Grouping, scratch: mem.A
 		if r.machine, cok = clean_key(r.machine, scratch); !cok {
 			return input, false
 		}
+		if r.directory.present {
+			if r.directory.value, cok = clean_key(r.directory.value, scratch); !cok {
+				return input, false
+			}
+		}
+		if r.effort.present {
+			if r.effort.value, cok = clean_key(r.effort.value, scratch); !cok {
+				return input, false
+			}
+		}
 	}
-	input.sessions = rows
+	return rows, true
+}
+
+// Ready source input for `grouping` whose model, machine, directory and effort
+// keys are sanitized into `scratch`. The caller-borrowed snapshot is never
+// mutated; agent keys stay strict (a control character in an agent key is an
+// invalid snapshot).
+@(private = "package")
+sanitized_projection :: proc(s: ^Snapshot, grouping: ds.Grouping, scratch: mem.Allocator, granularity: ds.Granularity = .Daily) -> (input: ds.Source_Input, ok: bool) {
+	input = ready_projection(s, grouping, granularity)
+	if input.sessions, ok = clean_rows(input.sessions, scratch); !ok {
+		return input, false
+	}
+	if input.subday_sessions, ok = clean_rows(input.subday_sessions, scratch); !ok {
+		return input, false
+	}
 	return input, true
+}
+
+// Bounds for one borrowed session row, checked before any element is read.
+@(private = "file")
+row_ok :: proc(r: uw.SessionRecord) -> bool {
+	return string_ok(r.agent, MAX_FIELD_BYTES) && string_ok(r.model, MAX_FIELD_BYTES) &&
+		string_ok(r.machine, MAX_FIELD_BYTES) && opt_string_ok(r.directory, MAX_FIELD_BYTES) &&
+		opt_string_ok(r.effort, MAX_FIELD_BYTES)
+}
+
+@(private = "file")
+color_rules_ok :: proc(rules: []ds.Color_Rule) -> bool {
+	if !slice_ok(len(rules), raw_data(rules), MAX_COLOR_RULES) {
+		return false
+	}
+	for rule in rules {
+		if len(rule.key) == 0 || !string_ok(rule.key, MAX_FIELD_BYTES) {
+			return false
+		}
+		for component in rule.color {
+			// Written so that NaN fails.
+			if !(component >= 0 && component <= 1) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // Admission result with the stage that refused. Nil error means admitted. The
@@ -165,13 +219,24 @@ admit_source :: proc(s: ^Snapshot, grouping: ds.Grouping, allocator: mem.Allocat
 		if !slice_ok(len(src.sessions), raw_data(src.sessions), MAX_SESSIONS) {
 			return {}, false, .Invalid_Snapshot
 		}
+		if !slice_ok(len(src.subday_sessions), raw_data(src.subday_sessions), MAX_SUBDAY_SESSIONS) {
+			return {}, false, .Invalid_Snapshot
+		}
 		for r in src.sessions {
-			if !string_ok(r.agent, MAX_FIELD_BYTES) || !string_ok(r.model, MAX_FIELD_BYTES) || !string_ok(r.machine, MAX_FIELD_BYTES) {
+			if !row_ok(r) {
 				return {}, false, .Invalid_Snapshot
 			}
-			if !opt_string_ok(r.directory, MAX_FIELD_BYTES) || !opt_string_ok(r.effort, MAX_FIELD_BYTES) {
+		}
+		for r in src.subday_sessions {
+			if !row_ok(r) {
 				return {}, false, .Invalid_Snapshot
 			}
+		}
+		if !color_rules_ok(src.colors.models) || !color_rules_ok(src.colors.machines) {
+			return {}, false, .Invalid_Snapshot
+		}
+		if !string_ok(src.status_note, ds.STATUS_NOTE_BYTES) || !ds.single_line_ok(src.status_note, true) {
+			return {}, false, .Invalid_Snapshot
 		}
 		// Full semantic validation by building the source with a fresh scratch arena
 		// released after the call, success or failure. The built source is handed

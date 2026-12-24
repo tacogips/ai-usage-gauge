@@ -1,11 +1,25 @@
 package dashboard_scene
 
+import po "panel_order"
 import dst "state"
 
 Toolbar :: enum u8 {
 	None, Settings, Refresh, Group, Previous, Next, Latest,
 	Group_Prev, Yesterday, Gran_15m, Gran_1h, Gran_6h, Gran_Day,
 	Sidebar_Toggle,
+	// Panel header buttons; their slots come from the live layout.
+	Collapse_Overview, Collapse_Subscription, Collapse_Charts, Collapse_Detail,
+}
+
+// The panel a collapse action toggles; .None for every other action.
+collapse_panel :: proc(action: Toolbar) -> po.Panel {
+	#partial switch action {
+	case .Collapse_Overview: return .Overview
+	case .Collapse_Subscription: return .Subscription
+	case .Collapse_Charts: return .Charts
+	case .Collapse_Detail: return .Detail
+	}
+	return .None
 }
 
 @(private)
@@ -25,6 +39,7 @@ toolbar_slot :: proc(width: i64, action: Toolbar, folded := false) -> dst.Rect_I
 	case .Gran_Day:   return {185, 136, 48, 24}
 	case .Group_Prev: return {32, 166, 24, 28}
 	case .Group:      return {56, 166, 120, 28}
+	case .Collapse_Overview, .Collapse_Subscription, .Collapse_Charts, .Collapse_Detail: return {}
 	}
 	return {}
 }
@@ -47,6 +62,17 @@ toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
 		if (action == .Sidebar_Toggle || action == .Group || action == .Group_Prev || action == .Yesterday || action >= .Gran_15m) && !scrolls {continue}
 		if (action == .Latest || action == .Next) && history == 0 {continue}
 		r := toolbar_slot(l.w,action,folded)
+		if x >= f64(r.x) && x < f64(r.x+r.w) && y >= f64(r.y-sy) && y < f64(r.y+r.h-sy) {
+			return action
+		}
+	}
+	if !scrolls {return .None}
+	body, body_ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,v.mode == .Empty,folded,s.st.collapsed)
+	if !body_ok || !body.sidebar { return .None }
+	for action in ([4]Toolbar{.Collapse_Overview,.Collapse_Subscription,.Collapse_Charts,.Collapse_Detail}) {
+		section := body.sections[collapse_panel(action)]
+		if section.w == 0 { continue }
+		r := dst.collapse_slot(section)
 		if x >= f64(r.x) && x < f64(r.x+r.w) && y >= f64(r.y-sy) && y < f64(r.y+r.h-sy) {
 			return action
 		}

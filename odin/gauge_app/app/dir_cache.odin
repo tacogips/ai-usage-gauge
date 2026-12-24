@@ -2,13 +2,16 @@
 package main
 
 // Full-directory streaming usage scanner with persistent on-disk per-file
-// incremental cache (`usage-cache-v1.bin`).
+// incremental cache (`usage-cache-v2.bin`).
 // Scans ALL Claude (~/.claude/projects), Codex (~/.codex/sessions), and
 // Antigravity (~/.gemini/antigravity-cli) JSONL logs within the active
 // lookback window (no 128-file cap, no 64 MiB skip), caching per-file
 // 15-minute buckets by (dev, ino, size, mtime) so subsequent refreshes only
 // parse newly created or appended files.
+// Known limit: the custom-hours cycle works on those 15-minute buckets, so the
+// oldest partial bucket is excluded from the rolling spend.
 
+import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:os"
@@ -16,7 +19,9 @@ import "core:slice"
 import "core:strings"
 import "core:sync"
 import p "core:sys/posix"
+import "core:unicode/utf8"
 import gauge ".."
+import ds "../../dashboard_scene"
 import S "../../usage_sources"
 import snap "../../usage_snapshot"
 import SW "../../usage_snapshot/windows"
@@ -26,6 +31,20 @@ CACHE_VERSION :: u32(2)
 CACHE_FILE    :: "usage-cache-v2.bin"
 // Lookback window for directory walking: 37 days + 2 days buffer.
 CACHE_LOOKBACK_SECS :: i64(39 * 86400)
+
+// Fold sentinels. Real model ids stop at 65534 and machine ids at 16, so
+// neither can collide. The names are never interned (they would be cached).
+FOLD_MODEL_OTHER   :: max(u16)
+FOLD_MACHINE_ALL   :: max(u16)
+FOLD_MODEL_NAME    :: "other"
+FOLD_MACHINE_NAME  :: "(all machines)"
+FOLD_LEVELS        :: 5
+FOLD_TOP_DIRS      :: 12
+FOLD_TOP_MODELS    :: 8
+
+DIR_NAMES_FILE        :: "directory-names-v1.json"
+DIR_LABEL_MAX_ENTRIES :: 512
+DIR_LABEL_MAX_CHARS   :: 200
 
 File_Key :: struct {
 	dev:        u64,
@@ -56,22 +75,35 @@ File_Entry :: struct {
 	buckets:   [dynamic]Cached_Bucket,
 }
 
+Dir_Label_Key :: struct {
+	machine: string, // "" = every machine
+	dir:     string, // shortened directory text
+}
+
+Dir_Labels :: struct {
+	stamp:  Override_Stamp,
+	ready:  bool,                     // arena is initialized
+	arena:  mem.Dynamic_Arena,        // owns every string
+	by_key: map[Dir_Label_Key]string, // backed by Dir_Cache.allocator, never the arena
+}
+
 Dir_Cache :: struct {
-	allocator:        mem.Allocator,
-	home:             string,
-	state_dir:        string,
-	cache_path:       string,
-	loaded:           bool,
-	dirty:            bool,
-	clear_req:        u32, // atomic flag set by UI thread to clear cache on next worker scan
-	last_remote_sync: i64,
-	models:           [dynamic]string,
-	model_idx:        map[string]u16,
-	dirs:             [dynamic]string, // index 0 = ""
-	dir_idx:          map[string]u16,
-	efforts:          [dynamic]string, // index 0 = ""
-	effort_idx:       map[string]u16,
-	files:            map[u128]File_Entry, // keyed by (dev << 64) | ino
+	allocator:  mem.Allocator,
+	home:       string,
+	state_dir:  string,
+	cache_path: string,
+	loaded:     bool,
+	dirty:      bool,
+	clear_req:  u32, // atomic flag set by UI thread to clear cache on next worker scan
+	models:     [dynamic]string,
+	model_idx:  map[string]u16,
+	dirs:       [dynamic]string, // index 0 = ""
+	dir_idx:    map[string]u16,
+	efforts:    [dynamic]string, // index 0 = ""
+	effort_idx: map[string]u16,
+	files:      map[u128]File_Entry, // keyed by (dev << 64) | ino
+	labels:     Dir_Labels,          // worker thread only
+	remote:     ^Remote_Worker,      // borrowed; nil = no remote sync
 }
 
 dir_cache_init :: proc(dc: ^Dir_Cache, home, state_dir: string, a: mem.Allocator) {
@@ -145,6 +177,7 @@ dir_cache_destroy :: proc(dc: ^Dir_Cache) {
 	for e, i in dc.efforts { if i > 0 { delete(e, a) } }
 	delete(dc.efforts)
 	delete(dc.effort_idx)
+	dir_labels_destroy(&dc.labels, a)
 	if len(dc.home) > 0 { delete(dc.home, a) }
 	if len(dc.state_dir) > 0 { delete(dc.state_dir, a) }
 	if len(dc.cache_path) > 0 { delete(dc.cache_path, a) }
@@ -169,9 +202,8 @@ intern_model :: proc(dc: ^Dir_Cache, name: string) -> (u16, bool) {
 }
 
 // Shorten a full filesystem path to its last two non-empty segments (e.g.,
-// "/Users/taco/gits/tacogips/ai-usage-gauge" -> "tacogips/ai-usage-gauge")
-// for clean sidebar display and compact caching.
-@(private = "file")
+// "/Users/me/gits/org/repo" -> "org/repo") for clean sidebar display and
+// compact caching. The 120-byte cap never splits a UTF-8 character.
 shorten_directory :: proc(raw: string) -> string {
 	s := strings.trim_space(raw)
 	for len(s) > 1 && s[len(s) - 1] == '/' { s = s[:len(s) - 1] }
@@ -188,7 +220,10 @@ shorten_directory :: proc(raw: string) -> string {
 		}
 	}
 	out := s[start:]
-	if len(out) > 120 { out = out[len(out) - 120:] }
+	if len(out) > 120 {
+		out = out[len(out) - 120:]
+		for len(out) > 0 && (out[0] & 0xC0) == 0x80 { out = out[1:] }
+	}
 	return out
 }
 
@@ -244,7 +279,137 @@ pico_to_decimal :: proc(pico: u128) -> SW.Decimal {
 	return SW.Decimal{mag = m, scale = s}
 }
 
-// ---- Binary Cache Persistence (`usage-cache-v1.bin`) ------------------------
+// ---- Directory display names (`directory-names-v1.json`) --------------------
+
+dir_labels_destroy :: proc(l: ^Dir_Labels, a: mem.Allocator) {
+	delete(l.by_key)
+	if l.ready { mem.dynamic_arena_destroy(&l.arena) }
+	l^ = {}
+}
+
+// Label of one interned directory on one machine; "" for the absent id 0.
+dir_label :: proc(dc: ^Dir_Cache, machine_id: string, dir_id: u16) -> string {
+	if dir_id == 0 || int(dir_id) >= len(dc.dirs) { return "" }
+	raw := dc.dirs[dir_id]
+	if name, ok := dc.labels.by_key[Dir_Label_Key{machine_id, raw}]; ok { return name }
+	if name, ok := dc.labels.by_key[Dir_Label_Key{"", raw}]; ok { return name }
+	return raw
+}
+
+@(private = "file")
+dir_label_ok :: proc(name: string) -> bool {
+	return len(name) <= int(gauge.IDENTITY_DIR_BYTES) && ds.single_line_ok(name) &&
+		utf8.rune_count_in_string(name) <= DIR_LABEL_MAX_CHARS && name != "(unknown)"
+}
+
+// Adds one scope's names to `out`. Keys that shorten to the same text with
+// different names are all dropped, in every order.
+@(private = "file")
+dir_labels_scope :: proc(out: ^Dir_Labels, scope: string, obj: json.Object, total: ^int, scratch: mem.Allocator) -> bool {
+	table: map[string]string
+	table.allocator = scratch
+	ambiguous: map[string]bool
+	ambiguous.allocator = scratch
+	for raw_key, v in obj {
+		text, is_text := v.(string)
+		if !is_text { return false }
+		total^ += 1
+		if total^ > DIR_LABEL_MAX_ENTRIES { return false }
+		short := shorten_directory(raw_key)
+		if len(short) == 0 { return false }
+		name := strings.trim_space(text)
+		if len(name) == 0 { continue }
+		if !dir_label_ok(name) { return false }
+		if short in ambiguous { continue }
+		if prior, seen := table[short]; seen {
+			if prior != name {
+				delete_key(&table, short)
+				ambiguous[short] = true
+			}
+			continue
+		}
+		table[short] = name
+	}
+	arena := mem.dynamic_arena_allocator(&out.arena)
+	for short, name in table {
+		machine, merr := strings.clone(scope, arena)
+		dir, derr := strings.clone(short, arena)
+		label, lerr := strings.clone(name, arena)
+		if merr != nil || derr != nil || lerr != nil { return false }
+		out.by_key[Dir_Label_Key{machine, dir}] = label
+	}
+	return true
+}
+
+@(private = "file")
+dir_labels_fill :: proc(out: ^Dir_Labels, data: []u8, scratch: mem.Allocator) -> bool {
+	val, perr := json.parse(data, .JSON, false, scratch)
+	if perr != .None { return false }
+	root, is_object := val.(json.Object)
+	if !is_object { return false }
+	total := 0
+	for key, value in root {
+		switch key {
+		case "names":
+			obj, ok := value.(json.Object)
+			if !ok || !dir_labels_scope(out, "", obj, &total, scratch) { return false }
+		case "machines":
+			scopes, ok := value.(json.Object)
+			if !ok { return false }
+			for scope, names in scopes {
+				if scope != gauge.MACHINE && !safe_machine_token(scope) { return false }
+				obj, is_names := names.(json.Object)
+				if !is_names || !dir_labels_scope(out, scope, obj, &total, scratch) { return false }
+			}
+		}
+	}
+	return true
+}
+
+// Build a fresh table, or nothing at all.
+dir_labels_parse :: proc(data: []u8, a: mem.Allocator) -> (out: Dir_Labels, ok: bool) {
+	temp: mem.Dynamic_Arena
+	mem.dynamic_arena_init(&temp, a, a)
+	defer mem.dynamic_arena_destroy(&temp)
+	res: Dir_Labels
+	mem.dynamic_arena_init(&res.arena, a, a)
+	res.ready = true
+	res.by_key = make(map[Dir_Label_Key]string, 16, a)
+	if !dir_labels_fill(&res, data, mem.dynamic_arena_allocator(&temp)) {
+		dir_labels_destroy(&res, a)
+		return {}, false
+	}
+	return res, true
+}
+
+// Pick up an edited names file. A missing file empties the table; an invalid
+// one keeps the last good table and is reported once per file stamp.
+dir_labels_refresh :: proc(dc: ^Dir_Cache) {
+	a := dc.allocator
+	stamp := dc.labels.stamp
+	data, status := read_override(dc.state_dir, DIR_NAMES_FILE, &stamp, a)
+	switch status {
+	case .Unchanged:
+	case .Missing:
+		dir_labels_destroy(&dc.labels, a)
+	case .Invalid:
+		dc.labels.stamp = stamp
+		fmt.eprintln("gauge: directory-names-v1.json was rejected; keeping the previous names")
+	case .Loaded:
+		defer delete(data, a)
+		fresh, ok := dir_labels_parse(data, a)
+		if !ok {
+			dc.labels.stamp = stamp
+			fmt.eprintln("gauge: directory-names-v1.json was rejected; keeping the previous names")
+			return
+		}
+		fresh.stamp = stamp
+		dir_labels_destroy(&dc.labels, a)
+		dc.labels = fresh
+	}
+}
+
+// ---- Binary Cache Persistence (`usage-cache-v2.bin`) ------------------------
 
 @(private = "file")
 buf_put :: proc(dst: ^[dynamic]u8, val: $T) {
@@ -262,13 +427,28 @@ buf_get :: proc(src: []u8, pos: ^int, $T: typeid) -> (val: T, ok: bool) {
 }
 
 @(private = "file")
-dir_cache_load :: proc(dc: ^Dir_Cache) {
-	if dc.loaded || len(dc.cache_path) == 0 { return }
-	dc.loaded = true
-	data, err := os.read_entire_file(dc.cache_path, dc.allocator)
-	if err != nil || len(data) < 16 { return }
-	defer delete(data, dc.allocator)
+buf_string :: proc(src: []u8, pos: ^int) -> (string, bool) {
+	slen, ok := buf_get(src, pos, u16)
+	if !ok || pos^ + int(slen) > len(src) { return "", false }
+	out := string(src[pos^ : pos^ + int(slen)])
+	pos^ += int(slen)
+	return out, true
+}
 
+// Stored ids are positions, so names are appended verbatim: re-interning could
+// collapse two names and shift every later id.
+@(private = "file")
+append_stored :: proc(dc: ^Dir_Cache, list: ^[dynamic]string, index: ^map[string]u16, name: string) -> bool {
+	cloned, err := strings.clone(name, dc.allocator)
+	if err != nil { return false }
+	id := u16(len(list^))
+	append(list, cloned)
+	if cloned not_in index^ { index^[cloned] = id }
+	return true
+}
+
+@(private = "file")
+dir_cache_parse :: proc(dc: ^Dir_Cache, data: []u8) -> bool {
 	pos := 0
 	magic, ok1 := buf_get(data, &pos, u32)
 	ver, ok2 := buf_get(data, &pos, u32)
@@ -276,29 +456,30 @@ dir_cache_load :: proc(dc: ^Dir_Cache) {
 	d_count, okd := buf_get(data, &pos, u32)
 	e_count, oke := buf_get(data, &pos, u32)
 	f_count, ok4 := buf_get(data, &pos, u32)
-	if !ok1 || !ok2 || !ok3 || !okd || !oke || !ok4 || magic != CACHE_MAGIC || ver != CACHE_VERSION { return }
-	if m_count > 65535 || d_count > 65535 || e_count > 65535 || f_count > 500_000 { return }
+	if !ok1 || !ok2 || !ok3 || !okd || !oke || !ok4 || magic != CACHE_MAGIC || ver != CACHE_VERSION { return false }
+	if m_count > 65535 || d_count == 0 || d_count > 65535 || e_count == 0 || e_count > 65535 || f_count > 500_000 { return false }
 
 	for _ in 0 ..< m_count {
-		slen, ok := buf_get(data, &pos, u16)
-		if !ok || pos + int(slen) > len(data) { return }
-		name := string(data[pos : pos + int(slen)])
-		pos += int(slen)
-		if _, iok := intern_model(dc, name); !iok { return }
+		name, ok := buf_string(data, &pos)
+		if !ok || !append_stored(dc, &dc.models, &dc.model_idx, name) { return false }
 	}
 	for i in 0 ..< d_count {
-		slen, ok := buf_get(data, &pos, u16)
-		if !ok || pos + int(slen) > len(data) { return }
-		name := string(data[pos : pos + int(slen)])
-		pos += int(slen)
-		if i > 0 { _ = intern_dir(dc, name) }
+		name, ok := buf_string(data, &pos)
+		if !ok { return false }
+		if i == 0 {
+			if len(name) != 0 { return false }
+			continue
+		}
+		if !append_stored(dc, &dc.dirs, &dc.dir_idx, name) { return false }
 	}
 	for i in 0 ..< e_count {
-		slen, ok := buf_get(data, &pos, u16)
-		if !ok || pos + int(slen) > len(data) { return }
-		name := string(data[pos : pos + int(slen)])
-		pos += int(slen)
-		if i > 0 { _ = intern_effort(dc, name) }
+		name, ok := buf_string(data, &pos)
+		if !ok { return false }
+		if i == 0 {
+			if len(name) != 0 { return false }
+			continue
+		}
+		if !append_stored(dc, &dc.efforts, &dc.effort_idx, name) { return false }
 	}
 
 	for _ in 0 ..< f_count {
@@ -306,11 +487,11 @@ dir_cache_load :: proc(dc: ^Dir_Cache) {
 		src, oks := buf_get(data, &pos, u8)
 		hq, okq := buf_get(data, &pos, u8)
 		bcnt, okb := buf_get(data, &pos, u32)
-		if !okk || !oks || !okq || !okb || bcnt > 100_000 { return }
+		if !okk || !oks || !okq || !okb || bcnt > 100_000 || src >= 3 { return false }
 		quota: S.Codex_Quota
 		if hq != 0 {
 			q, okqv := buf_get(data, &pos, S.Codex_Quota)
-			if !okqv { return }
+			if !okqv { return false }
 			quota = q
 		}
 		fe := File_Entry{key = fk, source = src, has_quota = hq != 0, quota = quota}
@@ -319,7 +500,11 @@ dir_cache_load :: proc(dc: ^Dir_Cache) {
 			reserve(&fe.buckets, int(bcnt))
 			for _ in 0 ..< bcnt {
 				b, okbi := buf_get(data, &pos, Cached_Bucket)
-				if !okbi { delete(fe.buckets); return }
+				if !okbi || b.source >= 3 || u32(b.model_id) >= m_count || u32(b.dir_id) >= d_count ||
+				   u32(b.effort_id) >= e_count || b.bucket_15m % 900 != 0 {
+					delete(fe.buckets)
+					return false
+				}
 				append(&fe.buckets, b)
 			}
 		}
@@ -329,6 +514,19 @@ dir_cache_load :: proc(dc: ^Dir_Cache) {
 		}
 		dc.files[fid] = fe
 	}
+	return true
+}
+
+// A rejected file leaves nothing behind, so the next scan starts cold instead
+// of using a partial load.
+@(private = "file")
+dir_cache_load :: proc(dc: ^Dir_Cache) {
+	if dc.loaded || len(dc.cache_path) == 0 { return }
+	dc.loaded = true
+	data, err := os.read_entire_file(dc.cache_path, dc.allocator)
+	if err != nil { return }
+	defer delete(data, dc.allocator)
+	if !dir_cache_parse(dc, data) { dir_cache_reset_entries(dc) }
 }
 
 @(private = "file")
@@ -401,11 +599,13 @@ dir_cache_save :: proc(dc: ^Dir_Cache) {
 @(private = "file")
 Walk_File :: struct {
 	path:    string,
-	machine: string, // "local" or remote machine name
+	machine: u16, // index into the scan's machine arrays; 0 = local
 	source:  S.Source,
 	key:     File_Key,
 }
 
+// Returns false when the walk is incomplete: stopped, or a directory could not
+// be read for a reason other than not existing.
 @(private = "file")
 walk_jsonl_dir :: proc(
 	dir: string,
@@ -415,19 +615,21 @@ walk_jsonl_dir :: proc(
 	stop: ^u32,
 	out: ^[dynamic]Walk_File,
 	a: mem.Allocator,
-	machine: string = gauge.MACHINE,
-) {
-	if depth < 0 || (stop != nil && sync.atomic_load(stop) != 0) { return }
+	machine: u16 = 0,
+) -> bool {
+	if depth < 0 { return true }
+	if stop != nil && sync.atomic_load(stop) != 0 { return false }
 	entries, err := os.read_all_directory_by_path(dir, a)
-	if err != nil { return }
+	if err != nil { return err == .Not_Exist }
 	defer os.file_info_slice_delete(entries, a)
 
+	complete := true
 	for fi in entries {
-		if stop != nil && sync.atomic_load(stop) != 0 { return }
+		if stop != nil && sync.atomic_load(stop) != 0 { return false }
 		if len(fi.name) == 0 || (fi.name[0] == '.' && !(src == .Antigravity && fi.name == ".system_generated")) { continue }
 		if fi.type == .Directory {
 			if depth > 0 {
-				walk_jsonl_dir(fi.fullpath, src, depth - 1, min_mtime, stop, out, a, machine)
+				if !walk_jsonl_dir(fi.fullpath, src, depth - 1, min_mtime, stop, out, a, machine) { complete = false }
 			}
 			continue
 		}
@@ -438,14 +640,14 @@ walk_jsonl_dir :: proc(
 			if !strings.has_suffix(fi.name, ".jsonl") { continue }
 		}
 		cpath, cerr := strings.clone_to_cstring(fi.fullpath, a)
-		if cerr != nil { continue }
+		if cerr != nil { complete = false; continue }
 		st: p.stat_t
 		ok := p.lstat(cpath, &st) == .OK && p.S_ISREG(st.st_mode)
 		delete(cpath, a)
 		if !ok || st.st_size <= 0 { continue }
 		if i64(st.st_mtim.tv_sec) < min_mtime { continue }
 		cloned, perr := strings.clone(fi.fullpath, a)
-		if perr != nil { continue }
+		if perr != nil { complete = false; continue }
 		append(out, Walk_File{
 			path    = cloned,
 			machine = machine,
@@ -459,22 +661,25 @@ walk_jsonl_dir :: proc(
 			},
 		})
 	}
+	return complete
 }
 
 @(private = "file")
-walk_agy_dirs :: proc(home: string, min_mtime: i64, stop: ^u32, out: ^[dynamic]Walk_File, a: mem.Allocator) {
+walk_agy_dirs :: proc(home: string, min_mtime: i64, stop: ^u32, out: ^[dynamic]Walk_File, a: mem.Allocator) -> bool {
 	bases := [?]string{
 		"/.gemini/antigravity-cli/brain",
 		"/.gemini/antigravity/brain",
 		"/.antigravity/brain",
 	}
+	complete := true
 	for rel in bases {
 		root, err := strings.concatenate({home, rel}, a)
-		if err != nil { continue }
-		defer delete(root, a)
+		if err != nil { complete = false; continue }
 		// brain/<conv>/.system_generated/logs/transcript*.jsonl -> depth 3
-		walk_jsonl_dir(root, .Antigravity, 3, min_mtime, stop, out, a)
+		if !walk_jsonl_dir(root, .Antigravity, 3, min_mtime, stop, out, a) { complete = false }
+		delete(root, a)
 	}
+	return complete
 }
 
 // ---- Per-file Streaming Parse -> 15m Buckets --------------------------------
@@ -542,6 +747,8 @@ source_agent_name :: proc(src: u8) -> string {
 	return "unknown"
 }
 
+// ---- Shared fold plan -------------------------------------------------------
+
 @(private = "file")
 Agg_Key :: struct {
 	slot:       i64, // date_ordinal (daily) or local_bucket_15m (subday)
@@ -567,6 +774,201 @@ Cell_Sort_Item :: struct {
 	val: Agg_Val,
 }
 
+@(private = "file")
+Rank :: struct {
+	id:   u16,
+	cost: u128,
+}
+
+@(private = "file")
+agg_add :: proc(m: ^map[Agg_Key]Agg_Val, k: Agg_Key, v: Agg_Val) {
+	if cur, ok := &m^[k]; ok {
+		cur.input += v.input
+		cur.output += v.output
+		cur.creation += v.creation
+		cur.read += v.read
+		cur.cost_pico += v.cost_pico
+	} else {
+		m^[k] = v
+	}
+}
+
+// The `limit` costliest ids; ties break by id so the result never depends on
+// map iteration order.
+@(private = "file")
+keep_costliest :: proc(totals: map[u16]u128, limit: int, scratch: mem.Allocator) -> (keep: map[u16]bool) {
+	list: [dynamic]Rank
+	list.allocator = scratch
+	for id, cost in totals { append(&list, Rank{id, cost}) }
+	slice.sort_by(list[:], proc(a, b: Rank) -> bool {
+		if a.cost != b.cost { return a.cost > b.cost }
+		return a.id < b.id
+	})
+	keep.allocator = scratch
+	for i in 0 ..< min(len(list), limit) { keep[list[i].id] = true }
+	return
+}
+
+// One level applied to one key. Levels accumulate: 1 keeps the top
+// directories, 2 drops directories and efforts, 3 keeps the top models,
+// 4 folds every model and machine.
+@(private = "file")
+fold_key :: proc(k: Agg_Key, level: int, keep_dir, keep_model: map[u16]bool) -> Agg_Key {
+	nk := k
+	if level >= 1 && nk.dir_id != 0 && nk.dir_id not_in keep_dir { nk.dir_id = 0 }
+	if level >= 2 {
+		nk.dir_id = 0
+		nk.effort_id = 0
+	}
+	if level >= 3 && nk.model_id not_in keep_model { nk.model_id = FOLD_MODEL_OTHER }
+	if level >= 4 {
+		nk.model_id = FOLD_MODEL_OTHER
+		nk.machine_id = FOLD_MACHINE_ALL
+	}
+	return nk
+}
+
+// Rebuild from the original map and order the result deterministically by
+// (slot, source, model_id, dir_id, effort_id, machine_id).
+@(private = "file")
+fold_items :: proc(m: map[Agg_Key]Agg_Val, level: int, keep_dir, keep_model: map[u16]bool, scratch: mem.Allocator) -> []Cell_Sort_Item {
+	folded: map[Agg_Key]Agg_Val
+	folded.allocator = scratch
+	for k, v in m { agg_add(&folded, fold_key(k, level, keep_dir, keep_model), v) }
+	list: [dynamic]Cell_Sort_Item
+	list.allocator = scratch
+	reserve(&list, len(folded))
+	for k, v in folded { append(&list, Cell_Sort_Item{k, v}) }
+	slice.sort_by(list[:], proc(a, b: Cell_Sort_Item) -> bool {
+		if a.key.slot != b.key.slot { return a.key.slot < b.key.slot }
+		if a.key.source != b.key.source { return a.key.source < b.key.source }
+		if a.key.model_id != b.key.model_id { return a.key.model_id < b.key.model_id }
+		if a.key.dir_id != b.key.dir_id { return a.key.dir_id < b.key.dir_id }
+		if a.key.effort_id != b.key.effort_id { return a.key.effort_id < b.key.effort_id }
+		return a.key.machine_id < b.key.machine_id
+	})
+	return list[:]
+}
+
+// Pack every item or report failure; nothing is ever silently dropped.
+// `count` must be proj.cell_count or proj.subday_count so that interning finds
+// the strings already packed.
+@(private = "file")
+pack_cells :: proc(
+	dc: ^Dir_Cache,
+	proj: ^gauge.Projection,
+	items: []Cell_Sort_Item,
+	out: []gauge.Cell,
+	count: ^int,
+	machine_ids, machine_names: []string,
+) -> bool {
+	for item in items {
+		if count^ >= len(out) { return false }
+		mach := gauge.MACHINE
+		mach_id := gauge.MACHINE
+		if item.key.machine_id == FOLD_MACHINE_ALL {
+			mach = FOLD_MACHINE_NAME
+		} else if int(item.key.machine_id) < len(machine_names) {
+			mach = machine_names[item.key.machine_id]
+			mach_id = machine_ids[item.key.machine_id]
+		}
+		mname := "unknown"
+		if item.key.model_id == FOLD_MODEL_OTHER {
+			mname = FOLD_MODEL_NAME
+		} else if int(item.key.model_id) < len(dc.models) {
+			stored := dc.models[item.key.model_id]
+			if len(stored) > 0 && len(stored) <= int(gauge.IDENTITY_MODEL_BYTES) { mname = stored }
+		}
+		key_spans, key_ok := gauge.pack_identity(proj, mach, source_agent_name(item.key.source), mname)
+		if !key_ok { return false }
+		dname := dir_label(dc, mach_id, item.key.dir_id)
+		ename := dc.efforts[item.key.effort_id] if int(item.key.effort_id) < len(dc.efforts) else ""
+		dspan, dir_ok := gauge.pack_optional_span(proj, dname, gauge.IDENTITY_DIR_BYTES, false)
+		if !dir_ok { return false }
+		espan, effort_ok := gauge.pack_optional_span(proj, ename, gauge.IDENTITY_EFFORT_BYTES, true)
+		if !effort_ok { return false }
+		tot := item.val.input + item.val.output + item.val.creation + item.val.read
+		out[count^] = gauge.Cell{
+			date_ordinal = item.key.slot,
+			key          = key_spans,
+			dir_span     = dspan,
+			effort_span  = espan,
+			cost         = pico_to_decimal(item.val.cost_pico),
+			input        = item.val.input,
+			output       = item.val.output,
+			creation     = item.val.creation,
+			read         = item.val.read,
+			total_tokens = tot,
+		}
+		count^ += 1
+	}
+	return true
+}
+
+// One level for both maps: the lowest at which both cell counts fit and both
+// pack, so daily and sub-day views always agree on the surviving keys.
+@(private = "file")
+pack_folded :: proc(
+	dc: ^Dir_Cache,
+	proj: ^gauge.Projection,
+	daily, subday: map[Agg_Key]Agg_Val,
+	machine_ids, machine_names: []string,
+	scratch: mem.Allocator,
+) -> bool {
+	dir_totals: map[u16]u128
+	dir_totals.allocator = scratch
+	model_totals: map[u16]u128
+	model_totals.allocator = scratch
+	for k, v in daily {
+		if k.dir_id != 0 { dir_totals[k.dir_id] = dir_totals[k.dir_id] + v.cost_pico }
+		model_totals[k.model_id] = model_totals[k.model_id] + v.cost_pico
+	}
+	keep_dir := keep_costliest(dir_totals, FOLD_TOP_DIRS, scratch)
+	keep_model := keep_costliest(model_totals, FOLD_TOP_MODELS, scratch)
+
+	for level in 0 ..< FOLD_LEVELS {
+		day_items := fold_items(daily, level, keep_dir, keep_model, scratch)
+		sub_items := fold_items(subday, level, keep_dir, keep_model, scratch)
+		if len(day_items) > gauge.MAX_CELLS || len(sub_items) > gauge.MAX_SUBDAY_CELLS { continue }
+		proj.used = 0
+		proj.cell_count = 0
+		proj.subday_count = 0
+		if pack_cells(dc, proj, day_items, proj.cells[:], &proj.cell_count, machine_ids, machine_names) &&
+		   pack_cells(dc, proj, sub_items, proj.subday_cells[:], &proj.subday_count, machine_ids, machine_names) {
+			return true
+		}
+	}
+	proj.used = 0
+	proj.cell_count = 0
+	proj.subday_count = 0
+	return false
+}
+
+// Drop entries the walk proved gone and entries too old for any window that
+// could still be asked for. Only after a complete walk.
+@(private = "file")
+dir_cache_prune :: proc(dc: ^Dir_Cache, seen: map[u128]bool, enabled_mask: u32, today_ord, min_mtime: i64, scratch: mem.Allocator) {
+	floor := min(today_ord * SW.SECONDS_PER_DAY - CACHE_LOOKBACK_SECS, min_mtime)
+	doomed: [dynamic]u128
+	doomed.allocator = scratch
+	for fid, fe in dc.files {
+		if fe.key.mtime_sec < floor {
+			append(&doomed, fid)
+			continue
+		}
+		if fid in seen || fe.key.mtime_sec < min_mtime { continue }
+		if gauge.source_bit_of(S.Source(fe.source)) & enabled_mask == 0 { continue }
+		append(&doomed, fid)
+	}
+	for fid in doomed {
+		if old, exists := &dc.files[fid]; exists {
+			delete(old.buckets)
+		}
+		delete_key(&dc.files, fid)
+		dc.dirty = true
+	}
+}
+
 // Worker callback: scans ALL discovered files using the persistent incremental
 // cache and populates `proj` directly (cells, subday_cells, active spend, codex_quota).
 dir_cache_worker_scan :: proc(
@@ -585,6 +987,7 @@ dir_cache_worker_scan :: proc(
 		dir_cache_reset_entries(dc)
 	}
 	dir_cache_load(dc)
+	dir_labels_refresh(dc)
 
 	a := dc.allocator
 	arena: mem.Dynamic_Arena
@@ -598,54 +1001,69 @@ dir_cache_worker_scan :: proc(
 	first_ord := last_ord - 29
 	subday_first_ord := max(first_ord, last_ord - 6)
 
+	// Optional remote SSH machines. Reports are seeded and a background sync
+	// requested before anything else; the scan never waits for the network.
+	remotes := load_remote_machines(dc.home, dc.state_dir, scratch)
+	if dc.remote != nil {
+		remote_reports_merge(dc.remote, remotes[:])
+		if len(remotes) > 0 { _ = remote_worker_request(dc.remote) }
+	}
+
 	// Walk all enabled vendor roots for files modified within lookback window.
 	min_mtime := (first_ord - 2) * SW.SECONDS_PER_DAY
 	files: [dynamic]Walk_File
 	files.allocator = scratch
+	complete := true
 
 	if job.enabled_mask & gauge.SRC_CLAUDE_BIT != 0 {
 		if root, err := strings.concatenate({dc.home, "/.claude/projects"}, scratch); err == nil {
-			walk_jsonl_dir(root, .Claude, 4, min_mtime, stop, &files, scratch)
+			if !walk_jsonl_dir(root, .Claude, 4, min_mtime, stop, &files, scratch) { complete = false }
 		}
 	}
 	if job.enabled_mask & gauge.SRC_CODEX_BIT != 0 {
 		if root, err := strings.concatenate({dc.home, "/.codex/sessions"}, scratch); err == nil {
-			walk_jsonl_dir(root, .Codex, 4, min_mtime, stop, &files, scratch)
+			if !walk_jsonl_dir(root, .Codex, 4, min_mtime, stop, &files, scratch) { complete = false }
 		}
 	}
 	if job.enabled_mask & gauge.SRC_AGY_BIT != 0 {
-		walk_agy_dirs(dc.home, min_mtime, stop, &files, scratch)
+		if !walk_agy_dirs(dc.home, min_mtime, stop, &files, scratch) { complete = false }
 	}
 
-	// Optional remote SSH machines (`machines-v1.json` or `~/.local/ai-usage-gauge/machines.json`).
+	// Machines are identified by id; the display name is only packed. Index 0
+	// is this computer in both arrays.
+	machine_ids: [dynamic]string
+	machine_ids.allocator = scratch
 	machine_names: [dynamic]string
 	machine_names.allocator = scratch
-	machine_idx: map[string]u16
-	machine_idx.allocator = scratch
+	append(&machine_ids, gauge.MACHINE)
 	append(&machine_names, gauge.MACHINE)
-	machine_idx[gauge.MACHINE] = 0
-
-	remotes := load_remote_machines(dc.home, dc.state_dir, scratch)
-	if len(remotes) > 0 {
-		sync_remote_machines_if_due(remotes[:], dc.state_dir, &dc.last_remote_sync, stop, scratch)
-		for rm in remotes {
-			if _, okm := machine_idx[rm.name]; !okm && len(machine_names) < int(max(u16)) {
-				machine_idx[rm.name] = u16(len(machine_names))
-				append(&machine_names, rm.name)
-			}
-			if job.enabled_mask & gauge.SRC_CLAUDE_BIT != 0 {
-				if croot := fmt.aprintf("%s/remote-cache/%s/claude", dc.state_dir, rm.id, allocator = scratch); len(croot) > 0 {
-					walk_jsonl_dir(croot, .Claude, 4, min_mtime, stop, &files, scratch, rm.name)
-				}
-			}
-			if job.enabled_mask & gauge.SRC_CODEX_BIT != 0 {
-				if xroot := fmt.aprintf("%s/remote-cache/%s/codex", dc.state_dir, rm.id, allocator = scratch); len(xroot) > 0 {
-					walk_jsonl_dir(xroot, .Codex, 4, min_mtime, stop, &files, scratch, rm.name)
-				}
-			}
+	for rm in remotes {
+		index := u16(len(machine_ids))
+		append(&machine_ids, rm.id)
+		append(&machine_names, rm.name)
+		if job.enabled_mask & gauge.SRC_CLAUDE_BIT != 0 {
+			croot := fmt.aprintf("%s/remote-cache/%s/claude", dc.state_dir, rm.id, allocator = scratch)
+			if !walk_jsonl_dir(croot, .Claude, 4, min_mtime, stop, &files, scratch, index) { complete = false }
+		}
+		if job.enabled_mask & gauge.SRC_CODEX_BIT != 0 {
+			xroot := fmt.aprintf("%s/remote-cache/%s/codex", dc.state_dir, rm.id, allocator = scratch)
+			if !walk_jsonl_dir(xroot, .Codex, 4, min_mtime, stop, &files, scratch, index) { complete = false }
 		}
 	}
 	if stop != nil && sync.atomic_load(stop) != 0 { return false, true }
+
+	// A file reached twice (hard link, overlapping roots) counts once.
+	seen: map[u128]bool
+	seen.allocator = scratch
+	kept := 0
+	for wf in files {
+		fid := file_id_of(wf.key.dev, wf.key.ino)
+		if fid in seen { continue }
+		seen[fid] = true
+		files[kept] = wf
+		kept += 1
+	}
+	resize(&files, kept)
 
 	// Update cache for any new or modified file.
 	bmap: map[Bucket_Key]Cached_Bucket
@@ -683,6 +1101,9 @@ dir_cache_worker_scan :: proc(
 		dc.dirty = true
 	}
 
+	if complete {
+		dir_cache_prune(dc, seen, job.enabled_mask, today_ord, min_mtime, scratch)
+	}
 	if dc.dirty {
 		dir_cache_save(dc)
 	}
@@ -700,7 +1121,6 @@ dir_cache_worker_scan :: proc(
 	active_end_ord := today_ord if job.cycle == .Daily else (week_start_ord + 6)
 	custom_cutoff := now_secs - i64(job.custom_cycle_hours) * 3600 if job.custom_cycle_hours > 0 else 0
 	active_cost_pico: u128
-	active_has_events := false
 
 	best_quota: S.Codex_Quota
 	for wf in files {
@@ -712,42 +1132,22 @@ dir_cache_worker_scan :: proc(
 				best_quota = fe.quota
 			}
 		}
-		mach_id := machine_idx[wf.machine] if len(wf.machine) > 0 else 0
 		for b in fe.buckets {
 			local_secs := b.bucket_15m + tz_secs
 			ord := SW.floor_div_i64(local_secs, SW.SECONDS_PER_DAY)
 			if job.custom_cycle_hours > 0 {
 				if b.bucket_15m >= custom_cutoff && b.bucket_15m <= now_secs {
 					active_cost_pico += b.cost_pico
-					active_has_events = true
 				}
 			} else if ord >= active_start_ord && ord <= active_end_ord {
 				active_cost_pico += b.cost_pico
-				active_has_events = true
 			}
+			val := Agg_Val{b.input, b.output, b.creation, b.read, b.cost_pico}
 			if ord >= first_ord && ord <= last_ord {
-				dk := Agg_Key{slot = ord, machine_id = mach_id, source = b.source, model_id = b.model_id, dir_id = b.dir_id, effort_id = b.effort_id}
-				if cur, okd := &daily_map[dk]; okd {
-					cur.input += b.input
-					cur.output += b.output
-					cur.creation += b.creation
-					cur.read += b.read
-					cur.cost_pico += b.cost_pico
-				} else {
-					daily_map[dk] = Agg_Val{b.input, b.output, b.creation, b.read, b.cost_pico}
-				}
+				agg_add(&daily_map, Agg_Key{slot = ord, machine_id = wf.machine, source = b.source, model_id = b.model_id, dir_id = b.dir_id, effort_id = b.effort_id}, val)
 			}
 			if ord >= subday_first_ord && ord <= last_ord {
-				sk := Agg_Key{slot = local_secs, machine_id = mach_id, source = b.source, model_id = b.model_id, dir_id = b.dir_id, effort_id = b.effort_id}
-				if cur, oks := &subday_map[sk]; oks {
-					cur.input += b.input
-					cur.output += b.output
-					cur.creation += b.creation
-					cur.read += b.read
-					cur.cost_pico += b.cost_pico
-				} else {
-					subday_map[sk] = Agg_Val{b.input, b.output, b.creation, b.read, b.cost_pico}
-				}
+				agg_add(&subday_map, Agg_Key{slot = local_secs, machine_id = wf.machine, source = b.source, model_id = b.model_id, dir_id = b.dir_id, effort_id = b.effort_id}, val)
 			}
 		}
 	}
@@ -763,134 +1163,9 @@ dir_cache_worker_scan :: proc(
 	proj.sel_end = SW.Instant{secs = (last_ord + 1) * SW.SECONDS_PER_DAY}
 	proj.has_spend = true
 	proj.spend = pico_to_decimal(active_cost_pico)
-	_ = active_has_events
 
-	// Conservation-preserving overflow folding if (day, source, model, dir, effort)
-	// exceeds MAX_CELLS: first fold directories outside top 12 into 0, then fold
-	// efforts into 0 if still over limit, so exact totals are never dropped.
-	fold_map_to_limit :: proc(m: ^map[Agg_Key]Agg_Val, limit: int, scratch: mem.Allocator) {
-		if len(m^) <= limit { return }
-		Dir_Cost :: struct { id: u16, cost: u128 }
-		dir_totals: map[u16]u128
-		dir_totals.allocator = scratch
-		for k, v in m^ {
-			if k.dir_id != 0 { dir_totals[k.dir_id] = dir_totals[k.dir_id] + v.cost_pico }
-		}
-		dlist: [dynamic]Dir_Cost
-		dlist.allocator = scratch
-		for id, c in dir_totals { append(&dlist, Dir_Cost{id, c}) }
-		slice.sort_by(dlist[:], proc(a, b: Dir_Cost) -> bool { return a.cost > b.cost })
-		keep_dir: map[u16]bool
-		keep_dir.allocator = scratch
-		for i in 0 ..< min(len(dlist), 12) { keep_dir[dlist[i].id] = true }
-
-		folded: map[Agg_Key]Agg_Val
-		folded.allocator = scratch
-		for k, v in m^ {
-			nk := k
-			if nk.dir_id != 0 && !keep_dir[nk.dir_id] { nk.dir_id = 0 }
-			if cur, okf := &folded[nk]; okf {
-				cur.input += v.input; cur.output += v.output; cur.creation += v.creation; cur.read += v.read; cur.cost_pico += v.cost_pico
-			} else {
-				folded[nk] = v
-			}
-		}
-		m^ = folded
-		if len(m^) <= limit { return }
-
-		folded2: map[Agg_Key]Agg_Val
-		folded2.allocator = scratch
-		for k, v in m^ {
-			nk := Agg_Key{slot = k.slot, machine_id = k.machine_id, source = k.source, model_id = k.model_id, dir_id = 0, effort_id = 0}
-			if cur, okf := &folded2[nk]; okf {
-				cur.input += v.input; cur.output += v.output; cur.creation += v.creation; cur.read += v.read; cur.cost_pico += v.cost_pico
-			} else {
-				folded2[nk] = v
-			}
-		}
-		m^ = folded2
+	if !pack_folded(dc, proj, daily_map, subday_map, machine_ids[:], machine_names[:], scratch) {
+		return false, true
 	}
-
-	fold_map_to_limit(&daily_map, gauge.MAX_CELLS, scratch)
-	fold_map_to_limit(&subday_map, gauge.MAX_SUBDAY_CELLS, scratch)
-
-	// Sort daily cells by (ordinal, source, model_id, dir_id, effort_id) and pack into proj.cells.
-	daily_list: [dynamic]Cell_Sort_Item
-	daily_list.allocator = scratch
-	reserve(&daily_list, len(daily_map))
-	for k, v in daily_map { append(&daily_list, Cell_Sort_Item{k, v}) }
-	slice.sort_by(daily_list[:], proc(a, b: Cell_Sort_Item) -> bool {
-		if a.key.slot != b.key.slot { return a.key.slot < b.key.slot }
-		if a.key.source != b.key.source { return a.key.source < b.key.source }
-		if a.key.model_id != b.key.model_id { return a.key.model_id < b.key.model_id }
-		if a.key.dir_id != b.key.dir_id { return a.key.dir_id < b.key.dir_id }
-		return a.key.effort_id < b.key.effort_id
-	})
-
-	for item in daily_list {
-		if proj.cell_count >= gauge.MAX_CELLS { break }
-		mach := machine_names[item.key.machine_id] if int(item.key.machine_id) < len(machine_names) else gauge.MACHINE
-		mname := dc.models[item.key.model_id] if int(item.key.model_id) < len(dc.models) else "unknown"
-		key_spans, okk := gauge.pack_identity(proj, mach, source_agent_name(item.key.source), mname)
-		if !okk { break }
-		dname := dc.dirs[item.key.dir_id] if int(item.key.dir_id) < len(dc.dirs) else ""
-		ename := dc.efforts[item.key.effort_id] if int(item.key.effort_id) < len(dc.efforts) else ""
-		dspan, _ := gauge.pack_optional_span(proj, dname, gauge.IDENTITY_DIR_BYTES, false)
-		espan, _ := gauge.pack_optional_span(proj, ename, gauge.IDENTITY_EFFORT_BYTES, true)
-		tot := item.val.input + item.val.output + item.val.creation + item.val.read
-		proj.cells[proj.cell_count] = gauge.Cell{
-			date_ordinal = item.key.slot,
-			key          = key_spans,
-			dir_span     = dspan,
-			effort_span  = espan,
-			cost         = pico_to_decimal(item.val.cost_pico),
-			input        = item.val.input,
-			output       = item.val.output,
-			creation     = item.val.creation,
-			read         = item.val.read,
-			total_tokens = tot,
-		}
-		proj.cell_count += 1
-	}
-
-	// Sort subday cells by (local_bucket_15m, source, model_id, dir_id, effort_id) and pack into proj.subday_cells.
-	sub_list: [dynamic]Cell_Sort_Item
-	sub_list.allocator = scratch
-	reserve(&sub_list, len(subday_map))
-	for k, v in subday_map { append(&sub_list, Cell_Sort_Item{k, v}) }
-	slice.sort_by(sub_list[:], proc(a, b: Cell_Sort_Item) -> bool {
-		if a.key.slot != b.key.slot { return a.key.slot < b.key.slot }
-		if a.key.source != b.key.source { return a.key.source < b.key.source }
-		if a.key.model_id != b.key.model_id { return a.key.model_id < b.key.model_id }
-		if a.key.dir_id != b.key.dir_id { return a.key.dir_id < b.key.dir_id }
-		return a.key.effort_id < b.key.effort_id
-	})
-
-	for item in sub_list {
-		if proj.subday_count >= gauge.MAX_SUBDAY_CELLS { break }
-		mach := machine_names[item.key.machine_id] if int(item.key.machine_id) < len(machine_names) else gauge.MACHINE
-		mname := dc.models[item.key.model_id] if int(item.key.model_id) < len(dc.models) else "unknown"
-		key_spans, okk := gauge.pack_identity(proj, mach, source_agent_name(item.key.source), mname)
-		if !okk { break }
-		dname := dc.dirs[item.key.dir_id] if int(item.key.dir_id) < len(dc.dirs) else ""
-		ename := dc.efforts[item.key.effort_id] if int(item.key.effort_id) < len(dc.efforts) else ""
-		dspan, _ := gauge.pack_optional_span(proj, dname, gauge.IDENTITY_DIR_BYTES, false)
-		espan, _ := gauge.pack_optional_span(proj, ename, gauge.IDENTITY_EFFORT_BYTES, true)
-		tot := item.val.input + item.val.output + item.val.creation + item.val.read
-		proj.subday_cells[proj.subday_count] = gauge.Cell{
-			date_ordinal = item.key.slot,
-			key          = key_spans,
-			dir_span     = dspan,
-			effort_span  = espan,
-			cost         = pico_to_decimal(item.val.cost_pico),
-			input        = item.val.input,
-			output       = item.val.output,
-			creation     = item.val.creation,
-			read         = item.val.read,
-			total_tokens = tot,
-		}
-		proj.subday_count += 1
-	}
-
 	return true, true
 }

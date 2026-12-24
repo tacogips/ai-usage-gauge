@@ -442,6 +442,37 @@ def main() -> int:
     ok &= run_stage(logs, "quint-simulate-query",
                     [raven, "quint", "simulate", str(PKG / "query.qnt"), "safe", "300", "40", "12345"])[0]
 
+    # Saved filters and view, the fold plan bound and remote sync status.
+    ok &= run_stage(logs, "lean-prove-filter-prefs", [raven, "lean", "prove", str(PKG / "proofs" / "FilterPrefs.lean")])[0]
+    ok &= run_stage(logs, "lean-prove-fold-plan", [raven, "lean", "prove", str(PKG / "proofs" / "FoldPlan.lean")])[0]
+    for name, want in (("filter_prefs", ["missingKeyKeptRun", "partialGroupingSaveRun"]),
+                       ("remote_status", ["failureKeepsLastOkRun", "orderedTeardownRun", "scanDuringSyncRun"])):
+        model_path = str(PKG / f"{name}.qnt")
+        ok &= run_stage(logs, f"quint-check-{name}", [raven, "quint", "check", model_path])[0]
+        runs_ok, runs_text = run_stage(logs, f"quint-directed-{name}",
+                                       [quint, "test", model_path, "--backend", "rust",
+                                        "--match", "Run$", "--seed=12345"])
+        passed = re.findall(r"ok (\w+Run) passed", runs_text)
+        if runs_ok and sorted(passed) != want:
+            print(f"FAIL quint-directed-{name}: passed={passed} want={want}", flush=True)
+            FAILURES.append(f"quint-directed-{name}-count")
+            runs_ok = False
+        ok &= runs_ok
+        ok &= run_stage(logs, f"quint-simulate-{name}",
+                        [raven, "quint", "simulate", model_path, "inv", "300", "40", "12345"])[0]
+    # Exhaustive only for the small model; filter_prefs is too large for TLC.
+    tlc_dir = run_dir / "tlc-remote"
+    tlc_dir.mkdir()
+    (tlc_dir / "remote_status.qnt").write_bytes((PKG / "remote_status.qnt").read_bytes())
+    tlc_ok, tlc_text = run_stage(logs, "quint-tlc-remote-status",
+                                 [raven, "quint", "verify", "remote_status.qnt", "--backend", "tlc",
+                                  "--invariant", "inv"],
+                                 cwd=tlc_dir, env=dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(tlc_dir)))
+    if tlc_ok and "[ok] No violation found" not in tlc_text:
+        FAILURES.append("quint-tlc-remote-status-witness")
+        tlc_ok = False
+    ok &= tlc_ok
+
     # 2. Odin tests, both modes. Floor guards accidental test removal.
     for mode, name in (("none", "test-debug"), ("speed", "test-speed")):
         stage_ok, text = run_stage(logs, name, [odin, "test", str(PKG), *STRICT, f"-o:{mode}"])

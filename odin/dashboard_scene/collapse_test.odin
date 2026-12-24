@@ -1,0 +1,53 @@
+#+test
+package dashboard_scene
+
+import "core:testing"
+import po "panel_order"
+import dst "state"
+
+@(test)
+collapsed_panels_shrink_to_a_strip :: proc(t: ^testing.T) {
+	open, ok := dst.layout_compute(960, 720, 2, true, 1)
+	testing.expect(t, ok)
+	shut, sok := dst.layout_compute(960, 720, 2, true, 1, {}, false, false, {po.Panel.Overview, po.Panel.Subscription, po.Panel.Charts, po.Panel.Detail})
+	testing.expect(t, sok)
+	for id in po.DEFAULT {
+		testing.expect_value(t, shut.sections[id].h, i64(dst.COLLAPSED_H - 16))
+	}
+	testing.expect(t, shut.content_h < open.content_h)
+	testing.expect_value(t, shut.plot[0].h, i64(0))
+	testing.expect_value(t, shut.plot[0].w, open.plot[0].w)
+}
+
+@(test)
+collapse_button_is_not_a_drag_handle :: proc(t: ^testing.T) {
+	l, ok := dst.layout_compute(960, 720, 2, true, 1)
+	testing.expect(t, ok)
+	section := l.sections[.Overview]
+	slot := dst.collapse_slot(section)
+	hit, _ := dst.panel_hit(l, slot.x + 1, slot.y + 1, true, .None)
+	testing.expect_value(t, hit, po.Panel.None)
+	header, _ := dst.panel_hit(l, section.x + 4, section.y + 4, true, .None)
+	testing.expect_value(t, header, po.Panel.Overview)
+}
+
+@(test)
+collapse_toggles_and_survives_a_refresh :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	l, ok := dst.layout_compute(960, 720, i64(len(s.src.catalog)), true, 0)
+	testing.expect(t, ok)
+	slot := dst.collapse_slot(l.sections[.Overview])
+	testing.expect_value(t, toolbar_hit(&s, f64(slot.x + 2), f64(slot.y + 2)), Toolbar.Collapse_Overview)
+	testing.expect_value(t, toggle_panel(&s, .Overview), Error.None)
+	testing.expect(t, po.Panel.Overview in s.st.collapsed)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+	testing.expect(t, po.Panel.Overview in s.st.collapsed)
+	testing.expect_value(t, toggle_panel(&s, .Overview), Error.None)
+	testing.expect(t, po.Panel.Overview not_in s.st.collapsed)
+}

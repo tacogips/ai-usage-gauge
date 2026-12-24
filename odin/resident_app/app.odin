@@ -24,6 +24,7 @@ MAX_EFFECT_DEPTH :: 4
 Scope :: struct {
 	panel_order: po.Order, // Last committed drop survives dashboard close and reopen.
 	filter_state: Filter_State, // Last committed filter state survives close, reopen, and restart.
+	view_state: View_State, // Saved provider and collapsed panels, user actions only.
 	closed_attempt: u64,
 	cfg:           Config,
 	allocator:     mem.Allocator,
@@ -117,8 +118,9 @@ view_of :: proc(sc: ^Scope) -> View {
 		if st.status == .Ready {
 			sc.filter_state = Filter_State{
 				valid          = true,
-				grouping       = a.grouping,
-				range          = u8(st.range),
+				// The user's choice, not an Agents fallback.
+				grouping       = a.user_grouping,
+				range         = u8(st.range),
 				granularity    = a.granularity,
 				sidebar_folded = st.sidebar_folded,
 			}
@@ -127,6 +129,7 @@ view_of :: proc(sc: ^Scope) -> View {
 	v := View {
 		panel_order       = sc.panel_order,
 		filter_state      = sc.filter_state,
+		view_state        = sc.view_state,
 		closed_attempt    = sc.closed_attempt,
 		phase             = sc.s.phase,
 		attempt           = sc.s.serial,
@@ -498,7 +501,7 @@ panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
 	   a.show_cost != b.show_cost || a.sources_available != b.sources_available || a.refresh_secs != b.refresh_secs || a.login != b.login ||
 	   a.refresh_default != b.refresh_default || a.refresh_min != b.refresh_min || a.refresh_max != b.refresh_max ||
 	   a.cycle_weekly != b.cycle_weekly || a.custom_cycle_hours != b.custom_cycle_hours || a.enabled_mask != b.enabled_mask ||
-	   a.fetch_disabled_mask != b.fetch_disabled_mask ||
+	   a.fetch_disabled_mask != b.fetch_disabled_mask || a.scan_controls_hidden != b.scan_controls_hidden ||
 	   a.in_flight != b.in_flight {
 		return true
 	}
@@ -839,6 +842,7 @@ run :: proc(cfg: Config) -> (rep: Report) {
 	sc.cfg = cfg
 	if po.valid(cfg.initial_order) {sc.panel_order = cfg.initial_order}
 	if cfg.initial_filter.valid {sc.filter_state = cfg.initial_filter}
+	if cfg.initial_view.valid {sc.view_state = cfg.initial_view}
 	sc.allocator = cfg.allocator
 	host, herr := new(th.Host, cfg.allocator)
 	if herr != nil || host == nil {

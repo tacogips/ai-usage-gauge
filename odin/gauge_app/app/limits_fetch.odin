@@ -577,6 +577,17 @@ set_nonblock_cloexec :: proc(fd: posix.FD) {
 	_ = posix.fcntl(fd, .SETFD, i32(posix.FD_CLOEXEC))
 }
 
+// Held from descriptor creation until the parent's fork returns, so no child
+// inherits another thread's pipes or PTY. The child never touches it.
+fork_mutex: sync.Mutex
+
+// Close-on-exec only: the child's ends must stay blocking.
+@(private = "file")
+set_cloexec :: proc(fd: posix.FD) {
+	if fd < 0 { return }
+	_ = posix.fcntl(fd, .SETFD, i32(posix.FD_CLOEXEC))
+}
+
 @(private = "package")
 run_cmd_bounded :: proc(
 	argv: []string,
@@ -586,14 +597,25 @@ run_cmd_bounded :: proc(
 	mutex: ^sync.Mutex,
 	a: mem.Allocator,
 ) -> (stdout_buf: []u8, exit_code: int, ok: bool) {
-	if len(argv) == 0 { return nil, -1, false }
-	in_pipe: [2]posix.FD = {-1, -1}
-	out_pipe: [2]posix.FD = {-1, -1}
-	if posix.pipe(&in_pipe) != .OK { return nil, -1, false }
-	if posix.pipe(&out_pipe) != .OK {
-		_ = posix.close(in_pipe[0]); _ = posix.close(in_pipe[1])
+	out, exit := run_cmd_exit(argv, stdin_data, timeout_ms, shutdown, mutex, a)
+	if exit.end != .Exited {
+		delete(out, a)
 		return nil, -1, false
 	}
+	return out, exit.code, true
+}
+
+// Like run_cmd_bounded, but says why a command did not exit by itself.
+run_cmd_exit :: proc(
+	argv: []string,
+	stdin_data: []u8,
+	timeout_ms: i64,
+	shutdown: ^bool,
+	mutex: ^sync.Mutex,
+	a: mem.Allocator,
+) -> (stdout_buf: []u8, exit: Sync_Exit) {
+	not_started := Sync_Exit{end = .Not_Started, code = -1}
+	if len(argv) == 0 { return nil, not_started }
 
 	c_argv := make([]cstring, len(argv) + 1, a)
 	defer {
@@ -602,20 +624,32 @@ run_cmd_bounded :: proc(
 	}
 	for arg, i in argv {
 		cs, cerr := strings.clone_to_cstring(arg, a)
-		if cerr != nil {
-			_ = posix.close(in_pipe[0]); _ = posix.close(in_pipe[1])
-			_ = posix.close(out_pipe[0]); _ = posix.close(out_pipe[1])
-			return nil, -1, false
-		}
+		if cerr != nil { return nil, not_started }
 		c_argv[i] = cs
 	}
 	c_argv[len(argv)] = nil
 
+	in_pipe: [2]posix.FD = {-1, -1}
+	out_pipe: [2]posix.FD = {-1, -1}
+	sync.lock(&fork_mutex)
+	if posix.pipe(&in_pipe) != .OK {
+		sync.unlock(&fork_mutex)
+		return nil, not_started
+	}
+	if posix.pipe(&out_pipe) != .OK {
+		_ = posix.close(in_pipe[0]); _ = posix.close(in_pipe[1])
+		sync.unlock(&fork_mutex)
+		return nil, not_started
+	}
+	set_cloexec(in_pipe[0]); set_cloexec(in_pipe[1])
+	set_cloexec(out_pipe[0]); set_cloexec(out_pipe[1])
+
 	pid := posix.fork()
+	if pid != 0 { sync.unlock(&fork_mutex) }
 	if pid < 0 {
 		_ = posix.close(in_pipe[0]); _ = posix.close(in_pipe[1])
 		_ = posix.close(out_pipe[0]); _ = posix.close(out_pipe[1])
-		return nil, -1, false
+		return nil, not_started
 	}
 	if pid == 0 {
 		_ = posix.setpgid(0, 0)
@@ -648,6 +682,7 @@ run_cmd_bounded :: proc(
 	tmp: [4096]u8
 	eof := false
 	reaped := false
+	stopped := false
 	status: c.int
 	start := time.tick_now()
 
@@ -661,7 +696,7 @@ run_cmd_bounded :: proc(
 			sync.lock(mutex)
 			stop := shutdown^
 			sync.unlock(mutex)
-			if stop { break }
+			if stop { stopped = true; break }
 		}
 		elapsed_ms := i64(time.duration_milliseconds(time.tick_since(start)))
 		if elapsed_ms >= timeout_ms { break }
@@ -693,10 +728,10 @@ run_cmd_bounded :: proc(
 		_ = posix.kill(pid, .SIGKILL)
 		_ = posix.waitpid(pid, &status, {})
 		delete(buf)
-		return nil, -1, false
+		return nil, {end = .Stopped if stopped else .Timed_Out, code = -1}
 	}
 	code := int((status >> 8) & 0xff) if (status & 0x7f) == 0 else -1
-	return buf[:], code, true
+	return buf[:], {end = .Exited, code = code}
 }
 
 @(private = "file")
@@ -717,18 +752,25 @@ run_agy_pty :: proc(
 	if posix.mkdir(c_dir, {.IRUSR, .IWUSR, .IXUSR}) != .OK { return nil, false }
 	defer _ = os.remove_all(dir_tpl)
 
-	master, slave: posix.FD = -1, -1
-	if openpty(&master, &slave, nil, nil, nil) != 0 { return nil, false }
-
 	settings_arg :: `{"statusLine":{"type":"command","command":"umask 077; /bin/cat > status.tmp && /bin/mv -f status.tmp status.json"}}`
 	c_bin, berr := strings.clone_to_cstring(agy_path, a)
-	if berr != nil { _ = posix.close(master); _ = posix.close(slave); return nil, false }
+	if berr != nil { return nil, false }
 	defer delete(c_bin, a)
 	c_flag := cstring("--settings")
 	c_val := cstring(settings_arg)
 	c_argv := [4]cstring{c_bin, c_flag, c_val, nil}
 
+	master, slave: posix.FD = -1, -1
+	sync.lock(&fork_mutex)
+	if openpty(&master, &slave, nil, nil, nil) != 0 {
+		sync.unlock(&fork_mutex)
+		return nil, false
+	}
+	set_cloexec(master)
+	set_cloexec(slave)
+
 	pid := posix.fork()
+	if pid != 0 { sync.unlock(&fork_mutex) }
 	if pid < 0 {
 		_ = posix.close(master); _ = posix.close(slave)
 		return nil, false
@@ -805,7 +847,7 @@ run_agy_pty :: proc(
 // ---- Individual provider live fetchers -------------------------------------
 
 @(private = "file")
-fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, unauthorized: bool, ok: bool) {
+fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, signed_out: ^bool, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, unauthorized: bool, ok: bool) {
 	cred_bytes, rc, cmd_ok := run_cmd_bounded(
 		[]string{"/usr/bin/security", "find-generic-password", "-s", "Claude Code-credentials", "-w"},
 		nil, 8_000, shutdown, mutex, a,
@@ -818,7 +860,10 @@ fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 		p := fmt.aprintf("%s/.claude/.credentials.json", home, allocator = a)
 		defer delete(p, a)
 		data, rerr := os.read_entire_file(p, a)
-		if rerr != nil || len(data) == 0 { return {}, false, false, false }
+		if rerr != nil || len(data) == 0 {
+			signed_out^ = true
+			return {}, false, false, false
+		}
 		cred_bytes = data
 	}
 	defer {
@@ -832,11 +877,12 @@ fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 	croot, rok := cval.(json.Object)
 	if !rok { return {}, false, false, false }
 	oauth, ook := croot["claudeAiOauth"].(json.Object)
-	if !ook { return {}, false, false, false }
+	if !ook { signed_out^ = true; return {}, false, false, false }
 	token, tok_ok := oauth["accessToken"].(string)
-	if !tok_ok || len(token) == 0 { return {}, false, false, false }
+	if !tok_ok || len(token) == 0 { signed_out^ = true; return {}, false, false, false }
+	// An expired token is not an auth failure: the CLI may renew it on next use.
 	if exp, eok := json_f64(oauth["expiresAt"]); eok && exp <= f64(now_secs) * 1000.0 {
-		return {}, false, true, false
+		return {}, false, false, false
 	}
 	plan, _ := oauth["subscriptionType"].(string)
 
@@ -867,14 +913,14 @@ fetch_claude_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a:
 }
 
 @(private = "file")
-fetch_codex_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, unauthorized: bool, ok: bool) {
+fetch_codex_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, signed_out: ^bool, a: mem.Allocator) -> (obs: Fetch_Observation, rate_limited: bool, unauthorized: bool, ok: bool) {
 	home := os.get_env("HOME", a)
 	defer delete(home, a)
 	if len(home) == 0 { return {}, false, false, false }
 	p := fmt.aprintf("%s/.codex/auth.json", home, allocator = a)
 	defer delete(p, a)
 	data, rerr := os.read_entire_file(p, a)
-	if rerr != nil || len(data) == 0 { return {}, false, false, false }
+	if rerr != nil || len(data) == 0 { signed_out^ = true; return {}, false, false, false }
 	defer {
 		mem.zero_slice(data)
 		delete(data, a)
@@ -886,10 +932,10 @@ fetch_codex_live :: proc(now_secs: i64, shutdown: ^bool, mutex: ^sync.Mutex, a: 
 	croot, rok := cval.(json.Object)
 	if !rok { return {}, false, false, false }
 	toks, tok_obj_ok := croot["tokens"].(json.Object)
-	if !tok_obj_ok { return {}, false, false, false }
+	if !tok_obj_ok { signed_out^ = true; return {}, false, false, false }
 	token, tok_ok := toks["access_token"].(string)
 	account, acc_ok := toks["account_id"].(string)
-	if !tok_ok || !acc_ok || len(token) == 0 || len(account) == 0 { return {}, false, false, false }
+	if !tok_ok || !acc_ok || len(token) == 0 || len(account) == 0 { signed_out^ = true; return {}, false, false, false }
 
 	cfg_str := fmt.aprintf(
 		"url = \"https://chatgpt.com/backend-api/wham/usage\"\nheader = \"authorization: Bearer %s\"\nheader = \"chatgpt-account-id: %s\"\n",
@@ -1195,6 +1241,7 @@ Fetch_Task :: struct {
 	obs:          Fetch_Observation,
 	rate_limited: bool,
 	unauthorized: bool,
+	signed_out:   bool, // credentials absent: any Unauthorized mark is obsolete
 	ok:           bool,
 }
 
@@ -1202,8 +1249,8 @@ Fetch_Task :: struct {
 fetch_task_proc :: proc(data: rawptr) {
 	t := (^Fetch_Task)(data)
 	switch t.provider {
-	case 0: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_claude_live(t.now, t.shutdown, t.mutex, t.allocator)
-	case 1: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_codex_live(t.now, t.shutdown, t.mutex, t.allocator)
+	case 0: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_claude_live(t.now, t.shutdown, t.mutex, &t.signed_out, t.allocator)
+	case 1: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_codex_live(t.now, t.shutdown, t.mutex, &t.signed_out, t.allocator)
 	case 2: t.obs, t.ok = fetch_gemini_live(t.state_dir, t.now, t.shutdown, t.mutex, t.allocator)
 	case 3: t.obs, t.ok = fetch_kiro_live(t.state_dir, t.now, t.shutdown, t.mutex, t.allocator)
 	case 4: t.obs, t.ok = fetch_muse_live(t.state_dir, t.now, t.shutdown, t.mutex, t.allocator)
@@ -1293,6 +1340,9 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 				fetch_observation_destroy(&tasks[i].obs, c.allocator)
 				if tasks[i].unauthorized {
 					unauth_after |= bit
+				}
+				if tasks[i].signed_out {
+					unauth_after &~= bit
 				}
 				if tasks[i].rate_limited {
 					sl.throttles = min(sl.throttles + 1, 20)

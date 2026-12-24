@@ -13,6 +13,7 @@ import "core:mem"
 import "core:math"
 import tray_data "../tray_model"
 import ds "../dashboard_scene"
+import po "../dashboard_scene/panel_order"
 import dst "../dashboard_scene/state"
 import dp "../dashboard_paint"
 import dsurf "../dashboard_surface"
@@ -312,6 +313,8 @@ Attempt :: struct {
 	grouping: ds.Grouping,
 	granularity: ds.Granularity,
 	filter_applied: bool,
+	view_applied: bool, // the saved provider was applied (at most once per window)
+	user_grouping: ds.Grouping, // chosen grouping; `grouping` may be a fallback
 	tool_generation: u64,
 	settings_candidate: Settings_Submission,
 	settings_submitted_panel: Settings_Panel,
@@ -750,7 +753,7 @@ h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 		// A click on a submitted Settings control acts on the first press even
 		// when this window is not key; a click elsewhere is still swallowed.
 		if !settings_submitted(a) || a.settings_submitted_w < SETTINGS_MIN_WIDTH || a.settings_submitted_h < SETTINGS_MIN_HEIGHT {return false}
-		if usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,x,y,a.settings_submitted_panel.sources_available) != 0 {return true}
+		if usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,x,y,a.settings_submitted_panel.sources_available,a.settings_submitted_panel.scan_controls_hidden) != 0 {return true}
 		return panel_target(&a.settings_submitted_panel,a.settings_submitted_w,a.settings_submitted_h,x,y) != .None
 	}
 	return ds.panel_header_at(&a.sc,x,y)
@@ -766,7 +769,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 			a.settings_pressed = .None
 			return
 		}
-		id := usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,e.x,e.y,a.settings_submitted_panel.sources_available)
+		id := usage_hit(a.settings_submitted_panel.usage_open,a.settings_submitted_w,a.settings_submitted_h,e.x,e.y,a.settings_submitted_panel.sources_available,a.settings_submitted_panel.scan_controls_hidden)
 		if id != 0 || a.usage_pressed != 0 {
 			a.settings_pressed = .None
 			switch e.kind {
@@ -814,6 +817,8 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 						a.mb.toolbar = .Yesterday
 					case .Sidebar_Toggle:
 						if ds.toggle_sidebar(&a.sc) == .None { a.mb.changed = true }
+					case .Collapse_Overview,.Collapse_Subscription,.Collapse_Charts,.Collapse_Detail:
+						toggle_collapsed(a, ds.collapse_panel(hit))
 					case .None,.Settings,.Refresh,.Group,.Group_Prev,.Latest,.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day:
 						a.mb.toolbar = hit
 					}
@@ -839,9 +844,19 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	case .Up:
 		k = .Up
 	}
-	before := ds.observe(&a.sc).state.range
+	pre := ds.observe(&a.sc).state
+	before := pre.range
+	// A release that completes a click on All, judged before dispatch.
+	all_click := false
+	if k == .Up && pre.press.valid && pre.press.target.kind == .Provider && pre.press.target.index == 0 &&
+	   pre.press.generation == pre.generation {
+		if p, perr := ds.pick(&a.sc, e.x, e.y); perr == .None {
+			all_click = p.target.kind == .Provider && p.target.index == 0
+		}
+	}
 	out, err := ds.on_pointer(&a.sc, k, e.x, e.y)
 	if err == .None && out.reject == .None {
+		remember_provider(a, pre.provider, all_click)
 		st := ds.observe(&a.sc).state
 		if out.period != 0 {a.mb.period_days = out.period*dst.days(st)}
 		if a.sc.src.history_days > 0 && (st.range != before || (k == .Up && st.range == .Today && st.focus == {.Range, 0})) {
@@ -954,8 +969,11 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 	if .Command in e.modifiers {
 		mods += {.Command}
 	}
-	before := ds.observe(&a.sc).state.range
+	pre := ds.observe(&a.sc).state
+	before := pre.range
+	all_key := pre.focus.kind == .Provider && pre.focus.index == 0 && dst.key_action(e.key_code, mods, e.is_repeat) == .Activate
 	out, err := ds.on_key(&a.sc, e.key_code, mods, e.is_repeat)
+	if err == .None && out.reject == .None { remember_provider(a, pre.provider, all_key) }
 	if err == .None && out.reject == .Ignored && mods == {} && (e.key_code == 123 || e.key_code == 124) {
 		// Left/Right arrow with no chart bar or filter control focused cycles Agents/Models/Machines.
 		if a.mb.toolbar == .None {
@@ -1023,10 +1041,19 @@ drain_group :: proc(a: ^Attempt) {
 	case .Gran_Day:   a.granularity = .Daily
 	}
 	if a.grouping == prev_group && a.granularity == prev_gran { return }
+	requested := a.grouping
+	// A regroup chosen by the user drops the saved provider, not reapplies it.
+	was_applied := a.view_applied
+	if requested != prev_group { a.view_applied = true }
 	if apply_content(a,&sc.accepted,sc.allocator) != .None {
 		a.grouping = prev_group
 		a.granularity = prev_gran
+		a.view_applied = was_applied
 		return
+	}
+	if requested != prev_group {
+		a.user_grouping = requested
+		set_view_key(&sc.view_state, requested, "")
 	}
 	a.mb.changed = true
 }
@@ -1038,6 +1065,7 @@ ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping), gra
 	input.granularity = granularity
 	input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
 	                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
+	if s.tray.cycle.kind == .CustomHours {input.budget.custom_hours = u32(s.tray.cycle.hours)}
 	if s.tray.response_present {
 		input.subscriptions.count = 0
 		for provider in s.tray.providers {
@@ -1068,15 +1096,54 @@ ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping), gra
 
 @(private = "file")
 restore_attempt_filters :: proc(a: ^Attempt) {
-	if a.filter_applied || a.scope == nil || !a.scope.filter_state.valid { return }
-	a.filter_applied = true
-	f := a.scope.filter_state
-	if f.range <= u8(dst.Range.Days30) {
-		_ = ds.select_range(&a.sc, dst.Range(f.range))
+	if a.scope == nil { return }
+	if !a.filter_applied && a.scope.filter_state.valid {
+		a.filter_applied = true
+		f := a.scope.filter_state
+		if f.range <= u8(dst.Range.Days30) {
+			_ = ds.select_range(&a.sc, dst.Range(f.range))
+		}
+		if f.sidebar_folded {
+			_ = ds.toggle_sidebar(&a.sc)
+		}
 	}
-	if f.sidebar_folded {
-		_ = ds.toggle_sidebar(&a.sc)
+	// After the range, and never against a fallback grouping's catalog. A
+	// missing key stays saved for a later window.
+	v := &a.scope.view_state
+	if !a.view_applied && v.valid && v.grouping == a.grouping {
+		a.view_applied = true
+		if v.key_len > 0 {
+			_, _ = ds.select_provider(&a.sc, view_key(v))
+		}
 	}
+}
+
+// Record the provider after a user action. `all_activated` records All even
+// when it was already selected (the saved key was missing from the catalog).
+@(private = "file")
+remember_provider :: proc(a: ^Attempt, before: i64, all_activated: bool) {
+	if a.scope == nil { return }
+	st := ds.observe(&a.sc).state
+	if st.status != .Ready || a.grouping != a.user_grouping { return }
+	if st.provider == before && !all_activated { return }
+	key := ""
+	cat := ds.catalog(&a.sc)
+	if st.provider > 0 && st.provider <= i64(len(cat)) {
+		key = cat[st.provider - 1]
+	}
+	set_view_key(&a.scope.view_state, a.grouping, key)
+}
+
+@(private = "file")
+toggle_collapsed :: proc(a: ^Attempt, panel: po.Panel) {
+	if ds.toggle_panel(&a.sc, panel) != .None { return }
+	a.mb.changed = true
+	if a.scope == nil { return }
+	v := &a.scope.view_state
+	if !v.valid {
+		set_view_key(v, a.user_grouping, "")
+	}
+	v.collapsed = ds.observe(&a.sc).state.collapsed
 }
 
 @(private = "package")
@@ -1172,6 +1239,8 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 		a.grouping = sc.filter_state.grouping
 		a.granularity = sc.filter_state.granularity
 	}
+	a.user_grouping = a.grouping
+	a.sc.st.collapsed = sc.view_state.collapsed
 	if e := apply_content(a, &sc.accepted, sc.allocator); e != .None {
 		r = Prepare_Result{code = .Scene, scene = e}
 		unwind(sc, a)

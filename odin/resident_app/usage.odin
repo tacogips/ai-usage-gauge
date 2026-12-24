@@ -116,7 +116,7 @@ general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 general_enabled :: proc(p: ^Settings_Panel,id: u8) -> bool {
 	switch id {
 	case SOURCES_CHANGE: return p.sources_available
-	case CACHE_CLEAR, CYCLE_CUSTOM: return true
+	case CACHE_CLEAR, CYCLE_CUSTOM: return !p.scan_controls_hidden
 	case FETCH_KIRO, FETCH_MUSE: return true
 	case GENERAL_COST: return true
 	case GENERAL_REFRESH: return p.refresh_secs != refresh_default_secs(p)
@@ -186,7 +186,7 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	return {left=l.x+f32(124+f64(col)*cw), top=f32(y),width=f32(cw)-gap,height=f32(pitch)-gap}
 }
 
-usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false) -> u8 {
+usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false,scan_hidden := false) -> u8 {
 	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return 0}
 	for id in u8(1)..=u8(USAGE_BUDGET_PERCENT) {
 		if !open && id != USAGE_TAB {break}
@@ -198,6 +198,7 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false) -> u8 {
 	if !open {
 		for id in u8(GENERAL_COST)..=u8(CYCLE_CUSTOM) {
 			if id == SOURCES_CHANGE && !sources { continue }
+			if scan_hidden && is_extra_setting(id) { continue }
 			r := cache_clear_bounds(w, h, sources) if id == CACHE_CLEAR else general_bounds(id, w, h)
 			if r.width <= 0 || r.height <= 0 { continue }
 			// Sum in f64: an f32 sum can round past the edge into the next cell.
