@@ -40,7 +40,6 @@ Discovered_File :: struct {
 	mtime:    i64,
 }
 
-@(private = "file")
 user_home_dir :: proc(a: mem.Allocator) -> (string, bool) {
 	pw := p.getpwuid(p.geteuid())
 	if pw == nil || pw.pw_dir == nil { return "", false }

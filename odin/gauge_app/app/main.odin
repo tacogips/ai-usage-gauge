@@ -102,6 +102,7 @@ Ctx :: struct {
 	// per-provider observations; every publication reprojects them against
 	// the live clock (W3-LIMITS-PUBLICATION-CLOCK).
 	limits_worker:       Limits_Worker,
+	dir_cache:           Dir_Cache,
 	cached_limits:       Limits_Result,
 	limits_minute:       i64,
 	last_limits_stat:    Limits_Stat,
@@ -1405,6 +1406,18 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 	ctx.last_order = read_order(ctx.state_fd)
 	ctx.last_filter = read_filter(ctx.state_fd)
 	if !restore_and_seed(ctx) { return 1 }
+
+	when FIXTURE_DIR == "" {
+		if ctx.automatic {
+			if home, hok := user_home_dir(allocator); hok {
+				dir_cache_init(&ctx.dir_cache, home, cfg.state_dir, allocator)
+				delete(home, allocator)
+				ctx.worker.dir_scan = dir_cache_worker_scan
+				ctx.worker.dir_scan_ctx = &ctx.dir_cache
+			}
+		}
+	}
+	defer dir_cache_destroy(&ctx.dir_cache)
 
 	if !gauge.start_worker(&ctx.worker) {
 		fmt.eprintfln("gauge: worker start failed")

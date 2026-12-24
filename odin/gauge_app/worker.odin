@@ -79,6 +79,9 @@ Worker :: struct {
 	// this package never imports onboarding).
 	recheck:        proc(ctx: rawptr, enabled_mask: u32, scratch: mem.Allocator) -> bool,
 	recheck_ctx:    rawptr,
+	// Optional full-directory streaming cache scanner (automatic production launches).
+	dir_scan:       proc(ctx: rawptr, job: Job, now_secs: i64, now_nanos: u32, tz_off: i32, stop: ^u32, proj: ^Projection) -> (ok: bool, handled: bool),
+	dir_scan_ctx:   rawptr,
 	// Zone rules for the log quota's reset labels, set by the host before
 	// start_worker.
 	limits_host:    Limits_Host,
@@ -411,7 +414,6 @@ view_within_cap :: proc(pv: S.View, cap_bytes: int) -> bool {
 // reset_projection zeroes only the scalar metadata of a Projection, leaving
 // unused cells and identity pool bytes untouched (avoiding 640 KiB memset and
 // physical page faults on sparse projections).
-@(private)
 reset_projection :: proc(p: ^Projection) {
 	p.history_days = 0
 	p.codex_quota = {}
@@ -426,6 +428,32 @@ reset_projection :: proc(p: ^Projection) {
 	p.today_ordinal = 0
 	p.sel_start = {}
 	p.sel_end = {}
+}
+
+// Intern a (machine, agent, model) triple into `p.pool`, reusing any existing
+// identical span already stored in `p.cells` to save pool space.
+pack_identity :: proc(p: ^Projection, machine, agent, model: string) -> (spans: [3]Identity_Span, ok: bool) {
+	fields := [3]string{machine, agent, model}
+	for k in 0 ..< 3 {
+		s := fields[k]
+		if len(s) == 0 || len(s) > 256 { return {}, false }
+		found := false
+		for ci in 0 ..< p.cell_count {
+			sp := p.cells[ci].key[k]
+			if identity_text(p.pool[:], sp) == s {
+				spans[k] = sp
+				found = true
+				break
+			}
+		}
+		if found { continue }
+		if u32(len(s)) > IDENTITY_POOL_BYTES - p.used { return {}, false }
+		off := p.used
+		copy(p.pool[off : off + u32(len(s))], s)
+		p.used += u32(len(s))
+		spans[k] = Identity_Span{offset = off, length = u16(len(s))}
+	}
+	return spans, true
 }
 
 // copy_projection copies only the active prefix of cells and identity pool.
@@ -547,6 +575,16 @@ refresh_core :: proc(w: ^Worker, job: Job, stop: S.Stop, scratch: mem.Allocator,
 	tz_off: i32
 	if !w.fixed_now && w.limits_host.offset != nil {
 		if off, ok := w.limits_host.offset(w.limits_host.ctx, now_secs); ok { tz_off = off }
+	}
+	if w.dir_scan != nil {
+		ok, handled := w.dir_scan(w.dir_scan_ctx, job, now_secs, now_nanos, tz_off, &w.shutdown_flag, proj)
+		if handled {
+			if stop_requested(stop) || !ok {
+				return Result{id = job.id, epoch = job.epoch, outcome = .Canceled}
+			}
+			proj.limits = log_limits(w.limits_host, S.Instant{secs = now_secs, nanos = now_nanos}, proj.codex_quota)
+			return Result{id = job.id, epoch = job.epoch, outcome = .Ok}
+		}
 	}
 	tz_secs := i64(tz_off)
 	today_ord := SW.floor_div_i64(now_secs + tz_secs, SW.SECONDS_PER_DAY)
