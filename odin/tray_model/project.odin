@@ -681,6 +681,10 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 			}
 		}
 	}
+	if inp.refreshing {
+		if b.p.n > mark { pool_bytes(&b.p, " ") }
+		pool_bytes(&b.p, "↻")
+	}
 	slot.title = pool_str(&b.p, mark)
 
 	// Tooltip.
@@ -747,7 +751,7 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 
 	// Command rows.
 	add_entry(&b, "open_dashboard", "Dashboard", .Command, true, false, Meta{comp = .Controls, act = .Dashboard, intent = Intent{kind = Intent_Kind.OpenDashboard}})
-	add_entry(&b, "refresh", "Refresh", .Command, true, false, Meta{comp = .Controls, act = .Refresh, intent = Intent{kind = .Refresh}})
+	add_entry(&b, "refresh", "Refreshing…" if inp.refreshing else "Refresh", .Command, !inp.refreshing, false, Meta{comp = .Controls, act = .Refresh, intent = Intent{kind = .Refresh}})
 	add_entry(&b, "open_settings", "Settings...", .Command, true, false, Meta{comp = .Controls, act = .Settings, intent = Intent{kind = .OpenSettings}})
 	add_entry(&b, "sep_top", "", .Separator, false, false, Meta{})
 

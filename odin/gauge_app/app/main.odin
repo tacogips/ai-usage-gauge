@@ -105,6 +105,7 @@ Ctx :: struct {
 	cached_limits:       Limits_Result,
 	limits_minute:       i64,
 	last_limits_stat:    Limits_Stat,
+	last_refreshing:     bool,
 	// Committed Codex log quota (and the binding it was scanned under).
 	cached_codex_quota:   gauge.Codex_Quota,
 	cached_codex_binding: u64,
@@ -298,6 +299,7 @@ build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	tray.default_refresh = s.settings.refresh_secs
 	tray.login_enabled = s.settings.login == .On
 	tray.approval_required = s.settings.login == .Requires_Approval
+	tray.refreshing = c.state.busy || limits_worker_in_flight(&c.limits_worker)
 	if s.settings.has_budget {
 		tray.budget.present = true
 		bd := gauge.budget_decimal(s.settings.budget_cents)
@@ -855,6 +857,11 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	if lres, got := limits_worker_take(&c.limits_worker); got {
 		if lres != c.cached_limits { c.publish_pending = true }
 		c.cached_limits = lres
+	}
+	refreshing_now := c.state.busy || limits_worker_in_flight(&c.limits_worker)
+	if refreshing_now != c.last_refreshing {
+		c.last_refreshing = refreshing_now
+		c.publish_pending = true
 	}
 	if has_limits_file(c) && !limits_worker_in_flight(&c.limits_worker) && limits_file_changed(c) {
 		limits_worker_request(&c.limits_worker)

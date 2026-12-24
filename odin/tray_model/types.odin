@@ -133,6 +133,7 @@ Input :: struct {
 	override_refresh: OptU32,
 	login_enabled:    bool,
 	approval_required: bool,
+	refreshing:       bool,
 }
 
 // Bits of the chart masks. Bits 3 and 6 are legacy credit charts that are
