@@ -244,10 +244,10 @@ overview :: proc(b: ^Builder) {
 			if !budget.configured {
 				value, caption = "Not set", "Set a limit in Settings"
 			} else if !budget.measured {
-				value, caption = usd(b,budget.limit), "Spend unavailable"
+				value, caption = usd_exact(b,budget.limit), "Spend unavailable"
 			} else {
 				d, cap := budget.spend, budget.limit
-				value = fmts(b,"%s / %s",usd_short(b,d,false),usd(b,cap))
+				value = fmts(b,"%s / %s",usd_short(b,d,false),usd_exact(b,cap))
 				width := i64(100)
 				filled := width
 				color := MINT

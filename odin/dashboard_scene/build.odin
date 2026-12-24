@@ -436,7 +436,7 @@ join_temp :: proc(b: ^Builder, prefix, value: string) -> string {
 }
 
 @(private)
-usd :: proc(b: ^Builder, d: uw.Decimal) -> string {
+usd_exact :: proc(b: ^Builder, d: uw.Decimal) -> string {
 	if b.err != .None {
 		return ""
 	}
@@ -451,6 +451,17 @@ usd :: proc(b: ^Builder, d: uw.Decimal) -> string {
 		return ""
 	}
 	return fmts(b, "$%s", s)
+}
+
+@(private)
+usd :: proc(b: ^Builder, d: uw.Decimal) -> string {
+	if b.err != .None {
+		return ""
+	}
+	if b.resident {
+		return usd_short(b, d, false)
+	}
+	return usd_exact(b, d)
 }
 
 // Dollar amount rounded half up to cents, with K or M for large values so
