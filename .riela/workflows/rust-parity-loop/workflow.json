@@ -1,0 +1,80 @@
+{
+  "workflowId": "rust-parity-loop",
+  "description": "Rust-to-Odin feature parity design-implement-review loop (Opus 5.5 design -> Sonnet 5.5 implement -> Neon review)",
+  "defaults": {
+    "maxLoopIterations": 10,
+    "nodeTimeoutMs": 3600000
+  },
+  "entryStepId": "design",
+  "nodes": [
+    { "id": "design", "nodeFile": "nodes/node-design.json" },
+    { "id": "design-review", "nodeFile": "nodes/node-design-review.json" },
+    { "id": "design-revision", "nodeFile": "nodes/node-design-revision.json" },
+    { "id": "implement", "nodeFile": "nodes/node-implement.json" },
+    { "id": "verify", "nodeFile": "nodes/node-verify.json" },
+    { "id": "review", "nodeFile": "nodes/node-review.json" },
+    { "id": "accepted", "nodeFile": "nodes/node-accepted.json" }
+  ],
+  "steps": [
+    {
+      "id": "design",
+      "nodeId": "design",
+      "role": "worker",
+      "transitions": [{ "toStepId": "design-review" }]
+    },
+    {
+      "id": "design-review",
+      "nodeId": "design-review",
+      "role": "worker",
+      "transitions": [
+        { "toStepId": "implement", "label": "approved" },
+        { "toStepId": "design-revision", "label": "!(approved)" }
+      ]
+    },
+    {
+      "id": "design-revision",
+      "nodeId": "design-revision",
+      "role": "worker",
+      "transitions": [{ "toStepId": "design-review" }]
+    },
+    {
+      "id": "implement",
+      "nodeId": "implement",
+      "role": "worker",
+      "transitions": [{ "toStepId": "verify" }]
+    },
+    {
+      "id": "verify",
+      "nodeId": "verify",
+      "timeoutMs": 3600000,
+      "role": "worker",
+      "transitions": [
+        { "toStepId": "review", "label": "passed" },
+        { "toStepId": "implement", "label": "!(passed)" }
+      ]
+    },
+    {
+      "id": "review",
+      "nodeId": "review",
+      "role": "worker",
+      "transitions": [
+        { "toStepId": "accepted", "label": "approved" },
+        { "toStepId": "implement", "label": "!(approved)" }
+      ]
+    },
+    {
+      "id": "accepted",
+      "nodeId": "accepted",
+      "role": "worker"
+    }
+  ],
+  "loop": {
+    "kind": "design-implement-review",
+    "required": false,
+    "description": "Opus designs, Sonnet implements, Neon reviews; only affirmative Neon review may terminate successfully.",
+    "budget": {
+      "maxWallClockMs": 14400000,
+      "onExceeded": "fail"
+    }
+  }
+}
