@@ -269,7 +269,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		tint := ds.INK if panel_enabled(p,target) else ds.DIM
 		if target == .Apply {
 			dx = max(f64(8), (f64(r.width) - 36.0) / 2.0)
-			tint = {1, 1, 1, 1}
+			tint = {0.05, 0.11, 0.09, 1}
 		} else if target == .Cancel_Edit {
 			dx = max(f64(8), (f64(r.width) - 48.0) / 2.0)
 		} else if target == .Cancel_Refresh {

@@ -47,11 +47,11 @@ map_spec :: proc(v: tm.View, rows: ^[p.MAX_ROWS]si.Row, secs: ^[1]si.Section) ->
 		}
 		title := e.label
 		if e.id == "open_settings" {title = "Settings…"}
-		rows[n] = si.Row{kind = .Action, id = p.numeric_id(i), title = title, enabled = e.enabled, images = pair_of(e.image)}
+		rows[n] = si.Row{kind = .Action, id = p.numeric_id(i), title = title, enabled = e.enabled, images = pair_of(e.image), keep_open = (e.id == "refresh")}
 		n += 1
 	}
 	secs[0] = si.Section {
 		rows = rows[:n],
 	}
-	return si.Spec{title = v.title, tooltip = v.tooltip, sections = secs[:], images = pair_of(v.strip)}
+	return si.Spec{title = v.title, tooltip = v.tooltip, sections = secs[:], images = pair_of(v.strip), popover = !ODIN_TEST}
 }

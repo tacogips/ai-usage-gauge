@@ -96,8 +96,8 @@ settings_box :: proc(w: ^ui.Window, r: ui.Rect, radius: int, color: ui.Color, sc
 }
 
 // iOS / iPhone-style pill toggle switch with circular white thumb.
-TOGGLE_TRACK_ON      :: ui.Color{0.20, 0.78, 0.35, 1.0}  // iOS System Green (#34C759)
-TOGGLE_TRACK_ON_DIM  :: ui.Color{0.20, 0.52, 0.30, 0.65} // Locked / disabled ON
+TOGGLE_TRACK_ON      :: ui.Color{0.22, 0.82, 0.60, 1.0}  // Harmonized vibrant mint green
+TOGGLE_TRACK_ON_DIM  :: ui.Color{0.18, 0.48, 0.37, 0.65} // Locked / disabled ON
 TOGGLE_TRACK_OFF     :: ui.Color{0.31, 0.33, 0.38, 0.92} // iOS dark-mode OFF track
 TOGGLE_TRACK_OFF_DIM :: ui.Color{0.22, 0.23, 0.27, 0.55} // Disabled OFF
 TOGGLE_KNOB          :: ui.Color{1.0,  1.0,  1.0,  1.0}
@@ -217,9 +217,9 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 			if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 		}
 		if target == .Apply {
-			// Primary CTA button: solid accent blue fill with bright edge.
-			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.38,0.68,1.0,1},sc,true) ||
-			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.14,0.48,0.96,1},sc) {return false}
+			// Primary CTA button: standout vibrant pale-mint fill with luminous edge.
+			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.56,0.96,0.82,1},sc,true) ||
+			   !settings_box(w,{r.left+1,r.top+1,r.width-2,r.height-2},ds.BUTTON_RADIUS,{0.25,0.85,0.65,1},sc) {return false}
 		} else if target == .Cancel_Edit || target == .Cancel_Refresh {
 			// Secondary action button: distinct raised border, clearly separate from text inputs.
 			if !settings_box(w,r,ds.BUTTON_RADIUS+1,{0.46,0.49,0.55,1},sc,true) ||
