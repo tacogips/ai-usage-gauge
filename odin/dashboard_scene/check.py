@@ -43,7 +43,7 @@ TLC_FAMILIES = [("t_nav", "tlc-nav", "t_init_ready"), ("t_filter", "tlc-filter",
 OPS = {"resize", "active", "status", "source", "pointer", "wheel", "key"}
 REQUIRED_FILES = [
     "state/geometry.odin", "state/layout.odin", "state/reducer.odin", "state/state_test.odin",
-    "source.odin", "build.odin", "scene.odin", "scene_test.odin", "replay_test.odin",
+    "source.odin", "build.odin", "charts.odin", "colors.odin", "text_shape.odin", "scene.odin", "scene_test.odin", "replay_test.odin",
     "proofs/Verified.lean", "proofs/Main.lean.in", "oracle/main.odin", "model/dashboard_scene.qnt",
     "replay/decode/decode.odin", "replay/state/main.odin", "example/main.odin",
     "design.md", "implementation.md", "tests.md",
@@ -345,7 +345,7 @@ def main() -> int:
             ("viewport-guard", "scene.odin", "x < f64(s.st.vp.w)", "x <= f64(s.st.vp.w)"),
             ("cache-read-dropped", "source.odin", "p.cache_creation_tokens, p.cache_read_tokens, est", "p.cache_creation_tokens, 0, est"),
             ("stale-pin", "state/reducer.odin", "n.pin = -1 if n.pin == index else index", "n.pin = index"),
-            ("label-omitted", "build.odin", '"Daily cost (USD)" if ci == 0', '"Daily cost" if ci == 0'),
+            ("label-omitted", "charts.odin", '"Daily cost (USD)" if ci == 0', '"Daily cost" if ci == 0'),
         ]
         control_tests = {
             "viewport-guard": "test_wheel_half_open_viewport",
