@@ -1489,10 +1489,11 @@ compose_hover_tooltip :: proc(b: ^Builder) {
 	show_tok_split := total.tokens > 0
 	pop_h := PAD + 20 + 18 + 6 + body_rows * ROW_H + (20 if show_tok_split else 0) + PAD
 
-	// Anchor right of bar, flip left if overflowing viewport, then clamp.
-	px := bar_x + bar_w + 10
+	// Anchor well clear of the hovered bar, flip left if overflowing viewport, then clamp.
+	POP_GAP :: i64(28)
+	px := bar_x + bar_w + POP_GAP
 	if px + pop_w > b.vp.w - 8 {
-		px = bar_x - pop_w - 10
+		px = bar_x - pop_w - POP_GAP
 	}
 	px = clamp(px, 8, max(i64(8), b.vp.w - pop_w - 8))
 	py := clamp(plot.y + 6, 8, max(i64(8), b.vp.h - pop_h - 8))
@@ -1521,10 +1522,11 @@ compose_hover_tooltip :: proc(b: ^Builder) {
 	}
 	resize(&b.labels, w_idx)
 
-	// Shadow + crisp border + opaque dark card surface.
-	b_fill(b, dst.Rect_I{pop.x + 2, pop.y + 3, pop.w, pop.h}, Color{0, 0, 0, 0.38})
-	b_fill(b, pop, Color{0.38, 0.42, 0.50, 0.96})
-	b_fill(b, dst.Rect_I{pop.x + 1, pop.y + 1, pop.w - 2, pop.h - 2}, Color{0.09, 0.10, 0.13, 0.97})
+	// Soft shadow + semi-transparent dark glass surface + 1px translucent border
+	// (using b_ring so the border does not double-blend the interior alpha).
+	b_fill(b, dst.Rect_I{pop.x + 2, pop.y + 3, pop.w, pop.h}, Color{0, 0, 0, 0.20})
+	b_fill(b, dst.Rect_I{pop.x + 1, pop.y + 1, pop.w - 2, pop.h - 2}, Color{0.08, 0.09, 0.12, 0.72})
+	b_ring(b, pop, 1, Color{0.52, 0.60, 0.66, 0.65})
 
 	inner_x := pop.x + PAD
 	inner_w := pop.w - 2 * PAD
