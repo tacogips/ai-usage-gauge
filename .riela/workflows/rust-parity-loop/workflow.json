@@ -1,6 +1,6 @@
 {
   "workflowId": "rust-parity-loop",
-  "description": "Rust-to-Odin feature parity design-implement-review loop (Opus 5.5 design -> Sonnet 5.5 implement -> Neon review)",
+  "description": "Rust-to-Odin feature parity design-implement-review loop (Opus 5.6 design -> Sonnet 5.6 implement -> Neon review)",
   "defaults": {
     "maxLoopIterations": 10,
     "nodeTimeoutMs": 3600000
