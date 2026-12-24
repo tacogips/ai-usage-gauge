@@ -299,7 +299,7 @@ build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	tray.default_refresh = s.settings.refresh_secs
 	tray.login_enabled = s.settings.login == .On
 	tray.approval_required = s.settings.login == .Requires_Approval
-	tray.refreshing = c.state.busy || limits_worker_in_flight(&c.limits_worker)
+	tray.refreshing = c.last_refreshing
 	if s.settings.has_budget {
 		tray.budget.present = true
 		bd := gauge.budget_decimal(s.settings.budget_cents)
@@ -858,11 +858,6 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		if lres != c.cached_limits { c.publish_pending = true }
 		c.cached_limits = lres
 	}
-	refreshing_now := c.state.busy || limits_worker_in_flight(&c.limits_worker)
-	if refreshing_now != c.last_refreshing {
-		c.last_refreshing = refreshing_now
-		c.publish_pending = true
-	}
 	if has_limits_file(c) && !limits_worker_in_flight(&c.limits_worker) && limits_file_changed(c) {
 		limits_worker_request(&c.limits_worker)
 	}
@@ -902,6 +897,14 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
 	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
 		_ = do_step(c, gauge.Event{kind = .Due, now_mono = now_mono_secs()})
+	}
+
+	// Compute refreshing state AFTER all worker/limits requests this turn so
+	// `c.last_refreshing` and the published `tray.refreshing` never desync.
+	refreshing_now := c.state.busy || limits_worker_in_flight(&c.limits_worker)
+	if refreshing_now != c.last_refreshing {
+		c.last_refreshing = refreshing_now
+		c.publish_pending = true
 	}
 
 	if c.want_quit && !v.quitting {

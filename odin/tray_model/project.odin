@@ -681,10 +681,6 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 			}
 		}
 	}
-	if inp.refreshing {
-		if b.p.n > mark { pool_bytes(&b.p, " ") }
-		pool_bytes(&b.p, "↻")
-	}
 	slot.title = pool_str(&b.p, mark)
 
 	// Tooltip.
