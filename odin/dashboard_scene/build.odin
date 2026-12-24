@@ -338,8 +338,10 @@ Builder :: struct {
 	labels:   [dynamic]Label,
 	temps:    [dynamic]string,
 	err:      Error,
-	resident: bool,
-	quads:    int, // Fill and Target ops emitted so far (one quad each)
+	resident:   bool,
+	quads:      int, // Fill and Target ops emitted so far (one quad each)
+	has_multi:  bool,
+	multi_view: View_Data,
 }
 
 // True once the frame has used most of the scene's quad budget. Decorative
@@ -725,6 +727,54 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 			delete(t, a)
 		}
 		delete(b.temps)
+		if b.multi_view.rows != nil {
+			delete(b.multi_view.rows, a)
+		}
+		if b.multi_view.subday_buckets != nil {
+			delete(b.multi_view.subday_buckets, a)
+		}
+	}
+	if b.mode == .Normal && src != nil && has_multi_select(s) {
+		P := len(src.catalog)
+		all_v := &src.views[view_index(P, st.range, 0)]
+		mv: View_Data
+		mv.row_base = 0
+		mv.subday_start_secs = all_v.subday_start_secs
+		mv.subday_step_secs = all_v.subday_step_secs
+		if P > 0 {
+			rows, rerr := make([]Summary, P, a)
+			if rerr != nil {
+				s.ops_buf, s.labels_spare = b.ops, b.labels
+				return {}, .Alloc
+			}
+			mv.rows = rows
+		}
+		if len(all_v.subday_buckets) > 0 {
+			sb, serr := make([]Summary, len(all_v.subday_buckets), a)
+			if serr != nil {
+				if mv.rows != nil { delete(mv.rows, a) }
+				s.ops_buf, s.labels_spare = b.ops, b.labels
+				return {}, .Alloc
+			}
+			mv.subday_buckets = sb
+		}
+		for j in 0 ..< min(P, 64) {
+			if !is_provider_selected(s, st, j) { continue }
+			sv := &src.views[view_index(P, st.range, i64(j) + 1)]
+			_ = summary_merge(&mv.total, sv.total)
+			for d in 0 ..< DAYS {
+				_ = summary_merge(&mv.days[d], sv.days[d])
+			}
+			if len(sv.rows) > 0 && j < len(mv.rows) {
+				mv.rows[j] = sv.rows[0]
+			}
+			for bi in 0 ..< min(len(sv.subday_buckets), len(mv.subday_buckets)) {
+				_ = summary_merge(&mv.subday_buckets[bi], sv.subday_buckets[bi])
+			}
+		}
+		mv.empty = !mv.total.present
+		b.multi_view = mv
+		b.has_multi = true
 	}
 	if !b.resident {
 		b_fill(&b, b.vp, C_BG)
@@ -741,7 +791,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 		compose_header(&b, false)
 		compose_message(&b, reason, C_TEXT)
 	case .Empty, .Normal:
-		l, _ := dst.layout_compute(st.vp.w, st.vp.h, i64(len(src.catalog)), b.resident, st.subscriptions, st.order, b.mode == .Empty, st.sidebar_folded, st.collapsed)
+		l, _ := dst.layout_compute(st.vp.w, st.vp.h, dst.visible_provider_count(st, source_info(src)), b.resident, st.subscriptions, st.order, b.mode == .Empty, st.sidebar_folded, st.collapsed)
 		b.l = l
 		b.sy = st.sy
 		if l.sidebar {
@@ -891,6 +941,9 @@ compose_controls :: proc(b: ^Builder) {
 
 @(private)
 current_view :: proc(b: ^Builder) -> ^View_Data {
+	if b.has_multi {
+		return &b.multi_view
+	}
 	P := len(b.src.catalog)
 	return &b.src.views[view_index(P, b.st.range, b.st.provider)]
 }
@@ -1164,9 +1217,15 @@ compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, 
 		}
 		cx := plot.x + (i * pw) / nb
 		cell := dst.Rect_I{cx - 22, plot.y + plot.h + 2, 44, 18}
-		if cell.x < plot.x { cell.x = plot.x }
-		if cell.x + cell.w > plot.x + plot.w { cell.x = plot.x + plot.w - cell.w }
-		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), .Center)
+		align := Align.Center
+		if cell.x < plot.x {
+			cell.x = plot.x
+			align = .Left
+		} else if cell.x + cell.w > plot.x + plot.w {
+			cell.x = plot.x + plot.w - cell.w
+			align = .Right
+		}
+		b_label(b, tick, cell, tick_clip, SIZE_SMALL, b_muted(b), align)
 	}
 }
 
@@ -1188,6 +1247,7 @@ mid_cost_of :: proc(d: uw.Decimal) -> uw.Decimal {
 draw_stacked_segments :: proc(b: ^Builder, bar: dst.Rect_I, ci, idx: int, subday: bool, P: int, peak_cost: uw.Decimal, peak_tok: u64) {
 	cur_bottom := bar.y + bar.h
 	for j in 0 ..< P {
+		if b.has_multi && !is_provider_selected(b.s, b.st, j) { continue }
 		sv := &b.src.views[view_index(P, b.st.range, i64(j) + 1)]
 		s: Summary
 		if subday {
@@ -1388,6 +1448,7 @@ compose_hover_tooltip :: proc(b: ^Builder) {
 		}
 	} else {
 		for j in 0 ..< P {
+			if b.has_multi && !is_provider_selected(b.s, b.st, j) { continue }
 			sv := &b.src.views[view_index(P, b.st.range, i64(j) + 1)]
 			s: Summary
 			if is_subday {

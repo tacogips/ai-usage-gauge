@@ -8,6 +8,7 @@ package dashboard_scene
 // only then perform infallible swaps. A failure leaves the previous view,
 // bindings and state untouched.
 
+import "base:intrinsics"
 import "core:math"
 import "core:mem"
 import dst "state"
@@ -59,6 +60,57 @@ Scene :: struct {
 	subday_hover_active: bool,
 	subday_hover_ci:     int,
 	subday_hover_idx:    int,
+	// Keyboard focus ring visibility: true only after keyboard focus navigation,
+	// cleared on pointer clicks so clicking/double-clicking never alters button style.
+	keyboard_focus:      bool,
+	// Resident-only multi-select provider bitmask (0 = All; bits 0..63 = catalog indices).
+	selected_mask:       u64,
+}
+
+@(private)
+multi_selected_count :: proc(s: ^Scene) -> int {
+	if s == nil || !s.resident { return 0 }
+	return int(intrinsics.count_ones(s.selected_mask))
+}
+
+@(private)
+has_multi_select :: proc(s: ^Scene) -> bool {
+	return s != nil && s.resident && intrinsics.count_ones(s.selected_mask) >= 2
+}
+
+@(private)
+is_provider_selected :: proc(s: ^Scene, st: dst.State, idx0: int) -> bool {
+	if s != nil && s.resident && s.selected_mask != 0 {
+		return idx0 >= 0 && idx0 < 64 && (s.selected_mask & (u64(1) << u64(idx0))) != 0
+	}
+	return st.provider == i64(idx0 + 1)
+}
+
+@(private)
+visible_provider_mask :: proc(src: ^Source_Data, r: dst.Range) -> u64 {
+	if src == nil { return 0 }
+	P := len(src.catalog)
+	mask: u64
+	for j in 0 ..< min(P, 64) {
+		vi := view_index(P, r, i64(j) + 1)
+		if vi >= 0 && vi < len(src.empty) && !src.empty[vi] {
+			mask |= u64(1) << u64(j)
+		}
+	}
+	return mask
+}
+
+@(private)
+normalize_selected_mask :: proc(mask: u64, src: ^Source_Data, r: dst.Range) -> (out_mask: u64, provider: i64) {
+	vis := visible_provider_mask(src, r)
+	m := mask & vis
+	if m == 0 || (intrinsics.count_ones(vis) >= 2 && m == vis) {
+		return 0, 0
+	}
+	if intrinsics.count_ones(m) == 1 {
+		return m, i64(intrinsics.count_trailing_zeros(m)) + 1
+	}
+	return m, 0
 }
 
 Layout_Key :: struct {
@@ -407,6 +459,7 @@ select_provider :: proc(s: ^Scene, key: string) -> (found: bool, err: Error) {
 	if s.st.status != .Ready { return false, .None }
 	idx, ok := catalog_index(s.src.catalog, key)
 	if !ok { return false, .None }
+	if s.resident && !dst.provider_visible(s.st, source_info(&s.src), i64(idx) + 1) { return false, .None }
 	if s.st.provider == i64(idx) + 1 { return true, .None }
 	s.busy = true
 	defer s.busy = false
@@ -418,7 +471,15 @@ select_provider :: proc(s: ^Scene, key: string) -> (found: bool, err: Error) {
 	mx, _ := dst.max_offsets(cand, source_info(&s.src))
 	cand.sx = mx
 	cand.away_from_end = false
+	prev_kf := s.keyboard_focus
+	prev_mask := s.selected_mask
+	s.keyboard_focus = false
+	if s.resident && idx < 64 {
+		s.selected_mask = u64(1) << u64(idx)
+	}
 	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		s.keyboard_focus = prev_kf
+		s.selected_mask = prev_mask
 		return false, e
 	}
 	s.st = cand
@@ -427,14 +488,27 @@ select_provider :: proc(s: ^Scene, key: string) -> (found: bool, err: Error) {
 }
 
 // Select a date range directly (used by resident toolbar actions like Yesterday).
-select_range :: proc(s: ^Scene, r: dst.Range) -> Error {
+// When `preserve_provider` is true, defer visibility fallback until the next
+// source commit arrives for the newly requested period.
+select_range :: proc(s: ^Scene, r: dst.Range, preserve_provider := false) -> Error {
 	if s == nil || !s.initialized { return .Closed }
 	if s.busy { return .Busy }
-	if s.st.status != .Ready || s.st.range == r { return .None }
+	if s.st.status != .Ready || (s.st.range == r && s.st.focus == {} && !s.keyboard_focus) { return .None }
 	s.busy = true
 	defer s.busy = false
 	cand := s.st
 	cand.range = r
+	cand.focus = {}
+	prev_kf := s.keyboard_focus
+	prev_mask := s.selected_mask
+	s.keyboard_focus = false
+	if s.resident && !preserve_provider {
+		if s.selected_mask != 0 {
+			s.selected_mask, cand.provider = normalize_selected_mask(s.selected_mask, &s.src, r)
+		} else if cand.provider > 0 && !dst.provider_visible(cand, source_info(&s.src), cand.provider) {
+			cand.provider = 0
+		}
+	}
 	cand.pin = -1
 	cand.cursor = dst.days_in_range(r) - 1
 	cand.rx, cand.ry, cand.sy, cand.sx = 0, 0, 0, 0
@@ -442,6 +516,8 @@ select_range :: proc(s: ^Scene, r: dst.Range) -> Error {
 	cand.sx = mx
 	cand.away_from_end = false
 	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		s.keyboard_focus = prev_kf
+		s.selected_mask = prev_mask
 		return e
 	}
 	s.st = cand
@@ -479,10 +555,29 @@ source_commit :: proc(s: ^Scene, fresh_in: ^Source_Data) -> (e: Error) {
 		}
 	}
 
+	prev_mask := s.selected_mask
+	new_mask: u64
 	if res.reject == .None && keep && s.resident {
-		if prev.grouping == fresh.grouping && prev_has_key {
-			if idx,found := catalog_index(fresh.catalog,prev_key); found {
-				cand.provider = i64(idx+1)
+		if prev.grouping == fresh.grouping {
+			if s.st.status == .Ready && prev_mask != 0 {
+				for j in 0 ..< min(len(s.src.catalog), 64) {
+					if prev_mask & (u64(1) << u64(j)) == 0 { continue }
+					if idx, found := catalog_index(fresh.catalog, s.src.catalog[j]); found && idx < 64 {
+						p_idx := i64(idx + 1)
+						if dst.provider_visible(cand, source_info(&fresh), p_idx) {
+							new_mask |= u64(1) << u64(idx)
+						}
+					}
+				}
+				new_mask, cand.provider = normalize_selected_mask(new_mask, &fresh, cand.range)
+			} else if prev_has_key {
+				if idx, found := catalog_index(fresh.catalog, prev_key); found {
+					p_idx := i64(idx + 1)
+					if dst.provider_visible(cand, source_info(&fresh), p_idx) {
+						cand.provider = p_idx
+						if idx < 64 { new_mask = u64(1) << u64(idx) }
+					}
+				}
 			}
 		}
 		if prev.grouping == fresh.grouping {
@@ -515,7 +610,12 @@ source_commit :: proc(s: ^Scene, fresh_in: ^Source_Data) -> (e: Error) {
 		source_destroy(&fresh)
 		return .Rejected
 	}
+	prev_kf := s.keyboard_focus
+	if keep && s.resident { s.keyboard_focus = false }
+	s.selected_mask = new_mask
 	if e = stage_and_commit(s, cand, &fresh, s.reason); e != .None {
+		s.keyboard_focus = prev_kf
+		s.selected_mask = prev_mask
 		source_destroy(&fresh)
 		return e
 	}
@@ -597,6 +697,7 @@ set_status :: proc(s: ^Scene, status: dst.Status, reason := "") -> Error {
 	uw.delete_string(s.reason, s.allocator)
 	s.reason = owned
 	s.st = cand
+	s.selected_mask = 0
 	s.subday_hover_active = false
 	return .None
 }
@@ -611,6 +712,19 @@ dispatch :: proc(s: ^Scene, ev: dst.Event) -> (out: Outcome, err: Error) {
 	}
 	s.busy = true
 	defer s.busy = false
+	prev_mask := s.selected_mask
+	// Detect resident multi-select provider activation before dst.dispatch resets press.
+	prov_act := false
+	prov_idx := i64(-1)
+	if s.resident && s.st.status == .Ready {
+		if ev.kind == .Pointer && ev.pk == .Up && s.st.press.valid && s.st.press.target.kind == .Provider && ev.target == s.st.press.target {
+			prov_act = true
+			prov_idx = ev.target.index
+		} else if ev.kind == .Key && ev.key == .Activate && s.st.focus.kind == .Provider {
+			prov_act = true
+			prov_idx = s.st.focus.index
+		}
+	}
 	cand := s.st
 	res := dst.dispatch(&cand, source_info(&s.src), ev)
 	if res.reject != .None {
@@ -619,16 +733,43 @@ dispatch :: proc(s: ^Scene, ev: dst.Event) -> (out: Outcome, err: Error) {
 	}
 	out.quit = res.quit
 	out.period = res.period
-	if cand == s.st {
+	new_mask := prev_mask
+	if s.resident && s.st.status == .Ready {
+		if prov_act {
+			cur_mask := prev_mask
+			if cur_mask == 0 && s.st.provider > 0 && s.st.provider <= 64 {
+				cur_mask = u64(1) << u64(s.st.provider - 1)
+			}
+			if prov_idx <= 0 {
+				new_mask = 0
+				cand.provider = 0
+			} else if prov_idx <= 64 {
+				cur_mask ~= (u64(1) << u64(prov_idx - 1))
+				new_mask, cand.provider = normalize_selected_mask(cur_mask, &s.src, cand.range)
+			}
+			// Reset pin/cursor/scroll cleanly when toggling filters.
+			cand.pin = -1
+			cand.cursor = dst.days_in_range(cand.range) - 1
+			cand.rx, cand.ry = 0, 0
+			mx, _ := dst.max_offsets(cand, source_info(&s.src))
+			cand.sx = mx
+			cand.away_from_end = false
+		} else if cand.range != s.st.range && prev_mask != 0 {
+			new_mask, cand.provider = normalize_selected_mask(prev_mask, &s.src, cand.range)
+		}
+	}
+	if cand == s.st && new_mask == prev_mask {
 		return out, .None
 	}
-	if render_equal(cand, s.st) {
+	if render_equal(cand, s.st) && new_mask == prev_mask {
 		// Only press, capture bookkeeping or wheel residue moved: commit it
 		// without rebuilding or repainting.
 		s.st = cand
 		return out, .None
 	}
+	s.selected_mask = new_mask
 	if e := stage_and_commit(s, cand, &s.src, s.reason); e != .None {
+		s.selected_mask = prev_mask
 		return Outcome{}, e
 	}
 	s.st = cand
@@ -710,7 +851,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 	if s == nil || !s.initialized || !s.resident || s.st.status != .Ready || !inside(s,x,y) {return .None,.Before}
 	mode := dst.mode_of(s.st,source_info(&s.src))
 	if mode != .Normal && mode != .Empty {return .None,.Before}
-	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,mode == .Empty,s.st.sidebar_folded,s.st.collapsed)
+	l,ok := layout_cached(s,s.st.vp.w,s.st.vp.h,dst.visible_provider_count(s.st,source_info(&s.src)),true,s.st.subscriptions,s.st.order,mode == .Empty,s.st.sidebar_folded,s.st.collapsed)
 	if !ok || !l.sidebar {return .None,.Before}
 	return dst.panel_hit(l,i64(x),i64(y)+s.st.sy,down,s.st.drag.source)
 }
@@ -718,7 +859,7 @@ panel_at :: proc(s: ^Scene, x,y: f64, down: bool) -> (po.Panel,po.Side) {
 @(private)
 plot_day :: proc(s: ^Scene,x,y: f64) -> dst.Target {
 	if inside(s,x,y) && dst.mode_of(s.st, source_info(&s.src)) == .Normal {
-		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
+		l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, dst.visible_provider_count(s.st, source_info(&s.src)), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
 		if lok {
 			for p,metric in l.plot {
 				px := f64(p.x)
@@ -747,7 +888,7 @@ plot_subday :: proc(s: ^Scene, x, y: f64) -> (active: bool, ci: int, idx: int) {
 	v := &s.src.views[view_index(P, s.st.range, s.st.provider)]
 	nb := i64(len(v.subday_buckets))
 	if nb <= 0 { return false, 0, 0 }
-	l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(P), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
+	l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, dst.visible_provider_count(s.st, source_info(&s.src)), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
 	if !lok { return false, 0, 0 }
 	for p, metric in l.plot {
 		px := f64(p.x)
@@ -807,9 +948,20 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 			sub_changed = true
 		}
 	}
+	prev_kf := s.keyboard_focus
+	kf_changed := false
+	if (kind == .Down || kind == .Up) && s.keyboard_focus {
+		s.keyboard_focus = false
+		kf_changed = true
+	}
 	out, err := dispatch(s, ev)
-	if err == .None && sub_changed && !out.changed {
+	if err != .None {
+		s.keyboard_focus = prev_kf
+		return out, err
+	}
+	if (sub_changed || kf_changed) && !out.changed {
 		if ce := stage_and_commit(s, s.st, &s.src, s.reason); ce != .None {
+			s.keyboard_focus = prev_kf
 			return {}, ce
 		}
 		out.changed = true
@@ -843,7 +995,32 @@ on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool, shift := false) ->
 }
 
 on_key :: proc(s: ^Scene, code: u16, mods: dst.Mods, repeat: bool) -> (Outcome, Error) {
-	return dispatch(s, dst.Event{kind = .Key, key = dst.key_action(code, mods, repeat)})
+	if s == nil || !s.initialized {
+		return {}, .Closed
+	}
+	prev_kf := s.keyboard_focus
+	act := dst.key_action(code, mods, repeat)
+	if act == .Tab || act == .Shift_Tab || act == .Left || act == .Right || act == .Home || act == .End || act == .Activate {
+		s.keyboard_focus = true
+	} else if act == .Escape {
+		s.keyboard_focus = false
+	}
+	out, err := dispatch(s, dst.Event{kind = .Key, key = act})
+	if err != .None || out.reject != .None {
+		s.keyboard_focus = prev_kf
+		return out, err
+	}
+	if s.st.focus.kind == .None {
+		s.keyboard_focus = false
+	}
+	if s.keyboard_focus != prev_kf && !out.changed {
+		if ce := stage_and_commit(s, s.st, &s.src, s.reason); ce != .None {
+			s.keyboard_focus = prev_kf
+			return {}, ce
+		}
+		out.changed = true
+	}
+	return out, err
 }
 
 // Logical size, scale and the actual drawable pixel extent must agree

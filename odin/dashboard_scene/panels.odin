@@ -87,12 +87,22 @@ compose_sidebar :: proc(b: ^Builder) {
 	compact := l.w < 740
 	names := [3]string{"Today","Week","Month"}
 	names_all := [5]string{"All agents","All models","All machines","All directories","All efforts"}; filter := names_all[int(b.src.grouping)]
-	if b.st.provider > 0 && int(b.st.provider) <= len(b.src.catalog) {
+	if has_multi_select(b.s) {
+		filter = fmts(b, "%d selected", multi_selected_count(b.s))
+	} else if b.st.provider > 0 && int(b.st.provider) <= len(b.src.catalog) {
 		filter = b.src.catalog[b.st.provider - 1]
 	}
 
 	if !folded {
-		glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*l.providers})
+		P := len(b.src.catalog)
+		vis_providers: i64 = 0
+		for j in 0 ..< P {
+			vi := view_index(P, b.st.range, i64(j)+1)
+			if vi >= 0 && vi < len(b.src.empty) && !b.src.empty[vi] {
+				vis_providers += 1
+			}
+		}
+		glass_panel(b,{16,14,l.w-32 if compact else 233,204+36*vis_providers})
 		panel_text(b,"Filters",{32,25,168,32},16,INK)
 		toggle_slot := toolbar_slot(l.w,.Sidebar_Toggle,false)
 		rounded(b,abs_to_screen(b,toggle_slot),BUTTON_RADIUS,BUTTON)
@@ -110,7 +120,7 @@ compose_sidebar :: proc(b: ^Builder) {
 			i := i64(j)
 			id := reg_id(b,.Range,.Cost,i,"")
 			sel := i64(b.st.range)==i && !(j == 0 && b.src.history_days == 1)
-			sidebar_button(b,dst.range_slot(l,i),id,label,sel,b.st.focus==dst.Focus{.Range,i})
+			sidebar_button(b,dst.range_slot(l,i),id,label,sel,b.s.keyboard_focus && b.st.focus==dst.Focus{.Range,i})
 		}
 		{
 			yest_slot := toolbar_slot(l.w,.Yesterday)
@@ -151,11 +161,15 @@ compose_sidebar :: proc(b: ^Builder) {
 		panel_text(b,"‹",group_prev,15,DIM,.Center)
 		panel_text(b,group_title(b),{group.x+4,group.y,group.w-28,28},13,INK,.Center)
 		panel_text(b,"›",{group.x+group.w-24,group.y,24,28},15,DIM,.Center)
-		sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0,b.st.focus==dst.Focus{.Provider,0})
+		sidebar_button(b,dst.provider_slot(l,0),reg_id(b,.Provider,.Cost,-1,""),"All",b.st.provider==0 && !has_multi_select(b.s),b.s.keyboard_focus && b.st.focus==dst.Focus{.Provider,0})
+		vis_slot: i64 = 0
 		for key, j in b.src.catalog {
 			i := i64(j)+1
+			vi := view_index(P, b.st.range, i)
+			if vi < 0 || vi >= len(b.src.empty) || b.src.empty[vi] { continue }
+			vis_slot += 1
 			id := reg_id(b,.Provider,.Cost,i-1,key)
-			sidebar_button(b,dst.provider_slot(l,i),id,key,b.st.provider==i,b.st.focus==dst.Focus{.Provider,i},j)
+			sidebar_button(b,dst.provider_slot(l,vis_slot),id,key,is_provider_selected(b.s,b.st,j),b.s.keyboard_focus && b.st.focus==dst.Focus{.Provider,i},j)
 		}
 	}
 	x, w := l.left-16, l.cw+32
