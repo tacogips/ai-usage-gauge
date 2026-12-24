@@ -55,6 +55,10 @@ Scene :: struct {
 	lay:         dst.Layout,
 	lay_ok:      bool,
 	lay_valid:   bool,
+	// Resident-only hover state for sub-day (15m / 1h / 6h) charts.
+	subday_hover_active: bool,
+	subday_hover_ci:     int,
+	subday_hover_idx:    int,
 }
 
 Layout_Key :: struct {
@@ -365,6 +369,7 @@ toggle_sidebar :: proc(s: ^Scene) -> Error {
 		return e
 	}
 	s.st = cand
+	s.subday_hover_active = false
 	return .None
 }
 
@@ -464,6 +469,7 @@ source_commit :: proc(s: ^Scene, fresh_in: ^Source_Data) -> (e: Error) {
 	source_destroy(&s.src)
 	s.src = fresh
 	s.st = cand
+	s.subday_hover_active = false
 	held_destroy(&s.held, s.allocator)
 	reg_prune_days(s)
 	return .None
@@ -538,6 +544,7 @@ set_status :: proc(s: ^Scene, status: dst.Status, reason := "") -> Error {
 	uw.delete_string(s.reason, s.allocator)
 	s.reason = owned
 	s.st = cand
+	s.subday_hover_active = false
 	return .None
 }
 
@@ -679,6 +686,28 @@ plot_day :: proc(s: ^Scene,x,y: f64) -> dst.Target {
 }
 
 @(private)
+plot_subday :: proc(s: ^Scene, x, y: f64) -> (active: bool, ci: int, idx: int) {
+	if !s.resident || s.src.granularity == .Daily || !inside(s, x, y) || dst.mode_of(s.st, source_info(&s.src)) != .Normal {
+		return false, 0, 0
+	}
+	P := len(s.src.catalog)
+	v := &s.src.views[view_index(P, s.st.range, s.st.provider)]
+	nb := i64(len(v.subday_buckets))
+	if nb <= 0 { return false, 0, 0 }
+	l, lok := layout_cached(s, s.st.vp.w, s.st.vp.h, i64(P), s.resident, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded)
+	if !lok { return false, 0, 0 }
+	for p, metric in l.plot {
+		px := f64(p.x)
+		py := f64(p.y - s.st.sy)
+		if x >= px && x < px + f64(p.w) && y >= py && y < py + f64(p.h) && p.w > 0 {
+			bi := clamp(i64((x - px) * f64(nb) / f64(p.w)), 0, nb - 1)
+			return true, metric, int(bi)
+		}
+	}
+	return false, 0, 0
+}
+
+@(private)
 over_plot :: proc(s: ^Scene,x,y: f64) -> bool {
 	return plot_day(s,x,y).kind == .Day
 }
@@ -714,7 +743,25 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 			}
 		}
 	}
-	return dispatch(s,ev)
+	sub_changed := false
+	if s.resident && s.src.granularity != .Daily {
+		na, nci, nidx := false, 0, 0
+		if kind == .Move || kind == .Enter || kind == .Down {
+			na, nci, nidx = plot_subday(s, x, y)
+		}
+		if na != s.subday_hover_active || (na && (nci != s.subday_hover_ci || nidx != s.subday_hover_idx)) {
+			s.subday_hover_active, s.subday_hover_ci, s.subday_hover_idx = na, nci, nidx
+			sub_changed = true
+		}
+	}
+	out, err := dispatch(s, ev)
+	if err == .None && sub_changed && !out.changed {
+		if ce := stage_and_commit(s, s.st, &s.src, s.reason); ce != .None {
+			return {}, ce
+		}
+		out.changed = true
+	}
+	return out, err
 }
 
 on_wheel :: proc(s: ^Scene, x, y, dx, dy: f64, precise: bool, shift := false) -> (Outcome, Error) {

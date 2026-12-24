@@ -6,6 +6,7 @@ package dashboard_scene
 // integral logical points from the state package.
 
 import "core:fmt"
+import "core:math"
 import "core:mem"
 import "core:strings"
 import dst "state"
@@ -744,6 +745,9 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 			compose_chart(&b, 1)
 			compose_detail(&b)
 			compose_breakdown(&b)
+			if b.resident {
+				compose_hover_tooltip(&b)
+			}
 		}
 	}
 	if b.err != .None {
@@ -946,6 +950,9 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 		}
 		sx := plot.x - b.st.sx
 		col := dst.Rect_I{sx + x0, plot.y, x1 - x0, plot.h}
+		if b.resident && b.st.hover.kind == .Day && b.st.hover.metric == metric && b.st.hover.index == i {
+			b_fill(b, col, Color{1, 1, 1, 0.07})
+		}
 		var_len: i64
 		bok: bool
 		d := v.days[i]
@@ -1049,6 +1056,11 @@ compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, 
 	b_push(b, plot)
 	for i in i64(0) ..< nb {
 		d := v.subday_buckets[i]
+		x0 := (i * pw) / nb
+		x1 := ((i + 1) * pw) / nb
+		if b.resident && b.s.subday_hover_active && b.s.subday_hover_ci == ci && b.s.subday_hover_idx == int(i) {
+			b_fill(b, dst.Rect_I{plot.x + x0, plot.y, max(i64(2), x1 - x0), plot.h}, Color{1, 1, 1, 0.08})
+		}
 		var_len: i64
 		bok: bool
 		if ci == 0 {
@@ -1061,8 +1073,6 @@ compose_subday_chart :: proc(b: ^Builder, ci: int, v: ^View_Data, color: Color, 
 			break
 		}
 		if var_len > 0 {
-			x0 := (i * pw) / nb
-			x1 := ((i + 1) * pw) / nb
 			bw := max(i64(2), x1 - x0 - 1)
 			bar := dst.Rect_I{plot.x + x0, plot.y + plot.h - var_len, bw, var_len}
 			if b.resident && bar.w > 48 {
@@ -1244,5 +1254,206 @@ compose_breakdown :: proc(b: ^Builder) {
 			}
 			b_fill(b, dst.Rect_I{bar_x, bar_y, blen, 8}, b_swatch(b, j))
 		}
+	}
+}
+
+@(private)
+Tooltip_Row :: struct {
+	idx:    int,
+	cost:   uw.Decimal,
+	tokens: u64,
+}
+
+@(private)
+decimal_to_f64 :: proc(d: uw.Decimal) -> f64 {
+	v := f64(d.mag)
+	for _ in 0 ..< d.scale { v /= 10.0 }
+	return -v if d.neg else v
+}
+
+// Floating breakdown popup shown on mouse-over over any Daily or Sub-day chart bar.
+@(private)
+compose_hover_tooltip :: proc(b: ^Builder) {
+	v := current_view(b)
+	P := len(b.src.catalog)
+	is_subday := b.src.granularity != .Daily && len(v.subday_buckets) > 0
+
+	ci := 0
+	idx := -1
+	bar_x: i64
+	bar_w: i64
+	header_left := ""
+	total: Summary
+
+	if is_subday {
+		if !b.s.subday_hover_active { return }
+		ci = b.s.subday_hover_ci
+		idx = b.s.subday_hover_idx
+		if ci < 0 || ci > 1 || idx < 0 || idx >= len(v.subday_buckets) { return }
+		plot_doc := b.l.plot[ci]
+		plot := abs_to_screen(b, plot_doc)
+		nb := i64(len(v.subday_buckets))
+		x0 := (i64(idx) * plot_doc.w) / nb
+		x1 := ((i64(idx) + 1) * plot_doc.w) / nb
+		bar_x = plot.x + x0
+		bar_w = max(i64(4), x1 - x0)
+		total = v.subday_buckets[idx]
+		ts := v.subday_start_secs + i64(idx) * v.subday_step_secs
+		ts_end := ts + v.subday_step_secs
+		ds0 := ((ts % 86400) + 86400) % 86400
+		ds1 := ((ts_end % 86400) + 86400) % 86400
+		span_secs := nb * v.subday_step_secs
+		if span_secs > 86400 {
+			dt := uw.date_from_ordinal(ts / 86400)
+			header_left = fmts(b, "%02d/%02d %02d:%02d", dt.month, dt.day, ds0 / 3600, (ds0 % 3600) / 60)
+		} else {
+			header_left = fmts(b, "%02d:%02d–%02d:%02d", ds0 / 3600, (ds0 % 3600) / 60, ds1 / 3600, (ds1 % 3600) / 60)
+		}
+	} else {
+		if b.st.hover.kind != .Day { return }
+		ci = 0 if b.st.hover.metric == .Cost else 1
+		n := dst.days_in_range(b.st.range)
+		idx = int(b.st.hover.index)
+		if idx < 0 || idx >= int(n) { return }
+		plot_doc := b.l.plot[ci]
+		plot := abs_to_screen(b, plot_doc)
+		hw := dst.history_width(plot_doc.w, n, b.resident)
+		x0, x1, ok := dst.column_span(i64(idx), n, hw)
+		if !ok { return }
+		bar_x = plot.x - b.st.sx + x0
+		bar_w = max(i64(4), x1 - x0)
+		total = v.days[idx]
+		date := b.src.dates[DAYS - int(n) + idx]
+		header_left = fmts(b, "%04d-%02d-%02d", date.year, date.month, date.day)
+	}
+
+	plot := abs_to_screen(b, b.l.plot[ci])
+	// Only draw when the hovered chart is actually visible inside the viewport.
+	if plot.y + plot.h <= 0 || plot.y >= b.vp.h { return }
+
+	// Collect per-series breakdown rows for the hovered column.
+	MAX_TOP :: 8
+	rows: [MAX_TOP + 1]Tooltip_Row
+	row_n := 0
+	extra_n := 0
+
+	if b.st.provider > 0 {
+		j := int(b.st.provider) - 1
+		if j >= 0 && j < P && total.present && (total.tokens > 0 || total.t.cost.mag > 0) {
+			rows[0] = Tooltip_Row{idx = j, cost = total.t.cost, tokens = total.tokens}
+			row_n = 1
+		}
+	} else {
+		for j in 0 ..< P {
+			sv := &b.src.views[view_index(P, b.st.range, i64(j) + 1)]
+			s: Summary
+			if is_subday {
+				if idx >= len(sv.subday_buckets) { continue }
+				s = sv.subday_buckets[idx]
+			} else {
+				s = sv.days[idx]
+			}
+			if !s.present || (s.tokens == 0 && s.t.cost.mag == 0) { continue }
+			cand := Tooltip_Row{idx = j, cost = s.t.cost, tokens = s.tokens}
+			// Insertion sort descending by primary metric.
+			pos := row_n
+			for pos > 0 {
+				prev := rows[pos - 1]
+				greater := (uw.decimal_cmp(cand.cost, prev.cost) > 0) if ci == 0 else (cand.tokens > prev.tokens)
+				if !greater { break }
+				if pos < len(rows) { rows[pos] = prev }
+				pos -= 1
+			}
+			if pos < MAX_TOP {
+				rows[pos] = cand
+				if row_n < MAX_TOP {
+					row_n += 1
+				} else {
+					extra_n += 1
+				}
+			} else {
+				extra_n += 1
+			}
+		}
+	}
+
+	// Layout popup dimensions.
+	ROW_H :: i64(18)
+	PAD :: i64(10)
+	pop_w := min(i64(272), max(i64(180), b.vp.w - 24))
+	body_rows := max(i64(1), i64(row_n)) + (1 if extra_n > 0 else 0)
+	show_tok_split := total.tokens > 0
+	pop_h := PAD + 20 + 18 + 6 + body_rows * ROW_H + (20 if show_tok_split else 0) + PAD
+
+	// Anchor right of bar, flip left if overflowing viewport, then clamp.
+	px := bar_x + bar_w + 10
+	if px + pop_w > b.vp.w - 8 {
+		px = bar_x - pop_w - 10
+	}
+	px = clamp(px, 8, max(i64(8), b.vp.w - pop_w - 8))
+	py := clamp(plot.y + 6, 8, max(i64(8), b.vp.h - pop_h - 8))
+	pop := dst.Rect_I{px, py, pop_w, pop_h}
+
+	// Shadow + crisp border + opaque dark card surface.
+	b_fill(b, dst.Rect_I{pop.x + 2, pop.y + 3, pop.w, pop.h}, Color{0, 0, 0, 0.38})
+	b_fill(b, pop, Color{0.38, 0.42, 0.50, 0.96})
+	b_fill(b, dst.Rect_I{pop.x + 1, pop.y + 1, pop.w - 2, pop.h - 2}, Color{0.09, 0.10, 0.13, 0.97})
+
+	inner_x := pop.x + PAD
+	inner_w := pop.w - 2 * PAD
+	y := pop.y + PAD
+
+	// Header row 1: date/time + primary total.
+	primary_tot := usd_short(b, total.t.cost, true) if ci == 0 else fmts(b, "%s tok", token_label(b, total.tokens))
+	secondary_tot := fmts(b, "%s tokens", token_label(b, total.tokens)) if ci == 0 else usd_short(b, total.t.cost, true)
+	b_label(b, header_left, dst.Rect_I{inner_x, y, inner_w - 96, 18}, pop, 12, INK, .Left)
+	b_label(b, primary_tot, dst.Rect_I{inner_x + inner_w - 96, y, 96, 18}, pop, 12, MINT if ci == 0 else LILAC, .Right)
+	y += 18
+
+	// Header row 2: secondary total (tokens on cost chart, USD on tokens chart).
+	b_label(b, secondary_tot, dst.Rect_I{inner_x, y, inner_w, 16}, pop, 11, DIM, .Left)
+	y += 18
+
+	// Divider.
+	b_fill(b, dst.Rect_I{inner_x, y, inner_w, 1}, Color{1, 1, 1, 0.12})
+	y += 6
+
+	if row_n == 0 {
+		b_label(b, "No usage", dst.Rect_I{inner_x, y, inner_w, ROW_H}, pop, 11, DIM, .Left)
+		y += ROW_H
+	} else {
+		tot_cost_f := decimal_to_f64(total.t.cost)
+		for k in 0 ..< row_n {
+			r := rows[k]
+			// Color swatch matching stacked bar segment.
+			b_fill(b, dst.Rect_I{inner_x, y + 5, 8, 8}, b_swatch(b, r.idx))
+			val_s: string
+			if ci == 0 {
+				pct := int(math.round(decimal_to_f64(r.cost) * 100.0 / tot_cost_f)) if tot_cost_f > 0 else 0
+				val_s = fmts(b, "%s (%d%%)", usd_short(b, r.cost, true), clamp(pct, 0, 100))
+			} else {
+				pct := int((r.tokens * 100 + total.tokens / 2) / total.tokens) if total.tokens > 0 else 0
+				val_s = fmts(b, "%s (%d%%)", token_label(b, r.tokens), clamp(pct, 0, 100))
+			}
+			val_w := i64(104)
+			name_x := inner_x + 13
+			name_w := max(i64(24), inner_w - 13 - val_w - 4)
+			b_label(b, b.src.catalog[r.idx], dst.Rect_I{name_x, y, name_w, ROW_H}, pop, 11, INK, .Left)
+			b_label(b, val_s, dst.Rect_I{inner_x + inner_w - val_w, y, val_w, ROW_H}, pop, 11, INK, .Right)
+			y += ROW_H
+		}
+		if extra_n > 0 {
+			b_label(b, fmts(b, "+%d more", extra_n), dst.Rect_I{inner_x + 13, y, inner_w - 13, ROW_H}, pop, 10, DIM, .Left)
+			y += ROW_H
+		}
+	}
+
+	if show_tok_split {
+		split := fmts(b, "In %s · Out %s · Cache %s/%s",
+			token_label(b, total.t.input),
+			token_label(b, total.t.output),
+			token_label(b, total.t.read),
+			token_label(b, total.t.creation))
+		b_label(b, split, dst.Rect_I{inner_x, y + 2, inner_w, 16}, pop, 10, DIM, .Left)
 	}
 }

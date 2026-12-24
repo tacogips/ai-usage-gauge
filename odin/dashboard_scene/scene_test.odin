@@ -999,10 +999,20 @@ bar_hover_preserves_paint :: proc(t: ^testing.T) {
 			testing.expect_value(t, err, Error.None)
 			testing.expect_value(t, observe(&s).state.hover, target)
 			after := view(&s).commands
-			if !testing.expect_value(t, len(after), len(before)) {return}
-			for cmd, i in after {
-				if !testing.expect_value(t, cmd, before[i]) {return}
+			if resident {
+				// Resident dashboard renders a floating breakdown tooltip popup on hover.
+				testing.expect(t, len(after) > len(before))
+			} else {
+				if !testing.expect_value(t, len(after), len(before)) {return}
+				for cmd, i in after {
+					if !testing.expect_value(t, cmd, before[i]) {return}
+				}
 			}
+		}
+		if resident {
+			_, lerr := on_pointer(&s, .Leave, 0, 0)
+			testing.expect_value(t, lerr, Error.None)
+			testing.expect_value(t, len(view(&s).commands), len(before))
 		}
 	}
 }
