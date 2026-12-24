@@ -17,8 +17,9 @@ settings_layout :: proc(width,height:f64) -> Settings_Layout {
 	gap := f32(44) if h >= 440 else 26
 	top := f32(134) if h >= 440 else 108
 	// 40 points are reserved for the General row (34 high plus margin).
-	pitch := clamp((h-78-top-gap-40)/6,22,54)
-	gen := top+6*pitch+gap+6
+	rows := f32(7) if h >= 420 else f32(6)
+	pitch := clamp((h-78-top-gap-40)/rows,22,54)
+	gen := top+rows*pitch+gap+6
 	return {x=(f32(width)-w)/2,w=w,pitch=pitch,top=top,gap=gap,foot=min(h-46,gen+34+52),gen=gen}
 }
 
@@ -171,17 +172,29 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 			}
 		}
 	} else {
+		has_fetch_row := fetch_source_bounds(FETCH_KIRO, width, height).width > 0
 		for i in 0..<2 {
 			y := l.top + f32(i)*(3*l.pitch+l.gap)
-			if !settings_box(w,{l.x,y,l.w,3*l.pitch},ds.CARD_RADIUS,CARD_TINT,sc) {return false}
-			for j in 1..<3 {
+			card_rows := f32(4) if (i == 1 && has_fetch_row) else f32(3)
+			if !settings_box(w,{l.x,y,l.w,card_rows*l.pitch},ds.CARD_RADIUS,CARD_TINT,sc) {return false}
+			divs := 4 if (i == 1 && has_fetch_row) else 3
+			for j in 1..<divs {
 				if !settings_box(w,{l.x+14,y+f32(j)*l.pitch,l.w-28,1},0,ds.DIVIDER,sc) {return false}
 			}
+			if i == 1 && has_fetch_row {
+				// Subtle vertical divider between Kiro and Muse on row 4.
+				if !settings_box(w,{l.x+l.w/2,y+3*l.pitch+8,1,l.pitch-16},0,ds.DIVIDER,sc) {return false}
+			}
 		}
-		for id in u8(GENERAL_COST)..=u8(SOURCES_CHANGE) {
+		for id in u8(GENERAL_COST)..=u8(FETCH_MUSE) {
 			if id == SOURCES_CHANGE && !p.sources_available {continue}
 			r := general_bounds(id,width,height)
 			if r.width <= 0 {continue}
+			if is_fetch_source(id) {
+				tr := ui.Rect{r.left, r.top, r.width - 6, r.height}
+				if !settings_toggle_switch(w, tr, general_on(p, id), true, sc, 46, 26, true, p.usage_focus == id) {return false}
+				continue
+			}
 			if p.usage_focus == id {
 				if !settings_box(w,{r.left-2,r.top-2,r.width+4,r.height+4},ds.BUTTON_RADIUS+2,ds.FOCUS_RING,sc) {return false}
 			}

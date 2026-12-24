@@ -484,6 +484,7 @@ panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
 	   a.show_cost != b.show_cost || a.sources_available != b.sources_available || a.refresh_secs != b.refresh_secs || a.login != b.login ||
 	   a.refresh_default != b.refresh_default || a.refresh_min != b.refresh_min || a.refresh_max != b.refresh_max ||
 	   a.cycle_weekly != b.cycle_weekly || a.enabled_mask != b.enabled_mask ||
+	   a.fetch_disabled_mask != b.fetch_disabled_mask ||
 	   a.in_flight != b.in_flight {
 		return true
 	}

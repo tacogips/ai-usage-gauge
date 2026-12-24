@@ -124,6 +124,7 @@ Settings_Panel :: struct {
 	cycle_weekly:  bool,
 	enabled_mask:  u32,
 	configured_mask: u32,
+	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled
 	in_flight:     bool,
 	error:         [PANEL_MAX_TEXT]u8,
 	error_len:     u8,

@@ -13,6 +13,7 @@ import "core:strings"
 import p "core:sys/posix"
 import gauge ".."
 import ob "../onboarding"
+import ra "../../resident_app"
 import tm "../../tray_model"
 
 // Keep total discovered files strictly below gauge.MAX_FILES (128):
@@ -28,6 +29,8 @@ CODEX_ICON_BITS  :: u32(1 << 4 | 1 << 5)
 CODEX_MENU_BITS  :: u32(1 << 4 | 1 << 5 | 1 << 13)
 AGY_ICON_BITS    :: u32(1 << 7 | 1 << 8)
 AGY_MENU_BITS    :: u32(1 << 7 | 1 << 8)
+KIRO_MENU_BITS   :: u32(1 << 9)
+MUSE_MENU_BITS   :: u32(1 << 10 | 1 << 11)
 KIRO_BITS        :: u32(1 << 9)
 MUSE_BITS        :: u32(1 << 10 | 1 << 11)
 
@@ -228,6 +231,14 @@ disabled_source_chart_bits :: proc(configured_mask, enabled_mask: u32) -> u32 {
 	if disabled & gauge.SRC_CLAUDE_BIT != 0 { bits |= CLAUDE_MENU_BITS }
 	if disabled & gauge.SRC_CODEX_BIT != 0  { bits |= CODEX_MENU_BITS }
 	if disabled & gauge.SRC_AGY_BIT != 0    { bits |= AGY_MENU_BITS }
+	return bits
+}
+
+// Mask out chart bits for Kiro / Muse when their live fetch toggle is OFF.
+disabled_fetch_chart_bits :: proc(fetch_disabled_mask: u32) -> u32 {
+	bits: u32
+	if fetch_disabled_mask & ra.FETCH_KIRO_BIT != 0 { bits |= KIRO_MENU_BITS }
+	if fetch_disabled_mask & ra.FETCH_MUSE_BIT != 0 { bits |= MUSE_MENU_BITS }
 	return bits
 }
 

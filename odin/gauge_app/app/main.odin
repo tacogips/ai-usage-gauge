@@ -81,6 +81,7 @@ Ctx :: struct {
 	usage_focus: u8,
  interaction_epoch: u64,
 	last_order:      po.Order,
+	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled
 	has_lock:        bool,
 	allocator:       mem.Allocator,
 	panel_attempt:   u64,
@@ -244,6 +245,7 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 		// The committed log quota belongs to the old source selection.
 		c.cached_codex_quota = {}
 		c.cached_codex_binding = 0
+		sync_fetch_skip_mask(c)
 	}
 	finish_step(c, ev, eff)
 	// A display edit may rewrite the limits file: reread off the UI thread.
@@ -271,7 +273,7 @@ build_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	b := &c.banks[idx]
 	publish_limits(c, b, ctx_now_secs(c))
 	// Ready with no observation shows five keyed Unavailable slots.
-	if b.snap.content == .Ready { ready_unavailable(b) }
+	if b.snap.content == .Ready { ready_unavailable(b, current_fetch_skip_mask(c)) }
 	return true
 }
 
@@ -285,7 +287,8 @@ build_spend_snapshot :: proc(c: ^Ctx, idx: int, revision: u64) -> bool {
 	// package name); gauge values convert field by field below.
 	tray := &b.snap.tray
 	tray.cycle.kind = .Daily if s.settings.cycle == .Daily else .Weekly
-	hidden := disabled_source_chart_bits(c.configured_mask, s.settings.enabled_mask)
+	hidden := disabled_source_chart_bits(c.configured_mask, s.settings.enabled_mask) |
+	          disabled_fetch_chart_bits(c.fetch_disabled_mask)
 	tray.pie_mask = gauge.normalize_pie_mask(s.settings.pie_mask &~ hidden)
 	tray.ratio_mask = gauge.normalize_ratio_mask(s.settings.ratio_mask &~ hidden)
 	tray.menu_mask = s.settings.menu_mask &~ hidden
@@ -952,6 +955,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out.panel.usage_focus = c.usage_focus
 	out.panel.show_cost = c.state.settings.show_cost
 	out.panel.sources_available = c.automatic
+	out.panel.fetch_disabled_mask = c.fetch_disabled_mask
 	out.panel.refresh_secs = c.state.settings.refresh_secs
 	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
@@ -1305,8 +1309,10 @@ restore_and_seed :: proc(ctx: ^Ctx) -> bool {
 		fmt.eprintfln("gauge: settings-v1 %v; using defaults",st)
 		ctx.prefs_blocked = st == .Unreadable
 	}
+	ctx.fetch_disabled_mask = read_fetch_mask(ctx.state_fd)
 	ctx.saved_ready = true
 	ctx.state = gauge.init_state(gauge.live_from_saved(ctx.saved,ctx.configured_mask,ctx.overrides))
+	sync_fetch_skip_mask(ctx)
 	ctx.accepted_idx = 0
 	if !build_snapshot(ctx, 0, 1) { return false }
 	ctx.banks[0].snap.revision = 1

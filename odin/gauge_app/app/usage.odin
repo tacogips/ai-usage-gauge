@@ -1,12 +1,14 @@
 #+build darwin
 package main
 
+import "core:sync"
 import p "core:sys/posix"
 import gauge ".."
 import ra "../../resident_app"
 import tm "../../tray_model"
 
 USAGE_FILE :: "menu-usage-v1"
+FETCH_FILE :: "fetch-sources-v1"
 VENDORS :: tm.CHART_ELIGIBLE_MASK &~ tm.BUDGET_BIT
 #assert(VENDORS == gauge.VENDOR_MENU_MASK)
 
@@ -36,6 +38,14 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 		// Only an automatic session can reconfigure; the dialog itself runs
 		// later in app_next, outside native event dispatch.
 		if c.automatic {c.sources_request = true}
+	case ra.FETCH_KIRO, ra.FETCH_MUSE:
+		bit := ra.FETCH_KIRO_BIT if id == ra.FETCH_KIRO else ra.FETCH_MUSE_BIT
+		c.fetch_disabled_mask ~= bit
+		if c.has_lock {
+			_ = save_fetch_mask(c.state_fd, c.fetch_disabled_mask)
+		}
+		sync_fetch_skip_mask(c)
+		c.publish_pending = true
 	case ra.GENERAL_COST:
 		apply_intent(c,tm.Intent{kind=.SetShowCost,flag=!s.show_cost})
 	case ra.GENERAL_REFRESH:
@@ -60,7 +70,7 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 }
 
 toggle_usage :: proc(c: ^Ctx,id: u8) {
-	if ra.is_general(id) || id == ra.SOURCES_CHANGE {apply_general(c,id); return}
+	if ra.is_general(id) || id == ra.SOURCES_CHANGE || ra.is_fetch_source(id) {apply_general(c,id); return}
 	if id == ra.USAGE_TAB {gauge.panel_set_feedback(&c.panel,""); c.usage_open = !c.usage_open; return}
 	if !c.usage_open {return}
 	s := c.state.settings
@@ -111,4 +121,37 @@ read_usage :: proc(dir: p.FD,s: ^gauge.Settings) -> Load_Status {
 	if m[0]&tm.BUDGET_BIT != 0 || m[1] == 0 || buf[6] > 1 {return .Invalid}
 	s.menu_mask,s.pie_mask,s.ratio_mask,s.cost_only = m[0],m[1],m[2],buf[6] == 1
 	return .Loaded
+}
+
+read_fetch_mask :: proc(dir: p.FD) -> u32 {
+	fd := p.openat(dir, FETCH_FILE, {.NOFOLLOW, .NONBLOCK, .CLOEXEC})
+	if fd < 0 { return 0 }
+	defer p.close(fd)
+	st: p.stat_t
+	if p.fstat(fd, &st) != .OK || !p.S_ISREG(st.st_mode) || st.st_size != 1 || st.st_uid != p.geteuid() { return 0 }
+	buf: [1]u8
+	if !read_full(fd, buf[:]) { return 0 }
+	return u32(buf[0]) & (ra.FETCH_KIRO_BIT | ra.FETCH_MUSE_BIT)
+}
+
+save_fetch_mask :: proc(dir: p.FD, mask: u32) -> bool {
+	buf := [1]u8{u8(mask & (ra.FETCH_KIRO_BIT | ra.FETCH_MUSE_BIT))}
+	return write_setting(dir, FETCH_FILE, buf[:])
+}
+
+// Provider skip bitmask: bit 0=claude, 1=codex, 2=gemini(agy), 3=kiro, 4=muse.
+current_fetch_skip_mask :: proc(c: ^Ctx) -> u32 {
+	skip: u32
+	disabled_src := c.configured_mask &~ c.state.settings.enabled_mask
+	if disabled_src & gauge.SRC_CLAUDE_BIT != 0 { skip |= 1 << 0 }
+	if disabled_src & gauge.SRC_CODEX_BIT != 0  { skip |= 1 << 1 }
+	if disabled_src & gauge.SRC_AGY_BIT != 0    { skip |= 1 << 2 }
+	if c.fetch_disabled_mask & ra.FETCH_KIRO_BIT != 0 { skip |= 1 << 3 }
+	if c.fetch_disabled_mask & ra.FETCH_MUSE_BIT != 0 { skip |= 1 << 4 }
+	return skip
+}
+
+// Sync atomic provider skip mask to the background limits fetcher.
+sync_fetch_skip_mask :: proc(c: ^Ctx) {
+	sync.atomic_store(&c.limits_worker.fetch_skip_mask, current_fetch_skip_mask(c))
 }

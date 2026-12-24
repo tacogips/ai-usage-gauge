@@ -1173,9 +1173,11 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 	now := time.time_to_unix(time.now())
 	min_interval := i64(5) if manual else FETCH_INTERVAL_SECS
 
+	skip_mask := sync.atomic_load(&lw.fetch_skip_mask)
 	due: [5]bool
 	due_count := 0
 	for i in 0 ..< 5 {
+		if skip_mask & (u32(1) << uint(i)) != 0 { continue }
 		sl := &lw.fetch.slots[i]
 		if !manual && sl.retry_at > now { continue }
 		if sl.last_attempt != 0 && (now - sl.last_attempt) < min_interval { continue }

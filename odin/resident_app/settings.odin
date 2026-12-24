@@ -277,6 +277,18 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		}
 		add(labels[:],&n,label_text(buf,n,{value,caret}),r,13,tint,dx)
 	}
+	for id in ([2]u8{FETCH_KIRO, FETCH_MUSE}) {
+		r := fetch_source_bounds(id, width, height)
+		if r.width <= 0 { continue }
+		title := "Kiro" if id == FETCH_KIRO else "Muse"
+		hint := "Poll kiro-cli credits." if id == FETCH_KIRO else "Poll muse quota."
+		box := ui.Rect{r.left + 14, r.top, r.width - 74, r.height}
+		if width >= 570 && l.pitch >= 44 {
+			box.top -= 9
+			add(labels[:], &n, hint, {box.left, box.top + 18, box.width, box.height}, 11, ds.DIM, 0)
+		}
+		add(labels[:], &n, title, box, 13, ds.INK, 0)
+	}
 	for id in u8(GENERAL_COST)..=u8(GENERAL_LOGIN) {
 		r := general_bounds(id,width,height)
 		add(labels[:],&n,general_title(p,id,width >= 570,&buf[n]),r,12 if width >= 570 else 9,ds.INK if general_enabled(p,id) else ds.DIM,6)

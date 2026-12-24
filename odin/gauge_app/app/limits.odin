@@ -258,6 +258,8 @@ Limits_Worker :: struct {
 	shutdown:   bool,
 	has_result: bool,
 	result:     Limits_Result,
+	// Bitmask of providers skipped by live fetching (bit 0=claude..4=muse).
+	fetch_skip_mask: u32,
 	cache_stat: Limits_Stat,
 	cache_obs:  Limits_Result,
 	fetch:      Limits_Fetch_State,
@@ -358,15 +360,18 @@ ctx_now_secs :: proc(c: ^Ctx) -> i64 {
 // the committed Codex log quota, judged against the live clock `now`. It is
 // pure and in-memory: no file is read here, whatever the spend status.
 publish_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
+	skip := current_fetch_skip_mask(c)
 	b.codex_observed = 0
 	b.snap.tray.response_present = false
 	b.snap.tray.providers = nil
-	// Keep provider slots visible while offline without manufacturing a
+	// Keep enabled provider slots visible while offline without manufacturing a
 	// successful tray response or presenting missing data as zero.
 	subs := &b.snap.source.subscriptions
-	subs.count = len(b.providers)
-	for i in 0..<subs.count {
-		subs.items[i] = {u8(i),-1,-1,true}
+	subs.count = 0
+	for i in 0..<len(b.providers) {
+		if skip & (u32(1) << uint(i)) != 0 { continue }
+		subs.items[subs.count] = {u8(i),-1,-1,true}
+		subs.count += 1
 	}
 	if c.cached_limits.valid {
 		project_limits(&c.cached_limits, now, &b.providers, &b.codex_observed, c.zone)
@@ -374,8 +379,21 @@ publish_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 		b.snap.tray.providers = b.providers[:]
 		b.snap.tray.response_present = true
 	}
-	merge_codex(b, c.cached_codex_quota, now, c.zone)
+	if skip & (u32(1) << uint(tm.ProviderKey.Codex)) == 0 {
+		merge_codex(b, c.cached_codex_quota, now, c.zone)
+	}
 	if b.snap.tray.response_present {
+		// Compact out any vendor disabled in Settings -> Data sources so it is
+		// hidden from both the tray/menu and Dashboard Subscription Usage.
+		if skip != 0 {
+			kept := 0
+			for p in b.snap.tray.providers {
+				if skip & (u32(1) << uint(p.key)) != 0 { continue }
+				b.providers[kept] = p
+				kept += 1
+			}
+			b.snap.tray.providers = b.providers[:kept]
+		}
 		// Countdowns and staleness follow the live clock, not the scan time.
 		b.snap.tray.now.secs = now
 		b.snap.tray.now.nanos = 0
@@ -386,11 +404,16 @@ publish_limits :: proc(c: ^Ctx, b: ^Bank, now: i64) {
 // ready_unavailable is the Ready presentation of "no observation": five
 // keyed Unavailable slots with no fields. publish_limits keeps its absent
 // response; only a Ready snapshot with neither cache nor log calls this.
-ready_unavailable :: proc(b: ^Bank) {
+ready_unavailable :: proc(b: ^Bank, skip: u32 = 0) {
 	if b.snap.tray.response_present {return}
-	for &item, i in b.providers {item = {key = tm.ProviderKey(i), status = .Unavailable}}
+	kept := 0
+	for i in 0..<len(b.providers) {
+		if skip & (u32(1) << uint(i)) != 0 { continue }
+		b.providers[kept] = {key = tm.ProviderKey(i), status = .Unavailable}
+		kept += 1
+	}
 	b.snap.source.subscriptions = {}
-	b.snap.tray.providers = b.providers[:]
+	b.snap.tray.providers = b.providers[:kept]
 	b.snap.tray.response_present = true
 }
 
