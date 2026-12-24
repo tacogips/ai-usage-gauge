@@ -1394,6 +1394,29 @@ compose_hover_tooltip :: proc(b: ^Builder) {
 	py := clamp(plot.y + 6, 8, max(i64(8), b.vp.h - pop_h - 8))
 	pop := dst.Rect_I{px, py, pop_w, pop_h}
 
+	// Gekko paints all quads before all text labels, so occlude any earlier
+	// background label overlapping `pop` (such as bar $ amounts) before adding
+	// the popup's own labels.
+	w_idx := 0
+	for i in 0 ..< len(b.labels) {
+		lab := b.labels[i]
+		if _, hit := rect_intersect(lab.clip, pop); hit {
+			if lab.clip.x < pop.x && lab.clip.x + lab.clip.w <= pop.x + pop.w {
+				lab.clip.w = pop.x - lab.clip.x
+			} else if lab.clip.x >= pop.x && lab.clip.x + lab.clip.w > pop.x + pop.w {
+				right := lab.clip.x + lab.clip.w
+				lab.clip.x = pop.x + pop.w
+				lab.clip.w = right - lab.clip.x
+			} else {
+				continue
+			}
+			if lab.clip.w <= 0 { continue }
+		}
+		b.labels[w_idx] = lab
+		w_idx += 1
+	}
+	resize(&b.labels, w_idx)
+
 	// Shadow + crisp border + opaque dark card surface.
 	b_fill(b, dst.Rect_I{pop.x + 2, pop.y + 3, pop.w, pop.h}, Color{0, 0, 0, 0.38})
 	b_fill(b, pop, Color{0.38, 0.42, 0.50, 0.96})
