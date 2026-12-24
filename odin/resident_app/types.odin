@@ -136,9 +136,19 @@ Settings_Panel :: struct {
 	refresh_max:     u32,
 }
 
+// Persisted dashboard filter state (`dashboard-filters-v1`).
+Filter_State :: struct {
+	valid:          bool,
+	grouping:       ds.Grouping,
+	range:          u8, // 0=Today, 1=Days7, 2=Days30
+	granularity:    ds.Granularity,
+	sidebar_folded: bool,
+}
+
 // By-value observation handed to `next` at every ordinary turn.
 View :: struct {
 	panel_order: po.Order,
+	filter_state: Filter_State,
 	phase:                                                   Phase,
 	attempt, accepted_revision, applied_revision, draw_sequence: u64,
 	closed_attempt: u64,
@@ -216,6 +226,7 @@ Config :: struct {
 	// dialogs could run before the first window); run must not begin it again.
 	accessory_begun: bool,
 	initial_order: po.Order,
+	initial_filter: Filter_State,
 	instance:  u64,
 	initial:   ^Snapshot,
 	next:      proc(view: View, user: rawptr) -> Input,

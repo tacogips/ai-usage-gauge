@@ -81,6 +81,7 @@ Ctx :: struct {
 	usage_focus: u8,
  interaction_epoch: u64,
 	last_order:      po.Order,
+	last_filter:     ra.Filter_State,
 	fetch_disabled_mask: u32, // bit 0 = Kiro disabled, bit 1 = Muse disabled
 	has_lock:        bool,
 	allocator:       mem.Allocator,
@@ -692,6 +693,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	c := (^Ctx)(user)
 	out: ra.Input
 	sync_order(c,v.panel_order)
+	sync_filter(c,v.filter_state)
 
 	if v.quitting && !c.quit_sent {
 		c.quit_sent = true
@@ -1390,6 +1392,8 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		}
 	}
 
+	ctx.last_order = read_order(ctx.state_fd)
+	ctx.last_filter = read_filter(ctx.state_fd)
 	if !restore_and_seed(ctx) { return 1 }
 
 	if !gauge.start_worker(&ctx.worker) {
@@ -1410,6 +1414,7 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		accessory_begun = accessory,
 		instance = 1,
 		initial_order = ctx.last_order,
+		initial_filter = ctx.last_filter,
 		initial = &ctx.banks[0].snap,
 		next = app_next,
 		action = app_action,

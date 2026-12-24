@@ -23,6 +23,7 @@ MAX_EFFECT_DEPTH :: 4
 @(private = "package")
 Scope :: struct {
 	panel_order: po.Order, // Last committed drop survives dashboard close and reopen.
+	filter_state: Filter_State, // Last committed filter state survives close, reopen, and restart.
 	closed_attempt: u64,
 	cfg:           Config,
 	allocator:     mem.Allocator,
@@ -111,8 +112,21 @@ became_terminal :: proc(sc: ^Scope, before: pol.Fault) -> bool {
 
 @(private = "file")
 view_of :: proc(sc: ^Scope) -> View {
+	if a := sc.attempt; a != nil && a.scene_ready && sc.s.phase == .Live && !a.mb.closed {
+		st := ds.observe(&a.sc).state
+		if st.status == .Ready {
+			sc.filter_state = Filter_State{
+				valid          = true,
+				grouping       = a.grouping,
+				range          = u8(st.range),
+				granularity    = a.granularity,
+				sidebar_folded = st.sidebar_folded,
+			}
+		}
+	}
 	v := View {
 		panel_order       = sc.panel_order,
+		filter_state      = sc.filter_state,
 		closed_attempt    = sc.closed_attempt,
 		phase             = sc.s.phase,
 		attempt           = sc.s.serial,
@@ -824,6 +838,7 @@ run :: proc(cfg: Config) -> (rep: Report) {
 	}
 	sc.cfg = cfg
 	if po.valid(cfg.initial_order) {sc.panel_order = cfg.initial_order}
+	if cfg.initial_filter.valid {sc.filter_state = cfg.initial_filter}
 	sc.allocator = cfg.allocator
 	host, herr := new(th.Host, cfg.allocator)
 	if herr != nil || host == nil {

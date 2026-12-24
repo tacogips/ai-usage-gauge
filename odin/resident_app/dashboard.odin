@@ -8,7 +8,6 @@ package resident_app
 // driver, publish the tray or free owners.
 
 import "base:intrinsics"
-import AK "vendor:darwin/AppKit"
 import ax "gekko:accessibility"
 import "core:mem"
 import "core:math"
@@ -312,6 +311,7 @@ Attempt :: struct {
 	tool_pressed: ds.Toolbar,
 	grouping: ds.Grouping,
 	granularity: ds.Granularity,
+	filter_applied: bool,
 	tool_generation: u64,
 	settings_candidate: Settings_Submission,
 	settings_submitted_panel: Settings_Panel,
@@ -489,19 +489,22 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 	return true
 }
 
+@(private = "file", objc_class = "NSApplication")
+NSApp_Ref :: struct { using _: intrinsics.objc_object }
+
 // Bring an accessory app's newly opened or re-focused window in front of other
 // apps on macOS 14+ (where cooperative NSApplication.activate() alone is
-// ignored after an NSMenu closes and returns focus to the prior app).
+// ignored after the status menu closes and returns focus to the prior app).
 @(private = "package")
 activate_front :: proc(w: ^win.Window) {
 	if w == nil { return }
 	ns_win := win.native_window(w)
 	if ns_win == nil { return }
-	app := AK.Application.sharedApplication()
+	app := intrinsics.objc_send(^NSApp_Ref, NSApp_Ref, "sharedApplication")
 	if app != nil {
 		intrinsics.objc_send(nil, app, "activateIgnoringOtherApps:", bool(true))
 	}
-	ns_win->makeKeyAndOrderFront(nil)
+	intrinsics.objc_send(nil, ns_win, "makeKeyAndOrderFront:", rawptr(nil))
 }
 
 @(private = "package")
@@ -1063,6 +1066,19 @@ ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping), gra
 	return input
 }
 
+@(private = "file")
+restore_attempt_filters :: proc(a: ^Attempt) {
+	if a.filter_applied || a.scope == nil || !a.scope.filter_state.valid { return }
+	a.filter_applied = true
+	f := a.scope.filter_state
+	if f.range <= u8(dst.Range.Days30) {
+		_ = ds.select_range(&a.sc, dst.Range(f.range))
+	}
+	if f.sidebar_folded {
+		_ = ds.toggle_sidebar(&a.sc)
+	}
+}
+
 @(private = "package")
 apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error {
 	switch s.content {
@@ -1076,6 +1092,7 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 				sc.admitted_source = {}
 				sc.has_admitted_source = false
 				sc.admitted_revision = 0
+				if err == .None { restore_attempt_filters(a) }
 				return err
 			}
 			drop_admitted_source(sc)
@@ -1093,6 +1110,7 @@ apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds
 			// An unadmitted key in a non-default grouping falls back to Agents
 			// rather than failing the application and closing the window.
 			if err == .None || a.grouping == .Agents || err == .Alloc || err == .Closed || err == .Busy {
+				if err == .None { restore_attempt_filters(a) }
 				return err
 			}
 			a.grouping = .Agents
@@ -1150,6 +1168,10 @@ prepare_attempt :: proc(sc: ^Scope, serial: u64) -> (r: Prepare_Result) {
 	a.scene_ready = true
 	a.sc.quad_budget = MAX_QUADS
 	a.sc.st.order = sc.panel_order
+	if sc.filter_state.valid {
+		a.grouping = sc.filter_state.grouping
+		a.granularity = sc.filter_state.granularity
+	}
 	if e := apply_content(a, &sc.accepted, sc.allocator); e != .None {
 		r = Prepare_Result{code = .Scene, scene = e}
 		unwind(sc, a)
