@@ -8,4 +8,7 @@ and `mise exec -- odin check replay` for fast feedback. Use `mise run build` for
 linked application. Keep transitions in a package independent of IO. Choose fixed
 integer widths at the FFI boundary and document overflow and allocation ownership.
 Use defer for owned allocations. Borrowed trace rows expire at the end of replay.
+Keep production source files focused and under 1,000 lines: when a file exceeds 1,000 lines,
+refactor it into cohesive, responsibility-based files within the same package rather than
+splitting arbitrarily, and update any verification or mutant-check paths accordingly.
 Run `mise run test` before delivery. Report model coverage and proof scope separately.

@@ -9,11 +9,8 @@ package resident_app
 
 import "base:intrinsics"
 import ax "gekko:accessibility"
-import "core:mem"
 import "core:math"
-import tray_data "../tray_model"
 import ds "../dashboard_scene"
-import po "../dashboard_scene/panel_order"
 import dst "../dashboard_scene/state"
 import dp "../dashboard_paint"
 import dsurf "../dashboard_surface"
@@ -21,250 +18,6 @@ import gp "gekko:scene_paint"
 import ui "gekko:ui"
 import win "gekko:window"
 
-when ODIN_TEST {
-	// Test seam: refuse Host.on_init for this attempt serial after real binding.
-	@(private = "package")
-	test_refuse_init_serial: u64
-
-	// Test observation seam: the scope of the running `run`, valid only between its
-	// start and return and only on the main thread inside callbacks.
-	@(private = "package")
-	test_scope: ^Scope
-
-	test_drag_subscription :: proc(paired: bool) -> bool {
-		if test_scope == nil || test_scope.attempt == nil {return false}
-		a := test_scope.attempt
-		// Route through NSWindow. Do not manufacture focus or call the view directly.
-		x,y := f64(450), f64(67) // gutter above the first panel
-		if paired {x,y = 800,200}
-		// NSWindow routes drags and releases even beyond the content rect.
-		// Tracking-area enter/leave callbacks are delivered separately by AppKit.
-		before := ds.observe(&a.sc).state.order
-		for release_outside in ([2]bool{true,false}) {
-			if !win.send_synthetic_mouse(a.win,.Down,450,350,through_window=true) {return false}
-			if !win.send_synthetic_mouse(a.win,.Drag,x,y,through_window=true) {return false}
-			h_pointer(a.win,&a.host,{kind=.Leave,x=980,y=90})
-			if !win.send_synthetic_mouse(a.win,.Drag,1080,90,through_window=true) {return false}
-			grab := ds.observe(&a.sc).state.drag
-			if !grab.dragged || grab.source != .Subscription || grab.over != .None {return false}
-			if release_outside {
-				if !win.send_synthetic_mouse(a.win,.Up,1080,90,through_window=true) {return false}
-				st := ds.observe(&a.sc).state
-				if st.order != before || st.drag.source != .None {return false}
-			}
-		}
-		h_pointer(a.win,&a.host,{kind=.Enter,x=951,y=90})
-		if !win.send_synthetic_mouse(a.win, .Drag, x, y, through_window = true) {return false}
-		if !win.send_synthetic_mouse(a.win, .Up, x, y, through_window = true) {return false}
-		return !a.mb.fault && test_subscription_layout(paired)
-	}
-
-	test_subscription_layout :: proc(paired: bool) -> bool {
-		if test_scope == nil || test_scope.attempt == nil {return false}
-		heading, ring, overview := false,false,false
-		for l in ds.view(&test_scope.attempt.sc).labels {
-			if l.text == "Subscription Usage" && l.cell.y == 82 && (l.cell.x > 610) == paired {heading = true}
-			if l.text == "61%" && l.cell.h == 24 && l.cell.y < 200 && (l.cell.x > 610) == paired {ring = true}
-			if l.text == "Overview" && (l.cell.y == 84 if paired else l.cell.y > 450) {overview = true}
-		}
-		return heading && ring && overview
-	}
-
-	// Probe the submitted ring geometry as well as its percentage. A bar
-	// label alone must not pass the live dashboard regression.
-	test_scene_ring :: proc(text: string) -> bool {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {return false}
-		v := ds.view(&sc.attempt.sc)
-		for l in v.labels {
-			if l.text != text || l.cell.h != 24 {continue}
-			x, y := f32(l.cell.x+22), f32(l.cell.y+12)
-			if x < 24 || y < 24 || x+24 > WINDOW_WIDTH || y+24 > WINDOW_HEIGHT {continue}
-			mask := 0
-			for cmd in v.commands {
-				r := cmd.rect
-				if r.height <= 0 || r.height > 1 || r.width <= 0 || cmd.color[3] <= 0 {continue}
-				dx, dy := r.left+r.width/2-x, r.top+r.height/2-y
-				if dx*dx+dy*dy < 19*19 || dx*dx+dy*dy > 24*24 {continue}
-				mask |= (1 if dx < 0 else 2) if dy < 0 else (4 if dx < 0 else 8)
-			}
-			if mask == 15 {return true}
-		}
-		return false
-	}
-
-	// Public-in-test read-only scene aggregate for integrators'
-	// live acceptance (gauge_app G2): same real query as below.
-	test_scene_tokens :: proc() -> (tokens: u64, present, ok: bool) {
-		return test_scene_total()
-	}
-
-	// Same live query plus the 30-day total cost as scalar decimal
-	// fields (Pass-3 B3: G2 must read $1.50/$3.00 from the scene,
-	// not only tokens).
-	test_scene_cost :: proc() -> (tokens: u64, cost_mag: u128, cost_scale: u8, cost_neg: bool, present, ok: bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
-			return
-		}
-		v, vok := ds.query_view(&sc.attempt.sc, .Days30, 0)
-		if !vok || v == nil {
-			return
-		}
-		return v.total.tokens, v.total.t.cost.mag, v.total.t.cost.scale, v.total.t.cost.neg, v.total.present, true
-	}
-
-	// Read-only aggregate of the live scene (30-day, all providers) from the real
-	// dashboard_scene query, used to prove which snapshot a live attempt rendered.
-	@(private = "package")
-	test_scene_total :: proc() -> (tokens: u64, present, ok: bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
-			return
-		}
-		v, vok := ds.query_view(&sc.attempt.sc, .Days30, 0)
-		if !vok || v == nil {
-			return
-		}
-		return v.total.tokens, v.total.present, true
-	}
-
-	// Test-only scalar copies at the submit boundary: the actual clear and
-	// frame sequence submitted for the live attempt, recorded by the
-	// production draw path itself. Never reconstructed from an oracle.
-	@(private = "package")
-	test_last_clear :: proc() -> (clear: [4]f32, sequence: u64, count: u64, ok: bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil {
-			return
-		}
-		return sc.attempt.test_last_clear, sc.attempt.test_last_sequence, sc.attempt.test_clears, true
-	}
-
-	@(private = "package")
-	test_live_appearance :: proc() -> (win.Appearance, bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
-			return {}, false
-		}
-		return win.current_appearance(sc.attempt.win), true
-	}
-
-	@(private = "package")
-	test_live_window :: proc() -> ^win.Window {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil {
-			return nil
-		}
-		return sc.attempt.win
-	}
-
-	@(private = "package")
-	test_scene_stats :: proc() -> (labels, commands: int, ok: bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
-			return
-		}
-		v := ds.view(&sc.attempt.sc)
-		return len(v.labels), len(v.commands), true
-	}
-
-	@(private = "package")
-	test_scene_target_point :: proc(t: dst.Target) -> (x, y: f64, ok: bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
-			return
-		}
-		return ds.find_target_point(&sc.attempt.sc, t)
-	}
-
-	// Deliver at a deterministic plot location without moving the user's cursor.
-	@(private = "package")
-	test_chart_scroll :: proc(x, y, dy: f64) {
-		if test_scope == nil || test_scope.attempt == nil {return}
-		a := test_scope.attempt
-		h_scroll(a.win, &a.host, {x=x, y=y, dy=dy, precise=true})
-	}
-
-	@(private = "package")
-	test_scene_observe :: proc() -> (ds.Observation, bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
-			return {}, false
-		}
-		return ds.observe(&sc.attempt.sc), true
-	}
-
-	@(private = "package")
-	test_settings_clears :: proc() -> (count: u64, last: [4]f32, ok: bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil {
-			return
-		}
-		return sc.attempt.test_settings_clears, sc.attempt.test_last_settings_clear, true
-	}
-
-	// Resolve one logical point through the production dashboard_scene
-	// pick path on the live attempt scene.
-	@(private = "package")
-	test_scene_pick :: proc(x, y: f64) -> (ds.Pick_Result, ds.Error, bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || !sc.attempt.scene_ready {
-			return {}, .Closed, false
-		}
-		r, e := ds.pick(&sc.attempt.sc, x, y)
-		return r, e, true
-	}
-
-	// The final appearance h_close copied before unbinding, readable
-	// during the matching Ended callback while the attempt still exists.
-	@(private = "package")
-	test_close_appearance :: proc() -> (win.Appearance, bool) {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || sc.attempt.mb.close_calls == 0 {
-			return {}, false
-		}
-		return sc.attempt.mb.close_appearance, true
-	}
-
-	// Delivers one key event through the installed attempt key hook (the
-	// same proc pointer Gekko calls for real key events). Gekko publishes
-	// no synthetic-key sender and AppKit event construction is outside the
-	// package boundary, so this is the typed-event path available here.
-	@(private = "package")
-	test_send_key :: proc(key_code: u16, shift: bool) -> bool {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
-			return false
-		}
-		mods: win.Modifiers
-		if shift {
-			mods += {.Shift}
-		}
-		hooks := attempt_hooks()
-		if hooks.key == nil {
-			return false
-		}
-		return hooks.key(sc.attempt.win, &sc.attempt.host, win.Key{kind = .Down, key_code = key_code, modifiers = mods})
-	}
-
-	// Delivers one activation change through the installed attempt focus
-	// hook (the same proc pointer Gekko calls for real focus events), so
-	// the live test can exercise production h_focus -> ds.on_active.
-	@(private = "package")
-	test_send_focus :: proc(active: bool) -> bool {
-		sc := test_scope
-		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
-			return false
-		}
-		hooks := attempt_hooks()
-		if hooks.focus == nil {
-			return false
-		}
-		hooks.focus(sc.attempt.win, &sc.attempt.host, active)
-		return !sc.attempt.mb.fault
-	}
-}
 
 @(private = "package")
 Mailbox :: struct {
@@ -397,7 +150,7 @@ draw_plan :: proc(a: ^Attempt, app: win.Appearance, page: dsurf.Page) -> dsurf.P
 
 // ---- hooks -----------------------------------------------------------------------
 
-@(private = "file")
+@(private = "package")
 attempt_of :: proc(user: rawptr, w: ^win.Window) -> ^Attempt {
 	h := (^gp.Host)(user)
 	if h == nil || h.user == nil {
@@ -422,7 +175,7 @@ attempt_of :: proc(user: rawptr, w: ^win.Window) -> ^Attempt {
 	return a
 }
 
-@(private = "file")
+@(private = "package")
 hook_fault :: proc(a: ^Attempt, code: Error, stage: Stage) {
 	if !a.mb.fault {
 		a.mb.fault = true
@@ -434,7 +187,7 @@ hook_fault :: proc(a: ^Attempt, code: Error, stage: Stage) {
 	}
 }
 
-@(private = "file")
+@(private = "package")
 hook_outcome :: proc(a: ^Attempt, out: ds.Outcome, err: ds.Error, stage: Stage, reject_is_fault := false) -> bool {
 	a.mb.inputs += 1
 	if err != .None {
@@ -468,7 +221,7 @@ hook_outcome :: proc(a: ^Attempt, out: ds.Outcome, err: ds.Error, stage: Stage, 
 	return true
 }
 
-@(private = "file")
+@(private = "package")
 h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 	a := attempt_of(host, w)
 	if a == nil || w == nil {
@@ -658,7 +411,7 @@ floor_metrics :: proc(m: win.Metrics) -> win.Metrics {
 	return r
 }
 
-@(private = "file")
+@(private = "package")
 h_resize :: proc(w: ^win.Window, user: rawptr, m: win.Metrics) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault {
@@ -745,7 +498,7 @@ settings_submitted :: proc(a: ^Attempt) -> bool {
 	return a.settings_visible && a.scope.s.phase == .Live && !a.scope.s.quitting
 }
 
-@(private = "file")
+@(private = "package")
 h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 	a := attempt_of(user,w)
 	if a == nil || a.mb.fault {return false}
@@ -759,7 +512,7 @@ h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 	return ds.panel_header_at(&a.sc,x,y)
 }
 
-@(private = "file")
+@(private = "package")
 h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault { return }
@@ -813,7 +566,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 						days := dst.days(ds.observe(&a.sc).state)
 						a.mb.period_days = -days if hit == .Previous else days
 					case .Yesterday:
-						_ = ds.select_range(&a.sc, .Today)
+						if ds.select_range(&a.sc, .Today, preserve_provider = true) == .None { a.mb.changed = true }
 						a.mb.toolbar = .Yesterday
 					case .Sidebar_Toggle:
 						if ds.toggle_sidebar(&a.sc) == .None { a.mb.changed = true }
@@ -869,7 +622,7 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	hook_outcome(a, out, err, .Input)
 }
 
-@(private = "file")
+@(private = "package")
 h_scroll :: proc(w: ^win.Window, user: rawptr, e: win.Scroll) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault || panel_active_now(a) {
@@ -879,7 +632,7 @@ h_scroll :: proc(w: ^win.Window, user: rawptr, e: win.Scroll) {
 	hook_outcome(a, out, err, .Input)
 }
 
-@(private = "file")
+@(private = "package")
 h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault || e.kind != .Down {
@@ -987,7 +740,7 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 	return hook_outcome(a, out, err, .Input) && out.reject == .None
 }
 
-@(private = "file")
+@(private = "package")
 h_focus :: proc(w: ^win.Window, user: rawptr, active: bool) {
 	a := attempt_of(user, w)
 	if a != nil && !active {
@@ -1016,178 +769,6 @@ attempt_hooks :: proc() -> win.Hooks {
 	h.key = h_key
 	h.focus = h_focus
 	return h
-}
-
-// ---- content ----------------------------------------------------------------------
-
-// Applies the accepted snapshot to the attempt's one scene.
-@(private = "package")
-drain_group :: proc(a: ^Attempt) {
-	act := a.mb.toolbar
-	if act != .Group && act != .Group_Prev && act != .Gran_15m && act != .Gran_1h && act != .Gran_6h && act != .Gran_Day { return }
-	a.mb.toolbar = .None
-	sc := a.scope
-	if sc.s.phase != .Live || sc.s.quitting || a.mb.fault || a.mb.closed || a.mb.quit ||
-	   panel_active_now(a) || !sc.have_accepted || sc.accepted.content != .Ready ||
-	   a.tool_generation != ds.observe(&a.sc).state.generation { return }
-	prev_group := a.grouping
-	prev_gran := a.granularity
-	#partial switch act {
-	case .Group:      a.grouping = ds.Grouping((int(prev_group) + 1) % len(ds.Grouping))
-	case .Group_Prev: a.grouping = ds.Grouping((int(prev_group) + len(ds.Grouping) - 1) % len(ds.Grouping))
-	case .Gran_15m:   a.granularity = .Min15
-	case .Gran_1h:    a.granularity = .Hourly
-	case .Gran_6h:    a.granularity = .SixHour
-	case .Gran_Day:   a.granularity = .Daily
-	}
-	if a.grouping == prev_group && a.granularity == prev_gran { return }
-	requested := a.grouping
-	// A regroup chosen by the user drops the saved provider, not reapplies it.
-	was_applied := a.view_applied
-	if requested != prev_group { a.view_applied = true }
-	if apply_content(a,&sc.accepted,sc.allocator) != .None {
-		a.grouping = prev_group
-		a.granularity = prev_gran
-		a.view_applied = was_applied
-		return
-	}
-	if requested != prev_group {
-		a.user_grouping = requested
-		set_view_key(&sc.view_state, requested, "")
-	}
-	a.mb.changed = true
-}
-
-@(private = "package")
-ready_projection :: proc(s: ^Snapshot, grouping: type_of(s.source.grouping), granularity: ds.Granularity = .Daily) -> type_of(s.source) {
-	input := s.source
-	input.grouping = grouping
-	input.granularity = granularity
-	input.budget = {configured = s.tray.budget.present, measured = s.tray.sample.present,
-	                weekly = s.tray.cycle.kind == .Weekly, spend = s.tray.sample.spend, limit = s.tray.budget.value}
-	if s.tray.cycle.kind == .CustomHours {input.budget.custom_hours = u32(s.tray.cycle.hours)}
-	if s.tray.response_present {
-		input.subscriptions.count = 0
-		for provider in s.tray.providers {
-			if input.subscriptions.count >= len(input.subscriptions.items) { break }
-			percent :: proc(w: tray_data.Window) -> i16 {
-				if !w.present || !w.remaining.present || math.is_nan(w.remaining.value) || math.is_inf(w.remaining.value) { return -1 }
-				return i16(math.round(clamp(w.remaining.value,0,100)))
-			}
-			i := input.subscriptions.count
-			item := ds.Subscription{u8(provider.key),-1,-1,provider.status != .Ok}
-			if provider.status == .Ok || provider.status == .Stale {
-				if provider.key == .Kiro {
-					c := provider.credits
-					if c.present && c.enabled && c.used.present && c.used.value >= 0 && !math.is_nan(c.used.value) {
-						// Overage (> 100% used) shows 0% remaining, never a negative.
-						item.weekly_or_credit = i16(math.round(100-min(c.used.value,100)))
-					}
-				} else {
-					item.weekly_or_credit, item.five_hour = percent(provider.weekly), percent(provider.five_hour)
-				}
-			}
-			input.subscriptions.items[i] = item
-			input.subscriptions.count += 1
-		}
-	}
-	return input
-}
-
-@(private = "file")
-restore_attempt_filters :: proc(a: ^Attempt) {
-	if a.scope == nil { return }
-	if !a.filter_applied && a.scope.filter_state.valid {
-		a.filter_applied = true
-		f := a.scope.filter_state
-		if f.range <= u8(dst.Range.Days30) {
-			_ = ds.select_range(&a.sc, dst.Range(f.range))
-		}
-		if f.sidebar_folded {
-			_ = ds.toggle_sidebar(&a.sc)
-		}
-	}
-	// After the range, and never against a fallback grouping's catalog. A
-	// missing key stays saved for a later window.
-	v := &a.scope.view_state
-	if !a.view_applied && v.valid && v.grouping == a.grouping {
-		a.view_applied = true
-		if v.key_len > 0 {
-			_, _ = ds.select_provider(&a.sc, view_key(v))
-		}
-	}
-}
-
-// Record the provider after a user action. `all_activated` records All even
-// when it was already selected (the saved key was missing from the catalog).
-@(private = "file")
-remember_provider :: proc(a: ^Attempt, before: i64, all_activated: bool) {
-	if a.scope == nil { return }
-	st := ds.observe(&a.sc).state
-	if st.status != .Ready || a.grouping != a.user_grouping { return }
-	if st.provider == before && !all_activated { return }
-	key := ""
-	cat := ds.catalog(&a.sc)
-	if st.provider > 0 && st.provider <= i64(len(cat)) {
-		key = cat[st.provider - 1]
-	}
-	set_view_key(&a.scope.view_state, a.grouping, key)
-}
-
-@(private = "file")
-toggle_collapsed :: proc(a: ^Attempt, panel: po.Panel) {
-	if ds.toggle_panel(&a.sc, panel) != .None { return }
-	a.mb.changed = true
-	if a.scope == nil { return }
-	v := &a.scope.view_state
-	if !v.valid {
-		set_view_key(v, a.user_grouping, "")
-	}
-	v.collapsed = ds.observe(&a.sc).state.collapsed
-}
-
-@(private = "package")
-apply_content :: proc(a: ^Attempt, s: ^Snapshot, allocator: mem.Allocator) -> ds.Error {
-	switch s.content {
-	case .Ready:
-		if sc := a.scope; sc != nil && sc.has_admitted_source {
-			// The admitted source is valid only for the accepted revision and the
-			// grouping it was built for; anything else is stale.
-			if sc.admitted_revision == sc.accepted.revision && sc.admitted_revision == s.revision && sc.admitted_source.grouping == a.grouping && sc.admitted_source.granularity == a.granularity {
-				// Transfer is single-use: replace_source_data consumes it either way.
-				err := ds.replace_source_data(&a.sc, &sc.admitted_source)
-				sc.admitted_source = {}
-				sc.has_admitted_source = false
-				sc.admitted_revision = 0
-				if err == .None { restore_attempt_filters(a) }
-				return err
-			}
-			drop_admitted_source(sc)
-		}
-		arena: mem.Dynamic_Arena
-		mem.dynamic_arena_init(&arena, allocator, allocator)
-		defer mem.dynamic_arena_destroy(&arena)
-		scratch := mem.dynamic_arena_allocator(&arena)
-		for {
-			input, ok := sanitized_projection(s, a.grouping, scratch, a.granularity)
-			if !ok {
-				return .Alloc
-			}
-			err := ds.replace_source(&a.sc, input, scratch)
-			// An unadmitted key in a non-default grouping falls back to Agents
-			// rather than failing the application and closing the window.
-			if err == .None || a.grouping == .Agents || err == .Alloc || err == .Closed || err == .Busy {
-				if err == .None { restore_attempt_filters(a) }
-				return err
-			}
-			a.grouping = .Agents
-		}
-	case .Loading:
-		return ds.set_status(&a.sc, .Loading, s.reason)
-	case .Error:
-		return ds.set_status(&a.sc, .Error, s.reason)
-	}
-	return .Rejected
 }
 
 // ---- lifetime ---------------------------------------------------------------------

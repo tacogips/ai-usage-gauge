@@ -13,7 +13,10 @@ one real call site before moving code.
 ## Choose a boundary
 
 - Start with one directory per cohesive API. Use multiple files in that
-  package for code sharing private state. Keep representation helpers
+  package for code sharing private state. Keep individual production files
+  under 1,000 lines by organizing them into cohesive, responsibility-based
+  units (never split mechanically by line count alone, and do not create a
+  new package solely to shorten a file). Keep representation helpers
   private with `@(private)` or `@(private = "file")`. Check visibility
   from an importing package. An internal-looking directory name alone
   does not hide declarations.
