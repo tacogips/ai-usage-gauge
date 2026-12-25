@@ -22,9 +22,9 @@ theorem length_le_filter_ne (n : Nat) :
         List.filter_eq_self.2 (fun x hx => by
           have hne : x ≠ a := fun e => h.1 (e ▸ hx)
           simpa using hne)
-      simp [List.filter_cons, ht]
+      simp [ht]
     · have ih := length_le_filter_ne n t h.2
-      simp [List.filter_cons, ha]
+      simp [ha]
       omega
 
 theorem nodup_bounded_length (n : Nat) :

@@ -79,7 +79,7 @@ toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
 		}
 	}
 	if !scrolls {return .None}
-	body, body_ok := layout_cached(s,s.st.vp.w,s.st.vp.h,i64(len(s.src.catalog)),true,s.st.subscriptions,s.st.order,v.mode == .Empty,folded,s.st.collapsed)
+	body, body_ok := layout_cached(s,s.st.vp.w,s.st.vp.h,dst.visible_provider_count(s.st,source_info(&s.src)),true,s.st.subscriptions,s.st.order,v.mode == .Empty,folded,s.st.collapsed)
 	if !body_ok || !body.sidebar { return .None }
 	for action in ([4]Toolbar{.Collapse_Overview,.Collapse_Subscription,.Collapse_Charts,.Collapse_Detail}) {
 		section := body.sections[collapse_panel(action)]

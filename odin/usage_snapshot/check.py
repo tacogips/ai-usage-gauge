@@ -956,7 +956,7 @@ def main():
     run_mutant("ticket-guard", "build.odin",
                "if !ticket_may_publish(owner.has_pending, owner.pending_serial, ticket.serial)",
                "if false", ("none", "speed"))
-    run_mutant("inclusive-end", "build.odin",
+    run_mutant("inclusive-end", "view_helpers.odin",
                "return !W.instant_less(t, start) && W.instant_less(t, end)",
                "return !W.instant_less(t, start) && !W.instant_less(end, t)", ("none", "speed"))
     run_mutant("mark-equal", "types.odin",
