@@ -51,3 +51,28 @@ collapse_toggles_and_survives_a_refresh :: proc(t: ^testing.T) {
 	testing.expect_value(t, toggle_panel(&s, .Overview), Error.None)
 	testing.expect(t, po.Panel.Overview not_in s.st.collapsed)
 }
+
+@(test)
+chart_header_nav_icons_hit_previous_next_latest :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	inp := fixture_input(f)
+	inp.history_days = 7
+	testing.expect_value(t, replace_source(&s, inp), Error.None)
+	testing.expect_value(t, toggle_sidebar(&s), Error.None)
+
+	l, ok := layout_cached(&s, s.st.vp.w, s.st.vp.h, i64(len(s.src.catalog)), true, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
+	if !testing.expect(t, ok) { return }
+	csec := l.sections[.Charts]
+	for action in ([3]Toolbar{.Previous, .Next, .Latest}) {
+		r := chart_nav_slot(csec, action)
+		testing.expect(t, r.w > 0)
+		cx := f64(r.x + r.w / 2)
+		cy := f64(r.y - s.st.sy + r.h / 2)
+		testing.expect_value(t, toolbar_hit(&s, cx, cy), action)
+	}
+}

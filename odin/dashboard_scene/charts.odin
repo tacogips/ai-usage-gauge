@@ -16,8 +16,20 @@ compose_chart :: proc(b: ^Builder, ci: int) {
 	plot_doc := b.l.plot[ci]
 	plot := abs_to_screen(b, plot_doc)
 	title := dst.Rect_I{plot_doc.x-dst.GUTTER, b.l.chart_top[ci], plot_doc.w+dst.GUTTER, dst.CHART_TITLE_H}
-	// The first chart's title stops short of the panel's collapse button.
-	if b.l.sidebar && ci == 0 {title.w -= 56}
+	// The first chart's title stops short of the chart nav icons (‹ › ») and collapse button.
+	if b.l.sidebar && ci == 0 {
+		title.w -= 156
+		if csec := b.l.sections[.Charts]; csec.w > 0 {
+			icons := [3]string{"‹", "›", "»"}
+			for action, j in ([3]Toolbar{.Previous, .Next, .Latest}) {
+				slot := chart_nav_slot(csec, action)
+				if slot.w <= 0 { continue }
+				enabled := j == 0 || b.src.history_days > 0
+				rounded(b, abs_to_screen(b, slot), BUTTON_RADIUS, BUTTON)
+				panel_text(b, icons[j], slot, 17, INK if enabled else Color{0.48, 0.50, 0.54, 1}, .Center)
+			}
+		}
+	}
 	// Sub-day granularity (15m / 1h / 6h) rendering when active.
 	if b.src.granularity != .Daily && len(v.subday_buckets) > 0 {
 		compose_subday_chart(b, ci, v, color, plot_doc, plot, title)

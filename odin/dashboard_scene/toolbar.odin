@@ -44,6 +44,18 @@ toolbar_slot :: proc(width: i64, action: Toolbar, folded := false) -> dst.Rect_I
 	return {}
 }
 
+@(private)
+chart_nav_slot :: proc(section: dst.Rect_I, action: Toolbar) -> dst.Rect_I {
+	if section.w < 240 { return {} }
+	c := dst.collapse_slot(section)
+	#partial switch action {
+	case .Previous: return {c.x - 96, c.y, 26, 26}
+	case .Next:     return {c.x - 66, c.y, 26, 26}
+	case .Latest:   return {c.x - 36, c.y, 26, 26}
+	}
+	return {}
+}
+
 toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
 	if s == nil || !s.resident || !s.st.active || !inside(s,x,y) { return .None }
 	v := observe(s)
@@ -75,6 +87,17 @@ toolbar_hit :: proc(s: ^Scene, x,y: f64) -> Toolbar {
 		r := dst.collapse_slot(section)
 		if x >= f64(r.x) && x < f64(r.x+r.w) && y >= f64(r.y-sy) && y < f64(r.y+r.h-sy) {
 			return action
+		}
+	}
+	if v.mode == .Normal && .Charts not_in s.st.collapsed {
+		if csec := body.sections[.Charts]; csec.w > 0 {
+			for action in ([3]Toolbar{.Previous, .Next, .Latest}) {
+				if (action == .Latest || action == .Next) && history == 0 { continue }
+				r := chart_nav_slot(csec, action)
+				if r.w > 0 && x >= f64(r.x) && x < f64(r.x + r.w) && y >= f64(r.y - sy) && y < f64(r.y + r.h - sy) {
+					return action
+				}
+			}
 		}
 	}
 	return .None
