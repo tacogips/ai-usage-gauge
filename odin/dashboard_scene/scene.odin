@@ -62,6 +62,9 @@ Scene :: struct {
 	keyboard_focus:      bool,
 	// Resident-only multi-select provider bitmask (0 = All; bits 0..63 = catalog indices).
 	selected_mask:       u64,
+	// Resident-only refresh spinner state for the toolbar Refresh button.
+	refreshing:          bool,
+	refresh_frame:       u8,
 }
 
 @(private)
@@ -446,6 +449,25 @@ toggle_panel :: proc(s: ^Scene, panel: po.Panel) -> Error {
 	s.st = cand
 	s.subday_hover_active = false
 	return .None
+}
+
+// Update the resident refresh-spinner animation state without disturbing
+// selection, scroll, or focus. Returns true when a new frame was committed.
+set_refreshing :: proc(s: ^Scene, active: bool, frame: u8) -> bool {
+	if s == nil || !s.initialized || s.busy || !s.resident { return false }
+	next_frame := frame % 8 if active else u8(0)
+	if s.refreshing == active && s.refresh_frame == next_frame { return false }
+	s.busy = true
+	defer s.busy = false
+	prev_active, prev_frame := s.refreshing, s.refresh_frame
+	s.refreshing = active
+	s.refresh_frame = next_frame
+	if e := stage_and_commit(s, s.st, &s.src, s.reason); e != .None {
+		s.refreshing = prev_active
+		s.refresh_frame = prev_frame
+		return false
+	}
+	return true
 }
 
 // Select a provider by catalog key (restoring a saved filter). A key that is

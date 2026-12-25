@@ -55,6 +55,35 @@ card_fill :: proc(b: ^Builder, r: dst.Rect_I) {
 	if b.resident { rounded(b,r,CARD_RADIUS,TILE) } else { b_fill(b,r,C_CARD) }
 }
 
+// 8-dot clockwise spinner centered inside the 28x28 Refresh toolbar button.
+draw_refresh_spinner :: proc(b: ^Builder, r: dst.Rect_I, frame: u8) {
+	if r.y+r.h <= 0 || r.y >= b.vp.h { return }
+	offs := [8][2]f32{
+		{ 0.0, -6.5},
+		{ 4.6, -4.6},
+		{ 6.5,  0.0},
+		{ 4.6,  4.6},
+		{ 0.0,  6.5},
+		{-4.6,  4.6},
+		{-6.5,  0.0},
+		{-4.6, -4.6},
+	}
+	cx := f32(r.x) + f32(r.w) * 0.5
+	cy := f32(r.y) + f32(r.h) * 0.5
+	head := int(frame % 8)
+	for i in 0 ..< 8 {
+		age := (head - i + 8) % 8
+		alpha := f32(1.0) - f32(age) * 0.115
+		sz := f32(3.0) if age <= 1 else f32(2.4)
+		col := Color{MINT[0], MINT[1], MINT[2], alpha}
+		op(b, Op{
+			kind  = .Fill,
+			rect  = {cx + offs[i][0] - sz * 0.5, cy + offs[i][1] - sz * 0.5, sz, sz},
+			color = col,
+		})
+	}
+}
+
 panel_text :: proc(b: ^Builder, s: string, r: dst.Rect_I, size: f64, c: Color, align := Align.Left) {
 	b_label(b,s,abs_to_screen(b,r),b.vp,size,c,align)
 }
@@ -200,8 +229,15 @@ compose_sidebar :: proc(b: ^Builder) {
 	}
 	for action in ([2]Toolbar{.Settings,.Refresh}) {
 		slot := toolbar_slot(l.w,action)
-		rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
-		panel_text(b,"⚙" if action == .Settings else "↻",slot,18,INK,.Center)
+		if action == .Refresh && b.s.refreshing {
+			r := abs_to_screen(b,slot)
+			rounded(b,r,BUTTON_RADIUS+1,SELECT_BORDER)
+			rounded(b,{r.x+1,r.y+1,r.w-2,r.h-2},BUTTON_RADIUS,SELECT_FILL)
+			draw_refresh_spinner(b,r,b.s.refresh_frame)
+		} else {
+			rounded(b,abs_to_screen(b,slot),BUTTON_RADIUS,BUTTON)
+			panel_text(b,"⚙" if action == .Settings else "↻",slot,18,INK,.Center)
+		}
 	}
 	glass_panel(b,l.sections[.Overview])
 	ov := l.sections[.Overview]

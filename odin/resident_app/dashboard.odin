@@ -10,6 +10,7 @@ package resident_app
 import "base:intrinsics"
 import ax "gekko:accessibility"
 import "core:math"
+import "core:time"
 import ds "../dashboard_scene"
 import dst "../dashboard_scene/state"
 import dp "../dashboard_paint"
@@ -572,7 +573,12 @@ h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 						if ds.toggle_sidebar(&a.sc) == .None { a.mb.changed = true }
 					case .Collapse_Overview,.Collapse_Subscription,.Collapse_Charts,.Collapse_Detail:
 						toggle_collapsed(a, ds.collapse_panel(hit))
-					case .None,.Settings,.Refresh,.Group,.Group_Prev,.Latest,.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day:
+					case .Refresh:
+						a.mb.toolbar = .Refresh
+						if a.scope != nil {
+							a.scope.refresh_feedback_until = time.tick_add(time.tick_now(), 450 * time.Millisecond)
+						}
+					case .None,.Settings,.Group,.Group_Prev,.Latest,.Gran_15m,.Gran_1h,.Gran_6h,.Gran_Day:
 						a.mb.toolbar = hit
 					}
 					a.mb.inputs += 1

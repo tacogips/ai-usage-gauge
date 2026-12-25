@@ -63,3 +63,21 @@ refresh_contract_host_reset_and_relaunch :: proc(t: ^testing.T) {
 	defer free_ctx(relaunched)
 	testing.expect_value(t, relaunched.state.settings.refresh_secs, u32(60))
 }
+
+@(test)
+refresh_interval_edit_immediately_rearms_deadline :: proc(t: ^testing.T) {
+	f: Prefs_Fixture
+	if !prefs_fixture(t, &f) {return}
+	defer os.remove_all(f.dir)
+	defer p.close(f.fd)
+	c := prefs_ctx(t, f.fd, {})
+	defer free_ctx(c)
+	c.state.deadline_secs = now_mono_secs() + 3600
+	apply_intent(c, {kind = .OpenSettings})
+	type_budget_and_interval(c, 500, 15)
+	apply_panel_key(c, {kind = .Pointer, target = .Apply})
+	testing.expect(t, c.edit_ok)
+	testing.expect_value(t, c.state.settings.refresh_secs, u32(15))
+	now := now_mono_secs()
+	testing.expect(t, c.state.deadline_secs >= now && c.state.deadline_secs <= now + 16)
+}

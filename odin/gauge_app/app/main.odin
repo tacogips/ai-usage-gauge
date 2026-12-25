@@ -264,7 +264,11 @@ do_step :: proc(c: ^Ctx, ev_in: gauge.Event) -> gauge.Effects {
 		c.edit_ok = true
 	}
 	old_mask := c.state.settings.enabled_mask
+	old_refresh := c.state.settings.refresh_secs
 	c.state = st
+	if st.settings.refresh_secs != old_refresh {
+		gauge.rearm_deadline(&c.state, now_mono_secs())
+	}
 	if st.settings.enabled_mask != old_mask {
 		// The committed log quota belongs to the old source selection.
 		c.cached_codex_quota = {}

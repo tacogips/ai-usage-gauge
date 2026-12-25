@@ -354,6 +354,9 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		}
 		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
 	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
+		if has_limits_file(c) && !limits_worker_in_flight(&c.limits_worker) {
+			limits_worker_request(&c.limits_worker)
+		}
 		_ = do_step(c, gauge.Event{kind = .Due, now_mono = now_mono_secs()})
 	}
 

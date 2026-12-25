@@ -76,3 +76,31 @@ chart_header_nav_icons_hit_previous_next_latest :: proc(t: ^testing.T) {
 		testing.expect_value(t, toolbar_hit(&s, cx, cy), action)
 	}
 }
+
+@(test)
+refresh_spinner_replaces_glyph_and_restores_without_losing_state :: proc(t: ^testing.T) {
+	defer free_all(context.temp_allocator)
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 960, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	f := fixture_make()
+	defer fixture_destroy(&f)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+
+	has_reload_glyph :: proc(sc: ^Scene) -> bool {
+		for lab in sc.labels {
+			if lab.text == "↻" { return true }
+		}
+		return false
+	}
+
+	testing.expect(t, has_reload_glyph(&s))
+	testing.expect(t, !set_refreshing(&s, false, 0))
+	testing.expect(t, set_refreshing(&s, true, 0))
+	testing.expect(t, !has_reload_glyph(&s))
+	testing.expect(t, !set_refreshing(&s, true, 0))
+	testing.expect(t, set_refreshing(&s, true, 1))
+	testing.expect(t, !has_reload_glyph(&s))
+	testing.expect(t, set_refreshing(&s, false, 0))
+	testing.expect(t, has_reload_glyph(&s))
+}

@@ -7,6 +7,7 @@ package resident_app
 
 import "core:mem"
 import "core:sync"
+import "core:time"
 import po "../dashboard_scene/panel_order"
 import ds "../dashboard_scene"
 import pol "policy"
@@ -44,6 +45,10 @@ Scope :: struct {
 	admitted_revision:  u64,
 	// Longest idle sleep the last `next` turn allowed; 0 unless phase is Idle.
 	next_idle_timeout_ms: u32,
+	// Dashboard refresh spinner animation state (zero CPU when idle).
+	spin_step:              u8,
+	spin_last:              time.Tick,
+	refresh_feedback_until: time.Tick,
 }
 
 // Releases an unconsumed admitted source.
@@ -662,12 +667,50 @@ begin_idle :: proc(sc: ^Scope, attempt: u64) {
 	handle(sc, e, 0)
 }
 
+@(private = "file")
+dashboard_spinner_active :: proc(sc: ^Scope) -> bool {
+	if sc == nil || sc.s.phase != .Live || sc.attempt == nil || !sc.attempt.scene_ready || panel_active_now(sc.attempt) {
+		return false
+	}
+	if sc.have_accepted && sc.accepted.tray.refreshing {
+		return true
+	}
+	if sc.refresh_feedback_until._nsec != 0 {
+		if time.tick_diff(time.tick_now(), sc.refresh_feedback_until) > 0 {
+			return true
+		}
+		sc.refresh_feedback_until = {}
+	}
+	return false
+}
+
+@(private = "file")
+sync_dashboard_spinner :: proc(sc: ^Scope) {
+	if sc == nil || sc.s.phase != .Live || sc.attempt == nil || !sc.attempt.scene_ready || sc.attempt.mb.closed || sc.attempt.mb.fault || panel_active_now(sc.attempt) {
+		return
+	}
+	active := dashboard_spinner_active(sc)
+	if active {
+		now := time.tick_now()
+		if sc.spin_last._nsec == 0 || time.tick_since(sc.spin_last) >= 80 * time.Millisecond {
+			sc.spin_step = (sc.spin_step + 1) % 8
+			sc.spin_last = now
+		}
+	} else {
+		sc.spin_last = {}
+	}
+	if ds.set_refreshing(&sc.attempt.sc, active, sc.spin_step) && sc.attempt.win != nil {
+		win.request_display(sc.attempt.win)
+	}
+}
+
 @(private = "package")
 ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
 	// Flush earlier startup, draw and close records before any latched stop is acted on.
 	drain_hooks(sc)
 	if !sc.s.quitting {
-		status, res := si.pump_once(int(pump_timeout(sc.s.phase, sc.next_idle_timeout_ms)))
+		idle_ms := u32(0) if dashboard_spinner_active(sc) else sc.next_idle_timeout_ms
+		status, res := si.pump_once(int(pump_timeout(sc.s.phase, idle_ms)))
 		inc(sc, &sc.report.pumps)
 		// Hook facts from the pump are delivered in order before the pump result.
 		drain_hooks(sc)
@@ -686,6 +729,9 @@ ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
 	}
 	e := feed(sc, pol.Input{op = .Decide})
 	handle(sc, e, 0)
+	if !sc.s.quitting {
+		sync_dashboard_spinner(sc)
+	}
 	return answer(sc)
 }
 
