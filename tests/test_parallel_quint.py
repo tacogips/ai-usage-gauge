@@ -225,10 +225,11 @@ class VerifierPaths(unittest.TestCase):
         cwd = os.getcwd()
         try:
             os.chdir(elsewhere)
-            with mock.patch.object(SCENE, "STATUS", SCRATCH / "scene-speed-status.log"), \
+            with mock.patch.object(SCENE, "STATUS", SCRATCH / "scene-mode-status.log"), \
                     mock.patch("subprocess.run", fake_run(b, SUCCESS)):
                 run = SCENE.Run()
-                SCENE.odin_test(run, "test-scene-speed", SCENE.PKG, "-o:speed", must_match=None)
+                mode, opt = SCENE.MODES[-1]
+                SCENE.odin_test(run, f"test-scene-{mode}", SCENE.PKG, opt, must_match=None)
             run.log.close()
         finally:
             os.chdir(cwd)

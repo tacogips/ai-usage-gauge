@@ -5,6 +5,8 @@ import re
 import signal
 import subprocess
 import sys
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 
 # These observations can be skipped by a conditional in the native test.
@@ -97,7 +99,7 @@ def accepted(status, text):
 
 
 def main(directory):
-    for mode in ("none", "speed"):
+    for mode in check_modes.modes():
         binary = directory / ("dashboard-live-" + mode)
         cmd = ["odin", "test", "odin/resident_app", "-vet", "-o:" + mode,
                "-collection:gekko=vendor/gekko", "-custom-attribute:raven_checked,raven_wrap",

@@ -17,7 +17,7 @@ verified rows (`oracle_expected`). `check_test.py` holds the detector probes
 and runs as the mandatory `detector-tests` stage.
 
 Order: harness self-checks -> detector probes -> static artifacts -> oracle vectors -> package
-tests (debug, speed) -> consumer, dependency closure and linkage -> Lean ->
+tests (debug; speed in the release check) -> consumer, dependency closure and linkage -> Lean ->
 Quint (typecheck, directed, random, witnesses, bounded TLC) -> ITF replay
 against the real Odin transitions -> tampered-trace controls -> mutation
 controls (only after every clean stage above passed) -> clean recheck.
@@ -45,6 +45,8 @@ import time
 import traceback
 from pathlib import Path
 from typing import NamedTuple
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/tray_model")
@@ -55,6 +57,7 @@ ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 BAD_MEM = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
 MIN_TESTS = 70  # package tests, Python oracle tests, edge tests and Lean oracle tests
 MIN_DIRECTED = 10
+MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
 SEED = "20261215"
 LEAK_RE = r"leaks|bad frees|memory leak|bad free|incorrect free"
 PARSER_DIAGNOSTIC = r"(?i:\bUnexpected_Token\b)"
@@ -1148,6 +1151,23 @@ def run_negative_controls(run: Run, files: list, problems: list, merged: Path, m
         problems.append("merged Lean case file changed before the final recheck")
 
 
+def baseline_stages(modes) -> list:
+    """Every stage of a clean baseline for the planned modes."""
+    if not modes:
+        raise ValueError("no planned mode: the baseline would check nothing")
+    required = ["masks-check", "ratio-check", "bar-reference", "oracle-check", "detector-tests",
+                "lean-prove", "lean-oracle-inputs", "lean-oracle-expected", "lean-oracle-frac-bits",
+                "lean-oracle-counts", "lean-oracle-run", "lean-oracle-compare", "lean-oracle-merged-shape",
+                "quint-typecheck", "quint-directed", "quint-run-safe", "quint-tlc", "replay-build",
+                "replay-clean", "deps-py"]
+    required += [f"{kind}-{mode}" for mode in modes for kind in ("test", "lean-oracle-test")]
+    required += [f"consumer-{kind}-{mode}" for mode in modes for kind in ("build", "run", "otool")]
+    required += [f"quint-witness-{w}" for w in WITNESSES]
+    required += ["replay-missing-path", "replay-malformed-json"]
+    required += [f"replay-tamper-{how}" for how in TAMPERS]
+    return required
+
+
 def main() -> int:
     if not Path("mise.toml").exists():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
@@ -1188,8 +1208,8 @@ def main() -> int:
               must_match=r"bar-100\.rgba maximum interior and edge deltas")
     run.stage("oracle-check", [sys.executable, "-B", str(PKG / "tools" / "oracle_vectors.py"), "--check"])
 
-    # ---- package tests: -vet, bad memory fatal, both builds ---------------
-    for mode, flag in (("debug", "-debug"), ("speed", "-o:speed")):
+    # ---- package tests: -vet, bad memory fatal, planned builds ---------------
+    for mode, flag in MODES:
         name = f"test-{mode}"
         if run.stage(name, odin_test_cmd(PKG, run.dir / ("tests-" + mode), opt=flag),
                      must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE):
@@ -1200,7 +1220,7 @@ def main() -> int:
 
     # ---- external consumer, dependency closure, linkage -------------------
     root = CHECKOUT
-    for mode, flag in (("debug", "-debug"), ("speed", "-o:speed")):
+    for mode, flag in MODES:
         exe = run.dir / f"consumer-{mode}"
         deps = run.dir / f"deps-{mode}.json"
         if run.stage(f"consumer-build-{mode}", ["odin", "build", str(PKG / "consumer"), "-vet", flag, ATTRS, f"-out:{exe}",
@@ -1302,7 +1322,7 @@ def main() -> int:
                 run.record("lean-oracle-merged-shape", not shape and merged_text.count("\n") == len(got),
                            "; ".join(shape[:5]) or f"{len(got)} rows, fraction bits complete")
                 merged_digest = sha256_text(merged_text)
-                for mode, flag in (("debug", "-debug"), ("speed", "-o:speed")):
+                for mode, flag in MODES:
                     name = f"lean-oracle-test-{mode}"
                     if run.stage(name, odin_test_cmd(PKG, run.dir / ("lean-oracle-" + mode), merged.resolve(), oracle_min, opt=flag),
                                  must_match=r"successful", must_not_match=r"\bfailed\b|" + LEAK_RE):
@@ -1382,17 +1402,10 @@ def main() -> int:
     # controls (which expect failure) included.
     # The complete baseline inventory (every planned stage exactly once, logs
     # still matching their recorded results) is validated before any mutation.
-    baseline_required = ["masks-check", "ratio-check", "bar-reference", "oracle-check", "detector-tests", "test-debug",
-                         "test-speed", "lean-prove", "lean-oracle-inputs", "lean-oracle-expected", "lean-oracle-frac-bits",
-                         "lean-oracle-counts", "lean-oracle-run", "lean-oracle-compare", "lean-oracle-merged-shape",
-                         "lean-oracle-test-debug", "lean-oracle-test-speed", "quint-typecheck", "quint-directed",
-                         "quint-run-safe", "quint-tlc", "replay-build", "replay-clean", "deps-py"]
-    baseline_required += [f"consumer-{kind}-{mode}" for mode in ("debug", "speed") for kind in ("build", "run", "otool")]
-    baseline_required += [f"quint-witness-{w}" for w in WITNESSES]
-    baseline_required += ["replay-missing-path", "replay-malformed-json"]
-    baseline_required += [f"replay-tamper-{how}" for how in TAMPERS]
+    modes = [mode for mode, _ in MODES]
+    baseline_required = baseline_stages(modes)
     baseline_problems = inventory_problems(run.stages, baseline_required) + evidence_problems(run.stages, run.dir)
-    for key in ("tests_debug", "tests_speed", "lean_oracle_tests_debug", "lean_oracle_tests_speed"):
+    for key in [f"{kind}_{mode}" for kind in ("tests", "lean_oracle_tests") for mode in modes]:
         if key not in run.counts:
             baseline_problems.append(f"baseline count missing: {key}")
     if merged_text is None or not merged.exists() or merged.read_text(encoding="utf-8") != merged_text:

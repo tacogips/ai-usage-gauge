@@ -19,3 +19,6 @@ the configured root, including `~/.builds` symlinks. The default form returns
 the same directory with links resolved for tools that require it. Always
 quote the result. Run checks directly in the current background job without
 opening a terminal window or creating a `.command` launcher.
+
+Checks compile unoptimized. Only the release check, `mise run test:release` (`ODIN_CHECK_RELEASE=1`), adds `-o:speed`.
+Take the modes from `scripts/check_modes.py`, never from a list in a script; `mise run verify:check-modes` enforces this.

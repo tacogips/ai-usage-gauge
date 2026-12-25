@@ -26,8 +26,11 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
+MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
 PKG = ROOT / "odin" / "dashboard_scene"
 RAVEN = ROOT / ".raven"
 STATUS = RAVEN / "dashboard-scene-check.log"
@@ -231,8 +234,8 @@ def main() -> int:
 
     # Vet every dashboard package. Generic imports in the shared Quint driver
     # can appear unused when the consumer instantiates only its ITF reader.
-    # 2. Odin tests, both optimization modes, -vet, bad memory fatal, no leaks.
-    for mode, opt in (("debug", "-debug"), ("speed", "-o:speed")):
+    # 2. Odin tests, each planned mode, -vet, bad memory fatal, no leaks.
+    for mode, opt in MODES:
         odin_test(run, f"test-state-{mode}", PKG / "state", opt)
         odin_test(run, f"test-scene-{mode}", PKG, opt)
 
@@ -247,9 +250,10 @@ def main() -> int:
     ok_o, oracle = odin_build(run, "oracle", PKG / "oracle", "-debug")
     if ok_o:
         run.stage("oracle-compare", [str(oracle), str(vec)], must_match=r"(?i)oracle ok", leak_scan=True)
-    ok_ob, oracle_speed = odin_build(run, "oracle-speed", PKG / "oracle", "-o:speed")
-    if ok_ob:
-        run.stage("oracle-compare-speed", [str(oracle_speed), str(vec)], must_match=r"(?i)oracle ok", leak_scan=True)
+    for mode, opt in MODES[1:]:
+        ok_ob, oracle_opt = odin_build(run, f"oracle-{mode}", PKG / "oracle", opt)
+        if ok_ob:
+            run.stage(f"oracle-compare-{mode}", [str(oracle_opt), str(vec)], must_match=r"(?i)oracle ok", leak_scan=True)
 
     # 4. Quint: typecheck, directed runs, seeded random runs, witnesses, bounded TLC.
     q = str(MODEL)
@@ -326,11 +330,11 @@ def main() -> int:
     chosen = directed + random_[:6] + wit
     if chosen:
         define = "-define:DASHBOARD_TRACES=" + ",".join(str(t) for t in chosen)
-        for mode, opt in (("debug", "-debug"), ("speed", "-o:speed")):
+        for mode, opt in MODES:
             odin_test(run, f"replay-scene-{mode}", PKG, opt, extra=[define], env_names="replay_scene_traces", must_match=r"replay-scene ok")
 
     # 6. Windowed example: compiled and linked, never started.
-    ok_e, example = odin_build(run, "example", PKG / "example", "-o:speed")
+    ok_e, example = odin_build(run, "example", PKG / "example", MODES[-1][1])
     if ok_e:
         ok_l, otool = run.stage("example-otool", ["otool", "-L", str(example)])
         if ok_l and "Metal" not in otool:

@@ -16,6 +16,8 @@ import sys
 import time
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+sys.path.append(os.path.join(ROOT, "scripts"))
+import check_modes  # noqa: E402
 HOST = os.path.join(ROOT, "odin", "tray_host")
 RUN = os.path.join(ROOT, ".raven", "tray-host." + secrets.token_hex(6))
 BUILD_TIMEOUT = 300
@@ -29,7 +31,8 @@ MEM = [
     "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
     "-define:ODIN_TEST_CLIPBOARD=false",
 ]
-MODES = {"debug": ["-debug", "-o:none"], "speed": ["-o:speed"]}
+MODES = dict(check_modes.select(("debug", ["-debug", "-o:none"]), ("speed", ["-o:speed"])))
+LAST = list(MODES)[-1]
 # Shrinker-readable divergence report printed by the replay driver.
 MISMATCH_RE = r"\S+ step \d+ action \S+ kind (?:MISMATCH|APPLY)"
 GEKKO = ["-collection:gekko=vendor/gekko"]
@@ -301,20 +304,24 @@ def replay(files):
     rec, _ = run("replay-build", ["odin", "build", "odin/tray_host/replay", "-vet", "-debug", ATTRS, "-out:" + exe])
     if rec["status"] != "ok":
         return None
-    # Debug build replays the directed traces; the optimized build replays
-    # every directed, random and witness trace.
-    sexe = os.path.join(RUN, "bin", "replay-speed")
-    rec, _ = run("replay-build-speed", ["odin", "build", "odin/tray_host/replay", "-vet", "-o:speed", ATTRS,
-                                        "-out:" + sexe])
-    if rec["status"] != "ok":
-        return None
+    # The last planned build replays every directed, random and witness trace.
+    # In the release check that is the optimized build, and the debug build
+    # replays the directed traces first.
+    sexe = exe
+    for mode in list(MODES)[1:]:
+        sexe = os.path.join(RUN, "bin", "replay-" + mode)
+        rec, _ = run("replay-build-" + mode, ["odin", "build", "odin/tray_host/replay", "-vet", *MODES[mode], ATTRS,
+                                              "-out:" + sexe])
+        if rec["status"] != "ok":
+            return None
     directed = [f for f in files if os.path.basename(f).startswith("directed_")]
     if not directed:
         failures.append("replay: no directed traces")
         return None
-    rec, _ = run("replay-clean-debug-directed", [exe] + directed, timeout=REPLAY_TIMEOUT)
-    if rec["status"] != "ok":
-        return None
+    if sexe != exe:
+        rec, _ = run("replay-clean-debug-directed", [exe] + directed, timeout=REPLAY_TIMEOUT)
+        if rec["status"] != "ok":
+            return None
     rec, text = run("replay-clean", [sexe] + files, timeout=REPLAY_TIMEOUT)
     if rec["status"] != "ok":
         return None
@@ -551,7 +558,7 @@ def mutation_controls(files):
         if replayed:
             bexe = os.path.join(root, "replay")
             rec, _ = run("control-%s-build" % name,
-                         ["odin", "build", os.path.join(root, "odin/tray_host/replay"), "-o:speed", ATTRS,
+                         ["odin", "build", os.path.join(root, "odin/tray_host/replay"), *MODES[LAST], ATTRS,
                           "-out:" + bexe])
             if rec["status"] == "ok":
                 rec, out = run("control-%s-replay" % name, [bexe] + files, expect_rc=1, timeout=REPLAY_TIMEOUT)

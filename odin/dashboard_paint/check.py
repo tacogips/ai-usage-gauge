@@ -31,6 +31,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/dashboard_paint")
@@ -44,7 +46,8 @@ DEPS = ".agents/skills/odin-package-design/scripts/deps.py"
 
 VET = ["-vet", "-vet-packages:dashboard_paint,dashboard_scene,dashboard_state,decode,main"]
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
-MODES = {"debug": ["-debug", "-o:none"], "speed": ["-o:speed"]}
+MODES = dict(check_modes.select(("debug", ["-debug", "-o:none"]), ("speed", ["-o:speed"])))
+LAST = list(MODES)[-1]
 TEST_DEFS = [
     "-define:ODIN_TEST_TRACK_MEMORY=true",
     "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
@@ -537,12 +540,12 @@ def main() -> int:
         run.stage("probe-observation-enabled", ["odin", "check", d, *VET, ATTRS, *HOOKS])
 
     # 5. real smoke processes (bounded, automatic exit) ----------------------------------------
-    ok, exe = odin_build(run, "example-smoke", EXAMPLE, "speed", extra=["-define:DASHBOARD_PAINT_SMOKE=true"])
+    ok, exe = odin_build(run, "example-smoke", EXAMPLE, LAST, extra=["-define:DASHBOARD_PAINT_SMOKE=true"])
     if ok:
         run.stage("smoke-run", [exe], timeout=SMOKE_TIMEOUT, section="smoke",
                   must_match=r"DASHBOARD_PAINT_SMOKE ok reason=Requested submitted=([3-9]|\d\d+) finished=\1 completed=\1 failed=0",
                   leak_scan=True)
-    ok, exe = odin_build(run, "example-smoke-reject", EXAMPLE, "speed",
+    ok, exe = odin_build(run, "example-smoke-reject", EXAMPLE, LAST,
                          extra=["-define:DASHBOARD_PAINT_SMOKE=true", "-define:DASHBOARD_PAINT_REJECT_INIT=true"])
     if ok:
         run.stage("smoke-reject-init", [exe], timeout=SMOKE_TIMEOUT, section="smoke",
@@ -606,12 +609,10 @@ def main() -> int:
     for mode in MODES:
         ok, exe = odin_build(run, f"replay-{mode}", PKG / "replay", mode, extra=HOOKS)
         replay_ok[mode] = (ok, exe)
-    if replay_ok["debug"][0] and traces:
-        run.stage("replay-debug", [replay_ok["debug"][1], *traces], leak_scan=True, section="model",
-                  must_match=REPLAY_OK)
-    if replay_ok["speed"][0] and traces:
-        run.stage("replay-speed", [replay_ok["speed"][1], *traces], leak_scan=True, section="model",
-                  must_match=REPLAY_OK)
+    for mode, (built, exe) in replay_ok.items():
+        if built and traces:
+            run.stage(f"replay-{mode}", [exe, *traces], leak_scan=True, section="model",
+                      must_match=REPLAY_OK)
     # injected gp.hooks_arm failure recovery is exercised by the capture-fault witnesses (Completion) in the replay,
     # and by the instrumented test runs above.
 

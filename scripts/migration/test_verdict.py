@@ -7,6 +7,9 @@ import sys
 import tempfile
 import unittest
 
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
+
 
 class Verdict(unittest.TestCase):
     def test_verifier(self):
@@ -15,12 +18,14 @@ class Verdict(unittest.TestCase):
             driver = root / "scripts/migration/verify.py"
             driver.parent.mkdir(parents=True)
             shutil.copyfile(Path(__file__).with_name("verify.py"), driver)
+            helper = root / "scripts/check_modes.py"
+            shutil.copyfile(check_modes.__file__, helper)
             (root / ".raven").mkdir()
             mise = root / "mise"
             mise.write_text('#!/bin/sh\necho call >> calls\n[ "$*" != "$FAIL" ]\n')
             mise.chmod(0o700)
 
-            def execute(strict, fail, passed, calls):
+            def execute(strict, fail, passed, calls, setting):
                 workflow = root / ".raven/gauge-usage_sources-check.log"
                 workflow.write_text("reviewed")
                 before = set(workflow.parent.glob("*/check.log"))
@@ -29,7 +34,7 @@ class Verdict(unittest.TestCase):
                 cmd = [sys.executable, "-B", str(driver), "usage_sources"]
                 if strict:
                     cmd.append("--strict")
-                result = subprocess.run(cmd, env={"PATH": d, "FAIL": fail},
+                result = subprocess.run(cmd, env={"PATH": d, "FAIL": fail, check_modes.VARIABLE: setting},
                                         capture_output=True, text=True)
                 self.assertEqual(result.returncode, int(strict and not passed), result.stderr)
                 self.assertEqual(json.loads(result.stdout), {"passed": passed})
@@ -46,10 +51,21 @@ class Verdict(unittest.TestCase):
                     log = workflow
                 self.assertTrue(log.read_text().endswith(f"exit {int(not passed)}\n"))
 
-            for strict in (True, False):
-                execute(strict, "", True, 9)
-                execute(strict, "exec -- .raven/raven lean prove odin/usage_sources/proofs/Verified.lean", False, 1)
-                execute(strict, "exec -- python -B odin/usage_sources/check.py", False, 7)
+            # (setting, calls on success, calls when check.py fails): the release check adds one test build.
+            for setting, every, checked in (("", 8, 6), ("1", 9, 7)):
+                for strict in (True, False):
+                    execute(strict, "", True, every, setting)
+                    execute(strict, "exec -- .raven/raven lean prove odin/usage_sources/proofs/Verified.lean",
+                            False, 1, setting)
+                    execute(strict, "exec -- python -B odin/usage_sources/check.py", False, checked, setting)
+
+            counter = root / "calls"
+            counter.write_text("")
+            result = subprocess.run([sys.executable, "-B", str(driver), "usage_sources"],
+                                    env={"PATH": d, "FAIL": "", check_modes.VARIABLE: "yes"},
+                                    capture_output=True, text=True)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertEqual(counter.read_text(), "")
 
 
 if __name__ == "__main__":

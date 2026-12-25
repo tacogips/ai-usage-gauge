@@ -282,11 +282,19 @@ class HarnessProbes(unittest.TestCase):
         self.assertTrue(any("ratio-check" in p for p in problems))
         self.assertTrue(any("more than once" in p for p in problems))
         self.assertEqual(check.inventory_problems([{"stage": "a"}], ["a"]), [])
+        plain = check.baseline_stages(("debug",))
+        both = check.baseline_stages(("debug", "speed"))
+        for must in ("ratio-check", "detector-tests", "test-debug", "lean-oracle-test-debug",
+                     "quint-tlc", "replay-clean", "lean-oracle-merged-shape"):
+            self.assertIn(must, plain)
+        self.assertFalse([name for name in plain if name.endswith("-speed")])
+        self.assertEqual(sorted(set(both) - set(plain)), sorted(
+            ["test-speed", "lean-oracle-test-speed", "consumer-build-speed",
+             "consumer-run-speed", "consumer-otool-speed"]))
+        self.assertEqual(len(both) - len(plain), 5)
+        with self.assertRaises(ValueError):
+            check.baseline_stages(())
         src = Path(check.__file__).read_text(encoding="utf-8")
-        block = src[src.index("baseline_required = ["):src.index("baseline_problems = ")]
-        for must in ("ratio-check", "detector-tests", "test-debug", "test-speed", "lean-oracle-test-debug",
-                     "lean-oracle-test-speed", "quint-tlc", "replay-clean", "lean-oracle-merged-shape"):
-            self.assertIn(f'"{must}"', block)
         # a failed baseline records no controls: the skip message is part of main()
         self.assertIn("negative controls skipped", src)
 

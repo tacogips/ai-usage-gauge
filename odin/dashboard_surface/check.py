@@ -5,7 +5,7 @@
 
 Run from the repository root. Foreground only; complete logs under an
 exclusive .raven/dashboard-surface-check*/ directory. Gates:
-  1. Odin tests (debug and speed, bad-memory failure on).
+  1. Odin tests (unoptimized; speed too in the release check; bad-memory failure on).
   2. Lean proof audit for proofs/Verified.lean.
   3. Quint check + directed *_run tests (rust backend) + bounded TLC
      (quint verify --backend tlc --invariant safe; states/depth reported).
@@ -37,6 +37,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path.cwd().resolve()
 PKG = Path("odin/dashboard_surface")
@@ -258,8 +260,8 @@ def main() -> int:
     logs.mkdir()
     guarded = [PKG / "surface.odin", SCENE / "build.odin", PAINT / "paint.odin"]
     before = {str(p): sha(p) for p in guarded}
-    # 1. Odin tests, both modes.
-    for mode in ("none", "speed"):
+    # 1. Odin tests, each planned mode.
+    for mode in check_modes.modes():
         stage(logs, f"odin-test-{mode}",
               ["odin", "test", str(PKG), "-vet", f"-o:{mode}", ATTRS,
                "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1",

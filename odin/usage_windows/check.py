@@ -28,6 +28,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 PKG = "odin/usage_windows"
 SCRATCH = Path(".raven/usage_windows")
@@ -48,7 +50,9 @@ REQUIRED_STAGES = [
     "tamper-result", "tamper-fault", "tamper-boundary", "tamper-missing_field",
     "tamper-unknown_action", "shrink", "shrunk-still-fails",
     "build-runner-mutant_root", "mutant-replay", "mutant-ir-extract-lean", "mutant-lean",
-    "mutant-native-tests", "build-bench", "bench",
+    "mutant-native-tests",
+    # The benchmark measures optimized speed: release check only.
+    *(["build-bench", "bench"] if check_modes.release() else []),
 ]
 REQUIRED_ACTIONS = {"Exact", "Today", "Bucket", "Choose"}
 

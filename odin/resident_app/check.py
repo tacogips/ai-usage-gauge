@@ -16,7 +16,7 @@ Gates, in order:
                        (a failure blocks every dependent stage, fails the run, and leaves the
                        independent policy / Lean / Quint / replay stages running)
   2. independent       policy tests, Lean proofs and vectors, Quint, replay
-  3. dependent         vet/check, debug+speed tests, deps closure, consumer, native smoke
+  3. dependent         vet/check, debug (+speed in release) tests, deps closure, consumer, native smoke
   4. negative controls only after every baseline passed
 
 Evidence is the PASS manifest of a run directory, nothing else. Expected test
@@ -41,6 +41,8 @@ import sys
 import tempfile
 import time
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path.cwd().resolve()
 PKG = Path("odin/resident_app")
@@ -55,7 +57,7 @@ TEST_FLAGS = [
     "-keep-executable",
 ]
 LEAK_RE = re.compile(r"leak|bad free|double free|use after free|out of bounds|bad memory|panic|assertion failed", re.I)
-MODES = (("debug", "-debug"), ("speed", "-o:speed"))
+MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
 QUINT_RUNTIMES = ("rust-evaluator-v0.8.0", "apalache-dist-0.62.4")
 # Installed Quint runtimes, captured at import time before any HOME override.
 QUINT_SOURCE = Path(os.path.expanduser("~")) / ".quint"
@@ -1066,9 +1068,11 @@ def main() -> int:
                     need = set(APP_DIRS) | TRANSITIVE_DIRS | ({"odin/resident_app/consumer"} if label == "consumer" else set())
                     check_closure(run, label, got, need, exact=False, extra_ok=set())
         # External consumer: finite public-API invocation.
-        for mode in ("debug", "speed"):
+        for mode, _ in MODES:
             exe = consumers.get(mode)
-            if exe:
+            if not exe:
+                run.problem(f"consumer-{mode}: no binary to run")
+            else:
                 run.stage(f"consumer-run-{mode}", [str(exe), "--once"], timeout=30, match=r"resident consumer ok", leak_scan=True)
 
         # Native smoke: stage in one step, then run the exact kept binary directly.

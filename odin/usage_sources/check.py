@@ -7,7 +7,7 @@ Run from the repository root. Foreground only; every stage logs to a fresh
 `.raven/usage_sources.<random>/` directory and any failure fails the run.
 No stage is skipped: a missing quint/lean/odin/raven tool is an error.
 
-Stages: Lean proof audit -> Odin package tests (none, speed) -> Quint
+Stages: Lean proof audit -> Odin package tests (none; speed in the release check) -> Quint
 typecheck, directed `*_run` tests with ITF traces, and seeded random runs
 through `step` (audited independently of the directed traces)
 -> ITF trace replay through the production Odin decisions (with a tampered
@@ -29,6 +29,8 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path.cwd()
 PKG = Path("odin/usage_sources")
@@ -369,7 +371,7 @@ def main():
     quint = shutil.which("quint")
 
     run("lean", [str(raven), "lean", "prove", str(PKG / "proofs" / "Verified.lean")])
-    for mode in ("none", "speed"):
+    for mode in check_modes.modes():
         run(f"test-{mode}", [
             "odin", "test", str(PKG), "-vet", f"-o:{mode}",
             "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
@@ -516,7 +518,7 @@ def main():
         FAILURES.append("mutant-setup")
     else:
         trans.write_text(body.replace(needle, "return input - cached + 1"))
-        for mode in ("none", "speed"):
+        for mode in check_modes.modes():
             run(f"mutant-tests-{mode}", ["odin", "test", str(mutant_pkg), "-vet", f"-o:{mode}",
                                         "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
                                         "-define:ODIN_TEST_THREADS=1",
@@ -547,7 +549,7 @@ def main():
         if mtable == oracle:
             print("check: mutant differential table unexpectedly matches oracle")
             FAILURES.append("mutant-table")
-        for mode in ("none", "speed"):
+        for mode in check_modes.modes():
             run(f"test-restored-{mode}", ["odin", "test", str(PKG), "-vet", f"-o:{mode}",
                                           "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
                                           "-define:ODIN_TEST_THREADS=1",

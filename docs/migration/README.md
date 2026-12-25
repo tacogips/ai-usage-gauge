@@ -124,7 +124,7 @@ increment. Retry rejected work with the failure evidence.
 
 For each area link the implementation commit, fixture and observed result.
 Run Lean for arithmetic and reduction properties, Quint replay
-for ownership and recovery, and debug and optimized Odin tests. Check a
+for ownership and recovery, and debug Odin tests (optimized in the release check). Check a
 passing baseline, a targeted failing mutation and the restored baseline.
 Run the repository suite before merging implementation changes. Keep visual,
 performance and distribution evidence separate from model results.

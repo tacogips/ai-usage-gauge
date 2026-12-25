@@ -21,14 +21,14 @@ class ResidentMirror(unittest.TestCase):
                      "vendor/gekko/window/fixture/policy", "odin/dashboard_scene/replay/decode",
                      "vendor/gekko/paths", "vendor/gekko/ime")
         self.assertEqual(gate["DEP_TEST_ONLY_DIRS"], set(test_dirs))
-        for mode in ("debug", "speed"):
+        for mode, _ in gate["MODES"]:
             result = Mock()
             gate["check_closure"](result, f"api_test-{mode}", required | set(test_dirs), required,
                                   exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
             result.problem.assert_not_called()
         for directory in test_dirs:
             with self.subTest(directory=directory):
-                for mode in ("debug", "speed"):
+                for mode, _ in gate["MODES"]:
                     result = Mock()
                     gate["check_closure"](result, f"api_test-{mode}", required | {directory}, required,
                                           exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
@@ -41,7 +41,7 @@ class ResidentMirror(unittest.TestCase):
         for directory in ("vendor/gekko/window/optional", "vendor/gekko/window/fixture/invented",
                           "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode/invented",
                           "vendor/gekko/paths/invented", "vendor/gekko/ime/invented"):
-            for mode in ("debug", "speed"):
+            for mode, _ in gate["MODES"]:
                 result = Mock()
                 gate["check_closure"](result, f"api_test-{mode}", required | {directory}, required,
                                       exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])
@@ -64,7 +64,7 @@ class ResidentMirror(unittest.TestCase):
         required = gate["APP_DIRS"] | gate["TRANSITIVE_DIRS"] | {"odin/resident_app/api_test"}
         test_dirs = sorted(gate["DEP_TEST_ONLY_DIRS"])
         self.assertEqual(len(test_dirs), 6)
-        for mode in ("debug", "speed"):
+        for mode, _ in gate["MODES"]:
             result = Mock()
             gate["check_closure"](result, f"api_test-{mode}", required | set(test_dirs), required,
                                   exact=False, extra_ok=gate["DEP_TEST_ONLY_DIRS"])

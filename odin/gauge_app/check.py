@@ -8,7 +8,7 @@ to completion and logged under an exclusive .raven/gauge-app-check*/
 directory. Exit 1 unless every gate passes; the last line is the
 manifest (run_dir) path. Gates:
   1. Lean proofs (proofs/Verified.lean via raven-lean).
-  2. Odin tests in debug and -o:speed with bad-memory failure on,
+  2. Odin tests in debug (and speed in the release check), bad-memory failure on,
      minimum suite floor (MIN_TESTS: G6 vectors, G1 worker arithmetic,
      allocation-failure sweep, checked-counter exhaustion, G1/G3/G4/G5
      acceptance, worker barriers, intent tests).
@@ -50,6 +50,8 @@ import subprocess
 import sys
 import time
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path.cwd().resolve()
 PKG = Path("odin/gauge_app")
@@ -473,8 +475,8 @@ def main() -> int:
         tlc_ok = False
     ok &= tlc_ok
 
-    # 2. Odin tests, both modes. Floor guards accidental test removal.
-    for mode, name in (("none", "test-debug"), ("speed", "test-speed")):
+    # 2. Odin tests, each planned mode. Floor guards accidental test removal.
+    for mode, name in check_modes.select(("none", "test-debug"), ("speed", "test-speed")):
         stage_ok, text = run_stage(logs, name, [odin, "test", str(PKG), *STRICT, f"-o:{mode}"])
         m = re.search(r"Finished (\d+) tests", text)
         n = int(m.group(1)) if m else 0

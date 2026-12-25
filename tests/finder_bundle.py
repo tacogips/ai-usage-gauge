@@ -6,7 +6,7 @@ Application Support location, dialog script and resident actions live in one
 build-time directory under .raven. There is no runtime override in Gauge itself:
 this harness only rewrites the fixture files between runs. Dialogs are answered
 by the build-time script, no global UI events are sent, and the login item and
-preferences are never touched. Checked (-o:none) and speed builds are both run.
+preferences are never touched. Checked (-o:none) builds are run; the release check adds speed builds.
 """
 import fcntl
 import os
@@ -21,7 +21,9 @@ import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
-MODES = (("checked", "none"), ("speed", "speed"))
+sys.path.append(str(ROOT / "scripts"))
+import check_modes  # noqa: E402
+MODES = check_modes.select(("checked", "none"), ("speed", "speed"))
 RUN_TIMEOUT = 90
 
 

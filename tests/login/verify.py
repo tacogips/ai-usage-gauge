@@ -9,6 +9,8 @@ import re
 import shutil
 import subprocess
 import sys
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 LOGS = ROOT / ".raven/login"
@@ -104,14 +106,14 @@ def main():
          env={**os.environ, "RAVEN_BUILD_ROOT": str(tlc / "build"), "TMPDIR": str(tlc / "tmp")})
     check_tlc_exhaustive(LOGS / "quint-tlc.log")
     trace = run / "login-trace.txt"
-    for mode in ("none", "speed"):
+    for mode in check_modes.modes():
         step(f"odin-test-{mode}", ["odin", "test", "odin/gauge_app/app", f"-o:{mode}", *ODIN,
                                    f"-define:LOGIN_TRACE={trace}", f"-define:ODIN_TEST_NAMES={TESTS}",
                                    "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", f"-out:{run}/login-{mode}"])
     trace_model(run, trace)
     step("quint-replay", ["quint", "test", str(run / "replay.qnt"), "--backend", "rust", "--match", "traceTest"])
-    # The app itself builds in both modes; nothing is run or installed.
-    for mode in ("none", "speed"):
+    # The app itself builds in every planned mode; nothing is run or installed.
+    for mode in check_modes.modes():
         step(f"odin-build-{mode}", ["odin", "build", "odin/gauge_app/app", f"-o:{mode}", *ODIN,
                                     f"-out:{run}/gauge-{mode}"])
     print("verify:login ok")

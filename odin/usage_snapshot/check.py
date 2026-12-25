@@ -5,7 +5,7 @@
 
 Run from the repository root. Every stage logs to a fresh
 `.raven/usage_snapshot.<random>/` directory and any failure fails the run:
-Lean proof audit -> Odin package tests (none, speed, bad-memory tracking)
+Lean proof audit -> Odin package tests (none; speed in the release check; bad-memory tracking)
 -> Quint check, directed *_run tests (rust backend), randomized safe run
 -> ITF trace replay through the production helpers (with a tampered-trace
 negative control) -> decision-table differential against an independent
@@ -22,6 +22,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 ROOT = Path.cwd()
 PKG = Path("odin/usage_snapshot")
@@ -650,8 +652,8 @@ def main():
     # 1. Lean proofs (design-stage Verified.lean, axiom audit inside raven).
     run("lean-prove", [raven, "lean", "prove", str(PKG / "proofs" / "Verified.lean")])
 
-    # 2. Native tests, both optimization modes.
-    for mode in ("none", "speed"):
+    # 2. Native tests, each planned mode.
+    for mode in check_modes.modes():
         run(f"odin-test-{mode}",
             [odin, "test", str(PKG), ATTR, *STRICT, f"-o:{mode}",
              f"-out:{SCRATCH}/test-{mode}"])
@@ -831,8 +833,12 @@ def main():
     # 6b. Benchmark matrix: cold/unchanged/append latency and peak owner
     # bytes at 1k/10k/cap events; every cell verifies totals inline.
     bench_bin = SCRATCH / "bench-bin"
-    run("build-bench", [odin, "build", str(PKG / "bench"), ATTR, "-o:speed", f"-out:{bench_bin}"])
-    run("bench", [str(bench_bin)])
+    # Its subject is optimized speed, so it belongs to the release check.
+    if check_modes.release():
+        run("build-bench", [odin, "build", str(PKG / "bench"), ATTR, f"-o:{check_modes.binary_mode()}", f"-out:{bench_bin}"])
+        run("bench", [str(bench_bin)])
+    else:
+        print("benchmark: release check only", flush=True)
 
     # 7. Dependency closure via deps.py (both package and consumer),
     # production-code audits, and test-symbol leak probe on the consumer
@@ -923,8 +929,8 @@ def main():
 
     # 8. Mutant controls (each must be killed): ticket guard removed,
     # inclusive-end boundary, and an equal-generation mark mutant that
-    # the replay driver must kill. Package-test mutants run in both
-    # -o:none and -o:speed; the restored tree passes afterwards.
+    # the replay driver must kill. Package-test mutants run in each planned
+    # mode; the restored tree passes.
     def run_mutant(name, rel_file, needle, replacement, modes, also_replay=False):
         mut_root = SCRATCH / name
         (mut_root / "odin").mkdir(parents=True, exist_ok=True)
@@ -955,10 +961,10 @@ def main():
 
     run_mutant("ticket-guard", "build.odin",
                "if !ticket_may_publish(owner.has_pending, owner.pending_serial, ticket.serial)",
-               "if false", ("none", "speed"))
+               "if false", check_modes.modes())
     run_mutant("inclusive-end", "view_helpers.odin",
                "return !W.instant_less(t, start) && W.instant_less(t, end)",
-               "return !W.instant_less(t, start) && !W.instant_less(end, t)", ("none", "speed"))
+               "return !W.instant_less(t, start) && !W.instant_less(end, t)", check_modes.modes())
     run_mutant("mark-equal", "types.odin",
                "if new_gen == mark_gen {\n\t\treturn equal_same_bounds\n\t}",
                "if new_gen == mark_gen {\n\t\treturn true\n\t}", ("none",), also_replay=True)

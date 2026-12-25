@@ -7,7 +7,7 @@ with `sh scripts/migration/start.sh --surface-only`. This does not certify
 the upstream resident implementation. Merge only after both reviews.
 
 The composition gate runs the production resident window test under Metal
-validation in debug and optimized builds, checks the child status, and
+validation in a debug build (and an optimized one in the release check), checks the child status, and
 requires one explicit success line and the single-test summary. The package
 also supplies the pure Lean and Quint decisions and their Odin replay.
 Use `mise exec -- python -B scripts/migration/verify.py dashboard_surface --strict`

@@ -18,6 +18,8 @@ import sys
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 MARKER = "SECRET-MARKER-7f3a"
 C = '{"codex":{"observedAt":"2024-01-01T00:00:00Z","windows":[{"kind":"fiveHour","usedPercent":27.5}]}}'
@@ -288,15 +290,15 @@ def mutation(logs: Path, run_dir: Path, odin: str, collection: str, attrs: str) 
 
 
 def gate(logs: Path, run_dir: Path, odin: str, collection: str, attrs: str, checked_bin: Path) -> list[str]:
-    """Build optimized and barrier binaries, run both modes, interruption and
+    """Build the barrier binary (plus optimized in the release check), run the cases, interruption and
     the mutant. Returns failure names (empty on success)."""
     failures: list[str] = []
     root = run_dir / "query-cases"
     root.mkdir(exist_ok=True)
-    fast_bin = run_dir / "gauge-speed"
+    fast_bins = [(run_dir / f"gauge-{m}", [f"-o:{m}"]) for m in check_modes.modes()[1:]]
     barrier_bin = run_dir / "gauge-barrier"
     builds = (
-        (fast_bin, ["-o:speed"]),
+        *fast_bins,
         (barrier_bin, ["-define:GAUGE_QUERY_BARRIER=true"]),
     )
     for out_bin, extra in builds:
@@ -311,8 +313,9 @@ def gate(logs: Path, run_dir: Path, odin: str, collection: str, attrs: str, chec
         failures += run_cases(logs, "checked", checked_bin, root)
     else:
         failures.append("query-checked-binary-missing")
-    if fast_bin.exists():
-        failures += run_cases(logs, "optimized", fast_bin, root)
+    for fast_bin, _ in fast_bins:
+        if fast_bin.exists():
+            failures += run_cases(logs, "optimized", fast_bin, root)
     if barrier_bin.exists() and checked_bin.exists():
         failures += interruption(logs, barrier_bin, checked_bin, root)
     failures += mutation(logs, run_dir, odin, collection, attrs)

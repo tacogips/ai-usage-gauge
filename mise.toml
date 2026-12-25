@@ -103,7 +103,7 @@ run = [
 ]
 
 [tasks."verify:login"]
-description = "Prove and test launch-at-login decisions with fakes only, then build the app in debug and speed modes"
+description = "Prove and test launch-at-login decisions with fakes only, then build the app (speed builds belong to the release check)"
 depends = ["build:port-raven"]
 shell = ".raven/raven builds run -- sh -e -c"
 run = 'python -B tests/login/verify.py "$RAVEN_RUN_DIR"'
@@ -169,7 +169,8 @@ grep -q 'log_at >= cache_at' "$m/$p/quota.odin"
 odin build "$m/$p/limits_replay" -vet -out:"$d/limits-mutant"
 if "$d/limits-mutant" "$d/limitsTieTest.itf.json" >"$d/limits-mutant.log" 2>&1; then cat "$d/limits-mutant.log"; exit 1; fi
 grep -q 'limits replay: winner mismatch at equal second' "$d/limits-mutant.log"
-for mode in none speed; do
+modes=$(python3 -B scripts/check_modes.py modes) || exit 2
+for mode in $modes; do
   odin test "$p" -o:"$mode" -vet -define:ODIN_TEST_NAMES=gauge_app.limits_offsets_follow_injected_rules,gauge_app.limits_reset_nanos_and_fallback,gauge_app.limits_future_log_rows_cold_and_incremental,gauge_app.limits_read_refusals,gauge_app.limits_allocation_failures,gauge_app.limits_stale_boundaries_and_ties -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits-$mode" >"$d/limits-$mode.log" 2>&1 || { cat "$d/limits-$mode.log"; exit 1; }
   cat "$d/limits-$mode.log"
   grep -Eq 'Finished 6 tests in' "$d/limits-$mode.log"
@@ -183,7 +184,7 @@ done
 '''
 
 [tasks."verify:onboarding"]
-description = "Check source setup: Lean commit proof, Quint model with Rust simulation and TLC, ITF replay, negative controls, and checked/speed Odin tests on synthetic macOS homes"
+description = "Check source setup: Lean commit proof, Quint model with Rust simulation and TLC, ITF replay, negative controls, and checked Odin tests (speed in the release check) on synthetic macOS homes"
 depends = ["build:port-raven"]
 shell = ".raven/raven builds run -- sh -e -c"
 run = '''
@@ -202,13 +203,14 @@ odin build "$p/replay" -vet -out:"$d/replay"
 "$d/replay" "$d/changeTest.itf.json" "$d/staleTest.itf.json" "$d/externalStaleTest.itf.json" "$d/duplicateTest.itf.json" "$d/failureTest.itf.json" "$d/cancelTest.itf.json"
 python -B tests/onboarding/mutants.py "$d" "$p/onboarding.qnt" "$d/replay"
 RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/onboarding.qnt" safe 100 50 12345
-for mode in none speed; do
+modes=$(python3 -B scripts/check_modes.py modes) || exit 2
+for mode in $modes; do
   odin test tests/onboarding -o:"$mode" -vet -custom-attribute:raven_checked,raven_wrap -define:ONBOARDING_ROOT="$d" -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/onboarding-$mode"
 done
 '''
 
 [tasks."verify:finder"]
-description = "Check the no-argument Finder launch: onboarding proofs and replay, source closure, explicit-read gating, Settings source control, and real accessory startup in isolated signed checked and speed fixture apps"
+description = "Check the no-argument Finder launch: onboarding proofs and replay, source closure, explicit-read gating, Settings source control, and real accessory startup in isolated signed checked fixture apps (speed too in the release check)"
 depends = ["verify:onboarding"]
 shell = ".raven/raven builds run -- sh -e -c"
 run = '''
@@ -221,7 +223,8 @@ for pkg in odin/gauge_app odin/gauge_app/onboarding; do
 done
 # The host reaches native dialogs only through Gekko and never imports replay or verification code.
 python -B "$deps" odin/gauge_app/app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --require vendor/gekko/dialogs --require odin/gauge_app/onboarding --forbid quint-odin --forbid vendor/raven/quint-odin --forbid odin/dashboard_scene/replay --forbid odin/gauge_app/replay
-for mode in none speed; do
+modes=$(python3 -B scripts/check_modes.py modes) || exit 2
+for mode in $modes; do
   odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.finder_page_cut_stays_on_utf8_boundaries,main.finder_parser_preserves_explicit_errors,main.finder_default_limits_path_never_authorizes_a_read,main.finder_sources_keyboard_and_pointer_routes,main.finder_explicit_session_has_no_source_control,main.finder_sources_request_refuses_while_refreshing,main.finder_stopping_turn_only_quits_once,main.finder_borrowed_descriptor_is_not_closed,main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/finder-host-$mode"
   odin test odin/resident_app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.sources_control_geometry_hit_and_gating,resident_app.sources_control_label_and_hint_are_present_only_when_available -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/finder-ui-$mode"
 done
@@ -265,8 +268,17 @@ test "$(cat "$d/state/dashboard-panels-v1")" = A234
 GAUGE_G2=paired "$d/restart"
 '''
 
+[tasks."verify:check-modes"]
+description = "Reject optimized builds in checks outside the release setting"
+run = ["python3 -B tests/check_modes/check.py", "python3 -B tests/check_modes/test_check.py"]
+
+[tasks."test:release"]
+description = "Run the whole suite with optimized builds added"
+env = { ODIN_CHECK_RELEASE = "1" }
+run = "mise run test"
+
 [tasks.test]
-depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries"]
+depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries", "verify:check-modes"]
 run = [
   "mise run verify:codex-quota",
   "mise run verify:dashboard-panels",
@@ -468,7 +480,8 @@ case "$resident_journeys" in *,resident_app.deferred_tray_proposal_survives_resi
 case "$host_journeys" in *,main.real_host_deferred_pie_proposal_reaches_app,*) ;; *,main.real_host_deferred_pie_proposal_reaches_app) ;; *) exit 1 ;; esac
 host_journeys=$(printf "%s" "$host_journeys" | sed "s/,main.real_host_deferred_pie_proposal_reaches_app//")
 odin test odin/resident_app -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap${resident_journeys} -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/grid"
-for mode in none speed; do
+modes=$(python3 -B scripts/check_modes.py modes) || exit 2
+for mode in $modes; do
   odin test odin/gauge_app/app -o:"$mode" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:USAGE_STATE_DIR="$d" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.real_host_deferred_pie_proposal_reaches_app -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/proposal-$mode" >"$d/proposal-$mode.log" 2>&1 || { cat "$d/proposal-$mode.log"; exit 1; }
   cat "$d/proposal-$mode.log"
   grep -Eq "Finished 1 test in" "$d/proposal-$mode.log"
@@ -532,7 +545,7 @@ grep -Eq "Finished [1-9][0-9]* tests? in" "$native_log"
 '''
 
 [tasks."verify:settings-persistence"]
-description = "Check committed settings: Lean, Quint, replay with mutations, checked and optimized Odin, and the real Settings window"
+description = "Check committed settings: Lean, Quint, replay with mutations, checked Odin (optimized in the release check), and the real Settings window"
 depends = ["build:port-raven"]
 run = '''
 set -eu
@@ -556,7 +569,8 @@ run_odin() {
   grep -Eq "Finished [1-9][0-9]* tests? in" "$log"
   printf 'PASSED %s log=%s\n' "$label" "$log"
 }
-for mode in none speed; do
+modes=$(python3 -B scripts/check_modes.py modes) || exit 2
+for mode in $modes; do
   # Pure record codec, restore precedence and replay with mutation controls.
   run_odin "codec-$mode" odin/gauge_app -o:"$mode" -define:ODIN_TEST_NAMES=gauge_app.prefs_roundtrip_and_exact_bytes,gauge_app.prefs_reject_malformed_as_a_unit,gauge_app.prefs_encode_rejects_invalid_settings,gauge_app.prefs_live_overlays_only_supplied_overrides,gauge_app.prefs_replay_matches_independent_oracle,gauge_app.prefs_replay_rejects_mutations,gauge_app.refresh_contract_storage
   # Host: bytes, relaunch, failed save, discard, CLI precedence, malformed and changed sources.

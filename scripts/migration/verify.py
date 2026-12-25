@@ -6,6 +6,8 @@ from pathlib import Path
 import subprocess
 import sys
 import tempfile
+sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import check_modes  # noqa: E402
 
 os.chdir(Path(__file__).resolve().parents[2])
 parser = argparse.ArgumentParser()
@@ -22,7 +24,7 @@ if args.strict:
     print(f"Verification log {log}", file=sys.stderr, flush=True)
 audit = [".raven/raven", "lean", "prove", path + "/proofs/Verified.lean"]
 commands = [audit]
-for mode in ("none", "speed"):
+for mode in check_modes.modes():
     commands.append(["odin", "test", path, "-vet", "-o:" + mode,
                      "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1",
                      "-out:" + str(evidence / mode)])
