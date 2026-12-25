@@ -240,4 +240,235 @@ theorem cursorLeft_fixed : cursorLeft 0 = 0 := by
 theorem cursorRight_fixed (last : Nat) : cursorRight last last = last := by
   unfold cursorRight; omega
 
+/-! ### Pointer vs keyboard focus ring visual stability -/
+
+structure RangeVisual where
+  selected      : Nat
+  keyboardFocus : Bool
+  hasFocus      : Bool
+  deriving DecidableEq
+
+def focusRingVisible (v : RangeVisual) : Bool :=
+  v.keyboardFocus && v.hasFocus
+
+def pointerClickRange (_ : RangeVisual) (idx : Nat) : RangeVisual :=
+  { selected := idx, keyboardFocus := false, hasFocus := true }
+
+def keyboardFocusRange (v : RangeVisual) : RangeVisual :=
+  { v with keyboardFocus := true, hasFocus := true }
+
+/-- A pointer click on any range button never displays the keyboard focus ring. -/
+theorem pointer_click_hides_focus_ring (v : RangeVisual) (idx : Nat) :
+    focusRingVisible (pointerClickRange v idx) = false := by
+  rfl
+
+/-- Double-clicking a range button is visually idempotent: selection and focus
+    ring visibility after two clicks match a single click. -/
+theorem pointer_double_click_range_idempotent (v : RangeVisual) (idx : Nat) :
+    pointerClickRange (pointerClickRange v idx) idx = pointerClickRange v idx := by
+  rfl
+
+/-- Keyboard navigation shows the focus ring on the focused range control. -/
+theorem keyboard_focus_shows_ring (v : RangeVisual) :
+    focusRingVisible (keyboardFocusRange v) = true := by
+  rfl
+
+/-! ### Resident zero-usage provider visibility and compact slots -/
+
+/-- Mirrors `provider_visible` in `state/reducer.odin`: `0` (All) is always
+    visible; in resident mode `p ∈ 1..n` is visible iff `empty p = false`. -/
+def providerVisible (resident : Bool) (n : Nat) (empty : Nat → Bool) (p : Nat) : Bool :=
+  if p = 0 then true
+  else if n < p then false
+  else if !resident then true
+  else !(empty p)
+
+/-- Mirrors `provider_visual_slot` in `state/reducer.odin`: counts visible
+    providers in `1..p` (1-based compact slot index). -/
+def visualSlot (resident : Bool) (n : Nat) (empty : Nat → Bool) : Nat → Nat
+  | 0 => 0
+  | k + 1 =>
+      visualSlot resident n empty k +
+        (if providerVisible resident n empty (k + 1) then 1 else 0)
+
+/-- `All` (index 0) is always visible regardless of mode or emptiness. -/
+theorem provider_all_always_visible (resident : Bool) (n : Nat) (empty : Nat → Bool) :
+    providerVisible resident n empty 0 = true := by
+  rfl
+
+/-- Out-of-range provider indices are never visible. -/
+theorem provider_oob_hidden (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    (p : Nat) (hp : n < p) :
+    providerVisible resident n empty p = false := by
+  unfold providerVisible
+  have h0 : p ≠ 0 := by omega
+  simp [h0, hp]
+
+/-- In resident mode, an empty provider `p > 0` is hidden. -/
+theorem resident_empty_provider_hidden (n : Nat) (empty : Nat → Bool)
+    (p : Nat) (hpos : 0 < p) (hle : p ≤ n) (he : empty p = true) :
+    providerVisible true n empty p = false := by
+  unfold providerVisible
+  have h0 : p ≠ 0 := by omega
+  have hnot : ¬ (n < p) := by omega
+  simp [h0, hnot, he]
+
+/-- Mirrors resident range-switch fallback in `select_filter`: if the selected
+    provider becomes hidden in the new range, reset to `0` (All). -/
+def fallbackProvider (resident : Bool) (n : Nat) (empty : Nat → Bool) (cur : Nat) : Nat :=
+  if providerVisible resident n empty cur then cur else 0
+
+/-- After a range switch, the active provider is always visible. -/
+theorem fallback_provider_always_visible (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    (cur : Nat) :
+    providerVisible resident n empty (fallbackProvider resident n empty cur) = true := by
+  unfold fallbackProvider
+  cases hv : providerVisible resident n empty cur with
+  | false => simp [provider_all_always_visible]
+  | true => simp [hv]
+
+/-- Mirrors `select_filter` for `.Provider`: clicking a hidden provider is inert. -/
+def selectProvider (resident : Bool) (n : Nat) (empty : Nat → Bool) (cur target : Nat) : Nat :=
+  if providerVisible resident n empty target then target else cur
+
+/-- Selecting a hidden provider never changes the current selection. -/
+theorem select_hidden_provider_inert (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    (cur target : Nat) (hh : providerVisible resident n empty target = false) :
+    selectProvider resident n empty cur target = cur := by
+  unfold selectProvider
+  simp [hh]
+
+/-- Compact visual slot never exceeds the provider index. -/
+theorem visualSlot_le (resident : Bool) (n : Nat) (empty : Nat → Bool) (p : Nat) :
+    visualSlot resident n empty p ≤ p := by
+  induction p with
+  | zero => simp [visualSlot]
+  | succ k ih =>
+    unfold visualSlot
+    cases providerVisible resident n empty (k + 1) <;> simp <;> omega
+
+/-- Compact visual slot is monotone. -/
+theorem visualSlot_mono (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    {a b : Nat} (h : a ≤ b) :
+    visualSlot resident n empty a ≤ visualSlot resident n empty b := by
+  induction b with
+  | zero =>
+    have : a = 0 := by omega
+    subst this; exact Nat.le_refl _
+  | succ k ih =>
+    by_cases heq : a = k + 1
+    · subst heq; exact Nat.le_refl _
+    · have hle : a ≤ k := by omega
+      have hk := ih hle
+      have hstep : visualSlot resident n empty (k + 1) =
+          visualSlot resident n empty k +
+            (if providerVisible resident n empty (k + 1) then 1 else 0) := rfl
+      rw [hstep]
+      cases providerVisible resident n empty (k + 1) <;> simp <;> omega
+
+/-- Any visible provider `q > p` receives a strictly larger compact visual slot
+    than `p`, so visible resident providers never collide in sidebar slots. -/
+theorem visualSlot_strict_mono_visible (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    {p q : Nat} (hlt : p < q) (hv : providerVisible resident n empty q = true) :
+    visualSlot resident n empty p < visualSlot resident n empty q := by
+  cases q with
+  | zero => omega
+  | succ k =>
+    have hle : p ≤ k := by omega
+    have hmono := visualSlot_mono resident n empty hle
+    have hstep : visualSlot resident n empty (k + 1) =
+        visualSlot resident n empty k +
+          (if providerVisible resident n empty (k + 1) then 1 else 0) := rfl
+    rw [hstep, hv]
+    simp
+    omega
+
+/-- Any visible provider `p > 0` receives a 1-based slot in `[1, p]`. -/
+theorem visualSlot_pos_of_visible (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    {p : Nat} (hpos : 0 < p) (hv : providerVisible resident n empty p = true) :
+    1 ≤ visualSlot resident n empty p ∧ visualSlot resident n empty p ≤ p := by
+  constructor
+  · have hlt := visualSlot_strict_mono_visible resident n empty (p := 0) (q := p) hpos hv
+    simp [visualSlot] at hlt
+    omega
+  · exact visualSlot_le resident n empty p
+
+/-- Mirrors the keyboard skip loop in `apply_key` (`reducer.odin:725-761`):
+    starting at `cur` and stepping modularly by `step` across `0..n`, returns the
+    first visible provider (falling back to `0` if fuel exhausts). -/
+def stepVisibleLoop (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    (step : Nat) : Nat → Nat → Nat
+  | 0, _ => 0
+  | fuel + 1, cur =>
+      if providerVisible resident n empty cur then cur
+      else stepVisibleLoop resident n empty step fuel ((cur + step) % (n + 1))
+
+/-- Keyboard navigation skipping hidden providers ALWAYS terminates at a visible
+    provider (at worst `All = 0`, which is always visible). -/
+theorem stepVisibleLoop_always_visible (resident : Bool) (n : Nat) (empty : Nat → Bool)
+    (step fuel cur : Nat) :
+    providerVisible resident n empty (stepVisibleLoop resident n empty step fuel cur) = true := by
+  induction fuel generalizing cur with
+  | zero => exact provider_all_always_visible resident n empty
+  | succ f ih =>
+    unfold stepVisibleLoop
+    cases hv : providerVisible resident n empty cur with
+    | true => simp [hv]
+    | false => simpa [hv] using ih ((cur + step) % (n + 1))
+
+/-! ### Sub-day chart X-axis tick clamping and alignment -/
+
+inductive TickAlign where
+  | left | center | right
+  deriving DecidableEq
+
+/-- Mirrors `compose_subday_chart` in `build.odin` (44 px tick cell centered at
+    `cx`, half-width 22, clamped to `[plotX, plotX + plotW - 44]`). -/
+def subdayTickBox (plotX plotW cx : Nat) : Nat × TickAlign :=
+  if cx < plotX + 22 then
+    (plotX, .left)
+  else if cx + 22 > plotX + plotW then
+    (plotX + plotW - 44, .right)
+  else
+    (cx - 22, .center)
+
+/-- At the left edge `cx = plotX` (e.g. `00:00`), the tick is pinned to `plotX`
+    with `.left` alignment. -/
+theorem subday_tick_left_edge_aligns_left (plotX plotW : Nat) :
+    subdayTickBox plotX plotW plotX = (plotX, .left) := by
+  unfold subdayTickBox
+  have h : plotX < plotX + 22 := by omega
+  simp [h]
+
+/-- Near the right edge (`cx + 22 > plotX + plotW`, `plotW ≥ 44`), the tick is
+    pinned to `plotX + plotW - 44` with `.right` alignment. -/
+theorem subday_tick_right_edge_aligns_right (plotX plotW cx : Nat)
+    (hw : 44 ≤ plotW) (hr : plotX + plotW < cx + 22) :
+    subdayTickBox plotX plotW cx = (plotX + plotW - 44, .right) := by
+  unfold subdayTickBox
+  have h1 : ¬ (cx < plotX + 22) := by omega
+  simp [h1, hr]
+
+/-- For interior ticks (`plotX + 22 ≤ cx` and `cx + 22 ≤ plotX + plotW`), the
+    tick stays centered at `cx - 22` with `.center` alignment. -/
+theorem subday_tick_interior_aligns_center (plotX plotW cx : Nat)
+    (hl : plotX + 22 ≤ cx) (hr : cx + 22 ≤ plotX + plotW) :
+    subdayTickBox plotX plotW cx = (cx - 22, .center) := by
+  unfold subdayTickBox
+  have h1 : ¬ (cx < plotX + 22) := by omega
+  have h2 : ¬ (cx + 22 > plotX + plotW) := by omega
+  simp [h1, h2]
+
+/-- Whenever the plot is at least 44 px wide, the clamped tick box
+    `[x, x + 44]` lies completely inside `[plotX, plotX + plotW]`. -/
+theorem subday_tick_within_plot (plotX plotW cx : Nat) (hw : 44 ≤ plotW) :
+    let x := (subdayTickBox plotX plotW cx).1
+    plotX ≤ x ∧ x + 44 ≤ plotX + plotW := by
+  unfold subdayTickBox
+  by_cases h1 : cx < plotX + 22
+  · simp [h1]; omega
+  · by_cases h2 : cx + 22 > plotX + plotW
+    · simp [h1, h2]; omega
+    · simp [h1, h2]; omega
+
 end DashboardScene

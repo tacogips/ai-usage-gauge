@@ -80,6 +80,20 @@ run = [
   "python -B scripts/migration/verify.py usage_snapshot --strict",
 ]
 
+[tasks."verify:period-nav"]
+description = "Check period navigation async race model with Quint Rust simulator and bounded TLC"
+depends = ["build:port-raven"]
+shell = ".raven/raven builds run -- sh -e -c"
+run = '''
+set -eu
+d="$RAVEN_RUN_DIR"
+root="$PWD"
+.raven/raven quint check odin/gauge_app/period_nav.qnt
+quint test odin/gauge_app/period_nav.qnt --backend rust --match 'Test$'
+quint run odin/gauge_app/period_nav.qnt --backend rust --invariant safe --max-samples 500 --max-steps 40 --seed 12345
+(cd "$d" && APALACHE_OUT_DIR="$d/apalache" quint verify "$root/odin/gauge_app/period_nav.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main period_nav_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+'''
+
 [tasks."verify:gauge-app"]
 description = "Verify the resident coordinator, dashboard lifecycle and stale refresh rejection"
 depends = ["build:port-raven"]
@@ -266,6 +280,7 @@ run = [
   "mise run verify:onboarding",
   "mise run verify:settings-clarity",
   "mise run verify:settings-persistence",
+  "mise run verify:period-nav",
   "python -B tests/test_lean_inventory.py",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",

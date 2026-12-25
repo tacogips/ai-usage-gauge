@@ -423,4 +423,78 @@ example : mapSpec [.row 1 true, .sep, .row 2 false, .row 3 false, .sep, .row 4 t
 /-- Boundary witness: filtered leading and trailing sections leave no separator. -/
 example : mapSpec [.row 1 false, .sep, .row 2 true, .sep, .row 3 false] = [.row 2] := by decide
 
+/-! ### Status bar primary (left-click) vs secondary (right-click / Control+click) dispatch -/
+
+/-- Outcome of clicking the native macOS status bar item. Mirrors
+    `is_secondary_click` / `imp_toggle_popover` in `vendor/gekko/status_item/popover.odin`
+    and `primary_action_id` binding in `odin/tray_host/mapping.odin`. -/
+inductive StatusClickOutcome where
+  | primaryAction
+  | togglePopover
+  | openMenu
+  deriving DecidableEq
+
+/-- Secondary click is either a right mouse button event or a Control-modified click. -/
+def isSecondaryClick (isRightMouse ctrlModifier : Bool) : Bool :=
+  isRightMouse || ctrlModifier
+
+/-- Dispatch decision for a status bar button click (mirrors `imp_toggle_popover`
+    in `vendor/gekko/status_item/popover.odin:360-374`):
+    - When `isSecondaryClick` is false and `primaryId ≠ 0`, fire `.primaryAction`
+      (open Dashboard) without opening the popover or menu, regardless of `popoverEnabled`.
+    - Otherwise, if `popoverEnabled = true`, toggle the popover.
+    - Otherwise (`popoverEnabled = false`, e.g. NSMenu fallback or `ODIN_TEST`), open the native menu. -/
+def statusClickDispatch (isRightMouse ctrlModifier popoverEnabled : Bool)
+    (primaryId : Nat) : StatusClickOutcome :=
+  if !isSecondaryClick isRightMouse ctrlModifier && primaryId ≠ 0 then .primaryAction
+  else if popoverEnabled then .togglePopover
+  else .openMenu
+
+/-- Ordinary left-click with a bound primary action always opens the Dashboard
+    and never opens the popover or menu. -/
+theorem left_click_dispatches_primary (popoverEnabled : Bool) (primaryId : Nat) (h : primaryId ≠ 0) :
+    statusClickDispatch false false popoverEnabled primaryId = .primaryAction := by
+  unfold statusClickDispatch isSecondaryClick
+  simp [h]
+
+/-- Right-click with popover enabled always toggles the popover, even when a
+    primary action is bound. -/
+theorem right_click_toggles_popover (ctrlModifier : Bool) (primaryId : Nat) :
+    statusClickDispatch true ctrlModifier true primaryId = .togglePopover := by
+  unfold statusClickDispatch isSecondaryClick
+  rfl
+
+/-- Control+left-click with popover enabled always toggles the popover. -/
+theorem ctrl_left_click_toggles_popover (primaryId : Nat) :
+    statusClickDispatch false true true primaryId = .togglePopover := by
+  unfold statusClickDispatch isSecondaryClick
+  rfl
+
+/-- When no primary action is bound (`primaryId = 0`), left-click falls back to
+    toggling the popover when popover mode is enabled. -/
+theorem unbound_primary_left_click_toggles_popover :
+    statusClickDispatch false false true 0 = .togglePopover := by
+  rfl
+
+/-- When popover mode is disabled (NSMenu fallback or `ODIN_TEST`), a secondary
+    click opens the native menu instead of leaving the user with no menu. -/
+theorem secondary_click_without_popover_opens_menu (primaryId : Nat) :
+    statusClickDispatch true false false primaryId = .openMenu := by
+  unfold statusClickDispatch isSecondaryClick
+  rfl
+
+/-- When popover mode is disabled and no primary action is bound (`ODIN_TEST`),
+    left-click opens the native menu. -/
+theorem unbound_left_click_without_popover_opens_menu :
+    statusClickDispatch false false false 0 = .openMenu := by
+  rfl
+
+/-- Binding `primary_action_id := numericId i` for an in-bounds `open_dashboard`
+    entry guarantees `primaryId ≠ 0` and exact `lookup` recovery of index `i`. -/
+theorem primary_id_nonzero_and_lookup (i n : Nat) (h : i < n) :
+    numericId i ≠ 0 ∧ lookup (numericId i) n = some i := by
+  constructor
+  · unfold numericId; omega
+  · exact lookup_numeric i n h
+
 end TrayHost

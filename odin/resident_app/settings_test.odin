@@ -4,6 +4,7 @@ package resident_app
 
 import "core:testing"
 import "core:fmt"
+import "core:strings"
 import win "gekko:window"
 import tm "../tray_model"
 import ds "../dashboard_scene"
@@ -57,6 +58,43 @@ settings_mailbox_overflow_is_visible :: proc(t: ^testing.T) {
 	testing.expect(t, !panel_enqueue_key(&mb, Panel_Key{kind = .Digit, digit = '2'}))
 	testing.expect(t, mb.panel_overflow)
 	testing.expect_value(t, int(mb.panel_key_count), PANEL_MAX_KEYS)
+}
+
+@(test)
+settings_input_caret_follows_editing_focus :: proc(t: ^testing.T) {
+	p := Settings_Panel{active = true, budget_blank = true, interval_len = 2}
+	copy(p.interval_text[:], "60")
+	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
+	for step in 0..<5 {
+		expected := ""
+		field := Panel_Target.Budget
+		switch step {
+		case 0:
+			expected = "|"
+		case 1:
+			p.budget_blank = false
+			p.budget_len = 5
+			copy(p.budget_text[:], "12.50")
+			expected = "12.50|"
+		case 2:
+			p.focus = .Interval
+			field, expected = .Interval, "60|"
+		case 3:
+			p.usage_focus = USAGE_TAB
+		case 4:
+			p.usage_focus = 0
+			p.active = false
+		}
+		labels, count := settings_labels(&p, 960, 720, &buf)
+		carets := 0
+		for label in labels[:count] {
+			if !strings.has_suffix(label.text, "|") {continue}
+			carets += 1
+			testing.expect_value(t, label.text, expected)
+			testing.expect_value(t, label.clip, panel_bounds(field, 960, 720))
+		}
+		testing.expect_value(t, carets, 1 if expected != "" else 0)
+	}
 }
 
 @(test)

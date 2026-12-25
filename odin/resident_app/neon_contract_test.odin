@@ -2,6 +2,7 @@
 #+build darwin
 package resident_app
 
+import "core:fmt"
 import "core:testing"
 import ui "gekko:ui"
 import ds "../dashboard_scene"
@@ -145,13 +146,14 @@ neon_retained_panel_bounded_text :: proc(t: ^testing.T) {
   a := content_attempt(t, &sc)
   if a == nil { continue }
   if !commit_settings_scene(a, 960, 720) { testing.expect(t, false); release_attempt(&sc); continue }
-  neon_expect_label(t, a, string(buf))
+  expected := fmt.tprintf("%s|", string(buf)) if field == 0 else string(buf)
+  neon_expect_label(t, a, expected)
   // Equal bounded values in both directions and with both lengths over capacity.
   n^ = 255
   neon_next_in = Input{panel_present = true, panel = p}
   do_next(&sc)
   testing.expect(t, !a.settings_dirty)
-  neon_expect_label(t, a, string(buf))
+  neon_expect_label(t, a, expected)
   do_next(&sc)
   testing.expect(t, !a.settings_dirty)
   n^ = u8(len(buf))
@@ -166,7 +168,8 @@ neon_retained_panel_bounded_text :: proc(t: ^testing.T) {
   neon_next_in.panel = p
   do_next(&sc)
   testing.expect(t, a.settings_dirty)
-  neon_expect_label(t, a, string(buf))
+  expected = fmt.tprintf("%s|", string(buf)) if field == 0 else string(buf)
+  neon_expect_label(t, a, expected)
   testing.expect(t, commit_settings_scene(a, 960, 720))
   // Bytes beyond a short declared length do not affect the retained value.
   n^ = 1

@@ -85,15 +85,29 @@ resident_no_full_fill_all_modes_and_inner_focus_stroke :: proc(t: ^testing.T) {
 	testing.expect_value(t, replace_source(&rs, fixture_input(f)), Error.None)
 	testing.expect_value(t, observe(&rs).mode, dst.Mode.Normal)
 	testing.expect(t, !has_full_fill(&rs), "Normal: no full-viewport decoration")
-	// Focus the selected range control (default range Days7 = Range 1)
-	// by clicking it: focus and selection land together, and the
-	// resident white inner stroke appears inside its C_BTN_ON fill.
+	// Pointer clicks (including double-clicks) on a range control must keep the
+	// clean selected style without flashing a keyboard focus ring.
 	rx, ry, rok := replay_point(&rs, dst.Target{.Range, 1, .Cost})
 	testing.expect(t, rok)
-	_, down_err := on_pointer(&rs, .Down, rx, ry)
-	_, up_err := on_pointer(&rs, .Up, rx, ry)
-	testing.expect_value(t, down_err, Error.None)
-	testing.expect_value(t, up_err, Error.None)
+	for _ in 0 ..< 2 {
+		_, down_err := on_pointer(&rs, .Down, rx, ry)
+		_, up_err := on_pointer(&rs, .Up, rx, ry)
+		testing.expect_value(t, down_err, Error.None)
+		testing.expect_value(t, up_err, Error.None)
+		click_strokes := 0
+		for cmd in view(&rs).commands {
+			if cmd.kind == .Target && inner_focus_edges(&rs, rect_of(cmd)) > 0 {
+				click_strokes += 1
+			}
+		}
+		testing.expect_value(t, click_strokes, 0)
+	}
+	// Keyboard navigation (Tab onto Range 1) activates the resident white inner
+	// focus stroke inside its selected fill.
+	_, tab1_err := on_key(&rs, dst.KEY_TAB, {}, false) // Range 1 -> Range 2
+	_, tab2_err := on_key(&rs, dst.KEY_TAB, {.Shift}, false) // Range 2 -> Range 1
+	testing.expect_value(t, tab1_err, Error.None)
+	testing.expect_value(t, tab2_err, Error.None)
 	st := observe(&rs).state
 	testing.expect_value(t, st.focus, dst.Focus{.Range, 1})
 	testing.expect_value(t, st.range, dst.Range.Days7)
@@ -139,8 +153,8 @@ resident_no_full_fill_all_modes_and_inner_focus_stroke :: proc(t: ^testing.T) {
 	testing.expect_value(t, replace_source(&os, fixture_input(f)), Error.None)
 	ox, oy, ook := replay_point(&os, dst.Target{.Range, 1, .Cost})
 	testing.expect(t, ook)
-	_, down_err = on_pointer(&os, .Down, ox, oy)
-	_, up_err = on_pointer(&os, .Up, ox, oy)
+	_, down_err := on_pointer(&os, .Down, ox, oy)
+	_, up_err := on_pointer(&os, .Up, ox, oy)
 	testing.expect_value(t, down_err, Error.None)
 	testing.expect_value(t, up_err, Error.None)
 	any_stroke := false
@@ -554,4 +568,47 @@ resident_granularity_yesterday_arrows_and_group_scroll_reset :: proc(t: ^testing
 	testing.expect(t, has_label(view(&s), "»"), "expand button visible when folded")
 	testing.expect_value(t, toggle_sidebar(&s), Error.None)
 	testing.expect(t, !observe(&s).state.sidebar_folded && has_label(view(&s), "Filters"), "Filters restored")
+}
+
+@(test)
+resident_hidden_providers_compact_layout_and_yesterday_preserve :: proc(t: ^testing.T) {
+	// Provider A has usage only on Mar 30 (yesterday), not Mar 31 (today).
+	// Provider B has usage on Mar 31 (today).
+	f := fixture_make(
+		fixture_row(day_instant(30, 10, 0), "A", "1.00", 100, 20, 0, 0, false, "m-a", {}),
+		fixture_row(day_instant(31, 10, 0), "B", "2.00", 200, 40, 0, 0, false, "m-b", {}),
+	)
+	defer fixture_destroy(&f)
+
+	s: Scene
+	testing.expect_value(t, init_resident(&s, 640, 720, 1, context.allocator), Error.None)
+	defer destroy(&s)
+	testing.expect_value(t, replace_source(&s, fixture_input(f)), Error.None)
+
+	// In Week mode, both A and B are visible; select A (index 1).
+	ok_sel, err_sel := select_provider(&s, "A")
+	testing.expect(t, ok_sel && err_sel == .None)
+	testing.expect_value(t, observe(&s).state.provider, i64(1))
+
+	// Clicking Yesterday calls select_range(.Today, preserve_provider = true):
+	// A must stay selected until the Yesterday source arrives (even though A is
+	// empty on Today).
+	testing.expect_value(t, select_range(&s, .Today, preserve_provider = true), Error.None)
+	testing.expect_value(t, observe(&s).state.provider, i64(1))
+
+	// Narrow layout (< 740) uses visible_provider_count (1 on Today: only B)
+	// rather than total catalog size (2), avoiding wasted vertical padding.
+	vis := dst.visible_provider_count(s.st, source_info(&s.src))
+	testing.expect_value(t, vis, i64(1))
+	l_vis, ok1 := dst.layout_compute(640, 720, vis, true)
+	l_all, ok2 := dst.layout_compute(640, 720, 2, true)
+	testing.expect(t, ok1 && ok2)
+	testing.expect(t, l_vis.content_h < l_all.content_h, "narrow resident layout compacts hidden provider height")
+
+	// Ordinary range switch to Today (preserve_provider = false) resets empty A -> All (0).
+	testing.expect_value(t, select_range(&s, .Days7), Error.None)
+	ok_sel2, err_sel2 := select_provider(&s, "A")
+	testing.expect(t, ok_sel2 && err_sel2 == .None)
+	testing.expect_value(t, select_range(&s, .Today), Error.None)
+	testing.expect_value(t, observe(&s).state.provider, i64(0))
 }

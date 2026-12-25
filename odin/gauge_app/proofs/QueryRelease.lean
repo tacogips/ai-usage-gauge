@@ -101,4 +101,102 @@ theorem pending_bit_blocks (r : Nat) (h : (r &&& (1 <<< 7)) ≠ 0) :
   rw [h2, h3] at h1
   exact h1
 
+-- Period navigation async race, explicit Cancel, stale Err, & Yesterday instant projection
+-- (mirrors `fill_ready`, `execute_effects`, and `app_next` in `odin/gauge_app/app/main.odin`).
+
+inductive ResOutcome where
+  | ok | err | canceled
+  deriving DecidableEq
+
+/-- Effective history lag projected by `fill_ready`: a current (`projHistory = 0`)
+    30-day projection covers `[today - 29, today]`, which contains Yesterday
+    (`today - 1`) in slot 29 for immediate single-day preview while the full
+    `history_days = 1` rescan runs in the background. -/
+def effectiveHistory (reqHistory projHistory : Nat) : Nat :=
+  if reqHistory == 1 && projHistory == 0 then 1 else projHistory
+
+/-- Mirrors `stale_period` in `app_next`: both `.ok` and `.err` completions whose
+    dispatched `jobHistory` does not match the current `reqHistory` are stale
+    unconditionally (regardless of whether `pending` is set). -/
+def isStalePeriod (outcome : ResOutcome) (reqHistory jobHistory : Nat) : Bool :=
+  (outcome == .ok || outcome == .err) && (jobHistory != reqHistory)
+
+/-- Mirrors the post-`Complete` redispatch rule in `app_next`: an explicit user
+    cancel (`userCanceled = true`) never triggers automatic redispatch; otherwise
+    a stale completion or internal `.canceled` with mismatched held projection
+    redispatches when idle and alive. -/
+def needPeriodSync (userCanceled outcomeCanceled hasProj : Bool)
+    (lastProjHistory reqHistory : Nat) : Bool :=
+  !userCanceled && outcomeCanceled && (!hasProj || lastProjHistory != reqHistory)
+
+def shouldRedispatchAfterStale (userCanceled stale needSync busy stopping quitting : Bool) : Bool :=
+  !userCanceled && (stale || needSync) && !busy && !stopping && !quitting
+
+/-- Instant Yesterday projection from a `history_days = 0` snapshot yields `1`. -/
+theorem effective_history_yesterday_instant :
+    effectiveHistory 1 0 = 1 := by
+  rfl
+
+/-- Yesterday (`today - 1`) is always inside the 30-day `[today - 29, today]`
+    window of a `history_days = 0` projection (for any ordinal `today ≥ 29`). -/
+theorem yesterday_single_day_in_zero_window (today : Nat) (h : 29 ≤ today) :
+    today - 29 ≤ today - 1 ∧ today - 1 ≤ today := by
+  omega
+
+/-- Current Today projection from a `history_days = 0` snapshot stays `0`. -/
+theorem effective_history_today_stays_zero :
+    effectiveHistory 0 0 = 0 := by
+  rfl
+
+/-- Any matching projection preserves its `history_days`. -/
+theorem effective_history_matching (h : Nat) :
+    effectiveHistory h h = h := by
+  unfold effectiveHistory
+  cases h <;> simp
+
+/-- Any `.ok` completion with mismatched `jobHistory ≠ reqHistory` is stale. -/
+theorem stale_ok_blocks_mismatch (req job : Nat) (h : job ≠ req) :
+    isStalePeriod .ok req job = true := by
+  unfold isStalePeriod
+  simp [h]
+
+/-- Any `.err` completion with mismatched `jobHistory ≠ reqHistory` is also stale
+    and cannot overwrite the current display with `.Error`. -/
+theorem stale_err_blocks_overwrite (req job : Nat) (h : job ≠ req) :
+    isStalePeriod .err req job = true := by
+  unfold isStalePeriod
+  simp [h]
+
+/-- Matching `.ok` or `.err` completions are never classified as stale. -/
+theorem matching_period_not_stale (outcome : ResOutcome) (h : Nat) :
+    isStalePeriod outcome h h = false := by
+  unfold isStalePeriod
+  cases outcome <;> simp
+
+/-- Explicit user Cancel Refresh NEVER triggers automatic redispatch. -/
+theorem user_cancel_never_redispatches (stale needSync busy stopping quitting : Bool) :
+    shouldRedispatchAfterStale true stale needSync busy stopping quitting = false := by
+  rfl
+
+/-- A stale completion when not user-canceled, idle, and alive always triggers
+    a redispatch so the UI never stalls on an outdated period. -/
+theorem stale_when_idle_redispatches (req job : Nat) (needSync : Bool) (h : job ≠ req) :
+    shouldRedispatchAfterStale false (isStalePeriod .ok req job) needSync false false false = true := by
+  unfold shouldRedispatchAfterStale
+  rw [stale_ok_blocks_mismatch req job h]
+  rfl
+
+/-- An internal `.canceled` completion when idle and alive whose held projection
+    does not match `reqHistory` always triggers a redispatch. -/
+theorem canceled_mismatch_redispatches (stale : Bool) (lastProj req : Nat) (h : lastProj ≠ req) :
+    shouldRedispatchAfterStale false stale (needPeriodSync false true true lastProj req) false false false = true := by
+  unfold shouldRedispatchAfterStale needPeriodSync
+  simp [h]
+
+/-- While stopping or quitting, stale completions never redispatch. -/
+theorem stale_never_redispatches_when_stopping (userCanceled stale needSync busy quitting : Bool) :
+    shouldRedispatchAfterStale userCanceled stale needSync busy true quitting = false := by
+  unfold shouldRedispatchAfterStale
+  simp
+
 end QueryRelease

@@ -288,7 +288,7 @@ days :: proc(s: State) -> i64 {
 // Maximum offsets for the committed mode (independent of the active flag).
 max_offsets :: proc(s: State, src: Source) -> (mx, my: i64) {
 	m := mode_of(s, src)
-	l, ok := layout_compute(s.vp.w, s.vp.h, src.providers, s.resident, s.subscriptions, s.order, m == .Empty, s.sidebar_folded, s.collapsed)
+	l, ok := layout_compute(s.vp.w, s.vp.h, visible_provider_count(s, src), s.resident, s.subscriptions, s.order, m == .Empty, s.sidebar_folded, s.collapsed)
 	if !ok || (m != .Normal && m != .Empty) {
 		return 0, 0
 	}
@@ -373,15 +373,51 @@ defaults :: proc(n: ^State, src: Source) {
 	n.away_from_end = false
 }
 
+// True when provider index `p` (0 = All, 1..providers = catalog entry) is
+// visible and selectable in the current range. Non-resident scenes keep
+// every provider visible; resident scenes hide zero-usage entries.
+provider_visible :: proc(s: State, src: Source, p: i64) -> bool {
+	if p == 0 { return true }
+	if p < 0 || p > src.providers { return false }
+	if !s.resident { return true }
+	idx := int(s.range) * int(src.providers + 1) + int(p)
+	return idx >= 0 && idx < len(src.empty) && !src.empty[idx]
+}
+
+// Number of providers laid out in the sidebar (visible entries in resident
+// mode; all catalog entries in non-resident mode).
+visible_provider_count :: proc(s: State, src: Source) -> i64 {
+	if !s.resident { return src.providers }
+	count: i64 = 0
+	for k in i64(1) ..= src.providers {
+		if provider_visible(s, src, k) {
+			count += 1
+		}
+	}
+	return count
+}
+
+// Compact visual slot index (1-based) for a visible resident provider.
+provider_visual_slot :: proc(s: State, src: Source, p: i64) -> i64 {
+	if p <= 0 || !s.resident { return p }
+	slot: i64 = 0
+	for k in i64(1) ..= p {
+		if provider_visible(s, src, k) {
+			slot += 1
+		}
+	}
+	return slot
+}
+
 @(private)
-focus_rect :: proc(l: Layout, n: State) -> (r: Rect_I, ok: bool) {
+focus_rect :: proc(l: Layout, n: State, src: Source) -> (r: Rect_I, ok: bool) {
 	switch n.focus.kind {
 	case .None:
 		return {}, false
 	case .Range:
 		return range_slot(l, n.focus.index), true
 	case .Provider:
-		return provider_slot(l, n.focus.index), true
+		return provider_slot(l, provider_visual_slot(n, src, n.focus.index)), true
 	case .Day:
 		return l.plot[0], true
 	}
@@ -391,11 +427,11 @@ focus_rect :: proc(l: Layout, n: State) -> (r: Rect_I, ok: bool) {
 // Smallest scroll that brings the focused item into the viewport.
 @(private)
 reveal :: proc(n: ^State, src: Source) {
-	l, ok := layout_compute(n.vp.w, n.vp.h, src.providers, n.resident, n.subscriptions, n.order, mode_of(n^,src) == .Empty, n.sidebar_folded, n.collapsed)
+	l, ok := layout_compute(n.vp.w, n.vp.h, visible_provider_count(n^, src), n.resident, n.subscriptions, n.order, mode_of(n^,src) == .Empty, n.sidebar_folded, n.collapsed)
 	if !ok {
 		return
 	}
-	r, has := focus_rect(l, n^)
+	r, has := focus_rect(l, n^, src)
 	if !has {
 		return
 	}
@@ -443,8 +479,14 @@ select_filter :: proc(n: ^State, src: Source, kind: Target_Kind, index: i64) {
 		n.focus = Focus{.Range, index}
 		if changed {
 			n.range = Range(index)
+			if n.resident && n.provider > 0 && !provider_visible(n^, src, n.provider) {
+				n.provider = 0
+			}
 		}
 	} else {
+		if !provider_visible(n^, src, index) {
+			return
+		}
 		changed = n.provider != index
 		n.focus = Focus{.Provider, index}
 		if changed {
@@ -687,10 +729,20 @@ apply_key :: proc(n: ^State, src: Source, act: Key_Action) -> (r: Result) {
 			cur = RANGES + src.providers + 1
 		}
 		next: i64
+		step_dir: i64 = 1 if act == .Tab else -1
 		if act == .Tab {
 			next = 0 if cur < 0 else (cur + 1) % total
 		} else {
 			next = total - 1 if cur < 0 else (cur - 1 + total) % total
+		}
+		if n.resident {
+			for _ in 0 ..< total {
+				if next >= RANGES && next < RANGES + src.providers + 1 && !provider_visible(n^, src, next - RANGES) {
+					next = (next + step_dir + total) % total
+					continue
+				}
+				break
+			}
 		}
 		switch {
 		case next < RANGES:
@@ -715,6 +767,10 @@ apply_key :: proc(n: ^State, src: Source, act: Key_Action) -> (r: Result) {
 				total := src.providers + 1
 				step: i64 = -1 if act == .Left else 1
 				next := (n.focus.index + step + total) % total
+				for _ in 0 ..< total {
+					if provider_visible(n^, src, next) { break }
+					next = (next + step + total) % total
+				}
 				select_filter(n, src, .Provider, next)
 				return
 			}
