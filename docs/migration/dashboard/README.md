@@ -2,6 +2,16 @@
 
 Updated: 25 December 2026 (Odin `main` at `f4f6436`).
 
+## Live macOS composited captures (frosted-glass translucency)
+
+Captured directly from the running macOS window over the desktop wallpaper (`screencapture -R`) so the native `NSVisualEffectView` backdrop blur, window chrome, and semi-transparent hover breakdown popup are visible as rendered on macOS:
+
+| Dashboard (Today · 15m · hover popup) | Settings (Budget & sources) | Settings (Menu bar) |
+|---|---|---|
+| ![Live translucent dashboard](live-dashboard.png) | ![Live translucent settings](live-settings.png) | ![Live translucent menu bar settings](live-settings-menu.png) |
+
+## Offscreen Metal regression comparison
+
 [Rust v0.9.2 dashboard](https://github.com/tacogips/ai-usage-gauge/blob/v0.9.2/design-docs/screenshots/dashboard.png) and [historical Codex selection](https://github.com/tacogips/ai-usage-gauge/blob/v0.9.2/design-docs/screenshots/remote-machine-validation/09-filter-agent-codex.png) are archived references with different data. No fresh Rust session was recorded.
 
 The two columns below show the earlier Odin resident scene (`56d7b9b`) side by side with the latest Odin build (`f4f6436`). Each run begins in Week, then sends pointer down and up to Today and Month, followed by selecting Codex. The fixture supplies six synthetic rows plus a daily budget. Each PNG retains the alpha channel from Gekko. The desktop blur and macOS window chrome are outside the captured layer.

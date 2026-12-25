@@ -2,9 +2,9 @@
 
 Native macOS menu-bar and Metal dashboard application (written in Odin + [Gekko](https://github.com/tacogips/gekko)) for tracking local AI coding usage, costs, budgets, and live provider rate-limit quotas across **Claude Code**, **Codex**, **Antigravity**, **Gemini**, **Kiro**, and **Muse**.
 
-| Dashboard (Week, stacked vendor-colored charts) | Settings (Budget & sources) | Settings (Menu bar) |
+| Dashboard (translucent macOS window & hover breakdown) | Settings (Budget & sources) | Settings (Menu bar) |
 |---|---|---|
-| ![Dashboard](docs/migration/dashboard/week.png) | ![Settings](docs/migration/dashboard/settings.png) | ![Menu bar settings](docs/migration/dashboard/settings-menu.png) |
+| ![Dashboard](docs/migration/dashboard/live-dashboard.png) | ![Settings](docs/migration/dashboard/live-settings.png) | ![Menu bar settings](docs/migration/dashboard/live-settings-menu.png) |
 
 See the [dashboard capture gallery](docs/migration/dashboard/README.md), [migration plan and status](docs/migration/README.md), [Rust parity design](docs/migration/rust-parity-design.md), and [Rust vs Odin release build analysis](docs/migration/rust-vs-odin-release-analysis.md) (`~2.1 MB` single binary, `19 MB` menu-only / `40.6 MB` dashboard RAM, `0.00%–0.20%` idle CPU).
 
