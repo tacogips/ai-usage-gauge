@@ -1,33 +1,42 @@
 # ai-usage-gauge
 
-See the [migration plan and evidence index](docs/migration/README.md) for feature coverage and remaining acceptance tests.
+Native macOS menu-bar and Metal dashboard application (written in Odin + [Gekko](https://github.com/tacogips/gekko)) for tracking local AI coding usage, costs, budgets, and live provider rate-limit quotas across **Claude Code**, **Codex**, **Antigravity**, **Gemini**, **Kiro**, and **Muse**.
 
-## Odin migration
+| Dashboard (Week, stacked vendor-colored charts) | Settings (Budget & sources) | Settings (Menu bar) |
+|---|---|---|
+| ![Dashboard](docs/migration/dashboard/week.png) | ![Settings](docs/migration/dashboard/settings.png) | ![Menu bar settings](docs/migration/dashboard/settings-menu.png) |
 
-The [design contract](odin/usage_windows/design.md) covers the first application
-package. The migration workflow is [`usage-windows`](.riela/workflows/usage-windows).
-Use a checkout with Git history to prepare the archived Rust sources for review.
-The application tests use the pinned Raven submodule.
+See the [dashboard capture gallery](docs/migration/dashboard/README.md), [migration plan and status](docs/migration/README.md), [Rust parity design](docs/migration/rust-parity-design.md), and [Rust vs Odin release build analysis](docs/migration/rust-vs-odin-release-analysis.md) (`~2.1 MB` single binary, `19 MB` menu-only / `40.6 MB` dashboard RAM, `0.00%–0.20%` idle CPU).
 
-The [local scanner](odin/usage_sources/design.md) reads explicitly selected
-Claude Code, Codex and Antigravity records. Run `mise run verify:usage-sources`
-to check incremental reads, file replacement, cancellation and replay.
-
-The [snapshot package](odin/usage_snapshot/design.md) combines scanner
-results and rates into an immutable usage report. Run
-`mise run verify:usage-snapshot` to check publication, pricing and replay.
-The resident app shows this report in the tray and dashboard.
-
-The native UI port uses [Gekko](https://github.com/tacogips/gekko).
-The [tray model](.riela/workflows/tray-model) owns usage text, icon pixels,
-menu selections and app commands. Gekko owns the macOS status item and
-native menu lifecycle. The [dashboard](.riela/workflows/dashboard-scene)
-maps usage aggregates to interactive Gekko scenes. These UI workflows are
-in progress. The Rust application remains available on the main branch.
+## Quick start (macOS)
 
 ```sh
 git submodule update --init --recursive
 mise install
+mise run build:gauge-bundle
+open .raven/Gauge.app
+```
+
+## Odin architecture
+
+The [design contract](odin/usage_windows/design.md) covers usage window arithmetic.
+The [local scanner](odin/usage_sources/design.md) incrementally reads Claude Code,
+Codex and Antigravity records with a binary directory cache (`usage-cache-v2.bin`),
+local timezone bucketing, and concurrent provider rate-limit polling.
+Run `mise run verify:usage-sources` to check incremental reads, file replacement,
+cancellation and replay.
+
+The [snapshot package](odin/usage_snapshot/design.md) combines scanner results,
+per-directory/effort/model/machine dimensions, and offline pricing into an immutable
+usage report. Run `mise run verify:usage-snapshot` to check publication, pricing and
+replay.
+
+The native UI uses [Gekko](https://github.com/tacogips/gekko):
+- **Menu bar & stay-open popover** (`odin/tray_model`, `odin/tray_host`): live quota icons/percentages, compact numeric credit rows, and a translucent stay-open popover so **Refresh** updates in place without dismissing the menu.
+- **Metal dashboard** (`odin/dashboard_scene`, `odin/dashboard_paint`, `odin/resident_app`): 5 grouping dimensions (**Agents**, **Models**, **Machines**, **Directories**, **Efforts**), multi-select filtering, `Today` / `Yest` / `Week` / `Month` ranges, `15m` / `1h` / `6h` / `Day` granularities, `‹ › »` view-range navigation, deterministic vendor-scoped colors (`chart-colors-v1.json` & `directory-names-v1.json`), semi-transparent hover breakdown popups, collapsible/reorderable panels, and persisted filter/view state.
+- **Settings & remote SSH** (`odin/gauge_app`): iPhone-style toggles for local sources + Kiro/Muse live polling, Daily/Weekly/Monthly/Custom Hours budget cycles, Clear cache, custom CLI paths, and async remote SSH sync.
+
+```sh
 mise run build:port-raven
 mise run port:reference
 riela workflow validate usage-windows --workflow-definition-dir .riela/workflows
@@ -202,11 +211,13 @@ Launch at login is separate. The system owns it; Gauge reads its status
 whenever Settings opens and changes it only when you toggle it. It is
 unavailable outside the bundled app and shows approval when macOS asks.
 
-Opening the app from Finder (no arguments) asks you to choose the usage log
-files to read, and optionally a rate limits file, then remembers only those
-paths in `~/Library/Application Support/Gauge`. Change them later in
-Settings, Budget & sources, Change Sources…; saving quits Gauge, so reopen
-it to refresh. Any arguments skip this and use the explicit options.
+Opening the app from Finder (no arguments) auto-detects installed local usage
+log roots (Claude Code, Codex, Antigravity) and presents a toggle-switch
+onboarding sheet with all detected sources enabled by default, saving preferences
+in `~/Library/Application Support/Gauge`. Change sources, Kiro/Muse live polling,
+budget cycle (Daily / Weekly / Monthly / Custom Hours), or clear the local cache
+at any time in **Settings → Budget & sources**. Any CLI arguments skip onboarding
+and use the explicit options.
 
 Use `--rate-limits FILE` for provider observations. Claude and Codex
 support five-hour, weekly and credit rows. Gemini and Muse support

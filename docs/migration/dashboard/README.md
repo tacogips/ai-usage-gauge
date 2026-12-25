@@ -1,32 +1,31 @@
-# Dashboard capture comparison
+# Dashboard & Settings Capture Reference
+
+Updated: 25 December 2026 (Odin `main` at `f4f6436`).
 
 [Rust v0.9.2 dashboard](https://github.com/tacogips/ai-usage-gauge/blob/v0.9.2/design-docs/screenshots/dashboard.png) and [historical Codex selection](https://github.com/tacogips/ai-usage-gauge/blob/v0.9.2/design-docs/screenshots/remote-machine-validation/09-filter-agent-codex.png) are archived references with different data. No fresh Rust session was recorded.
 
-The two columns below show the Odin resident scene before and after the layout change. Each run begins in Week, then sends pointer down and up to Today and Month. The fixture supplies six synthetic rows. The new version also accepts a daily budget. Each PNG retains the alpha channel from Gekko. The desktop blur and macOS window chrome are outside the captured layer.
+The two columns below show the earlier Odin resident scene (`56d7b9b`) side by side with the latest Odin build (`f4f6436`). Each run begins in Week, then sends pointer down and up to Today and Month, followed by selecting Codex. The fixture supplies six synthetic rows plus a daily budget. Each PNG retains the alpha channel from Gekko. The desktop blur and macOS window chrome are outside the captured layer.
 
-| Action | Odin at 56d7b9b | Odin with panels |
+| Action | Odin at 56d7b9b | Odin latest (`f4f6436`) |
 |---|---|---|
 | Open Week | ![Week before](before-week.png) | ![Week](week.png) |
 | Click Today | ![Today before](before-today.png) | ![Today](today.png) |
 | Click Month | ![Month before](before-month.png) | ![Month](month.png) |
 | Click Codex after Month | | ![Codex](codex.png) |
 
-## Translucency
+## Translucency & Theme
 
-AppKit draws the standard title bar and its close, minimize and zoom
-buttons. Gekko places the blurred view and Metal content below the title
-bar. The macOS status item uses NSStatusBar and NSMenu. These controls
-are outside the captured layer.
+AppKit draws the standard title bar and its close, minimize and zoom buttons. Gekko places the blurred view and Metal content below the title bar. The macOS status bar item opens a stay-open translucent popover (`NSVisualEffectView`) so Refresh updates live without closing the menu. These native layers are outside the captured Metal surface.
 
-The dashboard clear has 44% opacity. The panel fill has 48% opacity,
-so about 29% of the backing remains visible through the combined layers.
-Cards transmit about 20% and the chart field transmits about 17%.
-Text, controls and data bars retain full opacity. The macOS Reduce
-Transparency setting keeps the entire window opaque.
+The dashboard uses a pale-mint theme with recessed cards and bright mint CTA accents. The dashboard clear has 44% opacity and panel fills have 48% opacity (~29% backing transmission; cards ~20%, chart field ~17%). Text, controls, chart bars, and the semi-transparent hover breakdown popup (`72%` glass fill, offset `28 pt` from the bar) retain crisp legibility. The macOS Reduce Transparency setting keeps the entire window opaque.
 
-## Grouping
+## Grouping, Multi-Select & Colors
 
-Click the grouping control to cycle through agents, models and machines. Switching dimensions retains the date range and clears the previous selection. The click routing test runs separately from these captures.
+Use the `‹ … ›` arrows (or click the grouping control) to switch across all five dimensions: **Agents**, **Models**, **Machines**, **Directories**, and **Efforts**. Switching dimensions retains the date range and clears the previous selection.
+
+- **Multi-select filtering**: Clicking individual filter chips toggles them in/out simultaneously; `All` resets the selection, and the left filter sidebar can be collapsed (`‹`).
+- **Deterministic vendor-scoped colors**: Models, agents, directories, machines, and efforts derive stable colors from their vendor base hue so colors never shift when filters change. Custom per-model overrides are loaded from `chart-colors-v1.json`, and directory aliases from `directory-names-v1.json`.
+- **View-range & granularity controls**: Supports `Today`, `Yest` (Yesterday), `Week`, and `Month` ranges in local machine time, `15m`, `1h`, `6h`, and `Day` buckets, and `‹ › »` chart-header navigation icons to pan backward/forward or jump back to the latest window.
 
 | Select model-y | Select studio |
 |---|---|
@@ -40,11 +39,17 @@ Replacing the source resets the range to Week. Four synthetic providers exercise
 
 ## Settings
 
-The two drafts use production panel decorations and labels. These are fixed states. The pointer transition is tested separately in settings_pointer_shares_keyboard_draft.
+The Settings view has two tabs—**Budget & sources** and **Menu bar**—with iPhone-style mint toggle switches, recessed numeric inputs, rolling **Custom Hours** / Daily / Weekly / Monthly reset cycles, **Clear cache**, per-source data toggles (including **Kiro** and **Muse** live polling), and **Launch at login**. The captures below show fixed states; pointer/keyboard synchronization is tested separately in `settings_pointer_shares_keyboard_draft`.
 
-| Budget focus | Weekly cycle focus |
+| Budget & sources (Budget focus) | Budget & sources (Weekly cycle focus) |
 |---|---|
 | ![Settings](settings.png) | ![Weekly](settings-weekly.png) |
+
+### Menu bar tab
+
+Configure per-window visibility across **Expanded menu**, **Menu bar icon**, and **Value** (icon + percentage/credit text), with bulk `Show all` / `Hide all` toggles.
+
+![Menu bar settings](settings-menu.png)
 
 ## Reproduce on macOS
 
@@ -65,8 +70,6 @@ done
 echo "$out"
 ```
 
-Remaining differences include simultaneous filtering across dimensions, twelve-hour and yesterday ranges, verified session totals, reset dates, rearranging cards and the settings layout. Week and Month currently mean rolling seven and thirty UTC days.
-
 ## Five providers at the default window size
 
 The [offline view](offline.png) shows neutral rings with no budget or quota
@@ -75,7 +78,8 @@ Subscription Usage above Overview](five-moved.png). These 2x Metal captures
 use synthetic data. They exclude AppKit window chrome and desktop compositing.
 
 Run `mise run verify:dashboard-panels` to measure the six rings and replay
-panel operations. The short-window regression presses Overview at (450, 96),
+panel operations (including panel collapse and persistence across relaunches).
+The short-window regression presses Overview at (450, 96),
 drags to (450, 370), scrolls down 300 points and releases at the same screen
 point. The drop must move Overview below Subscription Usage. The test scrolls
 back and counts all five provider percentages inside the rings.

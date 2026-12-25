@@ -1,15 +1,18 @@
 # Gauge migration and acceptance plan
 
-The port is incomplete. At 2c424fd the tested packages include usage window
-arithmetic, tray projection and hosting, scene generation, painting and resident
-lifetime. Synthetic events can exercise these boundaries. A user still needs
-a distributable app that discovers and prices real records, refreshes on its
-own, and explains missing or stale values.
+**Status (25 December 2026, `f4f6436`)**: The native Odin + Gekko macOS app has
+reached feature parity with the archived Rust desktop application across local
+scanning, snapshot pricing, resident menu bar + stay-open translucent popover,
+interactive Metal dashboard, settings persistence, concurrent provider rate-limit
+polling, and async remote SSH sync. See:
+- [Dashboard & Settings capture gallery](dashboard/README.md) — refreshed Metal screenshots (`f4f6436`)
+- [Rust parity design](rust-parity-design.md) — completed parity wave (multi-select filters, custom model colors, directory labels, view/collapse persistence, remote SSH worker, `FoldPlan.lean` proof)
+- [Rust vs Odin release build analysis](rust-vs-odin-release-analysis.md) — binary/bundle size (`-84.8%` `.app` bundle) and runtime CPU/memory (`-70.7%` dashboard RAM, `-96.9%` idle CPU)
+- [macOS comparison](macos-comparison.md) — historical 19 December checks and 25 December closure notes
 
-See the [macOS comparison](macos-comparison.md) for observed dashboard totals,
-settings behavior and the remaining menu, icon and application checks, and the
-[Rust vs Odin release build analysis](rust-vs-odin-release-analysis.md) for
-binary/bundle size and runtime CPU/memory comparisons.
+Remaining items from the original plan are limited to optional packaging/distribution
+gates (sandboxed App Store build, optional headless HTTP/browser dashboard if still
+desired, and release signing/notarization).
 
 ## Evidence and decisions
 

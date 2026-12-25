@@ -119,3 +119,16 @@ The passing suite does not close the pending bundle interruption and
 publication review or demonstrate end-to-end identity for every scanner
 input. The comparison above covers generated menu pixels and synthetic
 desktop data. It does not measure production usage or final packaging.
+
+## Update, 25 December 2026 (`f4f6436`)
+
+All four areas listed under *Release checks still open* above have been implemented and verified on macOS in the current Odin + Gekko build:
+
+| Surface | Status at `f4f6436` |
+|---|---|
+| **Menu bar** | Replaced the static menu mask with a stay-open translucent popover (`NSVisualEffectView`), live concurrent rate-limit polling with atomic file replacement and instant change detection, per-window visibility toggles (Expanded menu / Menu bar icon / Value), compact numeric credit rows, and in-place Refresh. |
+| **Icons** | Packaged `.app` bundle uses `AppIcon.icns`, 1×/2× Retina coverage-smoothed status strip rendering, default weekly icon display, and independent per-vendor disable cascading when a data source is turned off. |
+| **Settings** | Full pointer + keyboard editing with iPhone-style toggle switches, `Budget & sources` + `Menu bar` tabs, Daily/Weekly/Monthly/Custom Hours rolling cycles, Clear cache, custom CLI paths, Kiro/Muse live-polling toggles, Launch at login, and persisted preferences. |
+| **Dashboard** | Local-timezone bucketing (`Today` / `Yest` / `Week` / `Month`, `15m` / `1h` / `6h` / `Day`), 5 grouping dimensions (`Agents`, `Models`, `Machines`, `Directories`, `Efforts`) with multi-select filtering, deterministic vendor-scoped model colors (`chart-colors-v1.json`), directory display aliases (`directory-names-v1.json`), chart-header `‹ › »` range navigation, semi-transparent hover breakdown tooltips, collapsible/reorderable panels with persistence, and Lean 4 / Quint proofs (`FilterPrefs`, `DashboardView`, `FoldPlan`, `remote_status`). |
+
+See [dashboard/README.md](dashboard/README.md) for the latest Metal captures and [rust-vs-odin-release-analysis.md](rust-vs-odin-release-analysis.md) for release size and runtime resource measurements.
