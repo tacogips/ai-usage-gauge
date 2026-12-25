@@ -7,6 +7,7 @@ import "core:encoding/json"
 import "core:fmt"
 import "core:mem"
 import "core:os"
+import "core:slice"
 import "core:strings"
 import "core:sync"
 import "core:unicode/utf8"
@@ -460,10 +461,15 @@ walk_jsonl_dir_cached :: proc(
 	if cd, found := &tree^[dir]; found && cd.mtime_sec == dm_sec && cd.mtime_nsec == dm_nsec {
 		emit_cached_dir_files(cd, min_mtime, hot_cutoff, machine, out, scratch)
 		complete := true
-		if depth > 0 {
-			for sub in cd.subdirs {
-				if !walk_jsonl_dir_cached(tree, tree_alloc, sub, src, depth - 1, min_mtime, hot_cutoff, stop, out, scratch, machine) {
-					complete = false
+		if depth > 0 && len(cd.subdirs) > 0 {
+			// Copy subdirs into scratch before recursing: child insertions can
+			// resize `tree^` and invalidate the `cd` map-bucket pointer.
+			subs, serr := slice.clone(cd.subdirs[:], scratch)
+			if serr == nil {
+				for sub in subs {
+					if !walk_jsonl_dir_cached(tree, tree_alloc, sub, src, depth - 1, min_mtime, hot_cutoff, stop, out, scratch, machine) {
+						complete = false
+					}
 				}
 			}
 		}
@@ -554,10 +560,15 @@ walk_jsonl_dir_cached :: proc(
 			append(out, Walk_File{path = cloned, machine = machine, source = src, key = cf.key})
 		}
 	}
-	if depth > 0 {
-		for sub in cd.subdirs {
-			if !walk_jsonl_dir_cached(tree, tree_alloc, sub, src, depth - 1, min_mtime, hot_cutoff, stop, out, scratch, machine) {
-				complete = false
+	if depth > 0 && len(cd.subdirs) > 0 {
+		// Copy subdirs into scratch before recursing: child insertions can
+		// resize `tree^` and invalidate `cd`.
+		subs, serr := slice.clone(cd.subdirs[:], scratch)
+		if serr == nil {
+			for sub in subs {
+				if !walk_jsonl_dir_cached(tree, tree_alloc, sub, src, depth - 1, min_mtime, hot_cutoff, stop, out, scratch, machine) {
+					complete = false
+				}
 			}
 		}
 	}

@@ -210,3 +210,42 @@ dir_cache_parallel_three_vendors_walk_and_parse :: proc(t: ^testing.T) {
 	ok2, handled2 := dir_cache_worker_scan(&dc, job, now_secs, 0, 0, nil, proj)
 	testing.expect(t, ok2 && handled2 && !dc.dirty)
 }
+
+@(test)
+dir_cache_many_subdirs_survives_map_resize :: proc(t: ^testing.T) {
+	tmp_home, err1 := os.make_directory_temp("", "gauge-resize-home-*", context.temp_allocator)
+	if !testing.expect(t, err1 == nil) { return }
+	defer _ = os.remove_all(tmp_home)
+
+	tmp_state, err2 := os.make_directory_temp("", "gauge-resize-state-*", context.temp_allocator)
+	if !testing.expect(t, err2 == nil) { return }
+	defer _ = os.remove_all(tmp_state)
+
+	// Create 48 nested project/session subdirs so `dc.dir_trees[0]` resizes
+	// multiple times while `walk_jsonl_dir_cached` is recursing.
+	now_secs := i64(1798156800)
+	line := `{"type":"assistant","timestamp":"2026-12-25T00:01:00Z","sessionId":"s1","requestId":"r1","message":{"role":"assistant","id":"m1","model":"claude-sonnet-4-5-20250929","usage":{"input_tokens":10,"output_tokens":5,"cache_creation_input_tokens":0,"cache_read_input_tokens":0}}}` + "\n"
+	for i in 0 ..< 48 {
+		sub := fmt.tprintf("%s/.claude/projects/proj-%02d/sess/subagents", tmp_home, i)
+		if !testing.expect(t, os.make_directory_all(sub) == nil) { return }
+		if !testing.expect(t, os.write_entire_file(fmt.tprintf("%s/a.jsonl", sub), transmute([]u8)line) == nil) { return }
+	}
+
+	dc: Dir_Cache
+	dir_cache_init(&dc, tmp_home, tmp_state, context.allocator)
+	defer dir_cache_destroy(&dc)
+
+	proj := new(gauge.Projection)
+	defer free(proj)
+	job := gauge.Job{id = 1, enabled_mask = gauge.SRC_CLAUDE_BIT, cycle = .Daily}
+	ok1, h1 := dir_cache_worker_scan(&dc, job, now_secs, 0, 0, nil, proj)
+	testing.expect(t, ok1 && h1 && proj.cell_count == 1)
+	testing.expect_value(t, proj.cells[0].input, u64(480))
+	testing.expect_value(t, proj.cells[0].output, u64(240))
+
+	// Second warm scan over all 48 cached subdirs.
+	dc.dirty = false
+	ok2, h2 := dir_cache_worker_scan(&dc, job, now_secs, 0, 0, nil, proj)
+	testing.expect(t, ok2 && h2 && !dc.dirty)
+	testing.expect_value(t, proj.cells[0].input, u64(480))
+}
