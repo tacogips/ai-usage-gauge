@@ -69,6 +69,22 @@ File_Entry :: struct {
 	has_quota: bool,
 	quota:     S.Codex_Quota,
 	buckets:   [dynamic]Cached_Bucket,
+	resume:    S.Codex_Resume,
+}
+
+Cached_Dir_File :: struct {
+	path:    string,
+	key:     File_Key,
+	source:  S.Source,
+	machine: u16,
+}
+
+Cached_Dir :: struct {
+	dir_key:    string,
+	mtime_sec:  i64,
+	mtime_nsec: i64,
+	subdirs:    [dynamic]string,
+	files:      [dynamic]Cached_Dir_File,
 }
 
 Dir_Label_Key :: struct {
@@ -98,6 +114,8 @@ Dir_Cache :: struct {
 	efforts:    [dynamic]string, // index 0 = ""
 	effort_idx: map[string]u16,
 	files:      map[u128]File_Entry, // keyed by (dev << 64) | ino
+	dir_trees:  [4]map[string]Cached_Dir, // 0=Claude, 1=Codex, 2=Antigravity, 3=Remote
+	alloc_lock: Locked_Alloc_State,
 	labels:     Dir_Labels,          // worker thread only
 	remote:     ^Remote_Worker,      // borrowed; nil = no remote sync
 }
@@ -114,6 +132,9 @@ dir_cache_init :: proc(dc: ^Dir_Cache, home, state_dir: string, a: mem.Allocator
 	dc.efforts.allocator = a
 	dc.effort_idx.allocator = a
 	dc.files.allocator = a
+	for i in 0 ..< len(dc.dir_trees) {
+		dc.dir_trees[i].allocator = a
+	}
 	append(&dc.dirs, "")
 	dc.dir_idx[""] = 0
 	append(&dc.efforts, "")
@@ -132,6 +153,7 @@ dir_cache_reset_entries :: proc(dc: ^Dir_Cache) {
 		delete(fe.buckets)
 	}
 	clear(&dc.files)
+	dir_tree_clear(dc)
 	for m in dc.models { delete(m, a) }
 	clear(&dc.models)
 	clear(&dc.model_idx)
@@ -162,6 +184,10 @@ dir_cache_destroy :: proc(dc: ^Dir_Cache) {
 		delete(fe.buckets)
 	}
 	delete(dc.files)
+	dir_tree_clear(dc)
+	for i in 0 ..< len(dc.dir_trees) {
+		delete(dc.dir_trees[i])
+	}
 	for m in dc.models {
 		delete(m, a)
 	}
@@ -602,25 +628,14 @@ dir_cache_worker_scan :: proc(
 		if len(remotes) > 0 { _ = remote_worker_request(dc.remote) }
 	}
 
-	// Walk all enabled vendor roots for files modified within lookback window.
+	// Walk all enabled local vendor roots concurrently (Claude, Codex,
+	// Antigravity in parallel), reusing unchanged directories from `dc.dir_trees`
+	// and only re-statting hot files modified within the last 24 hours.
 	min_mtime := (first_ord - 2) * SW.SECONDS_PER_DAY
+	hot_cutoff := now_secs - 24 * 3600
 	files: [dynamic]Walk_File
 	files.allocator = scratch
-	complete := true
-
-	if job.enabled_mask & gauge.SRC_CLAUDE_BIT != 0 {
-		if root, err := strings.concatenate({dc.home, "/.claude/projects"}, scratch); err == nil {
-			if !walk_jsonl_dir(root, .Claude, 4, min_mtime, stop, &files, scratch) { complete = false }
-		}
-	}
-	if job.enabled_mask & gauge.SRC_CODEX_BIT != 0 {
-		if root, err := strings.concatenate({dc.home, "/.codex/sessions"}, scratch); err == nil {
-			if !walk_jsonl_dir(root, .Codex, 4, min_mtime, stop, &files, scratch) { complete = false }
-		}
-	}
-	if job.enabled_mask & gauge.SRC_AGY_BIT != 0 {
-		if !walk_agy_dirs(dc.home, min_mtime, stop, &files, scratch) { complete = false }
-	}
+	complete := walk_local_vendors_parallel(dc, job.enabled_mask, min_mtime, hot_cutoff, stop, &files, scratch)
 
 	// Machines are identified by id; the display name is only packed. Index 0
 	// is this computer in both arrays.
@@ -636,11 +651,11 @@ dir_cache_worker_scan :: proc(
 		append(&machine_names, rm.name)
 		if job.enabled_mask & gauge.SRC_CLAUDE_BIT != 0 {
 			croot := fmt.aprintf("%s/remote-cache/%s/claude", dc.state_dir, rm.id, allocator = scratch)
-			if !walk_jsonl_dir(croot, .Claude, 4, min_mtime, stop, &files, scratch, index) { complete = false }
+			if !walk_jsonl_dir_cached(&dc.dir_trees[3], dc.allocator, croot, .Claude, 4, min_mtime, hot_cutoff, stop, &files, scratch, index) { complete = false }
 		}
 		if job.enabled_mask & gauge.SRC_CODEX_BIT != 0 {
 			xroot := fmt.aprintf("%s/remote-cache/%s/codex", dc.state_dir, rm.id, allocator = scratch)
-			if !walk_jsonl_dir(xroot, .Codex, 4, min_mtime, stop, &files, scratch, index) { complete = false }
+			if !walk_jsonl_dir_cached(&dc.dir_trees[3], dc.allocator, xroot, .Codex, 4, min_mtime, hot_cutoff, stop, &files, scratch, index) { complete = false }
 		}
 	}
 	if stop != nil && sync.atomic_load(stop) != 0 { return false, true }
@@ -658,40 +673,65 @@ dir_cache_worker_scan :: proc(
 	}
 	resize(&files, kept)
 
-	// Update cache for any new or modified file.
-	bmap: map[Bucket_Key]Cached_Bucket
-	bmap.allocator = scratch
+	// Collect new or modified files, then parse them (in parallel when >= 2)
+	// and merge deterministically into `dc.files`.
+	parse_jobs: [dynamic]Parse_Job
+	parse_jobs.allocator = scratch
 	for wf in files {
 		if stop != nil && sync.atomic_load(stop) != 0 { return false, true }
 		fid := file_id_of(wf.key.dev, wf.key.ino)
 		if existing, found := &dc.files[fid]; found && existing.key == wf.key {
 			continue
 		}
-		clear(&bmap)
-		ec := Emit_Ctx{dc = dc, buckets = &bmap, scratch = scratch}
-		quota: S.Codex_Quota
-		if !S.stream_scan_file(wf.path, wf.source, stop, &ec, on_stream_event, &quota, scratch) {
-			if stop != nil && sync.atomic_load(stop) != 0 { return false, true }
-			continue
-		}
-		fe := File_Entry{
-			key       = wf.key,
-			source    = u8(wf.source),
-			has_quota = quota.weekly.present || quota.five_hour.present,
-			quota     = quota,
-		}
-		fe.buckets.allocator = dc.allocator
-		if len(bmap) > 0 {
-			reserve(&fe.buckets, len(bmap))
-			for _, b in bmap {
-				append(&fe.buckets, b)
+		pj := Parse_Job{wf = wf, fid = fid}
+		if existing, found := &dc.files[fid]; found && wf.source == .Codex &&
+		   wf.key.size > existing.key.size && existing.resume.valid && existing.resume.offset > 0 && existing.resume.offset <= wf.key.size {
+			pj.can_resume = true
+			pj.resume = existing.resume
+			if existing.has_quota {
+				pj.has_quota = true
+				pj.quota = existing.quota
 			}
 		}
-		if old, exists := &dc.files[fid]; exists {
-			delete(old.buckets)
+		append(&parse_jobs, pj)
+	}
+	if len(parse_jobs) == 1 {
+		// Fast single-file path directly on the worker thread (zero thread spawn).
+		pj := &parse_jobs[0]
+		bmap: map[Bucket_Key]Cached_Bucket
+		bmap.allocator = scratch
+		if pj.can_resume {
+			if existing, found := &dc.files[pj.fid]; found {
+				for b in existing.buckets {
+					bmap[Bucket_Key{b.bucket_15m, b.source, b.model_id, b.dir_id, b.effort_id}] = b
+				}
+			}
 		}
-		dc.files[fid] = fe
-		dc.dirty = true
+		ec := Emit_Ctx{dc = dc, buckets = &bmap, scratch = scratch}
+		resume_ptr := &pj.resume if pj.wf.source == .Codex else nil
+		if S.stream_scan_file(pj.wf.path, pj.wf.source, stop, &ec, on_stream_event, &pj.quota, scratch, resume_ptr) {
+			fe := File_Entry{
+				key       = pj.wf.key,
+				source    = u8(pj.wf.source),
+				has_quota = pj.quota.weekly.present || pj.quota.five_hour.present,
+				quota     = pj.quota,
+				resume    = pj.resume,
+			}
+			fe.buckets.allocator = dc.allocator
+			if len(bmap) > 0 {
+				reserve(&fe.buckets, len(bmap))
+				for _, b in bmap { append(&fe.buckets, b) }
+			}
+			if old, exists := &dc.files[pj.fid]; exists { delete(old.buckets) }
+			dc.files[pj.fid] = fe
+			dc.dirty = true
+		} else if stop != nil && sync.atomic_load(stop) != 0 {
+			return false, true
+		}
+	} else if len(parse_jobs) >= 2 {
+		if !parse_and_merge_changed_files(dc, parse_jobs[:], stop, scratch) {
+			return false, true
+		}
 	}
 
 	if complete {

@@ -321,7 +321,9 @@ dir_cache_save :: proc(dc: ^Dir_Cache) {
 	_ = p.unlink(ctmp)
 	fd := p.open(ctmp, {.WRONLY, .CREAT, .EXCL, .NOFOLLOW, .CLOEXEC}, {.IRUSR, .IWUSR})
 	if fd < 0 { return }
-	ok := write_full(fd, buf[:]) && p.fsync(fd) == .OK
+	// Derived cache: atomic temp-file write + rename is crash-safe without
+	// blocking the worker thread on an APFS fsync every refresh.
+	ok := write_full(fd, buf[:])
 	closed := p.close(fd) == .OK
 	if ok && closed && p.rename(ctmp, cdst) == 0 {
 		dc.dirty = false
@@ -330,7 +332,7 @@ dir_cache_save :: proc(dc: ^Dir_Cache) {
 	}
 }
 
-// ---- Recursive Directory Walk -----------------------------------------------
+// ---- Fast POSIX Recursive Directory Walk + In-Memory Dir Tree Cache ---------
 
 @(private = "package")
 Walk_File :: struct {
@@ -340,80 +342,334 @@ Walk_File :: struct {
 	key:     File_Key,
 }
 
-// Returns false when the walk is incomplete: stopped, or a directory could not
-// be read for a reason other than not existing.
 @(private = "package")
-walk_jsonl_dir :: proc(
+cached_dir_destroy :: proc(cd: ^Cached_Dir, a: mem.Allocator) {
+	for s in cd.subdirs { delete(s, a) }
+	delete(cd.subdirs)
+	for f in cd.files { delete(f.path, a) }
+	delete(cd.files)
+	cd^ = {}
+}
+
+@(private = "package")
+dir_tree_clear :: proc(dc: ^Dir_Cache) {
+	a := dc.allocator
+	for i in 0 ..< len(dc.dir_trees) {
+		for _, &cd in dc.dir_trees[i] {
+			key := cd.dir_key
+			cached_dir_destroy(&cd, a)
+			if len(key) > 0 { delete(key, a) }
+		}
+		clear(&dc.dir_trees[i])
+	}
+}
+
+@(private = "file")
+join_cpath :: proc(buf: []u8, a, b: string) -> (cstring, string, bool) {
+	if len(a) + 1 + len(b) + 1 > len(buf) { return nil, "", false }
+	copy(buf[0:len(a)], a)
+	buf[len(a)] = '/'
+	copy(buf[len(a) + 1 : len(a) + 1 + len(b)], b)
+	buf[len(a) + 1 + len(b)] = 0
+	return cstring(raw_data(buf)), string(buf[:len(a) + 1 + len(b)]), true
+}
+
+@(private = "file")
+stat_regular_key :: proc(cpath: cstring) -> (File_Key, bool) {
+	st: p.stat_t
+	if p.lstat(cpath, &st) != .OK || !p.S_ISREG(st.st_mode) || st.st_size <= 0 {
+		return {}, false
+	}
+	return File_Key{
+		dev        = u64(st.st_dev),
+		ino        = u64(st.st_ino),
+		size       = i64(st.st_size),
+		mtime_sec  = i64(st.st_mtim.tv_sec),
+		mtime_nsec = i64(st.st_mtim.tv_nsec),
+	}, true
+}
+
+@(private = "file")
+emit_cached_dir_files :: proc(
+	cd: ^Cached_Dir,
+	min_mtime, hot_cutoff: i64,
+	machine: u16,
+	out: ^[dynamic]Walk_File,
+	scratch: mem.Allocator,
+) {
+	pbuf: [4096]u8
+	for &cf in cd.files {
+		if cf.key.mtime_sec < min_mtime { continue }
+		if cf.key.mtime_sec >= hot_cutoff && len(cf.path) + 1 <= len(pbuf) {
+			copy(pbuf[:len(cf.path)], cf.path)
+			pbuf[len(cf.path)] = 0
+			if fresh, ok := stat_regular_key(cstring(raw_data(pbuf[:]))); ok {
+				cf.key = fresh
+			} else {
+				continue
+			}
+		}
+		if cloned, err := strings.clone(cf.path, scratch); err == nil {
+			append(out, Walk_File{path = cloned, machine = machine, source = cf.source, key = cf.key})
+		}
+	}
+}
+
+// Fast POSIX opendir/readdir walk with in-memory directory mtime caching.
+// Unchanged directories skip readdir completely and only re-stat hot files
+// modified within [hot_cutoff, now].
+@(private = "package")
+walk_jsonl_dir_cached :: proc(
+	tree: ^map[string]Cached_Dir,
+	tree_alloc: mem.Allocator,
 	dir: string,
 	src: S.Source,
 	depth: int,
-	min_mtime: i64,
+	min_mtime, hot_cutoff: i64,
 	stop: ^u32,
 	out: ^[dynamic]Walk_File,
-	a: mem.Allocator,
+	scratch: mem.Allocator,
 	machine: u16 = 0,
 ) -> bool {
 	if depth < 0 { return true }
 	if stop != nil && sync.atomic_load(stop) != 0 { return false }
-	entries, err := os.read_all_directory_by_path(dir, a)
-	if err != nil { return err == .Not_Exist }
-	defer os.file_info_slice_delete(entries, a)
 
+	dbuf: [4096]u8
+	if len(dir) == 0 || len(dir) + 1 > len(dbuf) { return true }
+	copy(dbuf[:len(dir)], dir)
+	dbuf[len(dir)] = 0
+	cdir := cstring(raw_data(dbuf[:]))
+
+	dst_stat: p.stat_t
+	if p.lstat(cdir, &dst_stat) != .OK {
+		if p.get_errno() == .ENOENT {
+			if old, exists := &tree^[dir]; exists {
+				key := old.dir_key
+				cached_dir_destroy(old, tree_alloc)
+				delete_key(tree, dir)
+				if len(key) > 0 { delete(key, tree_alloc) }
+			}
+			return true
+		}
+		return false
+	}
+	if !p.S_ISDIR(dst_stat.st_mode) { return true }
+	dm_sec := i64(dst_stat.st_mtim.tv_sec)
+	dm_nsec := i64(dst_stat.st_mtim.tv_nsec)
+
+	if cd, found := &tree^[dir]; found && cd.mtime_sec == dm_sec && cd.mtime_nsec == dm_nsec {
+		emit_cached_dir_files(cd, min_mtime, hot_cutoff, machine, out, scratch)
+		complete := true
+		if depth > 0 {
+			for sub in cd.subdirs {
+				if !walk_jsonl_dir_cached(tree, tree_alloc, sub, src, depth - 1, min_mtime, hot_cutoff, stop, out, scratch, machine) {
+					complete = false
+				}
+			}
+		}
+		return complete
+	}
+
+	// Cache miss or directory mtime changed: read entries via POSIX opendir/readdir.
+	dp := p.opendir(cdir)
+	if dp == nil { return p.get_errno() == .ENOENT }
+
+	a := tree_alloc
+	fresh := Cached_Dir{mtime_sec = dm_sec, mtime_nsec = dm_nsec}
+	fresh.subdirs.allocator = a
+	fresh.files.allocator = a
+	pbuf: [4096]u8
 	complete := true
-	for fi in entries {
-		if stop != nil && sync.atomic_load(stop) != 0 { return false }
-		if len(fi.name) == 0 || (fi.name[0] == '.' && !(src == .Antigravity && fi.name == ".system_generated")) { continue }
-		if fi.type == .Directory {
+
+	for {
+		if stop != nil && sync.atomic_load(stop) != 0 {
+			_ = p.closedir(dp)
+			cached_dir_destroy(&fresh, a)
+			return false
+		}
+		ent := p.readdir(dp)
+		if ent == nil { break }
+		nlen := int(ent.d_namelen)
+		if nlen == 0 || nlen > len(ent.d_name) { continue }
+		name := string(ent.d_name[:nlen])
+		if name[0] == '.' { continue }
+
+		dtype := ent.d_type
+		if dtype == .DIR {
 			if depth > 0 {
-				if !walk_jsonl_dir(fi.fullpath, src, depth - 1, min_mtime, stop, out, a, machine) { complete = false }
+				if _, full, ok := join_cpath(pbuf[:], dir, name); ok {
+					if cloned, err := strings.clone(full, a); err == nil {
+						append(&fresh.subdirs, cloned)
+					}
+				}
 			}
 			continue
 		}
-		if fi.type != .Regular { continue }
-		if src == .Antigravity {
-			if fi.name != "transcript.jsonl" && fi.name != "transcript_full.jsonl" { continue }
-		} else {
-			if !strings.has_suffix(fi.name, ".jsonl") { continue }
-		}
-		cpath, cerr := strings.clone_to_cstring(fi.fullpath, a)
-		if cerr != nil { complete = false; continue }
+		if dtype != .REG && dtype != .UNKNOWN { continue }
+		if !strings.has_suffix(name, ".jsonl") { continue }
+		cpath, full, ok := join_cpath(pbuf[:], dir, name)
+		if !ok { continue }
 		st: p.stat_t
-		ok := p.lstat(cpath, &st) == .OK && p.S_ISREG(st.st_mode)
-		delete(cpath, a)
-		if !ok || st.st_size <= 0 { continue }
-		if i64(st.st_mtim.tv_sec) < min_mtime { continue }
-		cloned, perr := strings.clone(fi.fullpath, a)
-		if perr != nil { complete = false; continue }
-		append(out, Walk_File{
-			path    = cloned,
-			machine = machine,
-			source  = src,
-			key     = File_Key{
-				dev        = u64(st.st_dev),
-				ino        = u64(st.st_ino),
-				size       = i64(st.st_size),
-				mtime_sec  = i64(st.st_mtim.tv_sec),
-				mtime_nsec = i64(st.st_mtim.tv_nsec),
-			},
-		})
+		if p.lstat(cpath, &st) != .OK { continue }
+		if p.S_ISDIR(st.st_mode) {
+			if depth > 0 {
+				if cloned, err := strings.clone(full, a); err == nil {
+					append(&fresh.subdirs, cloned)
+				}
+			}
+			continue
+		}
+		if !p.S_ISREG(st.st_mode) || st.st_size <= 0 { continue }
+		fk := File_Key{
+			dev        = u64(st.st_dev),
+			ino        = u64(st.st_ino),
+			size       = i64(st.st_size),
+			mtime_sec  = i64(st.st_mtim.tv_sec),
+			mtime_nsec = i64(st.st_mtim.tv_nsec),
+		}
+		if cloned, err := strings.clone(full, a); err == nil {
+			append(&fresh.files, Cached_Dir_File{path = cloned, key = fk, source = src, machine = machine})
+		}
+	}
+	_ = p.closedir(dp)
+
+	if old, exists := &tree^[dir]; exists {
+		fresh.dir_key = old.dir_key
+		cached_dir_destroy(old, a)
+		old^ = fresh
+	} else {
+		if kclone, kerr := strings.clone(dir, a); kerr == nil {
+			fresh.dir_key = kclone
+			tree^[kclone] = fresh
+		} else {
+			cached_dir_destroy(&fresh, a)
+			return false
+		}
+	}
+
+	cd := &tree^[dir]
+	for cf in cd.files {
+		if cf.key.mtime_sec < min_mtime { continue }
+		if cloned, err := strings.clone(cf.path, scratch); err == nil {
+			append(out, Walk_File{path = cloned, machine = machine, source = src, key = cf.key})
+		}
+	}
+	if depth > 0 {
+		for sub in cd.subdirs {
+			if !walk_jsonl_dir_cached(tree, tree_alloc, sub, src, depth - 1, min_mtime, hot_cutoff, stop, out, scratch, machine) {
+				complete = false
+			}
+		}
 	}
 	return complete
 }
 
+// Direct Antigravity brain probe: iterates top-level <conv> directories once
+// and stats only <conv>/.system_generated/logs/transcript.jsonl (or
+// transcript_full.jsonl), skipping scratch/artifacts/steps subdirectories.
 @(private = "package")
-walk_agy_dirs :: proc(home: string, min_mtime: i64, stop: ^u32, out: ^[dynamic]Walk_File, a: mem.Allocator) -> bool {
+walk_agy_dirs_cached :: proc(
+	tree: ^map[string]Cached_Dir,
+	tree_alloc: mem.Allocator,
+	home: string,
+	min_mtime, hot_cutoff: i64,
+	stop: ^u32,
+	out: ^[dynamic]Walk_File,
+	scratch: mem.Allocator,
+) -> bool {
 	bases := [?]string{
 		"/.gemini/antigravity-cli/brain",
 		"/.gemini/antigravity/brain",
 		"/.antigravity/brain",
 	}
 	complete := true
+	dbuf: [4096]u8
+	pbuf: [4096]u8
+	a := tree_alloc
+
 	for rel in bases {
-		root, err := strings.concatenate({home, rel}, a)
+		if stop != nil && sync.atomic_load(stop) != 0 { return false }
+		root, err := strings.concatenate({home, rel}, scratch)
 		if err != nil { complete = false; continue }
-		// brain/<conv>/.system_generated/logs/transcript*.jsonl -> depth 3
-		if !walk_jsonl_dir(root, .Antigravity, 3, min_mtime, stop, out, a) { complete = false }
-		delete(root, a)
+		if len(root) + 1 > len(dbuf) { continue }
+		copy(dbuf[:len(root)], root)
+		dbuf[len(root)] = 0
+		croot := cstring(raw_data(dbuf[:]))
+
+		rst: p.stat_t
+		if p.lstat(croot, &rst) != .OK {
+			if p.get_errno() != .ENOENT { complete = false }
+			continue
+		}
+		if !p.S_ISDIR(rst.st_mode) { continue }
+		rm_sec := i64(rst.st_mtim.tv_sec)
+		rm_nsec := i64(rst.st_mtim.tv_nsec)
+
+		if cd, found := &tree^[root]; found && cd.mtime_sec == rm_sec && cd.mtime_nsec == rm_nsec {
+			emit_cached_dir_files(cd, min_mtime, hot_cutoff, 0, out, scratch)
+			continue
+		}
+
+		dp := p.opendir(croot)
+		if dp == nil {
+			if p.get_errno() != .ENOENT { complete = false }
+			continue
+		}
+		fresh := Cached_Dir{mtime_sec = rm_sec, mtime_nsec = rm_nsec}
+		fresh.files.allocator = a
+		for {
+			if stop != nil && sync.atomic_load(stop) != 0 {
+				_ = p.closedir(dp)
+				cached_dir_destroy(&fresh, a)
+				return false
+			}
+			ent := p.readdir(dp)
+			if ent == nil { break }
+			nlen := int(ent.d_namelen)
+			if nlen == 0 || nlen > len(ent.d_name) { continue }
+			name := string(ent.d_name[:nlen])
+			if name[0] == '.' { continue }
+			if ent.d_type != .DIR && ent.d_type != .UNKNOWN { continue }
+
+			for suffix in ([2]string{"/.system_generated/logs/transcript.jsonl", "/.system_generated/logs/transcript_full.jsonl"}) {
+				need := len(root) + 1 + len(name) + len(suffix) + 1
+				if need > len(pbuf) { continue }
+				pos := 0
+				copy(pbuf[pos:], root); pos += len(root)
+				pbuf[pos] = '/'; pos += 1
+				copy(pbuf[pos:], name); pos += len(name)
+				copy(pbuf[pos:], suffix); pos += len(suffix)
+				pbuf[pos] = 0
+				if fk, ok := stat_regular_key(cstring(raw_data(pbuf[:]))); ok {
+					if cloned, cerr := strings.clone(string(pbuf[:pos]), a); cerr == nil {
+						append(&fresh.files, Cached_Dir_File{path = cloned, key = fk, source = .Antigravity, machine = 0})
+					}
+					break
+				}
+			}
+		}
+		_ = p.closedir(dp)
+
+		if old, exists := &tree^[root]; exists {
+			fresh.dir_key = old.dir_key
+			cached_dir_destroy(old, a)
+			old^ = fresh
+		} else if kclone, kerr := strings.clone(root, a); kerr == nil {
+			fresh.dir_key = kclone
+			tree^[kclone] = fresh
+		} else {
+			cached_dir_destroy(&fresh, a)
+			complete = false
+			continue
+		}
+
+		cd := &tree^[root]
+		for cf in cd.files {
+			if cf.key.mtime_sec < min_mtime { continue }
+			if cloned, cerr := strings.clone(cf.path, scratch); cerr == nil {
+				append(out, Walk_File{path = cloned, machine = 0, source = .Antigravity, key = cf.key})
+			}
+		}
 	}
 	return complete
 }

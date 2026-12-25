@@ -28,6 +28,21 @@ Stream_Event :: struct {
 	cache_1h:       u64,
 }
 
+// In-memory resume cursor for append-only Codex JSONL files so active
+// multi-hundred-MB rollouts only parse newly appended tail bytes.
+Codex_Resume :: struct {
+	valid:      bool,
+	offset:     i64,
+	has_prev:   bool,
+	prev_total: [5]u64,
+	model_buf:  [128]u8,
+	model_len:  u8,
+	dir_buf:    [256]u8,
+	dir_len:    u16,
+	effort_buf: [32]u8,
+	effort_len: u8,
+}
+
 @(private = "file")
 stream_stopped :: proc(stop: ^u32) -> bool {
 	return stop != nil && sync.atomic_load(stop) != 0
@@ -82,6 +97,7 @@ stream_scan_file :: proc(
 	emit: proc(ctx: rawptr, ev: Stream_Event),
 	out_quota: ^Codex_Quota,
 	allocator: mem.Allocator,
+	resume: ^Codex_Resume = nil,
 ) -> bool {
 	cpath, cerr := strings.clone_to_cstring(path, allocator)
 	if cerr != nil { return false }
@@ -133,6 +149,25 @@ stream_scan_file :: proc(
 	defer if len(codex_effort) > 0 { delete(codex_effort, allocator) }
 	codex_has_prev := false
 	codex_prev_total: [5]u64
+	file_pos: i64 = 0
+	consumed_offset: i64 = 0
+	if source == .Codex && resume != nil && resume.valid && resume.offset > 0 {
+		if p.lseek(fd, p.off_t(resume.offset), .SET) == p.off_t(resume.offset) {
+			file_pos = resume.offset
+			consumed_offset = resume.offset
+			codex_has_prev = resume.has_prev
+			codex_prev_total = resume.prev_total
+			if resume.model_len > 0 {
+				if s, err := strings.clone(string(resume.model_buf[:resume.model_len]), allocator); err == nil { codex_model = s }
+			}
+			if resume.dir_len > 0 {
+				if s, err := strings.clone(string(resume.dir_buf[:resume.dir_len]), allocator); err == nil { codex_dir = s }
+			}
+			if resume.effort_len > 0 {
+				if s, err := strings.clone(string(resume.effort_buf[:resume.effort_len]), allocator); err == nil { codex_effort = s }
+			}
+		}
+	}
 
 	process_line :: proc(
 		line_bytes: []u8,
@@ -366,6 +401,7 @@ stream_scan_file :: proc(
 					clear(&line_buf)
 				}
 				pos = nl + 1
+				consumed_offset = file_pos + i64(pos)
 			} else {
 				if !skipping {
 					seg := chunk[pos:]
@@ -379,9 +415,25 @@ stream_scan_file :: proc(
 				break
 			}
 		}
+		file_pos += i64(n)
 	}
 	if !skipping && len(line_buf) > 0 && len(line_buf) <= STREAM_MAX_LINE {
 		process_line(line_buf[:], source, &scratch, &claude_dedup, &agy_dedup, &codex_model, &codex_dir, &codex_effort, &codex_has_prev, &codex_prev_total, out_quota, ctx, emit, allocator)
+	}
+	if source == .Codex && resume != nil {
+		resume.valid = true
+		resume.offset = consumed_offset
+		resume.has_prev = codex_has_prev
+		resume.prev_total = codex_prev_total
+		ml := min(len(codex_model), len(resume.model_buf))
+		if ml > 0 { copy(resume.model_buf[:ml], codex_model[:ml]) }
+		resume.model_len = u8(ml)
+		dl := min(len(codex_dir), len(resume.dir_buf))
+		if dl > 0 { copy(resume.dir_buf[:dl], codex_dir[:dl]) }
+		resume.dir_len = u16(dl)
+		el := min(len(codex_effort), len(resume.effort_buf))
+		if el > 0 { copy(resume.effort_buf[:el], codex_effort[:el]) }
+		resume.effort_len = u8(el)
 	}
 
 	// Flush deduplicated Claude & Antigravity records.
