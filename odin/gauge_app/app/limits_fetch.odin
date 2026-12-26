@@ -199,12 +199,18 @@ fetch_gemini_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mut
 	bin, found := find_executable_with_override(state_dir, "agy", a)
 	if !found { return {}, false }
 	defer delete(bin, a)
-	usage, exit_code, ran := run_cmd_bounded({bin, "usage", "--json"}, nil, 12_000, shutdown, mutex, a)
+	usage, exit_code, ran := run_cmd_bounded({bin, "usage", "--json"}, nil, 20_000, shutdown, mutex, a)
 	defer delete(usage, a)
 	if !ran { return {}, false }
-	if exit_code == 0 { return parse_gemini_usage(usage, now_secs, a) }
-	// Older CLI versions do not expose the usage subcommand.
-	data, rok := run_agy_pty(bin, 12_000, shutdown, mutex, a)
+	if exit_code == 0 {
+		if parsed, pok := parse_gemini_usage(usage, now_secs, a); pok {
+			return parsed, true
+		}
+		trimmed := strings.trim_left_space(string(usage))
+		if len(trimmed) > 0 && trimmed[0] == '{' { return {}, false }
+	}
+	// Older CLI versions do not expose the usage subcommand or emit non-JSON help.
+	data, rok := run_agy_pty(bin, 20_000, shutdown, mutex, a)
 	if !rok { return {}, false }
 	defer delete(data, a)
 	return parse_gemini_status(data, now_secs, a)
@@ -217,7 +223,7 @@ fetch_kiro_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mutex
 	defer delete(bin, a)
 	for try_v2 in ([2]bool{true, false}) {
 		argv := []string{bin, "chat", "--v2", "--no-interactive", "/usage"} if try_v2 else []string{bin, "chat", "--no-interactive", "/usage"}
-		out, rc, rok := run_cmd_bounded(argv, nil, 15_000, shutdown, mutex, a)
+		out, rc, rok := run_cmd_bounded(argv, nil, 30_000, shutdown, mutex, a)
 		if out != nil {
 			defer delete(out, a)
 			if rok && rc == 0 {
@@ -235,7 +241,7 @@ fetch_muse_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mutex
 	bin, found := find_executable_with_override(state_dir, "muse", a)
 	if !found { return {}, false }
 	defer delete(bin, a)
-	out, rc, rok := run_cmd_bounded([]string{bin, "usage", "--json"}, nil, 15_000, shutdown, mutex, a)
+	out, rc, rok := run_cmd_bounded([]string{bin, "usage", "--json"}, nil, 20_000, shutdown, mutex, a)
 	if out == nil { return {}, false }
 	defer delete(out, a)
 	if !rok || rc != 0 { return {}, false }

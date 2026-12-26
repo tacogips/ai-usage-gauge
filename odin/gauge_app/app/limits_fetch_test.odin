@@ -112,13 +112,19 @@ limits_fetch_parse_claude_codex_gemini_kiro_muse :: proc(t: ^testing.T) {
 		testing.expect(t, obs.windows[1].kind == "weekly" && obs.windows[1].remaining_percent > 54.9 && obs.windows[1].remaining_percent < 55.1)
 	}
 
-	// 4. Kiro /usage text (with ANSI codes)
+	// 4. Kiro /usage text (with ANSI codes and current header column order)
 	{
 		raw := "\x1b[32mEstimated Usage | 2026-12 | KIRO PRO+ | resets on 2027-01-01\x1b[0m\nCredits (17.34 of 1,928.0 covered in plan)\n"
 		obs, ok := parse_kiro_usage(raw, now, a)
 		defer fetch_observation_destroy(&obs, a)
 		testing.expect(t, ok && obs.valid && obs.plan_type == "KIRO PRO+" && obs.credits.present)
 		testing.expect(t, obs.credits.has_used && obs.credits.used == 17.34 && obs.credits.limit == 1928.0 && obs.credits.has_reset)
+
+		raw_v2 := "Estimated Usage | resets on 2027-01-01 | KIRO PRO+\nCredits (17.34 of 1928 covered in plan), 0.9%\n"
+		obs2, ok2 := parse_kiro_usage(raw_v2, now, a)
+		defer fetch_observation_destroy(&obs2, a)
+		testing.expect(t, ok2 && obs2.valid && obs2.plan_type == "KIRO PRO+" && obs2.credits.present)
+		testing.expect(t, obs2.credits.has_used && obs2.credits.used == 17.34 && obs2.credits.limit == 1928.0 && obs2.credits.has_reset)
 	}
 
 	// 5. Muse JSON (both allowance and server_sent_no_usage)
