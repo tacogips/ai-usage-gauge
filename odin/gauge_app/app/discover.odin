@@ -136,7 +136,7 @@ free_discovered :: proc(cands: ^[dynamic]Discovered_File, a: mem.Allocator) {
 }
 
 // Discover standard macOS usage logs and optional rate-limits.json under `home`.
-// Returns an owned gauge.Config when at least one valid regular log file is found.
+// An empty home starts with directory scanning and live quotas only.
 discover_local_config :: proc(home: string, state_dir: string, anchor: ^ob.Anchor, a: mem.Allocator) -> (cfg: gauge.Config, ok: bool) {
 	entries := make([dynamic]ob.Entry, 0, DISCOVER_MAX_PER_PROVIDER * 3, a)
 	defer {
@@ -179,7 +179,17 @@ discover_local_config :: proc(home: string, state_dir: string, anchor: ^ob.Ancho
 		append_top_recent(&cands, DISCOVER_MAX_PER_PROVIDER, &entries, a)
 	}
 
-	if len(entries) == 0 { return {}, false }
+	if len(entries) == 0 {
+		// No selected files to validate. The session already owns the state
+		// directory. Keep a separate copy for destroy_config.
+		owned_state, err := strings.clone(state_dir, a)
+		if err != nil { return {}, false }
+		return gauge.Config{
+			state_dir = owned_state,
+			refresh_secs = gauge.DEFAULT_REFRESH_SECS,
+			allocator = a,
+		}, true
+	}
 
 	// Optional rate-limits.json in standard locations.
 	limits := ""
@@ -203,6 +213,12 @@ discover_local_config :: proc(home: string, state_dir: string, anchor: ^ob.Ancho
 	built, berr, _ := ob.build_config(sel, state_dir, a)
 	if berr != .None { return {}, false }
 	return built, true
+}
+
+session_source_mask :: proc(cfg: ^gauge.Config, automatic: bool) -> u32 {
+	// Watch the standard roots so the first log can appear after launch.
+	if automatic && len(cfg.files) == 0 { return gauge.SRC_ALL_BITS }
+	return gauge.configured_mask(cfg)
 }
 
 // Weekly-only default menu bar icon/value mask (plus Budget):
@@ -243,8 +259,8 @@ disabled_fetch_chart_bits :: proc(fetch_disabled_mask: u32) -> u32 {
 
 // Production no-argument startup: reuse a saved sources-v1 selection if one
 // exists; otherwise auto-discover standard vendor logs on disk without
-// blocking modal file-picker dialogs. Falls back to ob.resolve if nothing is
-// discovered or if a saved record is damaged/unrecognized.
+// blocking modal file-picker dialogs. Falls back to ob.resolve on discovery failure
+// or if a saved record is damaged/unrecognized.
 resolve_or_discover :: proc(allocator: mem.Allocator, dlg: ob.Dialogs, env: ob.Env) -> ob.Result {
 	when FIXTURE_DIR != "" {
 		return ob.resolve(nil, allocator, dlg, env)

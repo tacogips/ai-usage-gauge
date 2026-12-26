@@ -1,3 +1,4 @@
+#+test
 #+build darwin
 package main
 
@@ -5,6 +6,66 @@ import "core:os"
 import "core:path/filepath"
 import "core:testing"
 import gauge ".."
+import tm "../../tray_model"
+
+@(test)
+limits_fetch_without_observation_file :: proc(t: ^testing.T) {
+	c := make_ctx(t)
+	defer free_ctx(c)
+	worker := &c.limits_worker
+	worker.ctx = c
+	now := i64(1_766_500_000)
+
+	testing.expect(t, !needs_limits_worker(c))
+	c.automatic = true
+	testing.expect_value(t, needs_limits_worker(c), FIXTURE_DIR == "")
+	testing.expect(t, !has_limits_file(c))
+	before := limits_read_cached(worker)
+	testing.expect(t, !before.valid)
+
+	updates: [5]Fetch_Observation
+	updates[0] = {valid = true, observed_secs = now, windows = {0 = {"weekly", 604800, 22.5, 77.5, false, 0}}, window_count = 1}
+	testing.expect(t, merge_live_limits(&worker.live_obs, &updates, c.allocator))
+	publish_fetched_now(worker)
+	first, got := limits_worker_take(worker)
+	testing.expect(t, got && first.observed_present[0])
+
+	updates = {}
+	updates[1] = {valid = true, observed_secs = now + 1, windows = {0 = {"weekly", 604800, 76, 24, false, 0}}, window_count = 1}
+	testing.expect(t, merge_live_limits(&worker.live_obs, &updates, c.allocator))
+	publish_fetched_now(worker)
+	second, got_second := limits_worker_take(worker)
+	testing.expect(t, got_second && second.observed_present[1])
+	testing.expect_value(t, second.observed_at[0], now)
+	providers: [5]tm.Provider
+	project_limits(&second, now + 1, &providers)
+	testing.expect(t, providers[0].weekly.used.present && providers[1].weekly.used.present)
+	testing.expect_value(t, providers[0].weekly.used.value, 22.5)
+	testing.expect_value(t, providers[1].weekly.used.value, 76.0)
+	testing.expect(t, !providers[2].weekly.used.present)
+}
+
+@(test)
+limits_fetch_parse_agy_usage_command :: proc(t: ^testing.T) {
+	response :: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[
+		{"buckets":[{"id":"3p-weekly","remaining_fraction":1}]},
+		{"buckets":[{"id":"gemini-weekly","remaining_fraction":0.875,"reset_time":"2026-12-27T22:40:02Z"},
+		            {"id":"gemini-5h","remaining_fraction":0.75,"reset_in_seconds":3600}]}
+	]}}}`
+	now :: i64(1_766_500_000)
+	obs, ok := parse_gemini_usage(transmute([]u8)string(response), now, context.allocator)
+	if !testing.expect(t, ok && obs.valid && obs.window_count == 2) { return }
+	testing.expect_value(t, obs.windows[0].kind, "weekly")
+	testing.expect_value(t, obs.windows[0].used_percent, 12.5)
+	testing.expect(t, obs.windows[0].has_reset)
+	testing.expect_value(t, obs.windows[1].kind, "fiveHour")
+	testing.expect_value(t, obs.windows[1].used_percent, 25.0)
+	testing.expect_value(t, obs.windows[1].reset_secs, now + 3600)
+
+	other_only :: `{"status":"SUCCESS","command":{"name":"usage","data":{"groups":[{"buckets":[{"id":"3p-5h","remaining_fraction":1}]}]}}}`
+	_, found := parse_gemini_usage(transmute([]u8)string(other_only), now, context.allocator)
+	testing.expect(t, !found)
+}
 
 @(test)
 limits_fetch_parse_claude_codex_gemini_kiro_muse :: proc(t: ^testing.T) {

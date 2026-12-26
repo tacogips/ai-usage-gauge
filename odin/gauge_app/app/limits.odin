@@ -139,6 +139,10 @@ has_limits_file :: proc(c: ^Ctx) -> bool {
 	return c != nil && c.cfg.limits_explicit && c.cfg.rate_limits != ""
 }
 
+needs_limits_worker :: proc(c: ^Ctx) -> bool {
+	return has_limits_file(c) || (c.automatic && FIXTURE_DIR == "")
+}
+
 Limits_Stat :: struct {
 	valid:      bool,
 	dev:        p.dev_t,
@@ -198,7 +202,7 @@ limits_read_cached :: proc(lw: ^Limits_Worker) -> (res: Limits_Result) {
 	if !has_limits_file(c) {
 		lw.cache_stat = {}
 		lw.cache_obs = {}
-		return
+		return lw.live_obs
 	}
 	if !approve_limits(c, c.cfg.rate_limits, c.allocator) {
 		lw.cache_stat = {}
@@ -264,6 +268,7 @@ Limits_Worker :: struct {
 	unauthorized_mask: u32,
 	cache_stat: Limits_Stat,
 	cache_obs:  Limits_Result,
+	live_obs:   Limits_Result, // worker-owned observations when no file was configured
 	fetch:      Limits_Fetch_State,
 	ctx:        ^Ctx,
 }

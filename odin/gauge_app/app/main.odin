@@ -315,11 +315,11 @@ apply_intent :: proc(c: ^Ctx, intent: tm.Intent, v: ra.View = {}) {
 	}
 	switch intent.kind {
 	case .Refresh:
-		if has_limits_file(c) { limits_worker_request(&c.limits_worker, true) }
+		limits_worker_request(&c.limits_worker, true)
 		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case .ClearRefreshOverride:
 		gauge.rearm_deadline(s, now_mono_secs())
-		if has_limits_file(c) { limits_worker_request(&c.limits_worker, true) }
+		limits_worker_request(&c.limits_worker, true)
 		_ = do_step(c, gauge.Event{kind = .Refresh})
 	case .OpenSettings:
         c.interaction_epoch += 1
@@ -702,7 +702,7 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 	// Banks via defer (N3): every early return after the first
 	// build_snapshot frees them; bank_free is idempotent.
 	defer free_banks(ctx)
-	ctx.configured_mask = gauge.configured_mask(&ctx.cfg)
+	ctx.configured_mask = session_source_mask(&ctx.cfg, ctx.automatic)
 
 	ctx.overrides = {
 		has_refresh = cfg.has_refresh, refresh_secs = cfg.refresh_secs,
@@ -772,7 +772,7 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		fmt.eprintfln("gauge: worker start failed")
 		return 1
 	}
-	if has_limits_file(ctx) {
+	if needs_limits_worker(ctx) {
 		if !limits_worker_start(ctx) {
 			fmt.eprintfln("gauge: limits reader start failed")
 			return 1

@@ -3,9 +3,8 @@ package main
 
 // Live rate-limit fetchers matching the Rust RateLimitUsageService behavior
 // (claude, codex, gemini/agy, kiro-cli, muse). Runs only in automatic resident
-// mode on the existing Limits_Worker thread, writes atomically to
-// ~/.local/ai-usage-gauge/rate-limits.json, and passes secrets only over stdin
-// pipes (never in argv).
+// mode on the Limits_Worker thread, updates a configured file or keeps
+// observations in memory, and passes secrets over stdin pipes.
 
 import "core:encoding/json"
 import "core:fmt"
@@ -25,6 +24,7 @@ FETCH_MIN_MANUAL_SECS   :: i64(60)
 FETCH_MAX_BACKOFF_SECS  :: i64(1800)
 FETCH_MAX_OUT_BYTES     :: 128 * 1024
 FETCH_MAX_RETRIES       :: 2
+LIMIT_PROVIDER_KEYS     :: [5]string{"claude", "codex", "gemini", "kiro", "muse"}
 
 Fetch_Window :: struct {
 	kind:              string, // "fiveHour" or "weekly"
@@ -199,6 +199,11 @@ fetch_gemini_live :: proc(state_dir: string, now_secs: i64, shutdown: ^bool, mut
 	bin, found := find_executable_with_override(state_dir, "agy", a)
 	if !found { return {}, false }
 	defer delete(bin, a)
+	usage, exit_code, ran := run_cmd_bounded({bin, "usage", "--json"}, nil, 12_000, shutdown, mutex, a)
+	defer delete(usage, a)
+	if !ran { return {}, false }
+	if exit_code == 0 { return parse_gemini_usage(usage, now_secs, a) }
+	// Older CLI versions do not expose the usage subcommand.
 	data, rok := run_agy_pty(bin, 12_000, shutdown, mutex, a)
 	if !rok { return {}, false }
 	defer delete(data, a)
@@ -325,8 +330,6 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 	}
 	if !any_update || len(path) == 0 { return false }
 
-	keys := [5]string{"claude", "codex", "gemini", "kiro", "muse"}
-
 	// Ensure parent directory exists (0700).
 	if slash := strings.last_index_byte(path, '/'); slash > 0 {
 		dir := path[:slash]
@@ -345,7 +348,7 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 		if old_val, perr := json.parse(old_bytes, .JSON, false, a); perr == .None {
 			defer json.destroy_value(old_val, a)
 			if obj, is_obj := old_val.(json.Object); is_obj {
-				for k, i in keys {
+				for k, i in LIMIT_PROVIDER_KEYS {
 					if updates[i].valid { continue }
 					if pv, exists := obj[k]; exists && !json_is_null(pv) {
 						if enc, merr := json.marshal(pv, {}, a); merr == nil {
@@ -366,7 +369,7 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 	defer strings.builder_destroy(&b)
 	strings.write_byte(&b, '{')
 	first := true
-	for k, i in keys {
+	for k, i in LIMIT_PROVIDER_KEYS {
 		if updates[i].valid {
 			if !first { strings.write_byte(&b, ',') }
 			first = false
@@ -449,8 +452,38 @@ upsert_rate_limits_file :: proc(path: string, updates: ^[5]Fetch_Observation, a:
 
 // ---- Periodic live refresh called from Limits_Worker -----------------------
 
-// Publish a freshly written rate-limits.json immediately to the Limits_Worker
-// mailbox so the UI updates as soon as fast HTTP providers (Claude/Codex) finish.
+// Normalize live observations through the same parser as configured files.
+// Providers without an update keep their previous observation and timestamp.
+merge_live_limits :: proc(cache: ^Limits_Result, updates: ^[5]Fetch_Observation, a: mem.Allocator) -> bool {
+	b: strings.Builder
+	if _, err := strings.builder_init_len_cap(&b, 0, 2048, a); err != nil { return false }
+	defer strings.builder_destroy(&b)
+	strings.write_byte(&b, '{')
+	first := true
+	for key, i in LIMIT_PROVIDER_KEYS {
+		if !updates[i].valid { continue }
+		if !first { strings.write_byte(&b, ',') }
+		first = false
+		write_json_escaped(&b, key)
+		strings.write_byte(&b, ':')
+		serialize_observation(&b, &updates[i])
+	}
+	strings.write_byte(&b, '}')
+	fresh: Limits_Result
+	if !gauge.parse_limit_cache(transmute([]u8)strings.to_string(b), &fresh, a) { return false }
+	merged := false
+	for present, i in fresh.observed_present {
+		if !present { continue }
+		cache.observed_present[i] = true
+		cache.observed_at[i] = fresh.observed_at[i]
+		cache.providers[i] = fresh.providers[i]
+		merged = true
+	}
+	cache.valid ||= merged
+	return merged
+}
+
+// Publish refreshed observations immediately to the UI mailbox.
 @(private = "package")
 publish_fetched_now :: proc(lw: ^Limits_Worker) {
 	fresh := limits_read_cached(lw)
@@ -491,7 +524,7 @@ fetch_task_proc :: proc(data: rawptr) {
 
 limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 	c := lw.ctx
-	if c == nil || !c.automatic || !has_limits_file(c) { return false }
+	if c == nil || !c.automatic { return false }
 	now := time.time_to_unix(time.now())
 	min_interval := i64(5) if manual else FETCH_INTERVAL_SECS
 
@@ -595,8 +628,13 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 			}
 			return false
 		}
-		// Single atomic file update (with read-back JSON validation) + immediate UI publish.
-		if upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator) {
+		updated := false
+		if has_limits_file(c) {
+			updated = upsert_rate_limits_file(c.cfg.rate_limits, &updates, c.allocator)
+		} else {
+			updated = merge_live_limits(&lw.live_obs, &updates, c.allocator)
+		}
+		if updated {
 			publish_fetched_now(lw)
 			return true
 		}

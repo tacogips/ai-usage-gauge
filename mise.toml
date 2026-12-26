@@ -122,6 +122,11 @@ set -eu
 d="$RAVEN_RUN_DIR"
 p=odin/gauge_app
 .raven/raven lean prove "$p/proofs/Quota.lean"
+.raven/raven quint check "$p/first_run.qnt"
+quint test "$p/first_run.qnt" --backend rust --out-itf "$d/{test}.itf.json"
+quint run "$p/first_run.qnt" --backend rust --invariant safe --max-samples 500 --max-steps 40 --seed 12345
+.raven/raven quint verify "$p/first_run.qnt" --backend tlc --invariant safe
+FIRST_RUN_ITF="$d/firstRunTest.itf.json" odin test "$p/app" -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=main.first_run_empty_home,main.first_run_replay,main.limits_fetch_without_observation_file,main.limits_fetch_parse_agy_usage_command -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/first-run"
 .raven/raven quint check "$p/quota.qnt"
 quint test "$p/quota.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/quota_replay" -vet -out:"$d/replay"
@@ -296,7 +301,8 @@ run = [
   "python -B tests/test_lean_inventory.py",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
-  ".raven/raven verify",
+  # Keep Lean's bundled clang and linker off PATH when building the native bridge.
+  'if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; .raven/raven verify',
   "python tests/build_paths.py",
   "python tests/negative.py",
   "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",

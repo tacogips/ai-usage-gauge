@@ -212,9 +212,12 @@ whenever Settings opens and changes it only when you toggle it. It is
 unavailable outside the bundled app and shows approval when macOS asks.
 
 Opening the app from Finder (no arguments) auto-detects installed local usage
-log roots (Claude Code, Codex, Antigravity) and presents a toggle-switch
-onboarding sheet with all detected sources enabled by default, saving preferences
-in `~/Library/Application Support/Gauge`. Change sources, Kiro/Muse live polling,
+log roots (Claude Code, Codex, Antigravity). On a fresh Mac with no logs,
+Gauge scans the standard locations on refresh and polls for live quotas.
+Without a configured rate-limits file, observations stay in memory.
+A slashed icon means the provider has no usable observation yet. Sign in
+to the corresponding CLI and choose Refresh. Gauge saves preferences in
+`~/Library/Application Support/Gauge`. Change sources, Kiro/Muse live polling,
 budget cycle (Daily / Weekly / Monthly / Custom Hours), or clear the local cache
 at any time in **Settings → Budget & sources**. Any CLI arguments skip onboarding
 and use the explicit options.

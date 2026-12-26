@@ -191,6 +191,52 @@ parse_codex_live_usage :: proc(body: []u8, now_secs: i64, a: mem.Allocator) -> (
 	return out, true
 }
 
+GEMINI_WINDOWS :: [2]struct{key: string, secs: u64}{{"gemini-5h", 18_000}, {"gemini-weekly", 604_800}}
+
+@(private = "file")
+gemini_fetch_window :: proc(bucket: json.Object, seconds: u64, now_secs: i64) -> (Fetch_Window, bool) {
+	if disabled, ok := bucket["disabled"].(bool); ok && disabled { return {}, false }
+	remaining, ok := json_f64(bucket["remaining_fraction"])
+	if !ok || remaining < 0 || remaining > 1 { return {}, false }
+	reset, has_reset := parse_epoch_or_rel(bucket, "reset_time", "reset_in_seconds", now_secs)
+	return make_fetch_window(seconds, (1 - remaining) * 100, has_reset, reset)
+}
+
+// agy usage --json includes separate quota groups. Read only the Gemini
+// buckets, identified by ID independently of the localized display names.
+parse_gemini_usage :: proc(body: []u8, now_secs: i64, a: mem.Allocator) -> (out: Fetch_Observation, ok: bool) {
+	val, err := json.parse(body, .JSON, false, a)
+	if err != .None { return {}, false }
+	defer json.destroy_value(val, a)
+	root, _ := val.(json.Object)
+	status, _ := root["status"].(string)
+	command, _ := root["command"].(json.Object)
+	name, _ := command["name"].(string)
+	if status != "SUCCESS" || name != "usage" { return {}, false }
+	data, _ := command["data"].(json.Object)
+	groups, _ := data["groups"].(json.Array)
+	found: [2]bool
+	for group in groups {
+		obj, _ := group.(json.Object)
+		buckets, _ := obj["buckets"].(json.Array)
+		for bucket in buckets {
+			b, _ := bucket.(json.Object)
+			id, _ := b["id"].(string)
+			for spec, i in GEMINI_WINDOWS {
+				if id != spec.key || found[i] { continue }
+				if window, present := gemini_fetch_window(b, spec.secs, now_secs); present {
+					out.windows[out.window_count] = window
+					out.window_count += 1
+					found[i] = true
+				}
+			}
+		}
+	}
+	out.observed_secs = now_secs
+	out.valid = out.window_count > 0
+	return out, out.valid
+}
+
 parse_gemini_status :: proc(body: []u8, now_secs: i64, a: mem.Allocator) -> (out: Fetch_Observation, ok: bool) {
 	val, perr := json.parse(body, .JSON, false, a)
 	if perr != .None { return {}, false }
@@ -205,16 +251,10 @@ parse_gemini_status :: proc(body: []u8, now_secs: i64, a: mem.Allocator) -> (out
 	if pt, pt_ok := root["plan_tier"].(string); pt_ok && len(pt) > 0 {
 		out.plan_type, _ = strings.clone(pt, a)
 	}
-	specs := [2]struct{key: string, secs: u64}{{"gemini-5h", 18_000}, {"gemini-weekly", 604_800}}
-	for sp in specs {
+	for sp in GEMINI_WINDOWS {
 		qobj, exists := quota[sp.key].(json.Object)
 		if !exists { continue }
-		if dis, d_ok := qobj["disabled"].(bool); d_ok && dis { continue }
-		rem, r_ok := json_f64(qobj["remaining_fraction"])
-		if !r_ok || rem < 0.0 || rem > 1.0 { continue }
-		rsecs, has_r := parse_epoch_or_rel(qobj, "reset_time", "reset_in_seconds", now_secs)
-		used := clamp((1.0 - rem) * 100.0, 0.0, 100.0)
-		if fw, fw_ok := make_fetch_window(sp.secs, used, has_r, rsecs); fw_ok && out.window_count < 2 {
+		if fw, fw_ok := gemini_fetch_window(qobj, sp.secs, now_secs); fw_ok {
 			out.windows[out.window_count] = fw
 			out.window_count += 1
 		}

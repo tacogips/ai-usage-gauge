@@ -151,4 +151,30 @@ theorem stale_at_301 (t n : Int) :
 theorem reset_boundary (s n r : Int) :
     stale s n [⟨s, some r⟩] = true ↔ r ≤ s * 1000000000 + n := by
   simp [stale, expired]
+-- Production launches. The fixture-only switch is outside this model.
+def worker (automatic hasFile : Bool) : Bool := hasFile || automatic
+
+theorem fresh_launch : worker true false = true := rfl
+theorem explicit_without_file : worker false false = false := rfl
+
+-- A partial refresh updates only the providers with usable observations.
+def refresh {α : Type} (old incoming : Fin 5 → Option α) (i : Fin 5) : Option α :=
+  match incoming i with
+  | some v => some v
+  | none => old i
+
+theorem first_measurement {α : Type} (incoming : Fin 5 → Option α) :
+    refresh (fun _ => none) incoming = incoming := by
+  funext i
+  simp [refresh]
+  cases incoming i <;> rfl
+
+theorem retain_missing {α : Type} (old incoming : Fin 5 → Option α) (i : Fin 5)
+    (missing : incoming i = none) : refresh old incoming i = old i := by
+  simp [refresh, missing]
+
+theorem replace_observed {α : Type} (old incoming : Fin 5 → Option α) (i : Fin 5)
+    (v : α) (seen : incoming i = some v) : refresh old incoming i = some v := by
+  simp [refresh, seen]
+
 end Quota

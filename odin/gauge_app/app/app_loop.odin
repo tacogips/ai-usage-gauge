@@ -306,9 +306,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	}
 	if now := ctx_now_secs(c); now / 60 != c.limits_minute {
 		if c.limits_minute != 0 {
-			if has_limits_file(c) {
-				limits_worker_request(&c.limits_worker)
-			}
+			limits_worker_request(&c.limits_worker)
 			if c.cached_limits.valid || c.cached_codex_quota.weekly.present || c.cached_codex_quota.five_hour.present { c.publish_pending = true }
 			if remote_note_ages(&c.remote_reports) { c.publish_pending = true }
 		}
@@ -349,12 +347,10 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 			}
 		}
 		c.start_sent = true
-		if has_limits_file(c) {
-			limits_worker_request(&c.limits_worker)
-		}
+		limits_worker_request(&c.limits_worker)
 		_ = do_step(c, gauge.Event{kind = .Start, now_mono = now_mono_secs()})
 	} else if gauge.due_now(c.state, now_mono_secs()) && !v.quitting {
-		if has_limits_file(c) && !limits_worker_in_flight(&c.limits_worker) {
+		if c.limits_worker.started && !limits_worker_in_flight(&c.limits_worker) {
 			limits_worker_request(&c.limits_worker)
 		}
 		_ = do_step(c, gauge.Event{kind = .Due, now_mono = now_mono_secs()})
