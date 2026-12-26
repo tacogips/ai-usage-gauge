@@ -75,7 +75,7 @@ neon_initial_settings_scene :: proc(t: ^testing.T) {
  r := usage_bounds(2,960,720)
  selected := false
  for c in actual {
-  if c.color == ds.SELECT_FILL && c.rect.left >= r.left && c.rect.top >= r.top && c.rect.left+c.rect.width <= r.left+r.width && c.rect.top+c.rect.height <= r.top+r.height { selected = true }
+  if c.color == TOGGLE_TRACK_ON && c.rect.left >= r.left && c.rect.top >= r.top && c.rect.left+c.rect.width <= r.left+r.width && c.rect.top+c.rect.height <= r.top+r.height { selected = true }
  }
  testing.expect(t, selected)
  expected := ui.window_commands(&fresh.settings_win)

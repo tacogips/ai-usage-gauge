@@ -208,7 +208,11 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		return labels,n
 	}
 	add(labels[:],&n,"Budget & refresh",{l.x,l.top-24,l.w,23},14,ds.INK,0)
-	add(labels[:],&n,"Data sources",{l.x,l.top+3*l.pitch+l.gap-22,l.w,21},14,ds.INK,0)
+	heading_top := l.top + 3*l.pitch + l.gap - 22
+	add(labels[:],&n,"Data sources",{l.x,heading_top,110,21},14,ds.INK,0)
+	if p.sources_available && l.w >= 600 {
+		add(labels[:], &n, SOURCES_HINT, {l.x+116, heading_top, l.w-378, 21}, 11, ds.DIM, 0)
+	}
 	for target in Panel_Target {
 		if target == .None || target == .Back || target == .Cancel_Refresh && !p.in_flight {continue}
 		r := panel_bounds(target,width,height)
@@ -250,6 +254,9 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		}
 		if title != "" {
 			box := ui.Rect{l.x+14,r.top,r.left-l.x-20,r.height}
+			if target == .Cycle && !p.scan_controls_hidden && width >= 570 {
+				box.width = cycle_custom_bounds(width, height).left - box.left - 6
+			}
 			if hint != "" && width >= 570 && l.pitch >= 44 {
 				box.top -= 9
 				add(labels[:],&n,hint,{box.left,box.top+18,box.width,box.height},11,ds.DIM,0)
@@ -297,7 +304,7 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 		r := general_bounds(SOURCES_CHANGE,width,height)
 		add(labels[:],&n,"Change Sources…",r,12,ds.INK,6)
 	}
-	if r := cache_clear_bounds(width, height, p.sources_available); r.width > 0 && !p.scan_controls_hidden {
+	if r := cache_clear_bounds(width, height); r.width > 0 && !p.scan_controls_hidden {
 		add(labels[:], &n, "Clear cache", r, 11, ds.INK, 10)
 	}
 	if r := cycle_custom_bounds(width, height); r.width > 0 && !p.scan_controls_hidden {

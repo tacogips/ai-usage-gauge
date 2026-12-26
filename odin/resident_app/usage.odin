@@ -74,10 +74,10 @@ sources_bounds :: proc(w,h: f64) -> ui.Rect {
 	return {l.x+l.w-150,l.top+3*l.pitch+l.gap-24,150,22}
 }
 
-cache_clear_bounds :: proc(w, h: f64, sources := true) -> ui.Rect {
+cache_clear_bounds :: proc(w, h: f64) -> ui.Rect {
 	if w < 440 || h < SETTINGS_MIN_HEIGHT { return {} }
 	l := settings_layout(w, h)
-	x := (l.x + l.w - 254) if sources else (l.x + l.w - 96)
+	x := l.x + l.w - 254
 	return {x, l.top + 3 * l.pitch + l.gap - 24, 96, 22}
 }
 
@@ -101,7 +101,7 @@ fetch_source_bounds :: proc(id: u8, w, h: f64) -> ui.Rect {
 
 general_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if id == SOURCES_CHANGE {return sources_bounds(w,h)}
-	if id == CACHE_CLEAR {return cache_clear_bounds(w,h,true)}
+	if id == CACHE_CLEAR {return cache_clear_bounds(w,h)}
 	if id == CYCLE_CUSTOM {return cycle_custom_bounds(w,h)}
 	if is_fetch_source(id) {return fetch_source_bounds(id,w,h)}
 	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT || !is_general(id) {return {}}
@@ -199,7 +199,7 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false,scan_hidden := false)
 		for id in u8(GENERAL_COST)..=u8(CYCLE_CUSTOM) {
 			if id == SOURCES_CHANGE && !sources { continue }
 			if scan_hidden && is_extra_setting(id) { continue }
-			r := cache_clear_bounds(w, h, sources) if id == CACHE_CLEAR else general_bounds(id, w, h)
+			r := general_bounds(id, w, h)
 			if r.width <= 0 || r.height <= 0 { continue }
 			// Sum in f64: an f32 sum can round past the edge into the next cell.
 			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}

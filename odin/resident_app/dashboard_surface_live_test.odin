@@ -9,6 +9,9 @@ package resident_app
 // installed key hook for typed events. Prints GAUGE_SURFACE_OK once on
 // its own line only after every check below succeeds.
 
+import "base:intrinsics"
+import CG "core:sys/darwin/CoreGraphics"
+import NS "core:sys/darwin/Foundation"
 import "core:fmt"
 import "core:math"
 import "core:testing"
@@ -368,6 +371,14 @@ surface_alpha_ok :: proc(a: int, alpha: f32) -> bool {
 	return a >= want - 1 && a <= want + 1
 }
 
+surface_titlebar_opaque :: proc() -> bool {
+	view := titlebar_view(test_live_window())
+	if view == nil { return false }
+	layer := intrinsics.objc_send(^NS.Object, view, "layer")
+	bg := intrinsics.objc_send(CG.ColorRef, layer, "backgroundColor")
+	return bg != nil && CG.ColorGetAlpha(bg) == 1
+}
+
 surface_s2 :: proc(c: ^Surface_Ctx) {
 	blur_clear := dsurf.straight(dsurf.decide(dsurf.State{}, .Blur, .Dashboard))
 	solid_clear := dsurf.straight(dsurf.decide(dsurf.State{}, .Reduced, .Dashboard))
@@ -381,6 +392,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 	defer ds.destroy(&sc)
 	e = ds.replace_source(&sc, c.a.source, context.temp_allocator)
 	surface_check(c, e == .None, "s2_scene_source")
+	// Both fixture agents must be visible. Their stable palette entries
+	// are keyed by "A" and "B", independent of chart metric.
+	surface_check(c, ds.select_range(&sc, .Days30) == .None, "s2_month")
+	agent_a := [3]f32{0.91, 0.48, 0.62}
+	agent_b := [3]f32{0.44, 0.78, 0.76}
 	p: dp.Painter
 	pe := dp.init(&p, .Capture, gp.Config{max_quads = MAX_QUADS, max_labels = MAX_LABELS}, context.allocator)
 	surface_check(c, pe == .None, "s2_painter_init")
@@ -412,11 +428,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		tile_s,tile_count := surface_field(px,true)
 		surface_check(c, tile_count > 1000, "s2_card_interior")
 		surface_check(c, surface_count_color(px, {0.97, 0.97, 0.99}) > 50, "s2_text_ink")
-		surface_check(c, surface_count_color(px, {0.25, 0.85, 0.65}) > 50, "s2_teal_bars")
-		surface_check(c, surface_count_color(px, {0.57, 0.63, 1}) > 50, "s2_indigo_bars")
+		surface_check(c, surface_count_color(px, agent_a) > 50, "s2_agent_a_bars")
+		surface_check(c, surface_count_color(px, agent_b) > 50, "s2_agent_b_bars")
 		// Breakdown swatches are checked below in a taller capture
-		// (s2_swatch_ink / s2_swatch_teal_region): at 720pt the second
-		// provider row falls under the fold, and a global indigo count
+		// (s2_swatch_ink / s2_swatch_agent_a_region): at 720pt the second
+		// provider row falls under the fold, and a global agent_b count
 		// would be satisfied by the token chart alone.
 		// Dual-backing composition of the ACTUAL captured gap bytes over
 		// owned black/white vs the straight reference composite.
@@ -430,19 +446,19 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		// both composites logged by surface_log_sample).
 		text_s, text_ok := surface_log_sample("text", px, {0.97, 0.97, 0.99})
 		muted_s, muted_ok := surface_log_sample("muted", px, {0.80, 0.82, 0.86})
-		teal_s, teal_ok := surface_log_sample("teal_bar", px, {0.25, 0.85, 0.65})
-		indigo_s, indigo_ok := surface_log_sample("indigo_bar", px, {0.57, 0.63, 1})
+		agent_a_s, agent_a_ok := surface_log_sample("agent_a_bar", px, agent_a)
+		agent_b_s, agent_b_ok := surface_log_sample("agent_b_bar", px, agent_b)
 		plot_s,plot_count := surface_field(px,false)
 		btn_s, btn_ok := surface_log_sample("btn", px, {0.17, 0.18, 0.20})
-		btnon_s, btnon_ok := surface_log_sample("btn_on", px, {0.23, 0.32, 0.42})
+		btnon_s, btnon_ok := surface_log_sample("btn_on", px, {0.14, 0.29, 0.25})
 		tile_ok,plot_ok := tile_count > 1000,plot_count > 1000
 		surface_log_composites("card",tile_s,tile_ok)
 		surface_log_composites("plot",plot_s,plot_ok)
 		fmt.printfln("SURFACE_EVIDENCE s2 card_alpha=%d plot_alpha=%d card_pixels=%d plot_pixels=%d",tile_s.a,plot_s.a,tile_count,plot_count)
-		samples_ok := text_ok && muted_ok && teal_ok && indigo_ok && plot_ok && btn_ok && btnon_ok && tile_ok
+		samples_ok := text_ok && muted_ok && agent_a_ok && agent_b_ok && plot_ok && btn_ok && btnon_ok && tile_ok
 		// Opaque interiors are backing-invariant in the captured bytes.
 		invariant := samples_ok
-		all_samples := [6]Surface_Sample{text_s, muted_s, teal_s, indigo_s, btn_s, btnon_s}
+		all_samples := [6]Surface_Sample{text_s, muted_s, agent_a_s, agent_b_s, btn_s, btnon_s}
 		for s in all_samples {
 			ob := surface_composite(s.b, s.g, s.r, s.a, 0)
 			ow := surface_composite(s.b, s.g, s.r, s.a, 255)
@@ -465,13 +481,13 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		fmt.printfln("SURFACE_EVIDENCE s2 contrast text=%.2f muted=%.2f btn_text=%.2f sel_text=%.2f", text_c, muted_c, btn_text_c, sel_text_c)
 		surface_check(c, samples_ok && text_c >= 4.5 && muted_c >= 4.5 && btn_text_c >= 4.5 && sel_text_c >= 4.5, "s2_text_contrast")
 		// Data ink vs the captured plot field, and captured swatch rows
-		// (teal/indigo) vs the captured dark card.
-		teal_plot_c := surface_contrast_bytes(raw(teal_s), bright_field(plot_s))
-		indigo_plot_c := surface_contrast_bytes(raw(indigo_s), bright_field(plot_s))
-		teal_white_c := surface_contrast_bytes(raw(teal_s), bright_field(tile_s))
-		indigo_white_c := surface_contrast_bytes(raw(indigo_s), bright_field(tile_s))
-		fmt.printfln("SURFACE_EVIDENCE s2 data_contrast teal_plot=%.2f indigo_plot=%.2f teal_white=%.2f indigo_white=%.2f", teal_plot_c, indigo_plot_c, teal_white_c, indigo_white_c)
-		surface_check(c, samples_ok && teal_plot_c >= 3.0 && indigo_plot_c >= 3.0 && teal_white_c >= 3.0 && indigo_white_c >= 3.0, "s2_data_contrast")
+		// (agent_a/agent_b) vs the captured dark card.
+		agent_a_plot_c := surface_contrast_bytes(raw(agent_a_s), bright_field(plot_s))
+		agent_b_plot_c := surface_contrast_bytes(raw(agent_b_s), bright_field(plot_s))
+		agent_a_white_c := surface_contrast_bytes(raw(agent_a_s), bright_field(tile_s))
+		agent_b_white_c := surface_contrast_bytes(raw(agent_b_s), bright_field(tile_s))
+		fmt.printfln("SURFACE_EVIDENCE s2 data_contrast agent_a_plot=%.2f agent_b_plot=%.2f agent_a_white=%.2f agent_b_white=%.2f", agent_a_plot_c, agent_b_plot_c, agent_a_white_c, agent_b_white_c)
+		surface_check(c, samples_ok && agent_a_plot_c >= 3.0 && agent_b_plot_c >= 3.0 && agent_a_white_c >= 3.0 && agent_b_white_c >= 3.0, "s2_data_contrast")
 		// Every resident swatch (including the olive, which no row of
 		// this two-provider fixture selects) clears 3:1 on the captured
 		// dark card sample.
@@ -527,7 +543,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 	surface_check(c, werr == .None && wout.reject == .None, "s2_resize_tall")
 	// Both fixture providers must be present in the breakdown. At the
 	// default .Days7 range only the day-31 session falls inside the
-	// window, so only its (indigo) row renders and the teal row is
+	// window, so only its (agent_b) row renders and the agent_a row is
 	// absent. Select .Days30 through the production pointer dispatch
 	// on this same scene so every provider row is in the query.
 	_, swd_err := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Down, target = dst.Target{.Range, 2, .Cost}})
@@ -540,11 +556,11 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		defer gp.release(&pxw)
 		obs_w := ds.observe(&sc)
 		lay_w, lay_ok := dst.layout_compute(960, 1020, i64(obs_w.providers), true)
-		teal_region := surface_count_color_region(pxw, {0.25, 0.85, 0.65}, int(lay_w.break_top)) if lay_ok else 0
-		indigo_region := surface_count_color_region(pxw, {0.57, 0.63, 1}, int(lay_w.break_top)) if lay_ok else 0
-		fmt.printfln("SURFACE_EVIDENCE s2 swatch_region break_top=%d teal=%d indigo=%d providers=%d", lay_w.break_top, teal_region, indigo_region, obs_w.providers)
-		surface_check(c, lay_ok && obs_w.providers >= 2 && teal_region > 20, "s2_swatch_teal_region")
-		surface_check(c, lay_ok && indigo_region > 20, "s2_swatch_ink")
+		agent_a_region := surface_count_color_region(pxw, agent_a, int(lay_w.break_top)) if lay_ok else 0
+		agent_b_region := surface_count_color_region(pxw, agent_b, int(lay_w.break_top)) if lay_ok else 0
+		fmt.printfln("SURFACE_EVIDENCE s2 swatch_region break_top=%d agent_a=%d agent_b=%d providers=%d", lay_w.break_top, agent_a_region, agent_b_region, obs_w.providers)
+		surface_check(c, lay_ok && obs_w.providers >= 2 && agent_a_region > 20, "s2_swatch_agent_a_region")
+		surface_check(c, lay_ok && agent_b_region > 20, "s2_swatch_ink")
 	}
 	// A painter binds to one scene. Exercise a real scale transition while
 	// retaining that scene, its data and its renderer through both resizes.
@@ -559,7 +575,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			gb2, gg2, gr2v, ga2 := surface_pixel(px2x, 2, 2)
 			ok2 := surface_close_byte(gr2v, blur_clear[0] * blur_clear[3]) && surface_close_byte(gg2, blur_clear[1] * blur_clear[3]) && surface_close_byte(gb2, blur_clear[2] * blur_clear[3]) && surface_alpha_ok(ga2, blur_clear[3])
 			surface_check(c, ok2, "s2_gap_premul_2x")
-			surface_check(c, surface_count_color(px2x, {0.25, 0.85, 0.65}) > 50, "s2_teal_bars_2x")
+			surface_check(c, surface_count_color(px2x, agent_a) > 50, "s2_agent_a_bars_2x")
 			surface_check(c, surface_close3(surface_composite(gb2, gg2, gr2v, ga2, 255), surface_ref_composite(blur_clear, 255), 2), "s2_gap_composite_2x")
 		}
 	}
@@ -576,18 +592,19 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 		_,resized_tiles := surface_field(pxr,true)
 		surface_check(c, resized_tiles > 500, "s2_card_interior_resized")
 	}
-	// Keyboard focus retains its outline. Hover and primary clicks must
-	// leave chart pixels identical to the pre-gesture capture.
+	// Keyboard focus retains its outline. Hover highlights the day.
+	// Releasing the click must restore the pre-gesture plot.
 	{
 		_, derr := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Down, target = dst.Target{.Range, 2, .Cost}})
 		_, uerr := ds.dispatch(&sc, dst.Event{kind = .Pointer, pk = .Up, target = dst.Target{.Range, 2, .Cost}})
+		_, key_err := ds.on_key(&sc, dst.KEY_RETURN, {}, false)
 		obs_f := ds.observe(&sc)
-		surface_check(c, derr == .None && uerr == .None && obs_f.state.range == .Days30 && obs_f.state.focus == dst.Focus{.Range, 2}, "s2_ring_focus_state")
+		surface_check(c, key_err == .None && derr == .None && uerr == .None && obs_f.state.range == .Days30 && obs_f.state.focus == dst.Focus{.Range, 2}, "s2_ring_focus_state")
 		pxf, cef := dp.capture_with_clear(&p, &sc, blur_clear)
 		surface_check(c, cef == .None && surface_capture_ok(pxf, 800, 600), "s2_capture_focus")
 		if cef == .None {
 			defer gp.release(&pxf)
-			focus_n := surface_count_color(pxf, {0.45, 0.72, 1})
+			focus_n := surface_count_color(pxf, {0.46, 0.91, 0.75})
 			white_f := surface_count_color(pxf, {1, 1, 1})
 			// Deactivate through the production adapter: focus clears, so
 			// the unfocused capture must lose the focus ring and the
@@ -599,7 +616,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			surface_check(c, ceu == .None && surface_capture_ok(pxu, 800, 600), "s2_capture_unfocused")
 			if ceu == .None {
 				defer gp.release(&pxu)
-				focus_u := surface_count_color(pxu, {0.45, 0.72, 1})
+				focus_u := surface_count_color(pxu, {0.46, 0.91, 0.75})
 				white_u := surface_count_color(pxu, {1, 1, 1})
 				fmt.printfln("SURFACE_EVIDENCE s2 focus_ring focused=%d unfocused=%d white focused=%d unfocused=%d", focus_n, focus_u, white_f, white_u)
 				surface_check(c, focus_n > 10 && focus_u < focus_n, "s2_focus_ring")
@@ -610,8 +627,8 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 			_, act_err := ds.on_active(&sc, true)
 			_ = act_err
 			tile_s2, white2_ok := surface_find_sample(pxf, {1, 1, 1})
-			btnon2_s, btnon2_ok := surface_find_sample(pxf, {0.23, 0.32, 0.42})
-			focus_s2, focus2_ok := surface_find_sample(pxf, {0.45, 0.72, 1})
+			btnon2_s, btnon2_ok := surface_find_sample(pxf, {0.14, 0.29, 0.25})
+			focus_s2, focus2_ok := surface_find_sample(pxf, {0.46, 0.91, 0.75})
 			btn2_s, btn2_ok := surface_find_sample(pxf, {0.17, 0.18, 0.20})
 			inner_c := surface_contrast_bytes({tile_s2.r, tile_s2.g, tile_s2.b}, {btnon2_s.r, btnon2_s.g, btnon2_s.b})
 			outer_c := surface_contrast_bytes({focus_s2.r, focus_s2.g, focus_s2.b}, {btn2_s.r, btn2_s.g, btn2_s.b})
@@ -650,7 +667,7 @@ surface_s2 :: proc(c: ^Surface_Ctx) {
 				surface_check(c,ceh == .None && surface_capture_ok(pxh,800,600),"s2_capture_hover")
 				if ceh == .None {
 					defer gp.release(&pxh)
-					surface_check(c,same_plot(before,pxh,plot),"s2_hover_unchanged")
+					surface_check(c,!same_plot(before,pxh,plot),"s2_hover_highlight")
 				}
 				_,de := ds.on_pointer(&sc,.Down,day_x,day_y)
 				held := ds.observe(&sc).state
@@ -789,6 +806,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			case 0:
 				app, aok := test_live_appearance()
 				sample := decode_surface(app)
+				surface_check(c, surface_titlebar_opaque(), "s3_live_blur_opaque_titlebar")
 				surface_check(c, aok && app.valid && !app.transparent_titlebar && sample == .Blur, "s3_live_blur")
 				if sample == .Blur {
 					c.saw_blur = true
@@ -934,6 +952,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				if obs, ook := test_scene_observe(); ook && obs.state.vp.w == c.vp_w_before + 80 {
 					if frame_done(v) && v.draw_sequence > c.base_seq {
 						surface_check(c, c.focus_before.kind != .None && obs.state.focus == c.focus_before, "s3_resize_focus_kept")
+						surface_check(c, surface_titlebar_opaque(), "s3_resize_range_kept_opaque_titlebar")
 						surface_check(c, obs.state.range == .Days30, "s3_resize_range_kept")
 						c.vp_w_before = obs.state.vp.w
 						c.pin_before = obs.state.pin
@@ -1174,6 +1193,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 	case 7:
 		if v.phase == .Live && v.attempt == 2 && frame_done(v) && !c.quit_sent {
 			app, aok := test_live_appearance()
+			surface_check(c, surface_titlebar_opaque(), "s3_reopen_blur_opaque_titlebar")
 			surface_check(c, aok && decode_surface(app) == .Blur, "s3_reopen_blur")
 			clear, _, count, cok := test_last_clear()
 			want := dsurf.straight(dsurf.decide(dsurf.State{}, .Blur, .Dashboard))

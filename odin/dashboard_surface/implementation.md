@@ -40,21 +40,19 @@ solid latch).
 - Alpha bytes: `s2_gap_premul_2x` and `s2_gap_premul_resized` now also require
   the captured alpha byte within ±1 of `round(255 * alpha)`
   (`surface_alpha_ok`); the resized check also composites over white.
-- Swatches: the vacuous global indigo count is gone. The same scene is
-  resized to 960×900 so both provider rows are in the viewport, and teal and
-  indigo are counted only at or below the layout-derived breakdown heading
-  (`s2_swatch_teal_region`, `s2_swatch_ink`).
+- The 30-day view at 960×1020 includes both agents. The swatch checks
+  count each agent's color only at or below the breakdown heading
+  (`s2_swatch_agent_a_region`, `s2_swatch_ink`).
 - State rings on the same bound 800×600 scene: a focused+selected range
-  button is produced through production pointer dispatch
+  button is produced through pointer dispatch and keyboard activation
   (`s2_ring_focus_state`), pixel-counted (`s2_focus_ring`), and its light
   inner stroke is proven by the white-pixel drop after `ds.on_active(&sc,
   false)` clears focus (`s2_focus_inner_stroke`,
   `s2_activate_clears_focus`); inner white vs selected field contrast
   (`s2_focus_inner_contrast`) and outer ring vs unselected field
   (`s2_focus_outer_contrast`) are computed from captured samples. Hover
-  (`s2_hover_state/ring/contrast`, `RESIDENT_HOVER` vs plot field) and pin
-  (`s2_pin_state/ring/contrast`, `C_PIN` vs plot field) use real
-  `ds.on_pointer` moves/clicks on a nonzero bar.
+  changes the plot pixels (`s2_hover_highlight`) and releasing a click
+  restores the original plot (`s2_click_unchanged`).
 - Settings: solid-fallback capture (`s2_capture_settings_solid`,
   `s2_settings_solid_fallback`: alpha 255, backing-independent composites)
   and a 2x capture (`s2_capture_settings_2x`, `s2_settings_gap_2x` including

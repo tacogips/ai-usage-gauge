@@ -8,6 +8,7 @@ package resident_app
 // driver, publish the tray or free owners.
 
 import "base:intrinsics"
+import NS "core:sys/darwin/Foundation"
 import ax "gekko:accessibility"
 import "core:math"
 import "core:time"
@@ -242,8 +243,41 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 	if !ax.attach(&a.ax_bridge, w) { return false }
  a.ax_attached = true
 	a.win = w
+	apply_titlebar_background(w)
 	a.mb.init_accepted += 1
 	return true
+}
+
+// AppKit can still composite the title bar over a clear window backing
+// with titlebarAppearsTransparent disabled. Only color the full-width
+// title strip, never the frame containing the translucent content.
+@(private = "package")
+titlebar_view :: proc(w: ^win.Window) -> ^NS.Object {
+	if w == nil { return nil }
+	window := win.native_window(w)
+	if window == nil { return nil }
+	frame := intrinsics.objc_send(NS.Rect, window, "frame")
+	button := intrinsics.objc_send(^NS.Object, window, "standardWindowButton:", uint(0))
+	for view := button; view != nil; {
+		view = intrinsics.objc_send(^NS.Object, view, "superview")
+		if view == nil { break }
+		size := intrinsics.objc_send(NS.Rect, view, "bounds").size
+		if size.width >= frame.size.width - 2 && size.height > 0 && size.height <= 80 {
+			return view
+		}
+	}
+	return nil
+}
+
+@(private = "file")
+apply_titlebar_background :: proc(w: ^win.Window) {
+	view := titlebar_view(w)
+	if view == nil { return }
+	color := intrinsics.objc_send(^NS.Object, (^NS.Object)(intrinsics.objc_find_class("NSColor")), "windowBackgroundColor")
+	solid := intrinsics.objc_send(^NS.Object, color, "colorWithAlphaComponent:", f64(1))
+	intrinsics.objc_send(nil, view, "setWantsLayer:", bool(true))
+	layer := intrinsics.objc_send(^NS.Object, view, "layer")
+	intrinsics.objc_send(nil, layer, "setBackgroundColor:", intrinsics.objc_send(rawptr, solid, "CGColor"))
 }
 
 @(private = "file", objc_class = "NSApplication")
