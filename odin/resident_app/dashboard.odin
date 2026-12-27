@@ -271,12 +271,26 @@ titlebar_view :: proc(w: ^win.Window) -> ^NS.Object {
 
 @(private = "file")
 apply_titlebar_background :: proc(w: ^win.Window) {
+	if window := win.native_window(w); window != nil {
+		if cls := (^NS.Object)(intrinsics.objc_find_class("NSAppearance")); cls != nil {
+			if dark := intrinsics.objc_send(^NS.Object, cls, "appearanceNamed:", NS.AT("NSAppearanceNameDarkAqua")); dark != nil {
+				intrinsics.objc_send(nil, window, "setAppearance:", dark)
+			}
+		}
+	}
 	view := titlebar_view(w)
 	if view == nil { return }
-	color := intrinsics.objc_send(^NS.Object, (^NS.Object)(intrinsics.objc_find_class("NSColor")), "windowBackgroundColor")
-	solid := intrinsics.objc_send(^NS.Object, color, "colorWithAlphaComponent:", f64(1))
+	rgb := dsurf.DASHBOARD_RGB
+	solid := intrinsics.objc_send(
+		^NS.Object,
+		(^NS.Object)(intrinsics.objc_find_class("NSColor")),
+		"colorWithSRGBRed:green:blue:alpha:",
+		f64(rgb[0]), f64(rgb[1]), f64(rgb[2]), f64(1),
+	)
+	if solid == nil { return }
 	intrinsics.objc_send(nil, view, "setWantsLayer:", bool(true))
 	layer := intrinsics.objc_send(^NS.Object, view, "layer")
+	if layer == nil { return }
 	intrinsics.objc_send(nil, layer, "setBackgroundColor:", intrinsics.objc_send(rawptr, solid, "CGColor"))
 }
 
