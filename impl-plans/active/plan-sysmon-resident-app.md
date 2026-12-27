@@ -1,0 +1,168 @@
+# Implementation Plan: `plan-sysmon-resident-app`
+
+- **planId**: `plan-sysmon-resident-app`
+- **planPath**: `impl-plans/active/plan-sysmon-resident-app.md`
+- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-dashboard-panel", "plan-sysmon-tray-model", "plan-sysmon-tray-host", "plan-sysmon-policy-guard"]`
+- **designReference**: `design-docs/specs/design-system-monitor.md` §2 data flow, §5 (`system_panel_wanted`), §7, §8.1, §8.3, §9.4, §10 ("resident_app"), §12 guard coverage, D2, D3, D8; user-QA Q2
+- **writePaths**:
+  - `odin/resident_app/system.odin`
+  - `odin/resident_app/system_test.odin`
+  - `odin/resident_app/system_settings_test.odin`
+  - `odin/resident_app/app.odin`
+  - `odin/resident_app/tray.odin`
+  - `odin/resident_app/usage.odin`
+  - `odin/resident_app/settings.odin`
+  - `odin/resident_app/system_ids_test.odin`
+  - `odin/resident_app/settings_test.odin`
+  - `odin/resident_app/usage_keyboard_test.odin`
+  - `odin/resident_app/settings_visual_test.odin`
+  - `odin/resident_app/settings_geometry_replay_test.odin`
+  - `odin/resident_app/check.py`
+  - `odin/resident_app/design.md`
+  - `odin/resident_app/tests.md`
+  - `impl-plans/progress/plan-sysmon-resident-app.md`
+- **sharedPaths**: `[]`
+- **sharedPathNotes**:
+  - `odin/resident_app/settings_test.odin`, `odin/resident_app/usage_keyboard_test.odin`, `odin/resident_app/settings_visual_test.odin` and `odin/resident_app/settings_geometry_replay_test.odin`: update only expectations changed by the two new Settings rows (help-text position, Tab sequence, label count). Never weaken unrelated assertions.
+  - `odin/resident_app/system_ids_test.odin`: replace the temporary `usage_bounds == {}` assertion from the contract plan with the real geometry assertions.
+  - `odin/resident_app/check.py`: touch it only if the mirror or closure checks need the new `system.odin` or its test files listed; otherwise leave it unchanged.
+- Shared rules: `impl-plans/active/README-sysmon.md`
+
+## 1. Intent and context
+
+Wire system frames through `resident_app`:
+1. `do_next` keeps the latest frame and the mask from `Input`.
+2. It derives a validated `tm.System_Input`.
+3. Every authoritative tray update carries that input.
+4. When only the system view changed, a guarded correction (`pol.system_correct_allowed`) re-submits it.
+5. The live dashboard scene receives frames through `ds.set_system`.
+6. The System collapse state persists into `view_state`.
+7. Settings → Menu bar shows the CPU and Memory rows and routes them through the preserved key and pointer paths.
+
+The Quint model in `.riela/design-check/system_monitor_design.qnt` (`correctionSafe`, `gateTest`) passed review (comm-000008). Production must implement that guard exactly.
+
+## 2. Non-goals and forbidden edits
+
+- **Never edit** `odin/resident_app/dashboard.odin`, `dashboard_surface_live_test.odin` or `dashboard_test_hooks.odin`. The keyboard path reaches the new IDs through symbolic `USAGE_BACK` (design §7), and scene seeding goes through `sync_system`.
+- No new `pol.Op`, no new `Change` bit, no `ds.Toolbar` value.
+- Do not edit `types.odin`; the contract plan already added the fields. If a field is missing, log it as drift and stop.
+- `app.odin` is 964 lines. Add ≤ 20 lines there: one `system: System_Scope` field in `Scope`, the hook calls and the `panel_changed` comparison. All logic goes in `system.odin`.
+
+## 3. Contract (internal; exact names)
+
+In `system.odin`:
+```
+System_Scope :: struct {
+	frame: sm.Frame, have_frame: bool, mask: u8,
+	tray: tm.System_Input, submitted: tm.System_Input,
+	pushed_attempt, pushed_seq, toggle_seen: u64,
+}
+system_tray_of :: proc(f: ^sm.Frame, have: bool, mask: u8) -> tm.System_Input
+system_take_input :: proc(sc: ^Scope, in_: ^Input)   // called from do_next
+system_panel_wanted :: proc(sc: ^Scope) -> bool       // used by view_of
+sync_system :: proc(sc: ^Scope)                       // called from ordinary_turn after sync_dashboard_spinner
+```
+
+`system_tray_of`:
+- Percentages use `(p + 5) / 10` (permille → %).
+- `strip = (mask>>1 & 1) | (mask>>2 & 1)<<1 | (mask>>4 & 1)<<2 | (mask>>5 & 1)<<3`, i.e. CPU icon, CPU value, Mem icon, Mem value.
+- `rows = (mask & 1) | (mask>>3 & 1)<<1`.
+- Copy present flags and bytes. If the result fails `tm.system_input_valid`, return a value with the same `strip`/`rows` and every payload absent. Never submit an invalid value.
+
+## 4. File-level changes
+
+- **`app.odin`**:
+  - `Scope.system: System_Scope`.
+  - In `do_next`, after `in_ := sc.cfg.next(...)`, call `system_take_input(sc, &in_)`. It copies `in_.system^` when non-nil, copies `in_.system_mask`, and recomputes `sc.system.tray`.
+  - `view_of` sets `system_panel_wanted = system_panel_wanted(sc)`. That is true iff phase is Live, the attempt is non-nil and `scene_ready`, `!mb.closed`, Settings is not active (`!panel_active_now`), and `.System ∉ ds.observe(&a.sc).state.collapsed`.
+  - `ordinary_turn`: after `sync_dashboard_spinner(sc)` (inside the same `!sc.s.quitting` block), call `sync_system(sc)`.
+  - `panel_changed` also compares `system_mask`.
+- **`tray.odin`**:
+  - `tray_input :: proc(sc: ^Scope, s: ^Snapshot, open: bool) -> tm.Input` sets `in_.system = sc.system.tray`.
+  - Update both call sites in `app.odin` (`do_update` :253, `do_correct` :291).
+  - After the model accepts an update or correction (the existing success path), record `sc.system.submitted = in_.system`. On rejection, leave it unchanged.
+- **`system.odin`**, `sync_system(sc)` runs in this order:
+  1. **Tray**: if `sc.system.tray != sc.system.submitted && pol.system_correct_allowed(sc.s)`, call `do_correct(sc, sc.s.model_toggle, 0)`. A replacement failure leaves the host behind and resync follows, as today.
+  2. **Scene**: if Live, attempt `scene_ready`, not closed or faulted, Settings inactive, `have_frame`, and (`frame.seq != pushed_seq || attempt serial != pushed_attempt`): call `ds.set_system(&a.sc, &sc.system.frame)`. On `err == .None` record `pushed_seq`/`pushed_attempt`. If `changed`, call `win.request_display(a.win)`. This also seeds a newly opened window. Copy the guard style of `sync_dashboard_spinner` (`app.odin:689-704`).
+  3. **Collapse persistence**: if `ds.system_toggle_count(&a.sc) != toggle_seen`, set `toggle_seen` and copy `.System` membership from `ds.observe(&a.sc).state.collapsed` into `sc.view_state.collapsed`. If `!view_state.valid`, initialise it the way `toggle_collapsed` does (`dashboard_content.odin:130-139`). On a new attempt, reset `toggle_seen` to the scene's current count, without copying.
+- **`usage.odin`** (Settings geometry and routing, design §7):
+  - `usage_bounds`: remove the temporary `{}` return. System IDs use rows `len(USAGE_ROWS)+2` (CPU) and `+3` (Memory), with column = `system_cell` col and the **unchanged** pitch formula. `y+pitch-2 > h` returns `{}`.
+  - `usage_hit` open-page loop: after `1..USAGE_BUDGET_PERCENT`, also scan `SYSTEM_CPU_MENU..SYSTEM_MEM_VALUE`, skipping zero-width rectangles.
+  - Add `system_on(p, id) -> bool`, i.e. `p.system_mask & system_bit(id) != 0`.
+- **`settings.odin`**:
+  - Draw the two rows below the All/None row. Labels are `CPU` and `Memory`, with the same column titles as the vendor rows: `Visible`/`Icon`/`Icon + value`, and "Included with value" when the value is on and the icon is off.
+  - Draw with the same cell drawing as `settings.odin:182-200`, reading `system_on`.
+  - Move the help text (`settings.odin:204-206`) below the last visible system row.
+  - Skip hidden rows (zero bounds).
+- **`design.md` / `tests.md`**: describe the data flow, `System_Scope`, the guard, correction ordering, the scene push rule, collapse persistence without a Toolbar value, and the Settings rows and IDs.
+
+## 5. Patterns to imitate
+
+- `sync_dashboard_spinner` (`app.odin:689-704`) for guarded scene pushes plus `request_display`.
+- `do_correct` (`app.odin:290`) and the `.Correct` feed for corrections.
+- `toggle_collapsed` (`dashboard_content.odin:130-139`) for `view_state.collapsed` updates.
+- Vendor cell drawing and usage geometry: `settings.odin:182-206`, `usage.odin:170-214`.
+
+## 6. Pitfalls
+
+- **Ordering**: the tray poll in `ordinary_turn` runs before `do_next` and `sync_system`. Never move it. A stale queued click must still be rejected (existing token checks).
+- Never call `do_correct` while `candidate != 0` or `model_prefs_dirty`. The guard covers this; do not bypass it "to be quick".
+- `system.submitted` changes only on model acceptance, not on submission. Otherwise a rejected correction would never retry.
+- `Input.system` is borrowed: copy the frame before `do_next` returns. Never keep the pointer.
+- A Settings row is hidden at the 300×320 minimum (Memory). Hidden means zero bounds: not painted, not hit, skipped by Tab.
+- Existing controls must keep their exact bounds. Assert this against a table captured before editing.
+- `toggle_usage` in gauge_app handles activation (gauge-app plan). This package only reports the key or pointer through the existing paths.
+
+## 7. Tests: situation → expected
+
+`system_test.odin`:
+- `system_tray_of`:
+  - mask `0b001001` → `rows = 0b11`, `strip = 0`;
+  - mask `0b110110` → `strip = 0xF`;
+  - permille 234 → 23 %, 235 → 24 %;
+  - invalid bytes (`used > total`) → memory payload absent.
+- Correction guard table using real `Scope` fixtures (the pattern in `tray_routing_test.odin`):
+  - `tray ≠ submitted` with the guard true → exactly one correction carrying the new system value;
+  - `model_prefs_dirty` → none, and the next authoritative update carries the system value;
+  - `candidate != 0` → none;
+  - `host_behind` → none;
+  - quitting → none.
+- A snapshot update (`do_update`) carries `sc.system.tray`.
+- A same-turn tray click is routed before the correction.
+- `set_system` push: Live and expanded → called once per new `seq`; reopen (new attempt) → pushed again with the same `seq`; collapsed → still called, `changed = false`, no `request_display`.
+- Collapse persistence and repaint: simulate a System collapse click (`ds.on_pointer` Down/Up on `dst.collapse_slot(layout.sections[.System])`) →
+  - the Up returns `out.changed == true` and `err == .None`. This is the signal protected `hook_outcome` (`dashboard.odin:193-216`) turns into `a.mb.changed`.
+  - Pass that outcome to the package-level `hook_outcome(a, out, err, .Input)` (`dashboard.odin:193`; call it only, never edit it) on the attempt fixture used by existing resident tests → `a.mb.changed == true`. No current test calls `h_pointer` directly, so do not depend on it.
+  - After `sync_system`, `.System in sc.view_state.collapsed`.
+  - A second click → `out.changed == true` and `.System` is cleared from `view_state.collapsed`.
+- `system_panel_wanted`: false when Settings is active, when `.System` is collapsed, or when not Live; true otherwise.
+
+`system_settings_test.odin`:
+- Geometry at 960×720: both rows visible, and every pre-existing control keeps its exact bounds. At 300×320 the Memory row is `{}` and the CPU row is visible or hidden per the formula (assert the computed value).
+- `usage_hit` on each visible system cell → that ID.
+- Keyboard at 960×720, with the preserved `h_key` driven through the existing test harness (the pattern in `usage_keyboard_test.odin`):
+  - from Show/Hide all, Tab visits CPU Menu → CPU Icon → CPU Value → Mem Menu → Mem Icon → Mem Value → Back;
+  - Shift-Tab reverses;
+  - at 300×320, Tab skips the hidden Memory row;
+  - Space/Return produce a `Panel_Key` only for the submitted visible focus;
+  - a queued Tab followed by Space is inert.
+- Drawing: labels `CPU`/`Memory` and the help text below the last visible system row.
+
+## 8. Verification (foreground; exit code and log path for each)
+
+1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
+2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/resident_app_test` → exit 0.
+3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/resident_policy_test` → exit 0.
+4. `mise run verify:resident-app` → exit 0, covering mirror, closure, replay and ui-boundary.
+5. `python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/app.odin odin/resident_app/tray.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/system_ids_test.odin` → exit 0. The repo-wide check runs at reconcile.
+
+`mise run verify:resident-app` also builds `gauge_app/app` paths, which wave-3 sibling `plan-sysmon-gauge-app` is editing. Apply README rule 9 to failures that point only into that plan's files.
+6. `wc -l odin/resident_app/app.odin odin/resident_app/system.odin odin/resident_app/usage.odin odin/resident_app/settings.odin` → each < 1000.
+7. `git diff --stat -- odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin` → shows only the pre-existing modifications and no new hunks. Compare with the SHA-256 recorded at start; it must be unchanged.
+
+## 9. Done criteria
+
+- §3 names are exact.
+- Commands 1–7 pass, with logs under `.raven/sysmon/plan-sysmon-resident-app/`.
+- The protected files' hashes are unchanged.
+- The progress log is complete.

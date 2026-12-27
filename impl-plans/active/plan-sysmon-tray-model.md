@@ -1,0 +1,141 @@
+# Implementation Plan: `plan-sysmon-tray-model`
+
+- **planId**: `plan-sysmon-tray-model`
+- **planPath**: `impl-plans/active/plan-sysmon-tray-model.md`
+- **wave / dependsOn**: wave 1, `[]`
+- **designReference**: `design-docs/specs/design-system-monitor.md` §8.1, §8.2, §10 ("tray_model"), D2, D3; user-QA Q2
+- **writePaths**:
+  - `odin/tray_model/types.odin`
+  - `odin/tray_model/model.odin`
+  - `odin/tray_model/project.odin`
+  - `odin/tray_model/pixels.odin`
+  - `odin/tray_model/system.odin`
+  - `odin/tray_model/system_test.odin`
+  - `odin/tray_model/proofs/TrayModel.lean`
+  - `odin/tray_model/check.py`
+  - `odin/tray_model/design.md`
+  - `odin/tray_model/tests.md`
+  - `impl-plans/progress/plan-sysmon-tray-model.md`
+- **sharedPaths**: `[]`
+- Shared rules: `impl-plans/active/README-sysmon.md`
+
+## 1. Intent and context
+
+Let the tray projection show CPU and Memory strip items (procedural icon plus an optional `NN%` label) and up to three popover rows (`sep_system`, `system_cpu`, `system_mem`). They are driven by a new plain field `Input.system: System_Input`.
+
+`tray_model` must **not** import `sys_metrics`. `resident_app` converts frames into this plain struct (`plan-sysmon-resident-app`). The zero value must leave every existing projection byte-identical, including pinned hashes, oracle vectors and Quint replay.
+
+## 2. Non-goals and forbidden edits
+
+- No new `Change` bit, no new `Intent_Kind`, no Quint model change (`odin/tray_model/model/tray_model.qnt` stays as is).
+- No import of `odin/sys_metrics`.
+- Do not touch `odin/tray_host/*`; that is `plan-sysmon-tray-host`.
+- Do not touch `masks.gen.odin` or the generator under `tools/`. System masks are built procedurally at init (design §8.2).
+- `project.odin` is 977 lines. Add at most about 15 lines there (calls and the constant). All system logic goes in `system.odin`.
+
+## 3. Contract (exact; `plan-sysmon-resident-app` depends on it)
+
+In `types.odin`:
+```
+System_Input :: struct {
+	cpu_present: bool, cpu_pct, cpu_user_pct, cpu_system_pct, cpu_idle_pct: u8,
+	mem_present: bool, mem_used, mem_total: u64,
+	swap_present: bool, swap_used, swap_total: u64,
+	strip: u8, // bit0 CPU icon, bit1 CPU value, bit2 Memory icon, bit3 Memory value
+	rows:  u8, // bit0 CPU row, bit1 Memory row
+}
+```
+- Add `system: System_Input` as the last field of `Input`.
+- Export `SYSTEM_STRIP_MASK :: u8(0xF)`, `SYSTEM_ROWS_MASK :: u8(0x3)` and `SYSTEM_MEM_MAX :: u64(1) << 50`.
+- Export `system_input_valid :: proc(s: System_Input) -> bool` from `system.odin`. resident_app calls it before submitting.
+- Row IDs are exactly `"sep_system"`, `"system_cpu"` and `"system_mem"`.
+
+## 4. File-level changes
+
+- **`model.odin`**: `valid_input` additionally requires `system_input_valid(inp.system)`. On failure it returns the existing `InvalidInput` as a unit. Payloads marked absent are not checked.
+- **`pixels.odin`**:
+  - `STRIP_MAX_W :: 3890`.
+  - Extend `StripKey` with a trailing `system: [2]System_Strip_Item`, where each item has `show_icon`, `has_data`, `pct: u8`, `has_label`, `label_len` and `label: [4]u8`. Keep `items` and its ordering untouched.
+  - `strip_width` and `render_strip` lay out drawable system items after the chart items, using the existing `STRIP_ICON_GAP` (14 px). Item width = 36 (icon) + (6 + 12·len if label).
+  - Icon: `artwork_render(&sys_art[k], has_data, f64(pct)/100, …)`. Missing data draws the existing slash via `has=false`.
+  - Label glyphs use `draw_glyph`, as for chart labels.
+- **`system.odin`** (new):
+  - **Masks.** `@(private) sys_art: [2]Artwork`, built once from integer-rectangle solid masks with `artwork_build`:
+    - CPU: an 18×18 body at [9,27)² plus three 2×5 pins per side at offsets 12/17/22.
+    - Memory: a board at [3,33)×[10,24) plus seven 2×5 contacts at x = 5+4k.
+    - Build lazily inside the model's init path. Copy the `artwork_static` pattern (`pixels.odin:133`); no allocation.
+  - `system_input_valid`:
+    - every percentage ≤ 100;
+    - `strip &~ 0xF == 0` and `rows &~ 0x3 == 0`;
+    - if `mem_present`: `0 < mem_total ≤ 2^50` and `mem_used ≤ mem_total`;
+    - if `swap_present`: `swap_used ≤ swap_total ≤ 2^50`.
+  - `system_key(inp: ^Input, key: ^StripKey)`:
+    - item k is drawable iff its icon bit or value bit is set (a value implies the icon);
+    - the label is `NN%` only when the value bit is set and data is present.
+    - Called from `build_key` (`project.odin:523`).
+  - `add_system_rows(b: ^Builder, inp: ^Input)` emits rows only for set row bits:
+    - `sep_system` (Separator), then `system_cpu` and/or `system_mem` (disabled Text rows, `Meta{comp = .Vendor}`).
+    - Called in `render` immediately before `add_entry(&b, "sep_options", …)` (`project.odin:858`).
+  - Labels (design §8.2, ≤ 64 bytes):
+    - CPU: `CPU 23%  ·  user 15%  sys 8%  idle 77%`, or `CPU —` when absent.
+    - Memory: `Memory 11.2 / 32.0 GB (35%)  ·  swap 0.5 / 2.0 GB`, or `…  ·  swap n/a` when swap is absent, or `Memory —` when memory is absent.
+    - GB = GiB tenths `(bytes*10 + 2^29) >> 30` computed in `u128`. Percent = `(used*100 + total/2)/total`.
+    - Use the existing pool writers (`pool_bytes`, `pool_u128`).
+- **`project.odin`**:
+  - `SLOT_ENTRIES :: 67`.
+  - The two call sites above.
+  - Confirm the pool size stays ≤ 32,768 (design: 26,152) and update the pool constant only if the existing static assert requires it.
+- **`proofs/TrayModel.lean`**: the strip-width theorem near line 164 ("Twelve items … fit 3682") gains the two system items: `3682 + 2*(14+36+6+48) = 3890`. Keep zero `sorry`/`admit`/axioms.
+- **`check.py`**: in the `deps-py` stage for `consumer` (around line 1263), add `"--forbid", "odin/sys_metrics"`.
+- **`design.md` / `tests.md`**:
+  - Document `System_Input`, the row IDs and the 67-entry capacity.
+  - Document that `.VendorRows` now means "vendor and system status rows".
+  - Document the equality rule: projected output decides the generation.
+
+## 5. Patterns to imitate
+
+- Row emission: the vendor gauge/reset rows in `project.odin:820-856` (`add_entry`, `pool_str`, `pool_id`, `Meta{comp=.Vendor}`).
+- Strip items and labels: `strip_item_width`/`render_strip` in `pixels.odin:347-456`, and `draw_glyph`.
+- Change classification: `comp_equal`/`slot_diff` in `model.odin:381-430`. System rows reuse the Vendor comp and system strip fields live in `StripKey`, so no new comparison code should be needed. Verify this with tests.
+
+## 6. Pitfalls
+
+- A zero `System_Input` must not create entries, change width or alter `StripKey` equality. Run the pinned-hash and oracle tests unchanged.
+- The pie normalization that guarantees a drawable chart item must stay as it is. System items only append; never rely on them for the never-empty strip.
+- Do not compare raw `u64` byte counts for dirtiness. Only the rendered label text matters: `11.2 → 11.3 GB` at the same 35 % must dirty `.VendorRows`, while byte changes that render identically must not change the generation.
+- `label: [4]u8`: `100%` is 4 glyphs. Never write past it.
+- Validation must reject an out-of-range field even when its row or strip bit is off, but only for payloads marked present.
+- Multiply GiB tenths in `u128`, because `bytes*10` can overflow `u64` near `2^60`.
+
+## 7. Tests (`system_test.odin`): situation → expected
+
+- zero `System_Input` on the existing fixtures → identical entries, strip bytes and generation (compare against current pinned hashes and fixtures).
+- strip bits 0x1, 0x2, 0x3, 0x4, 0x8, 0xF with data → widths match the formula; CPU comes before Memory; 14 px gap; the 1x image equals the 2×2 reduction of the 2x image.
+- value bit set with data absent → icon with slash, no label.
+- mask tables: CPU and Memory solid masks equal independent 36-row ASCII literal tables written in the test.
+- rows 0x3 → entries `sep_system`, `system_cpu`, `system_mem` appear immediately before `sep_options`; rows 0 → none.
+- labels: CPU 23/15/8/77; Memory 11.2/32.0 GB 35 % with swap 0.5/2.0; swap absent → `swap n/a`; memory absent → `Memory —`; the maximum values give ≤ 64 bytes.
+- validation: pct 101 → `InvalidInput`; `strip = 0x10` → `InvalidInput`; `mem_used > mem_total` with `mem_present` → `InvalidInput`; the same values with `mem_present = false` → accepted.
+- equality:
+  - identical input twice → no generation change;
+  - same memory % with 11.2 → 11.3 GB → `.VendorRows` only;
+  - swap tenths change → `.VendorRows`;
+  - strip pct change → `.StripKey`;
+  - row bit 0 → 1 → `.Structure`.
+- capacity: a fixture that fills 64 existing entries plus the 3 system rows → 67 entries, no `CapacityExceeded`.
+- never empty: every pie mask × strip mask 0..15 gives strip width ≥ 1.
+
+## 8. Verification (foreground; exit code and log path for each)
+
+1. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0.
+2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/tray_model_test` → exit 0. All old and new tests pass.
+3. `mise run verify:tray-model` → exit 0. Lean, oracle, replay and deps-py with the new forbid all pass.
+4. `python3 -B .agents/odin-safety/check.py odin/tray_model/types.odin odin/tray_model/model.odin odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin odin/tray_model/system_test.odin` → exit 0. The repo-wide check runs at reconcile.
+5. `wc -l odin/tray_model/*.odin` → `project.odin`, `pixels.odin` and `system.odin` each < 1000.
+
+## 9. Done criteria
+
+- §3 names exist exactly.
+- Commands 1–5 exit 0, with logs under `.raven/sysmon/plan-sysmon-tray-model/`.
+- The progress log has hashes and results for every step.
+- No change outside `writePaths`.

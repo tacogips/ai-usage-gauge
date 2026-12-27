@@ -1,0 +1,159 @@
+# Implementation Plan: `plan-sysmon-dashboard-panel`
+
+- **planId**: `plan-sysmon-dashboard-panel`
+- **planPath**: `impl-plans/active/plan-sysmon-dashboard-panel.md`
+- **wave / dependsOn**: wave 2, `["plan-sysmon-core", "plan-sysmon-panel-order"]`
+- **designReference**: `design-docs/specs/design-system-monitor.md` §9.1–§9.4, §10 ("dashboard_scene"), D6; user-QA Q3
+- **writePaths**:
+  - `odin/dashboard_scene/system_panel.odin`
+  - `odin/dashboard_scene/system_panel_test.odin`
+  - `odin/dashboard_scene/scene.odin`
+  - `odin/dashboard_scene/scene_input.odin`
+  - `odin/dashboard_scene/build.odin`
+  - `odin/dashboard_scene/design.md`
+  - `odin/dashboard_scene/tests.md`
+  - `impl-plans/progress/plan-sysmon-dashboard-panel.md`
+- **sharedPaths**: `[]`
+- Shared rules: `impl-plans/active/README-sysmon.md`
+
+## 1. Intent and context
+
+Render the btm-inspired System panel inside the `.System` section placed by `plan-sysmon-panel-order` (`Layout.sections[.System]`, `Layout.system`). It contains:
+- two 60-second step-area graphs, CPU and Memory;
+- wrapped per-core bars;
+- a memory breakdown bar with legend rows;
+- semi-transparent hover tooltips.
+
+Rendering uses quads and labels only (existing `b_fill`/`rounded`/`panel_text`/`glass_panel`). There is no `dashboard_paint` or Gekko change.
+
+Data arrives through `set_system`, which `plan-sysmon-resident-app` calls. Collapse uses the existing header button slot.
+
+## 2. Non-goals and forbidden edits
+
+- Never add a `Toolbar` enum value, and do not edit `toolbar.odin`. Protected `odin/resident_app/dashboard.odin` switches over `ds.Toolbar` completely. Collapse routing is in §4 (`scene_input.odin`).
+- Do not edit `state/*` (owned by the panel-order plan, wave 1), `panels.odin`, `charts.odin` or `dashboard_paint`.
+- Hover stays outside the reducer: no new `dst.Event` kinds and no `dst.State` fields.
+- `scene.odin` is 809 lines. Add only fields and small hooks there; put everything else in `system_panel.odin`.
+
+## 3. Contract (exact; `plan-sysmon-resident-app` depends on it)
+
+```
+set_system :: proc(s: ^Scene, f: ^sm.Frame) -> (changed: bool, err: Error)
+system_toggle_count :: proc(s: ^Scene) -> u64   // increments on each System collapse click handled in on_pointer
+Sys_Hover_Kind :: enum u8 { None, Cpu_Plot, Mem_Plot, Core, Mem_Segment }
+```
+
+`Scene` gains these non-reducer fields:
+- `sys_frame: sm.Frame`, `sys_have: bool`;
+- `sys_hover_kind: Sys_Hover_Kind`, `sys_hover_idx: int`;
+- `sys_collapse_pressed: bool`, `sys_toggle_serial: u64`.
+
+`set_system` semantics:
+- nil, uninitialized or closed scene → `.Closed`. Busy → `.Busy`. Reentrancy is the same as the other mutators (see `set_refreshing`, `scene.odin:456`).
+- Copy `f^` into `sys_frame` and set `sys_have = true`.
+- Re-stage via `stage_and_commit(s, s.st, &s.src, s.reason)` only when all of these hold: resident, status Ready, `.System ∉ s.st.collapsed`, and `Layout.sections[.System]` intersects the viewport (the current `sy`). Only then return `changed = true`.
+- On stage failure, restore the previous `sys_frame`/`sys_have` and return the error. The previous view stays committed.
+- Not staged (collapsed, off-screen, not resident) → store the frame and return `changed = false, err = .None`.
+
+## 4. File-level changes
+
+- **`system_panel.odin`** (new). It contains:
+  - `compose_system_panel(b: ^Builder)`, called from `build.odin` when `!b_collapsed(&b, .System)` and `sections[.System].w > 0`.
+  - The header-only rendering when collapsed: title `System`, the same as Charts/Details at `panels.odin:252-260`.
+  - Hit-test helpers `system_hit(s, x, y) -> (Sys_Hover_Kind, int)` and `system_collapse_slot(l)`, which returns `dst.collapse_slot(l.sections[.System])`.
+  - `compose_system_tooltip(b)`.
+  - Layout inside `l.system`: wide (`cw ≥ WIDE_W`) puts CPU in the left column and Memory in the right; narrow stacks them. Column parts are a 16 pt label, a 120 pt graph, an 8 pt gap and a 64 pt strip.
+  - **Graph**:
+    - 60 columns. Column `c` covers ages `[59-c, 60-c)` seconds, with `age = frame.now_ns - p.at_ns`.
+    - Iterate `sm.history_at` from oldest to newest, so the newer point wins a shared column.
+    - A present point draws a step-area quad (series tint, alpha 0x40) plus a 2 pt top edge. Absent or no point → gap.
+    - Grid at 25/50/75 % and a `100%` axis label.
+  - **Cores** (CPU column, 64 pt strip):
+    - `per_row = max(1, (col_w+1)/3)`, `rows = ceil(ncores/per_row)`;
+    - `bar_w = (col_w-(per_row-1))/per_row`, `row_h = (64-(rows-1)*2)/rows`;
+    - draw every core `0..ncores-1`; skip a core whose `core_present` is false.
+  - **Memory**: one stacked bar (App, Wired, Compressed, Cached, Free), then these legend rows:
+    - `Used 11.2 / 32.0 GB (35%) · Available 20.8 GB`
+    - `App … · Wired … · Compressed …`
+    - `Active … · Cached …`
+    - `Swap 0.5 / 2.0 GB`, or `Swap unavailable`.
+  - **Header right**: `CPU 23%  Memory 35%`. CPU line: `user 15% · sys 8% · nice 0% · idle 77%`.
+  - **Placeholders**: no frame → `Waiting for first sample…`; CPU absent → `CPU —`.
+  - **Tooltip**: a card in the `compose_hover_tooltip` style (`charts.odin:416`), drawn last and clamped to the viewport.
+    - Plot column with a point: `-Ns`, `CPU 23% (user 15% · sys 8% · nice 0% · idle 77%)` and `Memory 35% · 11.2 / 32.0 GB`, all from **that point**. A series absent in that point shows `—`.
+    - Gap column: `-Ns · no sample`.
+    - Core: `Core 3 · 45%` (current frame).
+    - Memory segment: `Wired · 2.0 GB · 6%` (current frame).
+  - GB formatting: GiB tenths, the same formula as tray (`(bytes*10 + 2^29) >> 30` in `u128`).
+- **`scene.odin`**:
+  - Import `sm "../sys_metrics"` and add the §3 fields.
+  - Add `set_system` and `system_toggle_count`, or put them in `system_panel.odin`, which is preferred.
+  - Clear `sys_hover_*` wherever `subday_hover_active = false` is cleared today (scene.odin:425, 450, 504, 643, 719).
+  - Extract the body of `toggle_panel` after its guards into `@(private) toggle_panel_commit(s, panel) -> Error`. `toggle_panel` keeps its guards and calls it.
+- **`scene_input.odin`** (`on_pointer`, next to the `subday_hover` block at :154-168):
+  - On Move/Enter/Down: compute `system_hit`. If kind or index changed, update the fields and mark the frame for re-stage, the same way as `sub_changed`. Leave or a miss clears them.
+  - **System collapse click** (contract, SYSMON-PLAN-02). Protected `dashboard.odin` repaints only through `hook_outcome` (`dashboard.odin:193-216`), and only when the returned `out.changed` is true (which sets `a.mb.changed`). `resident_app` cannot cover for a missed repaint: `set_system` does not stage while `.System` is collapsed. So:
+    1. **Before dispatch.**
+       - On `.Down` inside `system_collapse_slot` (resident, status Ready): set `sys_collapse_pressed = true`, and neutralise the reducer event with `ev.target = {}` and `ev.panel = .None`. No provider, plot or day press and no drag may start. `panel_hit` already excludes the collapse slot from drags; keep that and assert it.
+       - On `.Up` with `sys_collapse_pressed` and the pointer still inside the slot: neutralise `ev` the same way and remember `sys_click := true`.
+       - Any other Up, a Leave, or an Up outside the slot clears `sys_collapse_pressed` without toggling.
+    2. **Dispatch.** Call the existing `out, err := dispatch(s, ev)`. If `err != .None`, return as today; no toggle and no serial change.
+    3. **After dispatch.** Follow the `sub_changed`/`kf_changed` block pattern at `scene_input.odin:182-188`. If `sys_click`, clear `sys_collapse_pressed`, then call `toggle_panel_commit(s, .System)`. `dispatch` has returned and released `s.busy`. `toggle_panel_commit` sets and releases `s.busy` itself, as `toggle_panel` does at `scene.odin:434-435`. Re-check the `toggle_panel` guards (resident, Ready, not busy) first.
+       - **Success**: set `out.changed = true` and increment `sys_toggle_serial`. If the hover state also changed, the toggle's commit already restaged, so skip the extra `stage_and_commit`.
+       - **Error**: return `({}, e)`. `sys_toggle_serial` and `s.st.collapsed` stay unchanged and the previous committed view remains. `toggle_panel_commit` only assigns `s.st = cand` after a successful `stage_and_commit`.
+- **`build.odin`**: in the Normal branch call `compose_system_panel(&b)` after the Detail block (`build.odin:523-526`). If resident and `.System` is not collapsed, call `compose_system_tooltip(&b)` after `compose_hover_tooltip`. In Empty mode System is not shown, per layout `shown()`.
+- **`design.md` / `tests.md`**: describe the panel, the hover fields, `set_system`, the collapse routing without a Toolbar value (with the reason), and the quad budget of about 410 quads and ≤ 26 labels.
+
+## 5. Patterns to imitate
+
+- Hover outside the reducer: `subday_hover_*` in `scene.odin:57-59` and `scene_input.odin:154-168`; tooltip `compose_hover_tooltip` at `charts.odin:416-…`.
+- Panel chrome: `glass_panel`, `panel_text`, `b_fill`, `rounded` in `panels.odin`/`build.odin`.
+- Mutator guard and rollback: `set_refreshing` and `toggle_panel` at `scene.odin:430-475`.
+
+## 6. Pitfalls
+
+- Column age uses `frame.now_ns`, not the newest point's time. A point aged exactly 60 s or more is not drawn.
+- With 128 cores at the narrowest resident content (col_w ≈ 256 − 32), `per_row = 75`, so 2 rows. Never drop cores. Hit rectangles must be ≥ 2×20 pt.
+- A historical tooltip must read `mem_used`/`mem_total` from the hovered point, even when the current frame differs.
+- Stay inside `MAX_QUADS`/`MAX_LABELS`. Use the existing degradation path; never allocate per frame beyond the builder buffers.
+- Calling the public `toggle_panel` from inside `on_pointer` while busy returns `.Busy`. Use the extracted helper.
+- Do not re-stage on hover when the hover state did not change, so the frame is not invalidated every Move.
+
+## 7. Tests (`system_panel_test.odin`): situation → expected
+
+- `set_system` on a Live resident scene with System expanded and on screen → `changed = true`, frame copied. While collapsed → `changed = false`, frame stored, and the panel shows the new data after expanding.
+- `set_system` with a forced stage failure (use the existing failure-injection pattern in `scene_test.odin`) → error returned, previous frame retained.
+- Busy → `.Busy`; closed → `.Closed`.
+- Panel heights: wide 266, narrow 474, collapsed `COLLAPSED_H` (via layout).
+- 128 cores at the minimum resident width → 128 core quads, each hit rect ≥ 2×20; `system_hit` on each bar returns `(.Core, k)`.
+- Graph: history with a 3 s gap → gap columns at the right ages; a point aged 59.5 s → column 0; aged 60 s → not drawn.
+- Hover tooltip on a historical column whose point has `mem_used` different from the frame → tooltip text uses the point's value. Gap column → `-Ns · no sample`.
+- Collapse click: Down then Up on the System collapse slot →
+  - the Up returns `out.changed == true` and `err == .None`;
+  - `.System in observe().state.collapsed`, and the re-laid-out `sections[.System].h == COLLAPSED_H-16`;
+  - `system_toggle_count` +1;
+  - after the Down, `observe().state.drag.source == .None` and `state.press.valid == false`.
+- A second click expands it again: `out.changed == true`, count +2.
+- Down in the slot then Up outside → no toggle, `system_toggle_count` and `state.collapsed` unchanged, and `sys_collapse_pressed` cleared. `out` reflects only the reducer's handling of that Up.
+- Stage failure during the toggle (the existing failure-injection pattern in `scene_test.odin`) → the Up returns the error; `system_toggle_count` and `state.collapsed` are unchanged; the previous frame is still observed.
+- Quad budget: a full frame plus a tooltip stays ≤ 450 System quads and ≤ 26 System labels.
+- Empty mode → no System quads.
+
+## 8. Verification (foreground; exit code and log path for each)
+
+1. `odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
+2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/dashboard_scene_test` → exit 0, with all existing tests passing.
+3. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0. The protected `dashboard.odin` still compiles.
+4. `python3 -B odin/dashboard_scene/check.py` → exit 0.
+Command 3 compiles `odin/resident_app`, which wave-2 sibling `plan-sysmon-resident-contract` is editing. Apply README rule 9 if every diagnostic points into that plan's files.
+
+5. `python3 -B .agents/odin-safety/check.py odin/dashboard_scene/system_panel.odin odin/dashboard_scene/system_panel_test.odin odin/dashboard_scene/scene.odin odin/dashboard_scene/scene_input.odin odin/dashboard_scene/build.odin` → exit 0. The repo-wide check runs at reconcile.
+6. `wc -l odin/dashboard_scene/scene.odin odin/dashboard_scene/system_panel.odin odin/dashboard_scene/build.odin odin/dashboard_scene/scene_input.odin` → each < 1000.
+7. `git diff --stat -- odin/dashboard_scene/toolbar.odin odin/resident_app/dashboard.odin` → empty.
+
+## 9. Done criteria
+
+- §3 names are exact.
+- Commands 1–7 pass, with logs under `.raven/sysmon/plan-sysmon-dashboard-panel/`.
+- No reducer, `dst.State` or Toolbar changes.
+- The progress log is complete.

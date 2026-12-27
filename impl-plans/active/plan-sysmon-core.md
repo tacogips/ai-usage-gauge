@@ -1,0 +1,131 @@
+# Implementation Plan: `plan-sysmon-core`
+
+- **planId**: `plan-sysmon-core`
+- **planPath**: `impl-plans/active/plan-sysmon-core.md`
+- **wave / dependsOn**: wave 1, `[]`
+- **designReference**: `design-docs/specs/design-system-monitor.md` §2, §3, §10 ("sys_metrics" bullets), §12
+- **writePaths**:
+  - `odin/sys_metrics/sys_metrics.odin`
+  - `odin/sys_metrics/cpu.odin`
+  - `odin/sys_metrics/mem.odin`
+  - `odin/sys_metrics/history.odin`
+  - `odin/sys_metrics/sys_metrics_test.odin`
+  - `odin/sys_metrics/design.md`
+  - `odin/sys_metrics/tests.md`
+  - `impl-plans/progress/plan-sysmon-core.md`
+- **sharedPaths**: `[]`
+- Shared rules: `impl-plans/active/README-sysmon.md`
+
+## 1. Intent and context
+
+Create the new headless package `odin/sys_metrics` (`package sys_metrics`). It holds all deterministic CPU and memory math and the 60-second history window. It does no I/O, reads no clock (time is a parameter), does not allocate, and imports only `base:` and `core:`.
+
+Three later plans depend on its exact public shapes, pinned in §3:
+- `plan-sysmon-darwin-sampler` fills `Raw`;
+- `plan-sysmon-dashboard-panel` reads `Frame`;
+- `plan-sysmon-resident-contract`, `plan-sysmon-resident-app` and `plan-sysmon-gauge-app` carry `Frame`.
+
+## 2. Non-goals and forbidden edits
+
+- No darwin code. `odin/sys_metrics/darwin/` belongs to `plan-sysmon-darwin-sampler`, so do not create that directory.
+- No imports of `vendor/gekko`, other `odin/*` packages or `core:sys/*`.
+- No dynamic arrays, maps, allocators or `context.allocator` use.
+- No wall clock and no `time.now()`.
+- Do not edit `mise.toml`. The test task is wired by `plan-sysmon-gauge-app`.
+
+## 3. Public contract (exact names and shapes; other plans depend on them)
+
+Constants, in `sys_metrics.odin`:
+`MAX_CORES :: 128`, `HISTORY :: 60`, `WINDOW_NS :: i64(60_000_000_000)`, `INTERVAL_NS :: i64(1_000_000_000)`, `MAX_DELTA_GAP_NS :: i64(2_500_000_000)`, `WRAP_GUARD :: u32(1) << 31`, `MEM_MAX :: u64(1) << 50`.
+
+Types, all plain fixed-size structs as in design §3:
+- `Core_Ticks{user, system, idle, nice: u32}`
+- `Vm_Pages{active, wire, purgeable, compressor, external, internal: u64}`
+- `Raw{now_ns: i64, ncores: u32, cores: [MAX_CORES]Core_Ticks, cpu_ok: bool, vm: Vm_Pages, page_size: u64, mem_total: u64, vm_ok, mem_ok: bool, swap_used, swap_total: u64, swap_ok: bool}`
+- `Cpu{present: bool, busy, user, system, nice, idle: u16, ncores: u16, core: [MAX_CORES]u16, core_present: [MAX_CORES]bool}`. Values are permille.
+- `Mem{present: bool, total, used, available, app, active, wired, compressed, cached: u64, swap_present: bool, swap_used, swap_total: u64}`. Values are bytes.
+- `Point{at_ns: i64, cpu_present: bool, busy, user, system, nice, idle: u16, mem_present: bool, mem_used, mem_total: u64}`
+- `History{points: [HISTORY]Point, head, count: u8}`
+- `Delta_State{has_prev: bool, prev_ns: i64, ncores: u32, prev: [MAX_CORES]Core_Ticks}`
+- `Frame{seq: u64, now_ns: i64, cpu: Cpu, mem: Mem, history: History}`
+
+Procedures:
+- `cpu_step :: proc(st: ^Delta_State, raw: ^Raw) -> Cpu` (cpu.odin)
+- `cpu_reset :: proc(st: ^Delta_State)`: sets only `has_prev = false` (cpu.odin)
+- `mem_build :: proc(raw: ^Raw) -> Mem` (mem.odin)
+- `history_expire :: proc(h: ^History, now_ns: i64)`, `history_record :: proc(h: ^History, p: Point)`, `history_at :: proc(h: ^History, i: int) -> Point` (oldest to newest; precondition `0 <= i < count`, asserted) (history.odin)
+- `point_of :: proc(now_ns: i64, cpu: ^Cpu, mem: ^Mem) -> Point` (history.odin)
+- `frame_build :: proc(seq: u64, now_ns: i64, cpu: ^Cpu, mem: ^Mem, h: ^History) -> Frame`: copy only (history.odin)
+- `permille :: proc(x, total: u64) -> u16`, i.e. `(2000*x + total) / (2*total)`. Precondition `total > 0` and `x <= total`. Compute in `u128` or use a proven bound so `2000*x` cannot overflow `u64` (cpu.odin).
+
+## 4. Behavior rules (design §3; each needs a test)
+
+**CPU** (`cpu_step`), applied in this order:
+1. If `!raw.cpu_ok`, `raw.ncores == 0` or `raw.ncores > MAX_CORES`: return absent and set `st.has_prev = false`.
+2. If `!st.has_prev`, `raw.ncores != st.ncores`, or `raw.now_ns - st.prev_ns > MAX_DELTA_GAP_NS`: store the counters, `ncores` and `prev_ns`, set `has_prev = true`, and return absent.
+3. Compute `d = cur - prev` per state using wrapping `u32` subtraction. Odin `u32` subtraction wraps; do not convert to signed first. If any `d > WRAP_GUARD`: store the counters as a new baseline and return absent.
+4. Per core, `busy = user + system + nice` and `total = busy + idle`, both in `u64`.
+   - A core with `total == 0` gets `core_present[k] = false`.
+   - The overall values sum the present cores only. If no core is present, return absent.
+5. Compute permille for `busy`, `user`, `system`, `nice`, `idle` and each `core[k]` with `permille()`. The parts are rounded independently.
+6. Always store the counters and `prev_ns` (steps 2, 3 and 5).
+
+**Memory** (`mem_build`):
+- Return absent if `!vm_ok`, `!mem_ok`, `page_size == 0`, `mem_total == 0` or `mem_total > MEM_MAX`.
+- Convert pages to bytes with checked multiplication (`u128` intermediate, or an overflow check before multiplying). Any overflow returns absent.
+- `app = sat_sub(internal, purgeable)`, `cached = external + purgeable` (checked), `used = min(total, app + wired + compressed)` (checked addition), `available = total - used`.
+- Swap: present iff `swap_ok && swap_used <= swap_total && swap_total <= MEM_MAX`. Otherwise `swap_present = false` and both values are 0. Swap absence never clears `present`.
+
+**History**:
+- `history_expire` pops from the oldest end while `now_ns - at_ns >= WINDOW_NS`.
+- `history_record(h, p)` calls `history_expire(h, p.at_ns)`, then pushes. It evicts the oldest point only when `count == HISTORY`.
+- Ring indexing uses `head` (oldest) and `count`. `history_at(h, i)` returns `points[(head + i) % HISTORY]`.
+
+## 5. Patterns to imitate
+
+- Pure headless package layout and doc style: `odin/usage_windows` (pure; `base`/`core` only).
+- Allocation-free fixed arrays: `odin/resident_app/policy/transition.odin` (no imports, value semantics).
+- Test style (`@(test)` procs, `testing.expect`, table-driven): `odin/usage_windows/*_test.odin`.
+
+## 6. Pitfalls
+
+- Do not compute a delta as `i64(cur) - i64(prev)`, which breaks the single-wrap case. Use wrapping `u32` subtraction.
+- The rebaseline in step 3 must also update `prev_ns`. Otherwise the next sample would be judged against an old timestamp.
+- `permille` on `busy == total` must give exactly 1000. Never divide by 0.
+- `cpu_reset` must not clear `prev`, `ncores` or `prev_ns`. Tests compare those fields.
+- `history_expire` uses `>=` at the 60 s boundary: a point aged exactly 60 s is dropped.
+- `Frame` is about 3.9 KiB. Pass it by pointer in the API and copy by value only in `frame_build`.
+
+## 7. Tests (`sys_metrics_test.odin`): situation → expected
+
+- prev user `0xFFFF_FFFD`, +7 user, +3 idle, 1 s later → `present`, busy 700, user 700, idle 300.
+- one state delta > 2^31 → absent; the next normal sample (+1 busy, +1 idle) → 500.
+- all-zero delta → absent; the second identical sample → still absent, `has_prev` true.
+- ncores 1 → 2 → absent, `st.ncores == 2`.
+- `ncores = 129` → absent and `has_prev == false`; `cpu_ok = false` → absent.
+- gap 2.6 s → absent (rebaseline); gap exactly 2.5 s with a valid delta → present.
+- baseline, then `cpu_reset`, then a sample 1 s later → absent; the next sample → exact value. After `cpu_reset`, `prev`, `ncores` and `prev_ns` are unchanged.
+- rounding: `permille(1,2000) == 1` (0.5 rounds up), `permille(1,2001) == 0`, `permille(3,2000) == 2` (1.5 rounds up), `permille(n,n) == 1000`.
+- nice 6, idle 4 → busy 600, nice 600, user 0, system 0, idle 400.
+- per-core: 2 cores, one with total 0 → `core_present = {false, true}`; the overall value uses only core 1.
+- memory: `used + available == total` for several vectors; purgeable > internal → app 0; a page count × page size overflow → absent; invalid swap (used > total) → `swap_present = false` with `present` true; swap 0/0 with `swap_ok` → present.
+- history: 61 samples at 1 s spacing (t = 1..61 s) → count 60, oldest `at_ns` = 2 s, age 59 s at t = 61 s.
+- history: samples at 1 s and 2 s, then 5 s (3 s gap) → count 3, the 5 s point is present, ages are by elapsed time.
+- history: 30 samples, then one at +120 s → count 1.
+- history: at 1 s spacing, a push never removes a point with `now - at < 60 s`. Assert this over 200 samples.
+- `frame_build` copies: changing the source history afterwards does not change the frame.
+
+## 8. Verification (run from the repo root, foreground; record the exit code and log path)
+
+1. `odin check odin/sys_metrics -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
+2. `odin test odin/sys_metrics -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/sys_metrics_test` → exit 0, every test passes, no leak report.
+3. `mise run build:port-raven`, then `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko` → exit 0. This shows the dependency closure is `base`/`core` only. (This is the same invocation shape as `mise.toml` `verify:finder`.)
+4. `python3 -B .agents/odin-safety/check.py odin/sys_metrics/sys_metrics.odin odin/sys_metrics/cpu.odin odin/sys_metrics/mem.odin odin/sys_metrics/history.odin odin/sys_metrics/sys_metrics_test.odin` → exit 0. This is the scoped safety check; the repo-wide check runs at reconcile (README rule 7).
+5. `wc -l odin/sys_metrics/*.odin` → every file < 1000 lines.
+
+## 9. Done criteria
+
+- All files in `writePaths` exist, and the public names in §3 match exactly (grep for each signature).
+- Commands 1–5 exit 0, with logs under `.raven/sysmon/plan-sysmon-core/`.
+- `design.md` documents the contract and the rules in §4. `tests.md` lists every test in §7.
+- The progress log is complete.
