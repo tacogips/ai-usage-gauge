@@ -135,7 +135,7 @@ Declare all of them `@(private = "package")`.
 `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime`, `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime`.
 
 - **−1. Dispatch guard**: `test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json` and `grep -q "selftest PASS" tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest.log` → both exit 0. If either fails, stop with no edit and report `blocked-awaiting-baseline-capture`.
-- **0.** `mkdir -p L`, `mkdir -p G`, `test -d G` (fallback `G' = L/bin` per README rule 3). Then `shasum -a 256` of the six protected files → recorded.
+- **0.** `mkdir -p L`, then `mkdir -p G` and `test -d G`, logged to `L/setup-generated-root.log` (session 6, SYS-DES-S6-03: there is no fallback). If either exits nonzero, record the log path and exit status in `L/progress.md`, run no compile, write no binary and report `blocked-generated-root`. Every `-out:` stays under `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime`. Attribution `before` values for `system.odin`, `system_test.odin` and `app.odin` are `git show c445c87:<path> | shasum -a 256` (session 6, S6-04). Then `shasum -a 256` of the six protected files → recorded.
 - **1.** `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 - **2.** Focused test, logged to `L/resident_app_test.log`:
   ```
@@ -215,3 +215,16 @@ Source: implementation-wave-outcome comm-000230, previous checkpoint `2a77407207
 - `hook_outcome` (`dashboard.odin:193`) may only be called, never edited.
 
 **Done criteria (amended).** Commands −1 to 10 pass as written, with command 4 as amended. `Finished 8 tests` is required. The closure line check prints `0`. Protected hashes are unchanged.
+
+## Amendment 2026-12-27 (session 6, Step 4; design rev 12 unchanged)
+
+Source: session-6 `workflowInput`, Step 2 decisions S6-D1…D9 and Step 3 acceptance comm-000252. This section overrides every earlier statement it contradicts. Plan ID, `writePaths`, `dependsOn`, wave and the 8 focused names do not change.
+
+- **Baseline is HEAD `c445c873d180cdc922bc7fa363c49c68eb769683`.** That commit contains `system.odin` (76 lines), the `app.odin` wiring (+14/−4) and `system_test.odin` with 5 pinned tests: `system_tray_of_mapping`, `system_correction_guard_table`, `system_update_carries_tray`, `system_panel_wanted_rules` and `system_scene_push_rules`. `limits_dashboard_states` already lives in `limits_projection_test.odin`. Line numbers in §1 and §4 may have drifted, so locate code by symbol after a fresh read.
+- **Remaining work (session 6), only this:**
+  1. Add `system_click_routed_before_correction` and `system_collapse_persistence_and_repaint` to `system_test.odin`, with every §7 case.
+  2. Edge-case audit: read the committed `system_scene_push_rules` and `system_panel_wanted_rules`. Add any §7 case that is missing to the existing test proc of the same name: reopen with the same `seq` → pushed again; collapsed → `changed == false` and no `request_display`; Settings active → not called; collapsed `.System` → `system_panel_wanted == false`. Never rename a test or add a ninth pinned name.
+  3. Touch `system.odin` or `app.odin` only if a pinned test exposes a real defect against §3/§4. Record each such change and its reason in `progress.md`. `app.odin` growth over 964 lines stays ≤ 20 in total, including the lines already committed.
+- **Attribution (S6-04; supersedes the round-1 `67d01d…`/`absent` values).** Each file's `before` is its blob digest at `c445c87`, computed with `git show c445c87:odin/resident_app/<file> | shasum -a 256` before the first edit. Record the command and its output in `progress.md`. List only files whose content differs from `c445c87` at the end. A file you never changed must not appear in `edited:`, because `joined_tree.py` rule 3 fails an attributed-but-unchanged file.
+- **Gates:** commands −1 to 10 as amended in round 1, with no generated-root fallback (command 0, S6-03). Command 2 must report `Finished 8 tests`.
+- **Pitfalls:** a click test that calls `do_correct` directly proves nothing. Drive one `ordinary_turn`-level sequence with a queued tray click and `tray != submitted`, and assert the routed click is observed before the correction submission. In `system_collapse_persistence_and_repaint`, call `hook_outcome` only (`dashboard.odin` is protected).

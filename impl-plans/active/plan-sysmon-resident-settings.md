@@ -2,15 +2,19 @@
 
 - **planId**: `plan-sysmon-resident-settings`
 - **planPath**: `impl-plans/active/plan-sysmon-resident-settings.md`
-- **wave / dependsOn**: session-5 wave 1, `dependsOn: ["plan-sysmon-wave1-baseline"]`. Same-wave sibling: `plan-sysmon-resident-runtime` (1A). `plan-sysmon-gauge-app` (wave 2) depends on both.
+- **wave / dependsOn**: session-6 wave 1 (planned in session 5), `dependsOn: ["plan-sysmon-wave1-baseline"]`. Same-wave sibling: `plan-sysmon-resident-runtime` (1A). `plan-sysmon-gauge-app` (wave 2) depends on both.
 - **designReference**: `design-docs/specs/design-system-monitor.md` §21 "1B" and A-S5-1, §7 (IDs, Keyboard path, Geometry, "Labels and help (revision 12)", Hit test), §10 tag table, D24; user-QA Q6 in `design-docs/user-qa/system-monitor-defaults.md`. This plan supersedes the Settings half of `plan-sysmon-resident-app.md` §4–§7 and its session-4 round-1 `settings_layout.odin` amendment.
-- **writePaths** (base, exactly the effective input plus `L`):
+- **writePaths** (base plus the approved A-S5-1 paths plus `L`):
   - `odin/resident_app/usage.odin`
   - `odin/resident_app/settings_layout.odin`
   - `odin/resident_app/system_ids_test.odin`
   - `odin/resident_app/system_settings_test.odin` (new)
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings` (`L`: logs and `progress.md`; the only artifact root)
-- **scopeAmendment** (manifest): `{"id": "A-S5-1", "paths": ["odin/resident_app/settings.odin", "odin/resident_app/types.odin", "odin/resident_app/settings_test.odin", "odin/resident_app/usage_keyboard_test.odin"], "approved": false}`
+  - `odin/resident_app/settings.odin` (A-S5-1, approved in session 6)
+  - `odin/resident_app/types.odin` (A-S5-1, approved in session 6)
+  - `odin/resident_app/settings_test.odin` (A-S5-1, approved in session 6)
+  - `odin/resident_app/usage_keyboard_test.odin` (A-S5-1, approved in session 6)
+- **scopeAmendment** (manifest): `{"id": "A-S5-1", "paths": ["odin/resident_app/settings.odin", "odin/resident_app/types.odin", "odin/resident_app/settings_test.odin", "odin/resident_app/usage_keyboard_test.odin"], "approved": true}`. The user approved it in the session-6 `workflowInput`.
 - **External generated root (not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings`
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings"]`
@@ -132,7 +136,7 @@ The existing tests carry the §4 expectation deltas.
 
 `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings`, `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings`.
 
-- **0.** The §0 gate passes. `mkdir -p L`, `mkdir -p G`, `test -d G` (fallback `G' = L/bin`). Then `shasum -a 256` of the six protected files → recorded. Capture the bounds table.
+- **0.** The §0 gate passes. `mkdir -p L`, then `mkdir -p G` and `test -d G`, logged to `L/setup-generated-root.log` (session 6, SYS-DES-S6-03: there is no fallback). If either exits nonzero, record the log path and exit status in `L/progress.md`, run no compile, write no binary and report `blocked-generated-root`. Every `-out:` stays under `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings`. Then `shasum -a 256` of the six protected files → recorded. Capture the bounds table.
 - **1.** `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 - **2.** Focused test, logged to `L/resident_app_test.log`:
   ```
@@ -186,4 +190,15 @@ Source: implementation-wave-outcome comm-000230, previous checkpoint `2a77407207
 
 - **Blocker:** scope amendment A-S5-1. The evidence is the manifest's `approved: false`. The resume criterion is "Approve A-S5-1 and checkpoint the four amended writePaths."
 - **Decision:** unchanged. A blocked-wave checkpoint amendment cannot grant Q6 (`design-docs/user-qa/system-monitor-defaults.md`, no default). Only an explicit user approval, applied through README "Q6 approval checkpoint", may set `approved: true` and append the four paths. The previous run's no-edit `blocked-awaiting-scope-approval` record (`L/progress.md`, `L/scope-gate.log`) is the correct behaviour. Plan ID, `writePaths`, `dependsOn` and the §0 gate are unchanged.
-- **Closure note (from 1A's round-1 decision):** the manifest `closureChecker` now rejects `*_test.odin` only under `odin/` (D18). `vendor/gekko/accessibility/*_test.odin` no longer fails command 4. Your `#+test` edit to `system_ids_test.odin` is what makes the combined `odin/resident_app` closure print `ok`, and `afterWave1` step 2 checks it. Command 4 still requires `ok`.
+- **Closure note (from 1A's round-1 decision; still applies in session 6):** the manifest `closureChecker` now rejects `*_test.odin` only under `odin/` (D18). `vendor/gekko/accessibility/*_test.odin` no longer fails command 4. Your `#+test` edit to `system_ids_test.odin` is what makes the combined `odin/resident_app` closure print `ok`, and `afterWave1` step 2 checks it. Command 4 still requires `ok`.
+
+## Amendment 2026-12-27 (session 6, Step 4: Q6 approval checkpoint; design rev 12 unchanged)
+
+Source: the session-6 `workflowInput` approves Q6/A-S5-1 explicitly (`design-docs/user-qa/system-monitor-defaults.md` Q6 Answer). Also Step 2 S6-D2/S6-D3 and Step 3 acceptance comm-000252.
+
+- **Applied in this checkpoint (before wave 0):** the manifest has `scopeAmendment.approved: true` and `approvedBy`, and 1B `writePaths` now include `odin/resident_app/settings.odin`, `types.odin`, `settings_test.odin` and `usage_keyboard_test.odin`, both in this plan's header and in the manifest. The manifest also gains a `sharedPathNotes` entry for each of them. The checkpoint commit makes these files clean at the capture HEAD. Wave 0 then writes their three `orchestration-changes.txt` lines with equal before/after digests. Never edit the manifest, README or this plan.
+- **§0 gate 1 now prints `true`.** Run it anyway and record its output. If it prints anything else, the checkpoint did not land: stop with `blocked-awaiting-scope-approval` and no edit. The round-1 "Decision: unchanged" above is history.
+- **§0 gate 3:** confirm the four A-S5-1 paths with `jq -r '.plans[] | select(.planId=="plan-sysmon-resident-settings") | .writePaths[]' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json`. Record that output.
+- **Baseline drift since `f13bf3d`:** commit `c445c87` changed only 1A's `app.odin`, `system.odin` and `system_test.odin`, and none of this plan's files. The §1 line anchors for `usage.odin`, `settings_layout.odin`, `settings.odin`, `types.odin`, `system_ids_test.odin`, `settings_test.odin` and `usage_keyboard_test.odin` still hold. Verify each one with a fresh read before editing, and record any difference as drift.
+- **A stale run artifact:** the session-5 `L/progress.md` and `L/scope-gate.log` (if `tmp/` still holds them) are not evidence for this run. Start a new `L/progress.md` and keep a single `## Attribution` block. Each `before` is the file's blob digest at the capture HEAD (`git show HEAD:<path> | shasum -a 256`, or `absent` for `system_settings_test.odin`).
+- **Gates:** commands 0–12, with no generated-root fallback (S6-03). Command 2 must report `Finished 21 tests`, and command 11 must print `PANEL_MAX_LABELS :: 72`.

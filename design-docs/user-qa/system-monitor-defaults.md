@@ -21,3 +21,5 @@ Context: `design-docs/specs/design-system-monitor.md`. Q1–Q5 each have a defau
    - Wave 2 (gauge-app) waits for 1B.
    - If declined, 1B is recorded as `blocked-awaiting-scope-approval`. It is not shipped with a reduced scope or weakened gates.
    - Answer: approve or decline A-S5-1.
+
+   **Answer (session 6, 2026-12-27): APPROVED (`approved: true`).** The effective `workflowInput` of execution `opus-terra-design-and-implement-review-loop-session-6` explicitly approves A-S5-1 and authorizes exactly the four paths above in 1B `writePaths`. Design §21 dispatch rule applies unchanged: a checkpoint amendment sets `scopeAmendment.approved` to `true` and appends exactly these four paths to `writePaths` in `impl-plans/active/plan-sysmon-resident-settings.md` and `impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json`. It also records the `orchestration-changes.txt` lines. After that, 1B dispatches once the wave-0 baseline has been captured.
