@@ -22,7 +22,7 @@
   - `impl-plans/progress/plan-sysmon-panel-order.md`
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
-- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order"]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order"]` (session 3: archive-only; only the Reconcile recheck writes here). The external generated root `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order` is not an artifact root because `.raven` resolves outside the working directory (README rule 3, plan-contract-validate round 1).
 - **sharedPathNotes**:
   - `mise.toml`: change only the `verify:dashboard-panels` expectation `A234` to `A2345` (line ~274). `plan-sysmon-gauge-app` edits other `mise.toml` sections later.
 - Shared rules: `impl-plans/active/README-sysmon.md`
@@ -92,11 +92,11 @@ In `gauge_app/app/order.odin`:
 
 ## 7. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order`. Run `mkdir -p R R/itf` first. Your earlier evidence files in `R` (`quint-version.log`, `lean-version.log`, `artifact-root-blocker.txt`) may stay.
+Session 3: `G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order` (binaries, ITF traces, replay) and `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order` (logs; the earlier evidence files there may stay). Reconcile step 0a creates both, and the recheck runs `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/itf` first.
 
 1. `odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/dashboard_scene_order_test` → exit 0.
-3. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_order_test` → exit 0 (146+ tests). Both AppKit defines are mandatory (amendment round 2).
+2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/dashboard_scene_order_test` → exit 0.
+3. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test` → exit 0 (146+ tests). Both AppKit defines are mandatory (amendment round 2).
 4. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0. This proves the protected `dashboard.odin` still compiles unchanged.
 5. Plan-local proof, model and replay checks. These replace `mise run verify:dashboard-panels`, which writes a mktemp directory in the Raven home and depends on `build:port-raven`; it now runs in the Reconcile stage after wave 1, including the G2 restart and `A2345`. Run each step as a separate foreground command, with `p=odin/dashboard_scene/panel_order`:
    - `lean "$p/Order.lean"` → exit 0. The file imports only `Std`; plain `lean` writes no files.
@@ -104,9 +104,9 @@ In `gauge_app/app/order.odin`:
    - `quint typecheck "$p/order.qnt"` → exit 0.
    - `quint typecheck "$p/surface.qnt"` → exit 0.
    - `quint test "$p/surface.qnt" --backend rust --match 'surfaceTest$'` → exit 0. With no `--out-itf`, it writes no files.
-   - `quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf "R/itf/{test}.itf.json"` → exit 0, with every test passing, including the new legacy test.
-   - `odin build "$p/replay" -o:none -vet -out:R/replay` → exit 0.
-   - `R/replay R/itf/forwardTest.itf.json R/itf/backwardTest.itf.json R/itf/cancelTest.itf.json R/itf/restartTest.itf.json R/itf/twoPairsTest.itf.json R/itf/scrollTest.itf.json` → exit 0. Append the legacy test's ITF file if the replay accepts it.
+   - `quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf ".raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/itf/{test}.itf.json"` → exit 0, with every test passing, including the new legacy test.
+   - `odin build "$p/replay" -o:none -vet -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/replay` → exit 0.
+   - `G/replay` with `G/itf/forwardTest.itf.json G/itf/backwardTest.itf.json G/itf/cancelTest.itf.json G/itf/restartTest.itf.json G/itf/twoPairsTest.itf.json G/itf/scrollTest.itf.json` (with `G` expanded to `.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order`) → exit 0. Append the legacy test's ITF file if the replay accepts it.
 6. `python3 -B .agents/odin-safety/check.py odin/dashboard_scene/panel_order/order.odin odin/dashboard_scene/panel_order/replay/main.odin odin/dashboard_scene/state/layout.odin odin/dashboard_scene/state/state_test.odin odin/dashboard_scene/drag_test.odin odin/dashboard_scene/collapse_test.odin odin/dashboard_scene/resident_test.odin odin/gauge_app/app/order.odin odin/gauge_app/app/view_prefs_test.odin` → exit 0. The repo-wide check runs at reconcile.
 
 Commands 3 and 4 compile `tray_model` and `resident_app/policy`, which wave-1 siblings `plan-sysmon-tray-model` and `plan-sysmon-policy-guard` are editing. Apply README rule 9 when they fail: if every diagnostic points into those plans' files, record `blocked-by-sibling <planId>` with the log path, do not edit those files, and re-run after the wave joins.
@@ -136,7 +136,14 @@ Commands 3 and 4 compile `tray_model` and `resident_app/policy`, which wave-1 si
 
 - **Status**: implemented and committed in HEAD `350bb50` ("feat(sysmon): add 5-panel order support and resident policy system guard"). The suites passed then: 21, 62 and 146 tests. This plan is **not reimplemented** and is **not dispatched** to implementation fanout. In the session-2 dispatch it is an accepted dependency, and its `writePaths` must not be edited by any worker.
 - **AppKit flags (SYS-DES-09)**: §7 command 3 above has been corrected in place. The earlier form and its dispatch counterpart omitted `-define:ODIN_TEST_INLINE=true`. The only valid gauge_app recheck is:
-  `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test`
+  `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test` (session 3: binary moved to `G`)
   Its full output goes to `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test.log`, and it must exit 0 with 146+ tests.
 - **Integration recheck** (README Reconcile stage, step 0 before wave 1, and again after wave 3; read-only apart from the artifact root): §7 commands 1, 2, 4 and 5, and the flagged command above. All outputs and logs go under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/`. `mise run verify:dashboard-panels` runs in Reconcile as before. A failure is a regression caused by a later plan; it is attributed to the plan whose diff caused it and repaired serially.
 - **Archive**: moved out of `impl-plans/active` by the workflow `plan-archive` node at Step 8, keeping the recheck results.
+
+## Amendment 2026-12-27 (session 3, design revision 8): archive-only
+
+- The plan is still committed (commit `350bb50`), not dispatched and not reimplemented.
+- Reconcile step 0c (before wave 1, again after wave 3) runs §7 commands 1–5 as rewritten above. Binaries, ITF traces and the replay go to `.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/`, and logs to `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/`. Commands 2 and 3 must report 21+ and 146+ tests.
+- `mise.toml` is no longer this plan's file. Reconcile step 0b and then `plan-sysmon-gauge-app` own it, and the `A2345` edit stays.
+- `odin/dashboard_scene/state/state_test.odin` gets a `#+test` first line from `plan-sysmon-dashboard-panel` (design §10). The state count must stay the same.

@@ -2,7 +2,7 @@
 
 - **planId**: `plan-sysmon-resident-app`
 - **planPath**: `impl-plans/active/plan-sysmon-resident-app.md`
-- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-dashboard-panel", "plan-sysmon-tray-model", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`. `plan-sysmon-policy-guard` is committed in HEAD `350bb50` and is an accepted dependency (amendment round 2).
+- **wave / dependsOn**: session-3 wave 3, `["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`. `plan-sysmon-tray-model` is reached transitively. `plan-sysmon-policy-guard` (commit `350bb50`) and `plan-sysmon-resident-contract` (HEAD `2406274`) are committed accepted dependencies. Wave-3 sibling: `plan-sysmon-gauge-app`. The end-of-file session-3 amendment overrides outputs and gates.
 - **designReference**: `design-docs/specs/design-system-monitor.md` §2 data flow, §5 (`system_panel_wanted`), §7, §8.1, §8.3, §9.4, §10 ("resident_app"), §12 guard coverage, D2, D3, D8; user-QA Q2
 - **writePaths**:
   - `odin/resident_app/system.odin`
@@ -21,7 +21,8 @@
   - `odin/resident_app/design.md`
   - `odin/resident_app/tests.md`
   - `impl-plans/progress/plan-sysmon-resident-app.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (artifact root; amendment round 1)
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (log root `L`; the only artifact root)
+- **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app"]`
 - **sharedPathNotes**:
@@ -152,11 +153,11 @@ sync_system :: proc(sc: ^Scope)                       // called from ordinary_tu
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (binaries, `G/deps-resident/`). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` first.
 
 1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/resident_app_test` → exit 0.
-3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/resident_policy_test` → exit 0.
+2. **Superseded by the session-3 amendment, command 2.** A full `odin test odin/resident_app` is never a gate, because it would run the unguarded protected `dashboard_surface_live`. Use the focused, AppKit-flagged command there.
+3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_policy_test` → exit 0.
 4. Output-free and plan-local replacements for `mise run verify:resident-app`. That task depends on `build:port-raven` and the Raven-home `verify:ui-boundary`/`verify:settings-gesture` tasks, so it runs in the Reconcile stage after wave 3, covering mirror, closure, replay and ui-boundary. Run:
    - `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0 (only if you edited it).
    - Plan-local dependency closure (README rule 10): tag `resident`, package `odin/resident_app`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`.
@@ -193,3 +194,45 @@ Commands 1 and 2 compile packages that wave-3 sibling `plan-sysmon-gauge-app` ma
   - The AI-usage strip now shows remaining percent (design §8.4). Nothing in this plan changes for it. Do not touch provider strip semantics; `system_tray` and the CPU/Memory items keep utilization.
   - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/`; `target/` is never used.
 - **Unchanged**: planId, wave 3, `writePaths`, the §3 contract, tests and commands.
+
+## Amendment 2026-12-27 (session 3, design revision 8)
+
+Source: design revision 8 §1, §8.3, §9.4, §10 (`resident_app` test policy, `#+test` ownership, output roots) and §11, accepted by Step 3 comm-000112. This section overrides any earlier text it contradicts.
+
+- **Wave and dependencies.**
+  - Session-3 wave 3, `dependsOn: ["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`.
+  - Resident-contract and policy-guard are committed. Their names exist at HEAD: `ra.Input.system`/`system_mask`, `View.system_panel_wanted`, the six system IDs with `USAGE_BACK = USAGE_NONE+9`, `is_system_setting`, `system_cell`, the temporary `usage_bounds` early return, and `pol.system_correct_allowed`.
+  - Wave-3 sibling: `plan-sysmon-gauge-app` (README rule 9 in both directions).
+- **Baseline.** `odin/resident_app/system.odin` and `system_test.odin` do not exist yet. Read `types.odin`, `usage.odin`, `system_ids_test.odin` and `check.py` fresh. Reconcile step 0b has already added `"-define:ODIN_TEST_THREADS=1"` to `check.py` `TEST_FLAGS`; keep it. Before your first edit, capture the bounds table of every existing Settings control at 960×720 and 300×320 into the progress log. §7 asserts against it.
+- **`#+test` tag (SYS-DES-12).** `odin/resident_app/system_ids_test.odin` starts with `#+build darwin`. Insert `#+test` as the second line, so `#+build darwin` stays first, and change nothing else in the tag edit. The separate §4 geometry replacement in that file is still this plan's work. New test files start with `#+test` and `#+build darwin`, like `usage_keyboard_test.odin`.
+- **Pinned new test names** (so the focused list is literal):
+  - `system_test.odin`: `system_tray_of_mapping`, `system_correction_guard_table`, `system_update_carries_tray`, `system_click_routed_before_correction`, `system_scene_push_rules`, `system_collapse_persistence_and_repaint`, `system_panel_wanted_rules`.
+  - `system_settings_test.odin`: `system_settings_geometry`, `system_settings_hit`, `system_settings_keyboard`, `system_settings_drawing`.
+  - They carry the §7 cases. If you split a case further, add the name to the list below and log it.
+- **Outputs (README rule 3).** `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` holds the binaries and `G/deps-resident/`. `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` holds the logs.
+- **Verification (complete list, foreground; full output to `L/<step>.log`, with exit status and log path in the progress log):**
+  0. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `shasum -a 256` of the six protected files → recorded.
+  1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
+  2. Focused resident test (README rule 3a; never a full run, never `dashboard_surface_live`, no fixture defines). Log: `L/resident_app_test.log`:
+     ```
+     odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract,resident_app.system_tray_of_mapping,resident_app.system_correction_guard_table,resident_app.system_update_carries_tray,resident_app.system_click_routed_before_correction,resident_app.system_scene_push_rules,resident_app.system_collapse_persistence_and_repaint,resident_app.system_panel_wanted_rules,resident_app.system_settings_geometry,resident_app.system_settings_hit,resident_app.system_settings_keyboard,resident_app.system_settings_drawing,resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap,resident_app.limits_dashboard_states -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_app_test
+     ```
+     → exit 0, and the log contains `Finished 27 tests`. A smaller count means a name did not match, and the gate fails. Rename nothing to make it match. If `legacy_usage_bounds_contract` asserts the temporary `usage_bounds == {}`, its §4 replacement keeps the name.
+  3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_policy_test` → exit 0 (whole headless package).
+  4. `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0 (always, since step 0b edited it). Then run the rule-10 closure: tag `resident`, package `odin/resident_app`, flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`, with the export in `G/deps-resident/`. The checker rejects `*_test.odin`, so the `#+test` tag must be in place.
+  5. `python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/app.odin odin/resident_app/tray.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/system_ids_test.odin` → exit 0.
+  6. `wc -l odin/resident_app/app.odin odin/resident_app/system.odin odin/resident_app/usage.odin odin/resident_app/settings.odin` → each < 1000.
+  7. `shasum -a 256` of the six protected files → equal to command 0. `sed -n 1,2p odin/resident_app/system_ids_test.odin` → `#+build darwin` then `#+test`.
+- **Reconcile after wave 3 (not run by the worker):**
+  - `mise run verify:resident-app`. This includes `tray_model/replay`, which step 0b gave `-o:none`, plus the mirror and `odin/resident_app/check.py` with its smoke cases (a native stage).
+  - The `deps.py` gate `resident_app`.
+  - The committed resident-contract recheck.
+  - `verify:dashboard-surface` inside `mise run test`.
+
+  A failure comes back here.
+- **Non-goals added:**
+  - no `mise.toml` or `tests/settings_gesture.py` edit;
+  - no edit to `check.py` `TEST_FLAGS` beyond keeping the step-0b define;
+  - never add a `-define:ODIN_TEST_NAMES` entry for `dashboard_surface_live`;
+  - no new Lean or Quint proof (the reviewed `correctionSafe` model already covers the guard).
+- **Done criteria (mechanical):** commands 0–7 meet their expectations; `Finished 27 tests`; the progress log has the bounds table, hashes and results; nothing outside `writePaths` changed; nothing is staged.

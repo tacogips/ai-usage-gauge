@@ -10,7 +10,7 @@
   - `impl-plans/progress/plan-sysmon-policy-guard.md`
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
-- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard"]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard"]` (session 3: archive-only; only the Reconcile recheck writes here). The external generated root `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard` is not an artifact root because `.raven` resolves outside the working directory (README rule 3, plan-contract-validate round 1).
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -51,9 +51,9 @@ Place it after `step` with a doc comment that cites design §8.3. It is used onl
 
 ## 6. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard`. Run `mkdir -p R` first. Logs go to `R/<step>.log`.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard` (binaries) and `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard` (logs, `L/<step>.log`). Reconcile step 0a creates both.
 
-1. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/policy_test` → exit 0. The existing matrix and transition tests still pass.
+1. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/policy_test` → exit 0. The existing matrix and transition tests still pass.
 2. `odin check odin/resident_app/policy -no-entry-point -vet` → exit 0.
 3. `python3 -B .agents/odin-safety/check.py odin/resident_app/policy/transition.odin odin/resident_app/policy/system_guard_test.odin` → exit 0. The repo-wide check runs at reconcile.
 
@@ -68,12 +68,17 @@ Place it after `step` with a doc comment that cites design §8.3. It is used onl
 - **Blocker**: wave 1 dispatched this plan with `artifactRoots: []`, and the required test wrote `.raven/sysmon/policy_test`. The worker stopped before any edit.
 - **Decision**:
   - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard`. It is in `writePaths` and is the only `artifactRoots` entry.
-  - The test binary moves to `-out:R/policy_test`, and logs go to `R/`.
+  - The test binary moved to the plan root, and logs went there too. Session 3 superseded this: binaries go to `G`, logs to `L`.
   - No other command of this plan generates output: `odin check` and the path-scoped safety checker write nothing.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §5 tests.
 
 ## Amendment 2026-12-27 (design revision 4, session 2, round 2): integration-only recheck
 
 - **Status**: implemented and committed in HEAD `350bb50` (`odin/resident_app/policy/transition.odin` `system_correct_allowed`, `system_guard_test.odin`; 22/22 tests passed). This plan is **not reimplemented** and **not dispatched**. In the session-2 dispatch it is an accepted dependency of `plan-sysmon-resident-app`, and no worker edits its `writePaths`.
-- **Integration recheck** (README Reconcile stage, step 0 before wave 1, and again after wave 3): §6 commands 1–3, with output under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/` (for example `-out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/policy_test` and `policy_test.log`). The policy suite must still pass, with the 22 guard cases included.
+- **Integration recheck** (README Reconcile stage, step 0 before wave 1, and again after wave 3): §6 commands 1–3. The policy suite must still pass, with the 22 guard cases included.
 - **Archive**: moved out of `impl-plans/active` by the workflow `plan-archive` node at Step 8.
+
+## Amendment 2026-12-27 (session 3, design revision 8): archive-only
+
+- The plan is still committed (commit `350bb50`), not dispatched and not reimplemented.
+- Reconcile step 0c (before wave 1, again after wave 3) runs §6 commands 1–3, with the binary in `.raven/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/policy_test` and logs in `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/` (for example `policy_test.log`). Both roots are prepared by step 0a.

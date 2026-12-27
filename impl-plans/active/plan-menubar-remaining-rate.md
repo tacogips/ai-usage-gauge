@@ -19,9 +19,11 @@
   - `odin/gauge_app/app/usage_test.odin`
   - `odin/gauge_app/app/observed_usage_test.odin`
   - `impl-plans/progress/plan-menubar-remaining-rate.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (artifact root)
+  - `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (log root `L`; the only artifact root)
+- **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (binaries, the generated `observed-rates.json`). `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate"]`
+- **Session 3 (design revision 8, §8.4.1)**: session-3 wave 2. The end-of-file amendment overrides §4 (observed set), §7 (new cases) and §8 (outputs, fixture gate, `cov-*` checks).
 - **Serial co-ownership** (README "two owners only along a dependency"): `project.odin`, `model_more_test.odin`, `design.md` and `tests.md` are first edited by `plan-sysmon-tray-model` (wave 1). This plan starts only after that plan has joined. Read each file fresh, then layer your change on top of it. Never revert tray-model's system additions (`System_Input`, `system_key`, `add_system_rows`, `SLOT_ENTRIES 67`, `STRIP_MAX_W 3890`).
 - Shared rules: `impl-plans/active/README-sysmon.md`.
 
@@ -86,7 +88,7 @@ percent_value   :: proc(o: OptF64) -> u64                    // u64(math.round(c
 - **`replay/strip_oracle_test.odin`**: chart 10 (used 10) → fraction `0.9`; chart 11 (used 80) → fraction `0.2`, ratio `"20%"`. Adapt the glyph-rank assertion to the glyphs now drawn (`'2'`, `'0'`), keeping its intent: labels of equal width are told apart only by glyph and arc evidence.
 - **`odin/gauge_app/app/usage_test.odin`** `vendor_usage_pixels` (around line 100–131): inputs are unchanged (used 10 → 90, remaining 100-used). For every chart 1–11, the expectation becomes `.StripKey in changes && sum1 < old1 && sum2 < old2`: less remaining means less fill.
 - **`odin/gauge_app/app/observed_usage_test.odin`** (`main.observed_usage`, which runs only with `-define:OBSERVED_RATES`):
-  - Windows (index 0,1,2,3,5,7,8): mutate `remaining` (`item.five_hour.remaining` / `item.weekly.remaining`) instead of `used`, keeping the direction check `(sum > prev) == (sample > old)`.
+  - Windows (index 0,1,2,3,4,5,7,8; index 4 is Gemini 5h, corrected in session 3 per design §8.4.1): mutate `remaining` (`item.five_hour.remaining` / `item.weekly.remaining`) instead of `used`, keeping the direction check `(sum > prev) == (sample > old)`.
   - Credits (index 6,9,10): keep mutating `used`, with the inverted check `(sum > prev) == (sample < old)`.
   - The skip condition is `!remaining.present` for windows and `!used.present` for credits; the balance branch is unchanged.
 - **`design.md` / `tests.md`** (tray_model): document `chart_remaining` and `percent_value` as the single remaining source for strip and dropdown; the Budget remaining `1.0 - budget_fraction`; that the fill follows the label (Q5); and the new tests.
@@ -123,30 +125,84 @@ percent_value   :: proc(o: OptF64) -> u64                    // u64(math.round(c
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate`. Run `mkdir -p R R/design-check` first. Write each command's full combined output to `R/<step>.log` and record the exit status and log path in the progress log.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (binaries, observed fixture). `L` = `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/design-check` and `test -d .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` first. Write each command's full combined output to `L/<step>.log`, and record the exit status and log path in the progress log. The session-3 amendment adds commands 10–11.
 
 1. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_model_test` → exit 0, every test passing, new `remaining_test.odin` tests included.
-3. `odin test odin/tray_model/replay -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_replay_test` → exit 0.
-4. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/gauge_app_test` → exit 0 (146+ tests, including `main.vendor_usage_pixels`). Both AppKit defines are mandatory.
-5. Formal remaining-rate check (design §12.1; sources unchanged, reviewer-verified). Run each command separately with its output in `R/design-check/<name>.log`:
+2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_model_test` → exit 0, every test passing, new `remaining_test.odin` tests included.
+3. `odin test odin/tray_model/replay -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_replay_test` → exit 0.
+4. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/gauge_app_test` → exit 0 (146+ tests, including `main.vendor_usage_pixels`). Both AppKit defines are mandatory, and `GAUGE_G2` must be unset. Log: `L/gauge_app_test.log`.
+5. Formal remaining-rate and chart-coverage checks (design §12.1 and §12.2; the sources are unchanged and the reviewer verified them). Run each command separately, with its output in `L/design-check/<name>.log`:
    - `quint typecheck .riela/design-check/menubar_remaining.qnt` → exit 0.
    - `quint test --backend rust --match 'Test$' .riela/design-check/menubar_remaining.qnt` → exit 0, 6 passing.
    - `quint run --backend rust --invariant=remainingSafe --max-samples 500 --max-steps 40 --seed=0x5250 --verbosity 1 .riela/design-check/menubar_remaining.qnt` → exit 0, no violation.
    - `lean .riela/design-check/MenubarRemaining.lean` → exit 0, printed axioms only `propext`/`Quot.sound`.
+   - `quint typecheck .riela/design-check/menubar_chart_coverage.qnt` → exit 0 (`cov-typecheck.log`).
+   - `quint test --backend rust --match 'Test$' .riela/design-check/menubar_chart_coverage.qnt` → exit 0, 5 passing (`cov-test.log`).
+   - `quint run --backend rust --invariant=chartRemainingSafe --max-samples 500 --max-steps 30 --seed=0x4335 --verbosity 1 .riela/design-check/menubar_chart_coverage.qnt` → exit 0, no violation (`cov-run.log`).
+   - `lean .riela/design-check/MenubarChartCoverage.lean` → exit 0, axioms limited to `propext`, `Quot.sound` and `Classical.choice` (`cov-lean.log`).
 6. `! grep -n "chart_fraction" odin/tray_model/project.odin odin/tray_model/remaining.odin odin/tray_model/model_edge_test.odin` → exit 0 (no matches). `grep -c "chart_remaining" odin/tray_model/project.odin` → ≥ 2.
 7. `git diff --stat -- odin/tray_model/numeric.odin odin/tray_model/masks.gen.odin odin/tray_model/oracle_vectors_test.odin odin/tray_model/oracle_lean_test.odin odin/tray_model/oracle_lean_seed.txt odin/tray_model/tools odin/tray_model/bar_reference_test.odin odin/tray_model/model` → empty. None of these files is edited by any plan before this one. Separately, `shasum -a 256 odin/tray_model/pixels.odin odin/tray_model/proofs/TrayModel.lean` must equal the post-edit hashes in `plan-sysmon-tray-model`'s progress log, because tray-model legitimately edits those two and this plan must not.
 8. `python3 -B .agents/odin-safety/check.py odin/tray_model/remaining.odin odin/tray_model/remaining_test.odin odin/tray_model/project.odin odin/tray_model/model_edge_test.odin odin/tray_model/model_more_test.odin odin/tray_model/model_test.odin odin/tray_model/replay/main.odin odin/tray_model/replay/strip_oracle.odin odin/tray_model/replay/strip_oracle_test.odin odin/gauge_app/app/usage_test.odin odin/gauge_app/app/observed_usage_test.odin` → exit 0.
 9. `wc -l odin/tray_model/project.odin odin/tray_model/remaining.odin` → each < 1000.
 
-Sibling overlap (README rule 9, wave 2):
+Sibling overlap (README rule 9, session-3 wave 2):
 - Commands 1–3 compile `odin/tray_model` only.
-- Command 4 also compiles `odin/resident_app` (being edited by `plan-sysmon-resident-contract`), `odin/dashboard_scene` (`plan-sysmon-dashboard-panel`) and `odin/tray_host` (`plan-sysmon-tray-host`). If every diagnostic points into a sibling's `writePaths`, record `blocked-by-sibling <planId>` with the log path and re-run after the wave joins.
+- Commands 4 and 10 also compile `odin/tray_host`, which `plan-sysmon-tray-host` is editing in the same wave. `odin/resident_app` and `odin/dashboard_scene` are no longer being edited in wave 2. If every diagnostic points into tray-host's `writePaths`, record `blocked-by-sibling plan-sysmon-tray-host` with the log path, and rerun after the wave joins.
 
 ## 9. Done criteria
 
 - §3 names exist exactly. `chart_fraction` is gone.
-- Commands 1–9 exit 0 on the joined tree, with logs under `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/`.
+- Commands 1–11 exit 0 on the joined tree, with logs under `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/` and binaries and the fixture under `.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/`. A command 10 run blocked for an environmental reason is recorded as blocked, never as passed.
 - Every changed test expectation is listed in the progress log as old → new, with the reason "used → remaining".
 - No change outside `writePaths`. The six protected files keep their hashes.
-- `mise run verify:tray-model` (Lean, oracle, Quint replay, deps-py) passes in the Reconcile stage after wave 2. The Reconcile stage also writes `.raven/design-check/sysmon-rem-*.log`. A failure comes back to this plan for serial repair.
+- In the Reconcile stage after wave 2, `mise run verify:tray-model` (Lean, oracle, Quint replay, deps-py), the `deps.py` gates `tray_model` and `tray_consumer`, and the design-check replay with the `rem-*`, `cov-*` and `seg-*` lines into `.raven/design-check/` all pass. A failure comes back to this plan for serial repair.
+
+## Amendment 2026-12-27 (session 3, design revision 8)
+
+Source: design revision 8 §8.4.1, §10, §11 and §12.2, accepted by Step 3 comm-000112. This section overrides any earlier text it contradicts.
+
+- **Wave and dependencies.** Session-3 wave 2, `dependsOn: ["plan-sysmon-tray-model"]`. The wave-2 sibling is `plan-sysmon-tray-host`. The co-owned tray_model files are handed over through tray-model's progress-log hashes; check them before your first edit.
+- **The rule applies to every chart, including chart 5 / observed index 4 (Gemini 5h).** Design §8.4.1 is authoritative. Observed index *i* checks chart *i*+1:
+
+  | Index | Chart | Provider | Kind | Field mutated |
+  |---|---|---|---|---|
+  | 0 / 2 / 4 / 7 | 1 / 3 / 5 / 8 | Claude / Codex / Gemini / Muse | 5h | `five_hour.remaining` |
+  | 1 / 3 / 5 / 8 | 2 / 4 / 6 / 9 | Claude / Codex / Gemini / Muse | weekly | `weekly.remaining` |
+  | 6 / 9 / 10 | 7 / 10 / 11 | Kiro / Claude / Codex | credit | `credits.used` (inverted check) |
+
+- **`observed_usage_test.odin`:**
+  - The window set is `{0,1,2,3,4,5,7,8}` and the credit set is `{6,9,10}`. Every index 0–10 is in exactly one set.
+  - Keep the existing `case 0,2,4,7` five-hour switch.
+  - Windows: skip when `!ptr.present`, and check `(sum > prev) == (sample > old)`.
+  - Credits: keep the `credits.enabled` skip and the balance-only branch, and check `(sum > prev) == (sample < old)`.
+  - Leave `five_hour.used`/`weekly.used` unchanged.
+  - Pitfall: the revision-4 list `0,1,2,3,5,7,8` left out index 4. Do not copy it.
+- **New always-on tests in `remaining_test.odin`:**
+  - `gemini_5h_strip_shows_remaining`: provider 2 (Gemini), `five_hour {present, used 30, remaining 70}`, `pie_mask|ratio_mask = 1 << CHART_BITS[5]` → strip label `"70%"`, `frac == 0.70`, and the dropdown Gemini 5h gauge `70%`. Remaining absent with used 30 → slash, no label, and dropdown `‒‒%`.
+  - The table-driven §7 case iterates all chart ids 1–11 and asserts the iteration count is exactly 11, so a missing id fails.
+  - `usage_test.odin` `vendor_usage_pixels` keeps looping charts 1–11 (chart 5 included) with decreasing alpha sums.
+- **Outputs (README rule 3).**
+  - `G = .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` holds the binaries and the generated `observed-rates.json`.
+  - `L = tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` holds the logs, including `L/design-check/`.
+- **Command 10, the observed fixture gate (design §8.4.1).**
+  - Write `G/observed-rates.json` at run time. Its `observedAt` is the current UTC second (`date -u +%Y-%m-%dT%H:%M:%SZ`). Contents:
+    - `claude`, `codex`, `gemini` and `muse`: `fiveHour` and `weekly` with `usedPercent` 30;
+    - `claude` and `codex`: `credits {"enabled":true,"usedPercent":32}`;
+    - `kiro`: `credits {"enabled":true,"usedPercent":32}`.
+  - Copy the exact JSON key layout from the parser that `observed_usage_test.odin` uses. Read it, do not guess it.
+  - Then run `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:OBSERVED_RATES="$PWD/.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/observed-rates.json" -define:ODIN_TEST_NAMES=main.observed_usage -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/observed_usage_test` → exit 0. `L/observed_usage_test.log` must contain `Verified observed usage at 1x and 2x for 11 of 11 windows`.
+  - If the fixture cannot be read for an environmental reason, record the run as blocked with its log, never as passed. The always-on tests still decide acceptance.
+- **Command 11:** `grep -n "gemini_5h_strip_shows_remaining" odin/tray_model/remaining_test.odin` → one match. In `odin/gauge_app/app/observed_usage_test.odin` (current structure: `for chart,index in ([11]int{0,0,1,1,2,2,3,4,4,0,1})`, with weekly as the default pointer, `case 0,2,4,7` five-hour and `case 6,9,10` credits):
+- `grep -c "five_hour.remaining\|weekly.remaining" odin/gauge_app/app/observed_usage_test.odin` → ≥ 2;
+- `grep -n "case 6,9,10" odin/gauge_app/app/observed_usage_test.odin` → one match;
+- `grep -nE "index == 4|case 4[,:]" odin/gauge_app/app/observed_usage_test.odin` → no match, so index 4 is never special-cased out of the window set.
+
+Quote the final switch in the progress log.
+- **Command 5** now also runs the four §12.2 `cov-*` checks listed above.
+- **Reconcile after wave 2 (not run by the worker):** `mise run verify:tray-model`, the `deps.py` gates `tray_model` and `tray_consumer`, and the design-check replay with `rem-*`, `cov-*` and `seg-*` into `.raven/design-check/`.
+- **Non-goals added:**
+  - no change to any percentage helper outside `tray_model`;
+  - no dashboard change;
+  - no edit to `odin/gauge_app/app/usage.odin` or other gauge_app production files;
+  - no `mise.toml` edit (step 0b already set `-o:none` and both defines on `mise.toml:627` `manual:observed-usage`).
+- **Done criteria (mechanical):** commands 1–11 meet their expectations; `chart_fraction` is gone; old → new expectations are logged; the six protected files are unchanged; nothing is staged.

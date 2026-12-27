@@ -2,7 +2,7 @@
 
 - **planId**: `plan-sysmon-gauge-app`
 - **planPath**: `impl-plans/active/plan-sysmon-gauge-app.md`
-- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-darwin-sampler", "plan-sysmon-core", "plan-menubar-remaining-rate"]`. `plan-sysmon-panel-order` is already committed in HEAD `350bb50`, so it is an accepted dependency; see amendment round 2.
+- **wave / dependsOn**: session-3 wave 3, `["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`. Core, darwin-sampler and resident-contract (HEAD `2406274`) and panel-order (commit `350bb50`) are committed accepted dependencies. Wave-3 sibling: `plan-sysmon-resident-app`. The end-of-file session-3 amendment overrides outputs and gates.
 - **designReference**: `design-docs/specs/design-system-monitor.md` §2, §5, §6, §7 ("Routing"), §10 ("gauge_app/app" plus the command list), §12, D1, D4, D9, D10; user-QA Q1
 - **writePaths**:
   - `odin/gauge_app/app/system.odin`
@@ -14,11 +14,12 @@
   - `odin/gauge_app/tests.md`
   - `mise.toml`
   - `impl-plans/progress/plan-sysmon-gauge-app.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (artifact root; amendment round 1)
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (log root `L`; the only artifact root)
+- **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"]`
 - **sharedPathNotes**:
-  - `mise.toml`: add a `verify:sys-metrics` task and add it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
+  - `mise.toml`: Reconcile step 0b edits it before wave 1. This plan reads it fresh, keeps every step-0b define and `-o:` addition, adds the `verify:sys-metrics` task and adds it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -136,14 +137,14 @@ A sampler failure still records a point; it marks CPU and memory absent through 
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (binaries and closure exports). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (logs, design-check logs and the edited replay script). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` first. In this section, `G/x` means `.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/x`, and `L/x` means `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/x`.
 
 1. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_test` → exit 0 (146+ tests, including `main.real_host_deferred_pie_proposal_reaches_app`). Both AppKit defines are mandatory, because AppKit needs the main thread. A run without them is never recorded as a pass.
+2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test` → exit 0 (146+ tests, including `main.real_host_deferred_pie_proposal_reaches_app`). Both AppKit defines are mandatory, because AppKit needs the main thread. A run without them is never recorded as a pass.
 3. Plan-local equivalent of the new `verify:sys-metrics` task. The task itself depends on `build:port-raven`, runs under `.raven/raven builds run` and calls `deps.py`, so it runs in the Reconcile stage after wave 3. Run each step in the foreground:
    - `python3 -B scripts/check_modes.py modes` → print the modes. Do not hardcode them.
-   - For each printed mode `M`: `odin test odin/sys_metrics -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys-metrics-M` → exit 0.
-   - For each printed mode `M`: `odin test odin/sys_metrics/darwin -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys-metrics-darwin-M` → exit 0.
+   - For each printed mode `M`: `odin test odin/sys_metrics -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:G/sys-metrics-M` → exit 0.
+   - For each printed mode `M`: `odin test odin/sys_metrics/darwin -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:G/sys-metrics-darwin-M` → exit 0.
    - Plan-local dependency closure (README rule 10): tag `sysm`, package `odin/sys_metrics`, rules `+odin/sys_metrics` → `ok`.
    - Plan-local dependency closure: tag `scene`, package `odin/dashboard_scene`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`.
    - `python3 -B -c "import tomllib, sys; tomllib.load(open(sys.argv[1], 'rb'))" mise.toml` → exit 0. The edited `mise.toml` parses.
@@ -151,7 +152,7 @@ A sampler failure still records a point; it marks CPU and memory absent through 
 Commands 1 and 2 compile `odin/resident_app`, which wave-3 sibling `plan-sysmon-resident-app` is editing. Apply README rule 9: if every diagnostic points into that plan's files, record `blocked-by-sibling plan-sysmon-resident-app` with the log path, do not edit those files, and re-run after the wave joins.
 
 5. `python3 -B .agents/odin-safety/check.py odin/gauge_app/app/system.odin odin/gauge_app/app/system_test.odin odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/usage.odin` → exit 0. The repo-wide check runs at reconcile.
-6. Design-check replay (unchanged sources; confirms the reviewed cadence model). Run the §12 script of `design-docs/specs/design-system-monitor.md` from the repo root with exactly one change: the line `out=.raven/design-check` becomes `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`. Every other line stays verbatim. Save the edited script as `R/design-check.sh` and run `sh R/design-check.sh` → exit 0. `R/design-check/sysmon-status.txt` must show `exit=0` for all six commands, and `R/design-check/sysmon-test.log` must list 10 passing tests.
+6. Design-check replay (unchanged sources; confirms the reviewed cadence model). Run the §12 script of `design-docs/specs/design-system-monitor.md` from the repo root with exactly one change: the line `out=.raven/design-check` becomes `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`. Every other line stays verbatim. Save the edited script as `L/design-check.sh` and run `sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh` → exit 0. `L/design-check/sysmon-status.txt` must show `exit=0` for all six commands, and `L/design-check/sysmon-test.log` must list 10 passing tests. These are logs only; no binary is produced.
 7. `wc -l odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/system.odin` → each < 1000.
 
 ## 9. Done criteria
@@ -184,3 +185,40 @@ Commands 1 and 2 compile `odin/resident_app`, which wave-3 sibling `plan-sysmon-
   - §8 command 6 (design-check replay) stays the §12 script of the design only: six commands and 10 passing tests. The §12.1 remaining-rate commands are run by `plan-menubar-remaining-rate` and by the Reconcile stage, not here.
   - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/`; `target/` is never used.
 - **Unchanged**: planId, wave 3, source `writePaths`, the §3 contract and the §7 tests.
+
+## Amendment 2026-12-27 (session 3, design revision 8)
+
+Source: design revision 8 §1, §5, §6, §10 and §11, accepted by Step 3 comm-000112. This section overrides any earlier text it contradicts.
+
+- **Wave and dependencies.**
+  - Session-3 wave 3, `dependsOn: ["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`.
+  - The committed `sys_metrics`, `sys_metrics/darwin` and `resident_app` contracts already exist at HEAD `2406274`. `odin/gauge_app/app/system.odin` does not exist yet.
+  - Wave-3 sibling: `plan-sysmon-resident-app`. Commands 1 and 2 compile `odin/resident_app` (README rule 9).
+- **`mise.toml`, after Reconcile step 0b.**
+  - Read the file fresh. Step 0b has added AppKit defines and `-o:none`/`-o:"$mode"` to the lines listed in README step 0b, including the mode-only lines 64, 137, 138, 266, 267, 426, 446 and 483. Keep every one of them, and never remove or reorder a flag.
+  - Add only:
+    - `[tasks."verify:sys-metrics"]`;
+    - `"mise run verify:sys-metrics"` in `[tasks.test].run`.
+  - Shape of the new task, copied from `[tasks."verify:finder"]`:
+    - `depends = ["build:port-raven"]`, `shell = ".raven/raven builds run -- sh -e -c"`, `d="$RAVEN_RUN_DIR"`;
+    - `modes=$(python3 -B scripts/check_modes.py modes) || exit 2`, then `for mode in $modes; do … done` running the `odin test odin/sys_metrics` and `odin/sys_metrics/darwin` lines with `-o:"$mode" -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/…-$mode"`;
+    - then, after the loop, exactly these two lines: `python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid vendor/gekko --forbid odin/sys_metrics/darwin` and `python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/dashboard_scene --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics/darwin`, as in design §10 R3 (the task shell already runs under `.raven/raven builds run`).
+  - Pitfalls:
+    - never write a literal mode list (`verify:check-modes` C1/C2);
+    - the `modes=` line must be the exact assignment form and must come before the loop;
+    - every new `odin test` line has `-o:"$mode"`, so the completion grep `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` still prints only line 592, or its shifted equivalent: the `run_odin` body of `verify:settings-persistence`.
+- **Outputs (README rule 3).**
+  - `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` holds the test binaries and `G/deps-sysm/` and `G/deps-scene/`.
+  - `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` holds the logs, `L/design-check.sh` and `L/design-check/`.
+- **Verification (complete list):** §8 commands 1–7 as rewritten above, with every `R/` read as `G/` for binaries and closure exports and as `L/` for logs. `GAUGE_G2` and `ODIN_CHECK_RELEASE` stay unset. Also:
+  8. `grep -n 'verify:sys-metrics' mise.toml` → the task header and the `[tasks.test].run` entry.
+  9. `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` → only the `verify:settings-persistence` `run_odin` body line (`L/mode-audit.log`).
+  10. `grep -c -- "-define:ODIN_TEST_INLINE=true" mise.toml` → not lower than the value recorded in the progress log before your edit. Step 0b's defines survive.
+
+  Record the exit status and log path of each in the progress log.
+- **Reconcile after wave 3 (not run by the worker):** `mise run verify:gauge-app` (its `g2-live` stage is native), `verify:sys-metrics`, `verify:check-modes`, `verify:safety`, the `deps.py` gate `gauge_app` (`--require odin/sys_metrics/darwin`), and then `mise run test` with the full-suite recovery in README R5. A failure comes back here.
+- **Non-goals added:**
+  - no edit to `odin/gauge_app/check.py` (step 0b owns its mode lines);
+  - no edit to `odin/gauge_app/app/usage_test.odin` or `observed_usage_test.odin` (remaining-rate owns them);
+  - no new Lean or Quint proof in the repository (the reviewed §12 cadence model is replayed by command 6).
+- **Done criteria (mechanical):** commands 1–10 meet their expectations; the progress log has hashes and results; nothing outside `writePaths` changed; nothing is staged.

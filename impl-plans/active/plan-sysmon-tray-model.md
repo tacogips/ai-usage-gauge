@@ -2,8 +2,9 @@
 
 - **planId**: `plan-sysmon-tray-model`
 - **planPath**: `impl-plans/active/plan-sysmon-tray-model.md`
-- **wave / dependsOn**: wave 1, `[]`
-- **designReference**: `design-docs/specs/design-system-monitor.md` §8.1, §8.2, §10 ("tray_model"), D2, D3; user-QA Q2
+- **wave / dependsOn**: session-3 wave 1, `[]` (committed plans only). Wave-1 sibling: `plan-sysmon-dashboard-panel`.
+- **designReference**: `design-docs/specs/design-system-monitor.md` revision 8 §1 (HEAD `2406274` baseline), §8.1, §8.2, §10 ("tray_model", output roots), §11 (revision 5–8 deltas), D2, D3, D17; user-QA Q2
+- **Session 3 supersedes the paths below**: see "Amendment 2026-12-27 (session 3, design revision 8)" at the end. Outputs go to `G` and `L`, not to the old tmp-only root.
 - **writePaths**:
   - `odin/tray_model/types.odin`
   - `odin/tray_model/model.odin`
@@ -17,7 +18,8 @@
   - `odin/tray_model/design.md`
   - `odin/tray_model/tests.md`
   - `impl-plans/progress/plan-sysmon-tray-model.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` (artifact root; amendment round 1)
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` (log root `L`; the only artifact root)
+- **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model"]`
 - Shared rules: `impl-plans/active/README-sysmon.md`
@@ -131,10 +133,10 @@ System_Input :: struct {
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` (binaries and closure exports; Reconcile already created it). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` first, and write each command's full output to `L/<step>.log`.
 
 1. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/tray_model_test` → exit 0. All old and new tests pass.
+2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/tray_model_test` → exit 0. All old and new tests pass. Log: `L/tray_model_test.log`.
 3. Output-free proof and driver checks. These replace `mise run verify:tray-model`, which writes `.raven/raven` and `.raven/tray-model.<random>/` and now runs in the Reconcile stage after wave 1. Run:
    - `lean odin/tray_model/proofs/TrayModel.lean` → exit 0, no errors. The file has no imports, and plain `lean` writes no output files.
    - `grep -nE "\bsorry\b|\badmit\b|^axiom" odin/tray_model/proofs/TrayModel.lean` → no matches.
@@ -147,10 +149,10 @@ System_Input :: struct {
 ## 9. Done criteria
 
 - §3 names exist exactly.
-- Commands 1–5 exit 0, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/`.
+- Commands 1–5 exit 0, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/` and binaries under `.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/`.
 - The progress log has hashes and results for every step.
 - No change outside `writePaths`.
-- `mise run verify:tray-model` (Lean via Raven, oracle, Quint replay, deps-py) passes in the Reconcile stage after wave 1. A failure there comes back to this plan for serial repair.
+- In Reconcile after wave 1, `mise run verify:tray-model` (Lean via Raven, oracle, Quint replay, deps-py) and the `deps.py` gates `tray_model` and `tray_consumer` (README R3) pass. A failure there comes back to this plan for serial repair.
 
 ## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
 
@@ -172,3 +174,38 @@ System_Input :: struct {
   - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/`; `target/` is never used.
   - `plan-menubar-remaining-rate` (wave 2) depends on this plan and later edits `project.odin`, `model_more_test.odin`, `design.md` and `tests.md`. Record the post-edit SHA-256 of those four files in the progress log so that plan can detect drift. Do **not** implement any remaining-rate change here.
 - **Unchanged**: planId, wave 1, dependsOn `[]`, the §3 contract and all other tests and commands.
+
+## Amendment 2026-12-27 (session 3, design revision 8)
+
+Source: design revision 8, accepted by Step 3 comm-000112 (§1, §10, §11). This section overrides any earlier text it contradicts.
+
+- **Wave and dependencies.** Session-3 wave 1, `dependsOn: []`. The five committed plans (policy-guard, panel-order, core, darwin-sampler, resident-contract) are accepted dependencies, not plans. The wave-1 sibling is `plan-sysmon-dashboard-panel`. Its `odin check odin/resident_app` compiles this package, so a sibling's diagnostics in your files are yours to fix.
+- **Finish, do not recreate, the HEAD `2406274` scaffolding.** Read each file fresh and keep committed names. Already present: `System_Input`, `SYSTEM_STRIP_MASK`/`SYSTEM_ROWS_MASK`/`SYSTEM_MEM_MAX`, `system_input_valid`, `add_system_rows`, `SYSTEM_LABEL_MAX 128`, `SLOT_ENTRIES 67`, `Input.system`, and the `valid_input` call (`model.odin`), with tests in `system_test.odin`. Remaining work:
+  1. `pixels.odin`: `STRIP_MAX_W :: 3890` (it is still 3682), the trailing `StripKey.system: [2]System_Strip_Item`, and system items in `strip_width`/`render_strip`.
+  2. `system.odin`: the procedural `sys_art` masks and `system_key`, with its call in `build_key`.
+  3. `proofs/TrayModel.lean`: 3682 → 3890.
+  4. `check.py`: the consumer `--forbid odin/sys_metrics`.
+  5. `model_more_test.odin`: the 3682 legacy width and the `== STRIP_MAX_W == 3890` case.
+  6. The §7 tests that `system_test.odin` does not yet have.
+  7. `design.md` and `tests.md`.
+
+  If a committed name differs from §3, keep the committed name, log the difference as drift, and do not rename it.
+- **Line budget.** `project.odin` is 979 lines at HEAD. This plan adds at most 15 (keep it at ≤ 994), so that `plan-menubar-remaining-rate` can stay < 1000 after removing `chart_fraction`.
+- **Outputs (README rule 3).**
+  - `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` holds the test binary and the closure export (`G/deps-consumer/`).
+  - `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` holds every log (`L/<step>.log`).
+  - Both are in `writePaths` and `artifactRoots`. Rule 10 now writes its closure export under `G`.
+- **Verification (complete list, foreground).** Record the exit status and log path of each in the progress log:
+  1. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`, then `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` → exit 0. If it is missing, stop: Reconcile prepares it.
+  2. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0 (`L/check.log`).
+  3. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/tray_model_test` → exit 0, every existing and new test passing (`L/tray_model_test.log`). Record the `Finished N tests` count.
+  4. `lean odin/tray_model/proofs/TrayModel.lean` → exit 0 (`L/lean.log`). `grep -nE "\bsorry\b|\badmit\b|^axiom" odin/tray_model/proofs/TrayModel.lean` → no match.
+  5. `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/tray_model/check.py` → exit 0. `grep -n '"--forbid", "odin/sys_metrics"' odin/tray_model/check.py` → one match.
+  6. Rule-10 closure, tag `consumer`, package `odin/tray_model/consumer`, rules `-odin/sys_metrics -vendor/gekko -vendor/raven` → `ok`. Use the exact commands in the dispatch JSON. The export goes to `G/deps-consumer/`.
+  7. `python3 -B .agents/odin-safety/check.py odin/tray_model/types.odin odin/tray_model/model.odin odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin odin/tray_model/system_test.odin odin/tray_model/model_more_test.odin` → exit 0.
+  8. `wc -l odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin` → `project.odin` ≤ 994, and the others < 1000.
+  9. `grep -n "STRIP_MAX_W :: 3890" odin/tray_model/pixels.odin` → one match. `grep -n "3890" odin/tray_model/proofs/TrayModel.lean` → at least one match.
+  10. `shasum -a 256 odin/tray_model/project.odin odin/tray_model/model_more_test.odin odin/tray_model/design.md odin/tray_model/tests.md odin/tray_model/pixels.odin odin/tray_model/proofs/TrayModel.lean` → recorded in the progress log as the handoff hashes for `plan-menubar-remaining-rate`.
+- **Reconcile after wave 1 (not run by the worker):** `mise run build:port-raven`, `mise run verify:tray-model`, and the `deps.py` gates `tray_model` and `tray_consumer` (README R3). A failure comes back here for serial repair.
+- **Non-goals added:** no remaining-rate change; no `mise.toml` or driver mode edit (Reconcile step 0b owns them); no edit to `odin/tray_model/replay/*`.
+- **Done criteria (mechanical):** commands 1–10 meet their expectations; the progress log lists hashes and results; `git status --short` shows no change outside `writePaths` from this plan; nothing is staged.

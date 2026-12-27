@@ -14,9 +14,11 @@
   - `odin/tray_host/design.md`
   - `odin/tray_host/tests.md`
   - `impl-plans/progress/plan-sysmon-tray-host.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (artifact root; amendment round 1)
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (log root `L`; the only artifact root)
+- **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host"]`
+- **Session 3**: session-3 wave 2. The end-of-file amendment overrides outputs and gates.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -71,16 +73,16 @@ In `proofs/TrayHost.lean`:
 
 ## 7. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (binaries). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` first. Write each command's full output to `L/<step>.log`.
 
 1. `odin check odin/tray_host -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/tray_host -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/tray_host_test` → exit 0.
-3. `odin test odin/tray_host/portable -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/tray_host_portable_test` → exit 0.
+2. `odin test odin/tray_host -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_test` → exit 0.
+3. `odin test odin/tray_host/portable -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_portable_test` → exit 0.
 4. Output-free proof and oracle checks. These replace `mise run verify:tray-host`, which writes `.raven/raven` plus a run directory with oleans under `.raven/`; it now runs in the Reconcile stage after wave 2, covering `Eval.lean`, the Lean/Odin oracle comparison and the replay. Run:
    - `lean odin/tray_host/proofs/TrayHost.lean` → exit 0. The file has no imports, and plain `lean` writes nothing.
    - `grep -nE "\bsorry\b|\badmit\b|^axiom" odin/tray_host/proofs/TrayHost.lean odin/tray_host/proofs/Eval.lean` → no matches.
    - `grep -n "67\|1945\|3890" odin/tray_host/proofs/Eval.lean` → the new constants are present.
-   - `odin build odin/tray_host/oracle -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:R/oracle` → exit 0. Add only the collection flags `odin/tray_host/check.py` uses for the oracle build if this differs.
+   - `odin build odin/tray_host/oracle -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/oracle` → exit 0. Add only the collection flags `odin/tray_host/check.py` uses for the oracle build if this differs.
 5. `python3 -B .agents/odin-safety/check.py odin/tray_host/portable/map.odin odin/tray_host/portable/portable_test.odin odin/tray_host/host_test.odin odin/tray_host/oracle/main.odin` → exit 0. The repo-wide check runs at reconcile.
 
 ## 8. Done criteria
@@ -104,3 +106,25 @@ In `proofs/TrayHost.lean`:
 - New wave-2 sibling overlap (README rule 9): this plan's `odin test odin/tray_host` compiles `odin/tray_model`, which `plan-menubar-remaining-rate` is editing in the same wave. Diagnostics that point only into that plan's files are recorded as `blocked-by-sibling plan-menubar-remaining-rate` and re-run after the join.
 - `host_test.odin` keeps its legacy `v.strip.w2 <= 3682` check for its provider-only fixture. The remaining-rate change does not affect strip width.
 - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/`; `target/` is never used. Everything else is unchanged.
+
+## Amendment 2026-12-27 (session 3, design revision 8)
+
+Source: design revision 8 §1, §8.2, §10 and §11, accepted by Step 3 comm-000112. This section overrides any earlier text it contradicts.
+
+- **Wave and dependencies.** Session-3 wave 2, `dependsOn: ["plan-sysmon-tray-model"]`. The wave-2 sibling is `plan-menubar-remaining-rate`, which edits `odin/tray_model` while this plan's `odin test odin/tray_host` compiles it. Its `odin/gauge_app/app` runs compile this package. Apply README rule 9 in both directions.
+- **Baseline.** Nothing is started at HEAD `2406274`: `portable.STRIP_MAX_W` is 1841 and `MAX_ROWS` is 64. Read every file fresh. tray-model has already joined, so `tm.STRIP_MAX_W == 3890`, `SLOT_ENTRIES == 67` and the system row IDs exist. Confirm this with `grep -n "STRIP_MAX_W :: 3890" odin/tray_model/pixels.odin` before editing. If it is missing, stop and log `blocked-by-dependency plan-sysmon-tray-model`.
+- **Contract pin** (consumed by resident-app through tray_host routing): `portable.MAX_ROWS :: 67`, `portable.STRIP_MAX_W :: 1945`, and `published(id)` also true for exactly `"system_cpu"` and `"system_mem"`. Separators stay kind-routed, so `sep_system` is not in `published`.
+- **Pitfalls.**
+  - Do not change `host.odin`. Its arrays size from `p.MAX_ROWS`/`p.STRIP_MAX_W`; confirm by grep and log the result.
+  - Keep the old oracle vectors and add 66/67/68 and 1944/1945/1946.
+  - `host_test.odin:436` (`w2 <= 3682`): the session-2 amendment says to keep the legacy check for the provider-only fixture. Add a separate system-items assertion `w2 <= 3890` rather than loosening the legacy one.
+  - `TrayHost.lean` must keep zero `sorry`/`admit`/axioms.
+- **Outputs (README rule 3).** `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` holds the test binaries and the oracle. `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` holds the logs.
+- **Verification (complete list):** §7 commands 1–5 as rewritten above, plus:
+  6. `grep -n "MAX_ROWS *:: *67\|STRIP_MAX_W *:: *1945" odin/tray_host/portable/map.odin` → two matches.
+  7. `grep -n '"system_cpu"\|"system_mem"' odin/tray_host/portable/map.odin` → both present.
+
+  Record the exit status and log path of each in the progress log.
+- **Reconcile after wave 2 (not run by the worker):** `mise run verify:tray-host` (`Eval.lean`, Lean/Odin oracle comparison, replay; `odin/tray_host/check.py` already passes `-debug -o:none` from `check_modes.select`) and the `deps.py` gate `tray_host`. A failure comes back here.
+- **Non-goals added:** no `odin/tray_host/check.py` edit (its modes are already explicit; design §10); no `mise.toml` edit; no `odin/tray_model` edit.
+- **Done criteria (mechanical):** commands 1–7 meet their expectations; the progress log is complete; nothing outside `writePaths` changed; nothing is staged.

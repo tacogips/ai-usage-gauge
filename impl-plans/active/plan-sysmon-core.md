@@ -15,7 +15,8 @@
   - `impl-plans/progress/plan-sysmon-core.md`
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-core` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
-- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-core"]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-core"]` (session 3: archive-only; only the Reconcile recheck writes here). The external generated root `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-core` is not an artifact root because `.raven` resolves outside the working directory (README rule 3, plan-contract-validate round 1).
+- **Session 3 status**: committed in HEAD `2406274` and integration-reviewed. This is an archive-only accepted dependency, never dispatched. See the end-of-file amendment.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -119,10 +120,10 @@ Procedures:
 
 ## 8. Verification (run from the repo root, foreground; record the exit code and log path)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-core`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-core` (binaries) and `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-core` (logs). Reconcile step 0a creates both.
 
 1. `odin check odin/sys_metrics -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/sys_metrics -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys_metrics_test` → exit 0, every test passes, no leak report.
+2. `odin test odin/sys_metrics -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-core/sys_metrics_test` → exit 0, every test passes, no leak report.
 3. Plan-local dependency closure (README rule 10): tag `core`, package `odin/sys_metrics`, no collection flags, rules `+odin/sys_metrics` → exit 0 and `ok`. This shows the closure is `base`/`core` plus `odin/sys_metrics` only, with no `vendor/gekko`. The Raven `deps.py` form (`mise run build:port-raven`, then `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko`) writes under `.raven/`, so it runs only in the Reconcile stage.
 4. `python3 -B .agents/odin-safety/check.py odin/sys_metrics/sys_metrics.odin odin/sys_metrics/cpu.odin odin/sys_metrics/mem.odin odin/sys_metrics/history.odin odin/sys_metrics/sys_metrics_test.odin` → exit 0. This is the scoped safety check; the repo-wide check runs at reconcile (README rule 7).
 5. `wc -l odin/sys_metrics/*.odin` → every file < 1000 lines.
@@ -144,3 +145,10 @@ Procedures:
   - It is replaced per plan by the README rule 10 dependency export, which writes only under `R`.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and all tests.
 - **Resume criterion met**: every generated output of the per-plan commands lands under the declared artifact root, and nothing writes to `.raven/`.
+
+## Amendment 2026-12-27 (session 3, design revision 8): archive-only
+
+- Committed in HEAD `2406274` (4/4 tests, integration review accepted). The plan is not dispatched and not reimplemented.
+- Reconcile step 0c (before wave 1, again after wave 3) runs §8 commands 1–2 with binaries in `.raven/sysmon-cpu-mem-20261227/plan-sysmon-core/` and logs in `tmp/sysmon-cpu-mem-20261227/plan-sysmon-core/`. Both roots are prepared by step 0a. The exact commands are in the dispatch JSON `acceptedDependencies`.
+- The `deps.py` gate `sys_metrics` (`--forbid-tests-under odin --forbid vendor/gekko --forbid odin/sys_metrics/darwin`, README R3) runs after wave 1.
+- At Step 8 the workflow `plan-archive` node moves this file to `impl-plans/completed/`.

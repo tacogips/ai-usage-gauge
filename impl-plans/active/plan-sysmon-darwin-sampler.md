@@ -11,7 +11,8 @@
   - `impl-plans/progress/plan-sysmon-darwin-sampler.md`
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
-- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler"]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler"]` (session 3: archive-only; only the Reconcile recheck writes here). The external generated root `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler` is not an artifact root because `.raven` resolves outside the working directory (README rule 3, plan-contract-validate round 1).
+- **Session 3 status**: committed in HEAD `2406274`. This is an archive-only accepted dependency, never dispatched. See the end-of-file amendment.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -114,10 +115,10 @@ Use exact C widths: `kern_return_t = i32`, `natural_t = u32`, `mach_msg_type_num
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler` (binaries) and `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler` (logs). Reconcile step 0a creates both.
 
 1. `odin check odin/sys_metrics/darwin -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/sys_metrics/darwin -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys_metrics_darwin_test` → exit 0.
+2. `odin test odin/sys_metrics/darwin -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler/sys_metrics_darwin_test` → exit 0.
 3. Plan-local dependency closure (README rule 10): tag `darwin`, package `odin/sys_metrics/darwin`, rules `+odin/sys_metrics/darwin +odin/sys_metrics` → exit 0 and `ok`. No `vendor/gekko` and no other in-repo package. The Raven `deps.py` form writes under `.raven/` and runs only in the Reconcile stage after wave 2.
 4. `python3 -B .agents/odin-safety/check.py odin/sys_metrics/darwin` → exit 0. This plan owns the whole directory. There must be no unsafe `defer` or foreign findings. The repo-wide check runs at reconcile.
 5. `grep -n "exec\|posix_spawn\|popen" odin/sys_metrics/darwin/sampler.odin` → no matches.
@@ -137,3 +138,10 @@ Use exact C widths: `kern_return_t = i32`, `natural_t = u32`, `mach_msg_type_num
   - The test binary and logs go there.
   - `deps.py` moves to the README Reconcile stage (after wave 2). It is replaced per plan by the README rule 10 export under `R`.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.
+
+## Amendment 2026-12-27 (session 3, design revision 8): archive-only
+
+- Committed in HEAD `2406274` (2/2 live Darwin tests). The closure is verified. No Quint or Lean model is needed for this thin FFI wrapper. The plan is not dispatched and not reimplemented.
+- Reconcile step 0c (before wave 1, again after wave 3) runs §8 commands 1–2 with binaries in `.raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler/` and logs in `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler/`. The exact commands are in the dispatch JSON `acceptedDependencies`.
+- The `deps.py` gate `darwin` (`--forbid-tests-under odin --forbid vendor/gekko`, README R3) runs after wave 1.
+- At Step 8 the workflow `plan-archive` node moves this file to `impl-plans/completed/`.

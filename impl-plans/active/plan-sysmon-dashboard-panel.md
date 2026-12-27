@@ -2,18 +2,23 @@
 
 - **planId**: `plan-sysmon-dashboard-panel`
 - **planPath**: `impl-plans/active/plan-sysmon-dashboard-panel.md`
-- **wave / dependsOn**: wave 2, `["plan-sysmon-core"]`. `plan-sysmon-panel-order` is committed in HEAD `350bb50` and is an accepted dependency (amendment round 2).
-- **designReference**: `design-docs/specs/design-system-monitor.md` §9.1–§9.4, §10 ("dashboard_scene"), D6; user-QA Q3
+- **wave / dependsOn**: session-3 wave 1, `[]` (committed plans only). `plan-sysmon-core` and `plan-sysmon-panel-order` are committed (HEAD `2406274` and `350bb50`) and are accepted dependencies. Wave-1 sibling: `plan-sysmon-tray-model`.
+- **designReference**: `design-docs/specs/design-system-monitor.md` revision 8 §1, §9.1–§9.4, §9.2.1 (memory bar, SYS-DES-14), §10 ("dashboard_scene", output roots, `#+test` ownership), §11, §12.3, D6, D17, D18, D20; user-QA Q3
+- **Session 3 supersedes paths and gates**: see "Amendment 2026-12-27 (session 3, design revision 8)" at the end.
 - **writePaths**:
   - `odin/dashboard_scene/system_panel.odin`
   - `odin/dashboard_scene/system_panel_test.odin`
   - `odin/dashboard_scene/scene.odin`
   - `odin/dashboard_scene/scene_input.odin`
   - `odin/dashboard_scene/build.odin`
+  - `odin/dashboard_scene/scene_test.odin` (only add a `#+test` first line; session 3)
+  - `odin/dashboard_scene/state/state_test.odin` (only add a `#+test` first line; session 3)
+  - `odin/dashboard_scene/state/compact_test.odin` (only add a `#+test` first line; session 3)
   - `odin/dashboard_scene/design.md`
   - `odin/dashboard_scene/tests.md`
   - `impl-plans/progress/plan-sysmon-dashboard-panel.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` (artifact root; amendment round 1)
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` (log root `L`; the only artifact root)
+- **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel"]`
 - Shared rules: `impl-plans/active/README-sysmon.md`
@@ -143,10 +148,10 @@ Sys_Hover_Kind :: enum u8 { None, Cpu_Plot, Mem_Plot, Core, Mem_Segment }
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` (binaries and closure exports). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` (logs). The session-3 amendment's verification list is authoritative. Commands 1–7 below remain part of it.
 
 1. `odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/dashboard_scene_test` → exit 0, with all existing tests passing.
+2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_test` → exit 0, with all existing tests passing.
 3. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0. The protected `dashboard.odin` still compiles.
 4. Plan-local dependency closure (README rule 10): tag `scene`, package `odin/dashboard_scene`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`. Do not add a `+` rule. `python3 -B odin/dashboard_scene/check.py` writes `.raven/dashboard-scene.<random>/` and `.raven/dashboard-scene-check.log`, so it runs only in the Reconcile stage after wave 2, together with `mise run verify:dashboard-panels`.
 Command 3 compiles `odin/resident_app`, which wave-2 sibling `plan-sysmon-resident-contract` is editing. Apply README rule 9 if every diagnostic points into that plan's files.
@@ -179,3 +184,78 @@ Command 3 compiles `odin/resident_app`, which wave-2 sibling `plan-sysmon-reside
 - `dependsOn` drops `plan-sysmon-panel-order`. The 5-panel order is committed in HEAD `350bb50` and is an accepted dependency, so the effective dependsOn is `["plan-sysmon-core"]`.
 - New wave-2 sibling overlap (README rule 9): `odin check odin/resident_app` also compiles `odin/tray_model`, which `plan-menubar-remaining-rate` is editing in the same wave.
 - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/`; `target/` is never used. Everything else is unchanged.
+
+## Amendment 2026-12-27 (session 3, design revision 8)
+
+Source: design revision 8, accepted by Step 3 comm-000112. This section overrides any earlier text it contradicts.
+
+- **Wave and dependencies.**
+  - Session-3 wave 1, `dependsOn: []`. Core and panel-order are committed accepted dependencies.
+  - Wave-1 sibling: `plan-sysmon-tray-model`. Command 3 (`odin check odin/resident_app`) compiles `odin/tray_model`. Diagnostics only in tray-model's files are `blocked-by-sibling plan-sysmon-tray-model` (README rule 9).
+  - The resident-contract sibling overlap from session 2 no longer applies, because that plan is committed.
+- **Finish, do not recreate, the HEAD `2406274` scaffolding.** Read each file fresh and keep committed names.
+  - Already present, keep them:
+    - `set_system` and `system_toggle_count` (in `system_panel.odin`);
+    - `Sys_Hover_Kind` and every §3 `Scene` field;
+    - `toggle_panel_commit`, and the hover clears at `scene.odin:434/465/520/660/737`;
+    - the collapse press and click routing (`scene_input.odin:171–192`);
+    - `compose_system_panel` with the two 60-column graphs (`sys_graph`), called from `build.odin:527`;
+    - tests `test_system_frame_guards_and_copy` and `test_system_collapse_pointer_roundtrip`.
+  - Remaining work, in `system_panel.odin` unless stated:
+    - per-core bars (§4 "Cores");
+    - the memory stacked bar and legend under the §9.2.1 rule below;
+    - header right text and the CPU line;
+    - placeholders;
+    - `system_hit` and `system_collapse_slot`;
+    - hover hit-testing in `on_pointer` (`scene_input.odin`, next to the existing `subday_hover` block);
+    - `compose_system_tooltip` and its call in `build.odin`;
+    - grid lines and the `100%` label;
+    - every §7 test not yet present;
+    - `design.md` and `tests.md`.
+  - If a committed name differs from §3, keep the committed name and log it as drift.
+- **Memory bar (design §9.2.1, SYS-DES-14; replaces the §4 "Memory" bar sizing).** One `@(private)` edge helper, called by both the draw path and `system_hit`, computes the segments from the frame's `sm.Mem`. It runs only when `present` (`0 < T ≤ 2^50`):
+  - `T = total`, `U = used`, `A = available`, all from `sm.Mem` (never recomputed);
+  - `App' = min(app, U)`, `Wired' = min(wired, U − App')`, `Compressed' = U − App' − Wired'`;
+  - `Cached' = min(cached, A)`, `Free' = A − Cached'`.
+
+  Pin this signature:
+  ```
+  mem_segment_edges :: proc(m: ^sm.Mem, x, w: i32) -> (edges: [6]i32)  // edges[k] = x + i32((u128(w) * u128(P_k)) / u128(T))
+  ```
+  `P_k` is the prefix sum of the first `k` bounded segments. `edges[0] == x` and `edges[5] == x + w`, and the edges are monotone.
+  - Segment `k` covers `[edges[k], edges[k+1])`, so a boundary pixel belongs to the right-hand segment. A zero-width segment is neither painted nor hoverable.
+  - The tooltip `Wired · 2.0 GB · 6%` uses the bounded value and `(bytes*100 + T/2)/T`. The legend rows keep the raw `sm.Mem` values.
+
+  Pitfalls:
+  - Never compute `w*P_k` in `i32`/`u64` without `u128`.
+  - Never let hover pick a segment by searching raw values.
+  - Never paint outside `[x, x+w)`.
+  - Never change `sys_metrics` accounting.
+- **New tests in `system_panel_test.odin` (situation → expected), added to §7:**
+  - (a) total 32.0, App 8.1, Wired 2.0, Compressed 1.1, Cached 4.3 GiB (byte values `= tenths * 2^30 / 10`) → bounded segments 8.1/2.0/1.1/4.3/16.5 GiB, summing to `total`.
+  - (b) total 32, used 30, available 2, cached 10 GiB → Cached' 2 and Free' 0. Free has zero width, and hover at its would-be position selects nothing (`.None`, or the right-hand painted neighbour per half-open ranges).
+  - (c) App 20, Wired 10, Compressed 8, total 32 GiB → 20/10/2/0/0.
+  - In (a)–(c): every painted memory quad lies inside the bar rectangle; hover at each edge pixel selects the right-hand painted segment; hover over every painted pixel selects the segment painted there; `edges[0] == x`, `edges[5] == x + w`, and the edges are monotone.
+  - Legend text for (a) shows the raw values, and the tooltip for Cached in (b) shows `2.0 GB`.
+- **`#+test` tags (design §10, SYS-DES-12).** Before the first edit, run the baseline (commands B1 and B2 below) on the untouched tree and record both `Finished N tests` counts. Then add exactly one first line `#+test` above `package …` in `odin/dashboard_scene/scene_test.odin`, `odin/dashboard_scene/state/state_test.odin` and `odin/dashboard_scene/state/compact_test.odin`, and change nothing else in them. After all edits:
+  - the state count must equal its baseline;
+  - the scene count must equal its baseline plus the number of new `@(test)` procedures this plan added to `system_panel_test.odin`.
+
+  `state/*` production files stay untouched.
+- **Outputs (README rule 3).** `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` holds binaries and `G/deps-scene/`. `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` holds logs.
+- **Verification (complete list, foreground; full output to `L/<step>.log`, with exit status and log path in the progress log):**
+  0. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel`; `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` → exit 0. Record `shasum -a 256 odin/resident_app/dashboard.odin`.
+  - B1 (baseline, before edits): `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_baseline` → record N_scene (`L/scene_baseline.log`).
+  - B2 (baseline): `odin test odin/dashboard_scene/state -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_state_baseline` → record N_state (`L/state_baseline.log`).
+  1. `odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
+  2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_test` → exit 0, count = N_scene + new tests.
+  2b. `odin test odin/dashboard_scene/state -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_state_test` → exit 0, count = N_state.
+  3. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0 (rule 9 for tray-model diagnostics).
+  4. Rule-10 closure, tag `scene`, package `odin/dashboard_scene`, flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`. The export goes to `G/deps-scene/`, and the checker rejects any `*_test.odin`, which is why the tags matter.
+  5. `python3 -B .agents/odin-safety/check.py odin/dashboard_scene/system_panel.odin odin/dashboard_scene/system_panel_test.odin odin/dashboard_scene/scene.odin odin/dashboard_scene/scene_input.odin odin/dashboard_scene/build.odin` → exit 0.
+  6. `wc -l odin/dashboard_scene/scene.odin odin/dashboard_scene/system_panel.odin odin/dashboard_scene/build.odin odin/dashboard_scene/scene_input.odin` → each < 1000.
+  7. `git diff --stat -- odin/dashboard_scene/toolbar.odin odin/dashboard_scene/state/reducer.odin odin/dashboard_scene/state/layout.odin odin/dashboard_scene/state/geometry.odin odin/dashboard_scene/state/compact.odin` → empty. `shasum -a 256 odin/resident_app/dashboard.odin` → equal to the command-0 hash.
+  8. `head -1 odin/dashboard_scene/scene_test.odin odin/dashboard_scene/state/state_test.odin odin/dashboard_scene/state/compact_test.odin` → each `#+test`. `grep -c "mem_segment_edges" odin/dashboard_scene/system_panel.odin` → ≥ 3 (definition, draw, hit).
+- **Reconcile after wave 1 (not run by the worker):** `mise run verify:dashboard-panels` (includes `python -B odin/dashboard_scene/check.py` at `mise.toml:268`), the `deps.py` gate `dashboard_scene`, and the design-check replay with the §12.3 `seg-*` lines. It is rerun after waves 2 and 3. A failure comes back here.
+- **Non-goals added:** no Lean or Quint proof in the repository for this UI wrapper (the §12.3 scratch model is a design check run in Reconcile); no `mise.toml` or driver edit; no `odin/tray_model` edit.
+- **Done criteria (mechanical):** commands 0–8 and B1/B2 meet their expectations; the progress log lists the baseline and after counts and the hashes; nothing outside `writePaths` changed; nothing is staged.

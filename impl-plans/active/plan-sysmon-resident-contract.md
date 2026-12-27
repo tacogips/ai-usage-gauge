@@ -12,7 +12,8 @@
   - `impl-plans/progress/plan-sysmon-resident-contract.md`
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
-- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract"]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract"]` (session 3: archive-only; only the Reconcile recheck writes here). The external generated root `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract` is not an artifact root because `.raven` resolves outside the working directory (README rule 3, plan-contract-validate round 1).
+- **Session 3 status**: committed in HEAD `2406274`. This is an archive-only accepted dependency, never dispatched. See the end-of-file amendment.
 - **sharedPathNotes**:
   - `odin/resident_app/usage.odin`: this plan adds only constants and helpers. `plan-sysmon-resident-app` (wave 3) later replaces the temporary `usage_bounds` early return with real geometry.
   - `odin/resident_app/check.py`: this plan adds only `odin/sys_metrics` to `APP_DIRS`. `plan-sysmon-resident-app` may extend it later.
@@ -70,10 +71,10 @@ In `check.py`: add `"odin/sys_metrics"` to `APP_DIRS`, because `resident_app` no
 
 ## 6. Verification (foreground; exit code and log path for each)
 
-`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract`. Run `mkdir -p R` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract` (binaries) and `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract` (logs). Reconcile step 0a creates both.
 
 1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/resident_contract_test` → exit 0. Existing keyboard tests still pass, because the new IDs have zero bounds.
+2. Session 3 (design §10 `resident_app` policy): never a full package run. Run `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract/resident_contract_test` → exit 0, with `Finished 2 tests` in `L/resident_contract_test.log`.
 3. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 4. Output-free `check.py` checks:
    - `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0.
@@ -105,3 +106,11 @@ In `check.py`: add `"odin/sys_metrics"` to `APP_DIRS`, because `resident_app` no
 
 - New wave-2 sibling overlap (README rule 9): `odin test odin/resident_app` and `odin check odin/gauge_app/app` compile `odin/tray_model` (and `odin/gauge_app/app/usage_test.odin` when tests are compiled), which `plan-menubar-remaining-rate` edits in the same wave. Diagnostics that point only into its files are recorded as `blocked-by-sibling plan-menubar-remaining-rate` and re-run after the join.
 - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract/`; `target/` is never used. Everything else is unchanged.
+
+## Amendment 2026-12-27 (session 3, design revision 8): archive-only
+
+- Committed in HEAD `2406274`: `types.odin`, `usage.odin`, `check.py` and `system_ids_test.odin`. The plan is not dispatched and not reimplemented.
+- Reconcile step 0c (before wave 1, again after wave 3) runs §6 command 1 and the focused command 2 above, with both AppKit defines and exactly the two contract names, so it never selects `dashboard_surface_live`. Command 3 also runs. Binaries go to `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract/`, and logs to `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract/`.
+- After wave 3, `plan-sysmon-resident-app` has added `#+test` to `system_ids_test.odin` (kept below `#+build darwin`), and the recheck must still report both names.
+- `tests/test_resident_mirror.py` runs inside `mise run verify:resident-app` after wave 3.
+- At Step 8 the workflow `plan-archive` node moves this file to `impl-plans/completed/`.

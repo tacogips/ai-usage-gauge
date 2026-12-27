@@ -1,32 +1,35 @@
 # System monitor implementation plans (shared rules)
 
-Source of truth: `design-docs/specs/design-system-monitor.md` (Revision 4 round 3, accepted by Step 3 review
-comm-000063; revision 3 was accepted in comm-000008) and `design-docs/user-qa/system-monitor-defaults.md` (Q1–Q4). Issue: workflowInput
-"Add realtime CPU and memory usage monitoring to menu bar icon, popover, and dashboard (btm-inspired)",
-`workflowMode: issue-resolution`, `gitPush=false`. No Codex reference applies.
+Source of truth: `design-docs/specs/design-system-monitor.md` revision 8, accepted by Step 3 review comm-000112. Revisions 3 and 4 were accepted earlier, in comm-000008 and comm-000063. The user QA defaults (Q1–Q5) are in `design-docs/user-qa/system-monitor-defaults.md`.
 
-## Plans and waves
+Issue: the effective `workflowInput` of `opus-terra-design-and-implement-review-loop-session-3`, "Finish remaining sysmon plans (tray-model, dashboard-panel, tray-host, resident-app, gauge-app) and menu bar remaining-rate fix". `workflowMode: issue-resolution`, `gitPush=false`. No GitHub issue or Codex reference applies.
 
-Session 2 (design revision 4, accepted by Step 3 comm-000063). `plan-sysmon-policy-guard` and `plan-sysmon-panel-order` are committed in HEAD `350bb50`. They are **accepted dependencies**: they are not dispatched, only rechecked (Reconcile step 0 and after wave 3), and archived at Step 8. The new `plan-menubar-remaining-rate` implements design §8.4.
+## Plans and waves (design §11, revision 5 topology)
 
-| Wave | planId | dependsOn |
-|---|---|---|
-| accepted | `plan-sysmon-policy-guard` | – (HEAD `350bb50`) |
-| accepted | `plan-sysmon-panel-order` | – (HEAD `350bb50`) |
-| 1 | `plan-sysmon-core` | – |
-| 1 | `plan-sysmon-tray-model` | – |
-| 2 | `plan-sysmon-darwin-sampler` | core |
-| 2 | `plan-sysmon-tray-host` | tray-model |
-| 2 | `plan-sysmon-dashboard-panel` | core |
-| 2 | `plan-sysmon-resident-contract` | core |
-| 2 | `plan-menubar-remaining-rate` | tray-model |
-| 3 | `plan-sysmon-resident-app` | resident-contract, dashboard-panel, tray-model, tray-host, menubar-remaining-rate |
-| 3 | `plan-sysmon-gauge-app` | resident-contract, darwin-sampler, core, menubar-remaining-rate |
+Five plans are committed. They are **archive-only accepted dependencies**: never dispatched, only rechecked in Reconcile (step 0c and after wave 3), then archived at Step 8.
 
-A file may be owned by two plans only when one transitively depends on the other:
-- `odin/resident_app/usage.odin`, `odin/resident_app/check.py` and `odin/resident_app/system_ids_test.odin`: resident-contract (wave 2), then resident-app (wave 3).
-- `odin/tray_model/project.odin`, `odin/tray_model/model_more_test.odin`, `odin/tray_model/design.md` and `odin/tray_model/tests.md`: tray-model (wave 1), then menubar-remaining-rate (wave 2).
-- `mise.toml` is owned only by gauge-app. The panel-order `A2345` edit is already in HEAD.
+| Wave | planId | dependsOn | State |
+|---|---|---|---|
+| committed | `plan-sysmon-policy-guard` | – | commit `350bb50` |
+| committed | `plan-sysmon-panel-order` | – | commit `350bb50` |
+| committed | `plan-sysmon-core` | – | HEAD `2406274` |
+| committed | `plan-sysmon-darwin-sampler` | – | HEAD `2406274` |
+| committed | `plan-sysmon-resident-contract` | – | HEAD `2406274` |
+| 1 | `plan-sysmon-tray-model` | – (committed plans only) | finishes the `2406274` scaffolding |
+| 1 | `plan-sysmon-dashboard-panel` | – (committed plans only) | finishes the `2406274` scaffolding |
+| 2 | `plan-menubar-remaining-rate` | `plan-sysmon-tray-model` | new |
+| 2 | `plan-sysmon-tray-host` | `plan-sysmon-tray-model` | new |
+| 3 | `plan-sysmon-resident-app` | `plan-sysmon-dashboard-panel`, `plan-sysmon-tray-host`, `plan-menubar-remaining-rate` | new |
+| 3 | `plan-sysmon-gauge-app` | `plan-sysmon-dashboard-panel`, `plan-sysmon-tray-host`, `plan-menubar-remaining-rate` | new |
+| archive | all 11 plan files, this README and `sysmon-cpu-mem-20261227-dispatch.json` move to `impl-plans/completed/` | after the wave-3 integration review | workflow `plan-archive` node |
+
+Before editing, each active plan reads the current file and keeps the committed names and contracts. It never recreates scaffolding that is already there.
+
+A file has two owners only when one owner runs strictly after the other:
+- `odin/tray_model/project.odin`, `model_more_test.odin`, `design.md`, `tests.md`: first `plan-sysmon-tray-model` (wave 1), then `plan-menubar-remaining-rate` (wave 2).
+- `odin/resident_app/usage.odin`, `system_ids_test.odin`, `check.py`: first committed `plan-sysmon-resident-contract`, then `plan-sysmon-resident-app` (wave 3). Reconcile step 0b also edits `odin/resident_app/check.py`, before wave 1; see below.
+- `mise.toml`: first Reconcile step 0b (serial, before wave 1), then `plan-sysmon-gauge-app` (wave 3), which reads it fresh and adds `verify:sys-metrics`.
+- `tests/settings_gesture.py` and `odin/gauge_app/check.py`: Reconcile step 0b only. No plan edits them.
 
 ## Rules for every plan
 
@@ -38,112 +41,183 @@ A file may be owned by two plans only when one transitively depends on the other
    - `odin/resident_app/dashboard_test_hooks.odin`
    - `scripts/migration/surface_live.py`
 
-   Never add a value to an enum that `odin/resident_app/dashboard.odin` switches over completely, especially `ds.Toolbar`. That would break compilation of a file that cannot be edited.
+   Never add a value to an enum that `odin/resident_app/dashboard.odin` switches over completely, especially `ds.Toolbar`.
 2. **No vendored changes.** Never change `vendor/gekko` or `vendor/raven`.
-3. **Compile and test modes; generated output (amended 2026-12-27, round 1).** Use `odin check` for compile checks and `-o:none` for tests. Use `-o:speed` only when `ODIN_CHECK_RELEASE=1` (modes come from `python3 -B scripts/check_modes.py modes`).
-   - Every plan has exactly one artifact root, `tmp/sysmon-cpu-mem-20261227/<planId>`. It is listed in the plan's `writePaths` and declared as its only `artifactRoots` entry. Create it first with `mkdir -p tmp/sysmon-cpu-mem-20261227/<planId>`.
-   - All generated binaries, object files, traces, dependency reports and logs go only under that root, for example `-out:tmp/sysmon-cpu-mem-20261227/<planId>/<name>`.
-   - Never run `odin build` or `odin test` without an `-out:` inside your root, because the default output lands in the working directory.
-   - A per-plan gate never writes to `.raven/`. That rules out `mise run build:port-raven`, `.raven/raven …`, `mise run verify:*`, the package `check.py` drivers that create `.raven/<name>.<random>/`, `deps.py` (which builds in the Raven home) and `tests/test_resident_mirror.py`. These aggregate gates run only in the serial Reconcile stage below.
-   - `tmp/` is not gitignored. Never stage anything under `tmp/`.
+3. **Modes and output roots (design §10, SYS-DES-13; replaces the round-1 single tmp root).**
+   - Use `odin check` for compile checks. Every `odin test` uses `-o:none`, never `-o:speed`. Per-plan gates run with `ODIN_CHECK_RELEASE` and `GAUGE_G2` unset.
+   - Each plan has two output roots, and no other plan shares either. Only `L` is a repository path: it is in the plan's `writePaths` and is its only `artifactRoots` entry. `G` is an external generated root. It is declared as `externalGeneratedRoot` in the dispatch manifest and never appears in `writePaths` or `artifactRoots`, because `.raven` resolves outside the working directory (plan-contract-validate round 1, comm-000116). AGENTS.md and this rule authorize writes inside your own `G`:
+     - `G = .raven/sysmon-cpu-mem-20261227/<planId>` (generated root; external, not tracked). Every `-out:` binary, object file, closure export (rule 10), ITF trace and generated fixture goes here. `.raven` is a symlink into the per-checkout Raven build directory (resolved now: `/Users/taco/.builds/raven/ai-usage-gauge-dc18e8fd4da8c987`). Reconcile creates `G` before the wave starts. Workers only write inside their own `G`, and never create anything else at the `.raven/` top level.
+     - `L = tmp/sysmon-cpu-mem-20261227/<planId>` (log root). Every verification log goes here as `L/<step>.log`. A log holds the full combined output, and the progress log records the command, its exit status and the log path. Binaries never go to `L`, and logs never go to `G`. Run `mkdir -p L` before the first command.
+   - Never run `odin build` or `odin test` without an `-out:` inside your own `G`.
+   - Workers never run the shared Raven-home writers: `mise run build:port-raven`, `.raven/raven …`, `deps.py`, `mise run verify:*`, the package `check.py` drivers, `tests/test_resident_mirror.py`. These run only in the serial Reconcile stage.
+   - This repository has no `target/`. No plan creates, requires or reads it. `tmp/` is not gitignored, so never stage anything under it. A truncated log is not a pass.
+3a. **AppKit and `resident_app` test policy (design §10).**
+   - Every `odin test odin/gauge_app/app` passes `-o:none -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1`. A run without both defines is never recorded as a pass.
+   - Never run a full `odin test odin/resident_app`. Every run passes both AppKit defines and a literal `-define:ODIN_TEST_NAMES=` list. The list never contains `resident_app.dashboard_surface_live`. Never pass `SETTINGS_GEOMETRY_REPLAY`, `GAUGE_GESTURE_VECTORS`, `VISUAL_PATH`, `SURFACE_*` or `GAUGE_*_FIXTURE`.
+   - The log must report `Finished N tests`, where N is the length of the list. A smaller N fails the gate.
+   - `odin/resident_app/policy` is a separate headless package. Test it as a whole.
 4. **Ownership and drift.**
    - Edit only your own `writePaths`.
-   - Before each edit, read the file fresh and record its SHA-256 in your progress log (`shasum -a 256 <file>`). Record it again after the edit.
-   - If an owned file changed between your read and your write, or a non-owned file you rely on changed shape, stop and log the drift. Do not merge blindly; serial repair happens after the wave joins.
-   - This plan file is the immutable intent snapshot. Do not edit it.
-5. **Git.** Do not run git commit, stash, checkout, reset, worktree or branch commands. The workflow commits serially.
+   - Before each edit, read the file fresh and record `shasum -a 256 <file>` in your progress log. Record it again after the edit.
+   - If an owned file changed between your read and your write, or a non-owned file you rely on changed shape, stop and log the drift. Never merge blindly: serial repair happens after the wave joins.
+   - Your plan file is the immutable intent snapshot. Do not edit it.
+5. **Git.** Never run git commit, stash, checkout, reset, worktree or branch commands. The workflow commits serially.
 6. **Progress log.** Each plan writes only `impl-plans/progress/<planId>.md`. Record:
    - each task started and finished;
-   - file hashes before and after each edit;
-   - every verification command with its exit code and full log path (`tmp/sysmon-cpu-mem-20261227/<planId>/<step>.log`);
-   - any deviation from the plan, with its reason.
-7. **Memory safety.**
-   - Follow the memory-safety rules in `.agents/odin-safety/GUIDE.md`: `defer` cleanup, no hidden allocation, no threads or foreign callbacks unless the plan says so.
-   - Per plan, run only the path-scoped checker over your own Odin `writePaths`:
-     `python3 -B .agents/odin-safety/check.py <each owned .odin file or wholly owned directory>` → exit 0.
-     The checker accepts path arguments (`.agents/odin-safety/check.py` `main`, `paths` nargs).
-   - Never run the repo-wide `mise run verify:safety` as a per-plan gate. It scans every `.odin` file in the shared tree and runs `odin check src`, so it belongs to reconcile (see "Reconcile stage" below).
-8. **File size.** Production `.odin` files stay under 1,000 lines. Put new logic in the new files named by each plan. Check with `wc -l`.
-9. **Sibling attribution and post-join re-run.** Some per-plan gates compile packages that a sibling in the same wave is editing. Known overlaps:
+   - hashes before and after each edit;
+   - every verification command with its exit status and full log path `L/<step>.log`;
+   - every changed test expectation, as old → new with the reason;
+   - every deviation from the plan, with the reason.
+7. **Memory safety.** Follow `.agents/odin-safety/GUIDE.md`. Per plan, run `python3 -B .agents/odin-safety/check.py <owned .odin files>` and require exit 0. The repo-wide `mise run verify:safety` runs only in Reconcile.
+8. **File size.** Production `.odin` files stay under 1,000 lines. Check with `wc -l`.
+9. **Sibling attribution.** Some gates compile a package that a same-wave sibling is editing:
 
-   | Wave | Plan | Gate | Sibling whose package it compiles |
-   |---|---|---|---|
-   | 2 | dashboard-panel | `odin check odin/resident_app` | resident-contract, menubar-remaining-rate |
-   | 2 | tray-host | `odin test odin/tray_host` (compiles `odin/tray_model`) | menubar-remaining-rate |
-   | 2 | resident-contract | `odin test odin/resident_app`, `odin check odin/gauge_app/app` | menubar-remaining-rate, dashboard-panel |
-   | 2 | menubar-remaining-rate | the gauge_app/app package test (§8 command 4, AppKit defines) | resident-contract, dashboard-panel, tray-host |
-   | 3 | resident-app and gauge-app | each other's package tests and `odin check` | each other |
+    | Wave | Plan | Gate | Sibling |
+    |---|---|---|---|
+    | 1 | dashboard-panel | `odin check odin/resident_app` (compiles `odin/tray_model`) | tray-model |
+    | 2 | tray-host | `odin test odin/tray_host` (compiles `odin/tray_model`) | menubar-remaining-rate |
+    | 2 | menubar-remaining-rate | `odin/gauge_app/app` runs (compile `odin/tray_host`) | tray-host |
+    | 3 | resident-app, gauge-app | each other's package tests and `odin check` | each other |
 
-   Every `odin test odin/gauge_app/app` uses `-o:none -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1` and an `-out:` under the plan's artifact root. Each log records the exit status and full path. No plan creates, requires or reads `target/`.
-
-   When such a gate fails:
-   - If every diagnostic points into a same-wave sibling's `writePaths`, record `blocked-by-sibling <planId>` in your progress log with the log path. Do not edit the sibling's files.
-   - Re-run the gate after the wave joins.
-   - A diagnostic in your own `writePaths` is yours to fix.
-
-   A plan is complete only when all its gates pass on the joined tree. A gate still blocked after the join is reported as blocked, never as passed.
-10. **Plan-local dependency closure (added 2026-12-27, round 1).** This replaces `deps.py`, which writes into the Raven home, inside a plan. `R` is your artifact root and `<tag>` a short name:
+    - If every diagnostic points into a same-wave sibling's `writePaths`, record `blocked-by-sibling <planId>` with the log path, do not edit the sibling's files, and rerun after the join.
+    - A diagnostic in your own files is yours to fix.
+    - A plan is complete only when all its gates pass on the joined tree. A gate still blocked after the join is reported as blocked, never as passed.
+10. **Plan-local dependency closure.** This replaces `deps.py` inside a plan. `<tag>` is a short name:
     ```sh
-    mkdir -p R/deps-<tag>
-    odin build <package> -build-mode:obj -no-entry-point -o:none <collection flags> -custom-attribute:raven_checked,raven_wrap -out:R/deps-<tag>/entry.o -export-dependencies:json -export-dependencies-file:R/deps-<tag>/files.json
-    python3 -B -c '
-    import json, os, sys
-    root = os.path.realpath(".")
-    rules = sys.argv[2:]
-    allow = {os.path.join(root, r[1:]) for r in rules if r[0] == "+"}
-    forbid = [os.path.join(root, r[1:]) for r in rules if r[0] == "-"]
-    bad = []
-    for f in json.load(open(sys.argv[1]))["source_files"]:
-        f = os.path.realpath(f)
-        inside = f.startswith(root + os.sep)
-        if (f.endswith("_test.odin") or any(f.startswith(p + os.sep) for p in forbid)
-                or (allow and inside and os.path.dirname(f) not in allow)):
-            bad.append(os.path.relpath(f, root))
-    print("\n".join(bad) or "ok")
-    sys.exit(1 if bad else 0)
-    ' R/deps-<tag>/files.json <rules…>
+    mkdir -p G/deps-<tag>
+    odin build <package> -build-mode:obj -no-entry-point -o:none <collection flags> -custom-attribute:raven_checked,raven_wrap -out:G/deps-<tag>/entry.o -export-dependencies:json -export-dependencies-file:G/deps-<tag>/files.json
+    python3 -B -c '<checker below>' G/deps-<tag>/files.json <rules…>
     ```
-    - `+dir` allows exactly that in-repo directory. When any `+` rule is given, every other in-repo source fails, and that includes `vendor/gekko`.
-    - `-dir` forbids that directory and everything below it.
-    - Sources outside the repository (Odin `base`/`core`) are always allowed.
-    - Exit 0 and `ok` mean the closure is as required. The Reconcile stage still runs the real `deps.py`.
+    The checker realpaths every `source_files` entry and rejects any `*_test.odin`, anything under a `-dir` rule, and, when any `+dir` rule is given, every in-repo source outside the `+` directories. It prints the rejected paths, or `ok` with exit 0. Use the exact one-line checker from `sysmon-cpu-mem-20261227-dispatch.json` `closureChecker`. Reconcile still runs the real `deps.py` (step R3).
 
-## Reconcile stage (serial, after each wave joins, and before final integration review)
+## Reconcile stage (serial; never concurrent with a wave)
 
-Run from the repo root, in the foreground, recording exit codes and log paths. Only this stage writes to `.raven/` (amended 2026-12-27, round 1). It never runs concurrently with a fanout wave.
-0. Accepted-dependency integration recheck (session 2). Run it before wave 1 and again after wave 3. Commands come from the amendment round 2 sections of the two plans:
-   - `plan-sysmon-policy-guard` §6 commands 1–3, logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/`.
-   - `plan-sysmon-panel-order` §7 commands 1–5, logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/`. Command 3 is the flagged form: `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test`, with exit 0 and 146+ tests recorded in `gauge_app_order_test.log`.
-   - A failure after a wave is attributed to the plan whose diff caused it.
-1. Re-run every gate that a plan recorded as `blocked-by-sibling`.
-2. Run the aggregate gates moved out of the plans by the round-1 amendment, once the owning plan's wave has joined. Attribute any failure to the owning plan, and send it back for serial repair before the next wave:
-   - After wave 1:
-     - `mise run build:port-raven`
-     - `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko` (core)
-     - `mise run verify:tray-model` (tray-model; includes Lean, the oracle, the replay and deps-py with the new forbid)
-     - `mise run verify:dashboard-panels` (panel-order; window-server G2 steps that cannot run are recorded as blocked with their output, never as passed)
-   - After wave 2:
-     - `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics/darwin --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko` (darwin-sampler)
-     - `mise run verify:tray-host` (tray-host; includes `Eval.lean` and the oracle comparison)
-     - `python3 -B odin/dashboard_scene/check.py` and `mise run verify:dashboard-panels` (dashboard-panel)
-     - `python3 -B -m unittest tests/test_resident_mirror.py` (resident-contract)
-     - `mise run verify:tray-model` again (menubar-remaining-rate: Lean, oracle, Quint replay with the remaining-based strip oracle, deps-py)
-     - Design §12/§12.1 replay with `out=.raven/design-check`: the §12 script plus the four `rem-*` lines. It must exit 0, every `sysmon-status.txt` line must read `exit=0`, and the `rem` test log must show 6 passing (menubar-remaining-rate)
-   - After wave 3:
-     - `mise run verify:resident-app` (resident-app)
-     - `mise run verify:sys-metrics` and `mise run verify:check-modes` (gauge-app)
-     - step 0 again (policy-guard 22/22 and the panel-order 21, 62 and 146 suites still pass)
-3. `mise run verify:safety` → exit 0. This is the repo-wide memory-safety check required by AGENTS.md after Odin changes.
-4. After wave 3: `mise run test` → exit 0. If a window-server step is unavailable, record it as blocked with its output.
-5. `shasum -a 256` of the six protected files → equal to the hashes recorded before wave 1.
-6. Stage only the files the workflow changed, explicitly. Never stage `tmp/`, `.raven/` or the protected files.
+Run everything from the repository root, in the foreground. Write each step's full output to `tmp/sysmon-cpu-mem-20261227/reconcile/<step>.log` and record the exit status next to the log path. Only this stage runs shared Raven-home writers.
 
-## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+**0a. Root preparation (before 0b, once).** Log: `reconcile/prepare.log`. Write every path out in full, with no brace expansion:
+```sh
+mise run builds:prepare
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-core tmp/sysmon-cpu-mem-20261227/plan-sysmon-core
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract
+mkdir -p tmp/sysmon-cpu-mem-20261227/reconcile
+```
+Then `test -d` each of the 11 directories and require exit 0. Before each wave, run `mkdir -p` and `test -d` for `G` and `L` of every plan in that wave.
 
-- **Blocker**: wave 1 (core, tray-model, panel-order, policy-guard) was dispatched with `artifactRoots: []`, while the required commands wrote `.raven/sysmon/*` test binaries, `.raven/raven` (`build:port-raven`), `.raven/tray-model.<random>/` and the Raven-home mktemp directory of `verify:dashboard-panels`. All four workers stopped before any edit. Source: implementation-wave-outcome comm-000026, previous checkpoint `536c36c`.
-- **Decision** (applied to all ten plans, so that waves 2 and 3 do not hit the same blocker):
-  - Each plan declares exactly one artifact root, `tmp/sysmon-cpu-mem-20261227/<planId>`. It is listed in its `writePaths`, is not shared, does not overlap any source path and lies inside the dispatch `evidenceRoot`.
-  - Per-plan outputs and logs go only there (rules 3 and 6).
-  - Every gate that writes into the shared `.raven/` Raven home moves to the serial Reconcile stage, step 2. Each is mapped to its owning plan and wave: `build:port-raven`, `deps.py`, `mise run verify:*`, the package `check.py` drivers and the mirror unittest.
-  - Plans replace them with output-free checks (plain `lean`, `quint typecheck`/`test`, syntax checks, greps) or plan-local builds under their root (rule 10).
-- **Unchanged**: plan IDs, waves, dependencies, source `writePaths`, contracts and tests.
+Record the SHA-256 of the six protected files in `reconcile/protected-before.log` (`shasum -a 256 <six files>`).
+
+**0b. Flag and mode alignment (after 0a, before 0c and wave 1).** Design §10 "Aggregate gates and native stages" (revisions 6–8) is authoritative. For this step only, Reconcile owns the listed lines of exactly four files: `mise.toml`, `tests/settings_gesture.py`, `odin/gauge_app/check.py` and `odin/resident_app/check.py`. Each edit adds flags and changes nothing else: test names, counts, `grep` assertions and other flags stay the same. Record SHA-256 before and after each file. Line numbers are the HEAD `2406274` positions. Match each row by its package path and task too.
+
+AppKit sites. These get both defines and an unoptimized mode:
+
+| Site | Add |
+|---|---|
+| `mise.toml:131` (`"$p/app"`, `verify:codex-quota`) | `-o:none`, `-define:ODIN_TEST_THREADS=1` |
+| `mise.toml:184` (mode loop) | `-define:ODIN_TEST_INLINE=true` |
+| `mise.toml:187` (mode loop, `odin/resident_app`) | both defines |
+| `mise.toml:269` (`verify:dashboard-panels`) | `-o:none`, `-define:ODIN_TEST_THREADS=1` |
+| `mise.toml:270` (`GAUGE_G2=baseline`) | `-o:none` |
+| `mise.toml:507` (`verify:menu-usage` grid) | `-o:none`, `-define:ODIN_TEST_THREADS=1` |
+| `mise.toml:550` (`run_odin` body, `verify:settings-clarity`) | `-o:none` |
+| `mise.toml:565` (native fixture) | `-o:none` |
+| `mise.toml:627` (`manual:observed-usage`) | `-o:none` and both defines |
+| `tests/settings_gesture.py:59–62` | `"-o:none"`, `"-define:ODIN_TEST_THREADS=1"` |
+| `odin/gauge_app/check.py:641–652` (`test-app`, `g2-live`) | `"-o:" + check_modes.modes()[0]` |
+| `odin/resident_app/check.py:53–58` `TEST_FLAGS` | `"-define:ODIN_TEST_THREADS=1"` |
+
+Mode-only sites (revision 8). These get no AppKit define:
+
+| Site | Add |
+|---|---|
+| `mise.toml:64` (`odin/tray_model/replay`, `verify:resident-app`) | `-o:none` |
+| `mise.toml:137` (`odin/usage_sources`, `verify:codex-quota`) | `-o:none` |
+| `mise.toml:138` (`"$p"` = `odin/gauge_app`, `verify:codex-quota`) | `-o:none` |
+| `mise.toml:266` (`odin/dashboard_paint`, `verify:dashboard-panels`) | `-o:none` |
+| `mise.toml:267` (`odin/dashboard_scene`, `verify:dashboard-panels`) | `-o:none` |
+| `mise.toml:426` (`odin/usage_windows`, `verify:usage-scalar`) | `-o:none` |
+| `mise.toml:446` (`tests/usage_boundaries`, `test:usage-boundaries`) | `-o:none` |
+| `mise.toml:483` (`odin/dashboard_scene`, `verify:chart-pan`) | `-o:none` |
+| `odin/gauge_app/check.py:687` (`ctl-pristine`) and `:701` (`ctl-mutant-killed`) | `"-o:" + check_modes.modes()[0]`. `STRICT`, the mutant anchor, `expect_code=1` and the witness regex are unchanged |
+
+Do not touch: valid `$modes` loops (`mise.toml:181/184 mode/187 mode/215/235/236/510/513/520/612`), the `run_odin` body at `:592` (its callers at `:600/602` pass `-o:"$mode"`), `odin/tray_host/check.py`, `odin/tray_model/check.py`, `odin/dashboard_scene/check.py`, `odin/dashboard_paint/check.py`, other drivers that already pass a mode, `tests/stage2_itf.py`, `tests/stage3_quint_connect.py`, `odin/usage_windows/tools/verify.py`, and the protected `scripts/migration/surface_live.py`.
+
+Completion check (log `reconcile/check-modes-alignment.log`):
+- `grep -nE "odin test .*(gauge_app/app|resident_app|p/app)" mise.toml` shows both defines and an `-o:` on every line, and line 550 has `-o:none`.
+- `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` prints only the `run_odin` body line 592.
+- The Python sites show the added flags (`grep -n` each).
+- `env -u ODIN_CHECK_RELEASE mise run verify:check-modes` exits 0.
+
+After 0b, `mise.toml` passes to `plan-sysmon-gauge-app`, and the drivers go back to their existing owners. Step 0b changes are committed with the session-3 checkpoint, before any fanout.
+
+**0c. Committed-plan rechecks (before wave 1, again after wave 3).** Binaries go to each plan's `G`, and logs to its `L` as `<name>.log`. The exact commands are in `sysmon-cpu-mem-20261227-dispatch.json` `acceptedDependencies[].recheck`:
+- policy-guard: policy 22/22, `odin check odin/resident_app/policy`, path-scoped safety.
+- panel-order: the `dashboard_scene` 21, state 62 and `gauge_app/app` 146+ suites (both AppKit defines), `odin check odin/resident_app`, Lean and Quint checks, with ITF under `G/itf`.
+- core and darwin: `odin check` and `odin test` of `odin/sys_metrics` (4/4) and `odin/sys_metrics/darwin` (2/2).
+- resident-contract: the focused `resident_app` run of `resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract` with both AppKit defines, which must report `Finished 2 tests`.
+
+A failure after wave 3 is attributed to the plan whose diff caused it.
+
+**R1. After each wave joins.** Rerun every gate a plan recorded as `blocked-by-sibling`.
+
+**R2. Aggregates.** Each runs as `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run <task> > tmp/sysmon-cpu-mem-20261227/reconcile/<task>-w<N>.log 2>&1`:
+- after wave 1: `build:port-raven`, `verify:tray-model`, `verify:dashboard-panels`;
+- after wave 2: `verify:tray-model`, `verify:tray-host`, `verify:dashboard-panels`;
+- after wave 3: `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-panels`, `verify:sys-metrics` (added by gauge-app), `verify:safety`, `verify:check-modes`, then the full suite (R5).
+
+**R3. Production dependency gates (design §10, SYS-DES-12).** Run after `mise run build:port-raven`. Each line is a full command: no shell variable, function, eval or shell-option change. Output goes to `reconcile/deps-<tag>.log`, and each must exit 0:
+```
+# tag sys_metrics; after wave 1 (committed recheck)
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid vendor/gekko --forbid odin/sys_metrics/darwin
+# tag darwin; after wave 1 (committed recheck)
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics/darwin --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid vendor/gekko
+# tag tray_model; after waves 1 and 2
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/tray_model --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics --forbid vendor/gekko
+# tag tray_consumer; after waves 1 and 2
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/tray_model/consumer --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics --forbid vendor/gekko --forbid vendor/raven
+# tag tray_host; after wave 2
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/tray_host --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics
+# tag dashboard_scene; after wave 1
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/dashboard_scene --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics/darwin
+# tag resident_app; after wave 3
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/resident_app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics/darwin
+# tag gauge_app; after wave 3
+.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/gauge_app/app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --require odin/sys_metrics/darwin
+```
+
+**R4. Design-check replay.** Run the design §12 script with `out=.raven/design-check`:
+- after wave 1, with the §12.3 `seg-*` lines appended;
+- after wave 2, with the §12.1 `rem-*`, §12.2 `cov-*` and §12.3 `seg-*` lines appended.
+
+It must exit 0, and every `sysmon-status.txt` line must read `exit=0`. The test logs must show 10 (§12), 6 (`rem`), 5 (`cov`) and 3 (`seg`) passing tests. Copy `sysmon-status.txt` into `reconcile/design-check-w<N>.log`.
+
+**Native stages and classification.** These stages need a WindowServer session. They are kept unchanged and run only inside their aggregate:
+- `verify:dashboard-surface`, which runs `resident_app.dashboard_surface_live` through the protected `surface_live.py`;
+- `verify:dashboard-panels` `GAUGE_G2` (`mise.toml:270–275`);
+- the native fixtures at `mise.toml:520`, `:565` and `:612`;
+- the `odin/resident_app/check.py` smoke cases;
+- `verify:gauge-app` stage `g2-live`.
+
+A failure is `native-blocked` only when the first failing command is one of these stages and the log shows the WindowServer or AppKit session is unavailable. `native-blocked` is never a pass. Any other failure goes back to the plan whose diff caused it for serial repair, before the next wave.
+
+**R5. Full suite and recovery (after wave 3).**
+1. Run `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run test > tmp/sysmon-cpu-mem-20261227/reconcile/test.log 2>&1` and record its exit status. The log and status are never overwritten.
+2. On a non-zero exit, find the first failing task. `[tasks.test].depends` (`build:port-raven`, `verify:gauge-app`, `verify:usage-sources`, `verify:usage-snapshot`, `verify:resident-app`, `verify:ui-boundary`, `build:cli`, `verify:usage-scalar`, `test:usage-boundaries`, `verify:check-modes`) runs before any `run` entry.
+3. **Failure in `depends`:** run every dependency individually, in order, as `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run <dep> > tmp/sysmon-cpu-mem-20261227/reconcile/test-dep-<dep>.log 2>&1`. Then run every `[tasks.test].run` entry individually from the first, each to `reconcile/test-run-<NN>.log`.
+4. **Failure in `run`:** run each entry after the failing one individually, logged the same way.
+5. For each `native-blocked` result, record the stage, its log and the reason. If the failure is `verify:dashboard-surface` or `verify:gauge-app` `g2-live`, also run that task alone (`reconcile/verify-dashboard-surface.log` or `reconcile/test-dep-verify-gauge-app.log`).
+6. Report the original exit status and `test.log`, every individual result with its log, and the native stages still needing a WindowServer rerun. The suite counts as passed only when the original run exits 0.
+
+**R6. Protected files.** `shasum -a 256` of the six protected files must equal `reconcile/protected-before.log`.
+
+**R7. Staging.** Stage only files the workflow changed, explicitly. Never stage `tmp/`, `.raven/` or the protected files.
+
+**Plan-review path check (before any wave).** `rg -n -- '-out:|--out-itf|artifactRoots|evidence root' design-docs/specs/design-system-monitor.md impl-plans/active` shows only `G` (`.raven/sysmon-cpu-mem-20261227/<planId>/`, or `G/` in plan text) for binaries and traces, and only `L` for logs. `python3 -B -m json.tool impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` exits 0. `jq -e '[.plans[], .acceptedDependencies[] | (.writePaths // []) + .artifactRoots | .[] | select(startswith(".raven"))] | length == 0' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` prints `true`.
+
+## Amendment history
+
+- 2026-12-27, round 1 (comm-000026): artifact roots were declared, and Raven-home writers moved to Reconcile. The single tmp root is superseded by the `G`/`L` split (rule 3).
+- 2026-12-27, session 2 (design revision 4, comm-000063): `plan-menubar-remaining-rate` was added, along with the AppKit defines and the 128-byte label limit.
+- 2026-12-27, session 3 (design revisions 5–8, comm-000112): the revision-5 topology, the `G`/`L` output roots, the `resident_app` focused-name policy, explicit `deps.py --forbid-tests-under odin` gates with `#+test` tag owners, Reconcile steps 0a/0b/0c, mode alignment for every `odin test` reached by a required Reconcile gate, native-stage classification and full-suite recovery.
+- 2026-12-27, session 3, plan-contract-validate round 1 (comm-000116): `writePaths[]` escaped the working directory in all six active plans. `G` was removed from every plan's `writePaths` and `artifactRoots`, including the five archive-only entries, and is now declared as `externalGeneratedRoot`. `L` is each plan's only artifact root (rule 3). Commands, `-out:` targets and the `G`/`L` split are unchanged.
