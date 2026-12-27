@@ -13,7 +13,7 @@ from gauge_bundle_paths import open_directory_chain, require_private_directory
 from gauge_native_stage import APP, assemble, inspect_bundle, relative_to_fd, require
 
 PROJECT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT / "cli"))
+sys.path.insert(0, str(PROJECT / "vendor/raven/cli"))
 from build_paths import configured_dir, placement_conflict, policy_dir
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW

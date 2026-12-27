@@ -1263,7 +1263,7 @@ def main() -> int:
     run.stage("deps-py", [sys.executable, "-B", str(DEPS_PY), str(PKG / "consumer"),
                           "--attribute", "raven_checked", "--attribute", "raven_wrap",
                           "--require", str(PKG), "--require", str(UW),
-                          "--forbid", "vendor/gekko", "--forbid", "vendor/raven", "--forbid", "cli",
+                          "--forbid", "vendor/gekko", "--forbid", "vendor/raven", "--forbid", "vendor/raven/cli",
                           "--forbid", "ir", "--forbid", "lean-odin", "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"],
               must_match=r"odin/tray_model")
 

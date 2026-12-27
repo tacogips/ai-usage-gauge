@@ -308,9 +308,11 @@ def mirror(run: Run, name: str) -> Path:
     skip = shutil.ignore_patterns(".git", ".raven", "__pycache__", "node_modules", ".builds", "_apalache-out")
     # deps.py resolves each --forbid directory before compiling. Keep the
     # historical verification package visible as well as Raven's pinned one.
-    for entry in ("odin", "vendor", "quint-odin", "scripts", "cli", "tests", "bench", "examples", ".agents", "lean-odin", "bin"):
+    for entry in ("odin", "vendor", "quint-odin", "scripts", "tests", "bench", "examples", ".agents", "lean-odin", "bin"):
         src = ROOT / entry
-        if src.is_dir():
+        if src.is_symlink():  # a link into vendor/raven stays one and reaches the mirror's own copy
+            (dest / entry).symlink_to(src.readlink(), target_is_directory=True)
+        elif src.is_dir():
             shutil.copytree(src, dest / entry, ignore=skip, symlinks=True, ignore_dangling_symlinks=True)
     for f in ("mise.toml", "mise.lock", ".mise.toml"):
         if (ROOT / f).is_file():
@@ -937,7 +939,11 @@ def main() -> int:
     lenv["RAVEN_BUILD_ROOT"] = str(run.R / "mirror" / "raven-build")
     mise_env = run.env_for("mirror")
     mise_env.update(lenv)
-    ok_raven, _ = run.stage("raven-build", ["mise", "run", "build:port-raven"], cwd=mir, env=mise_env)
+    # The mirror already holds Raven's sources and is no Git checkout: skip the submodule setup.
+    ok_raven, _ = run.stage("raven-storage", [sys.executable, "-IB", "vendor/raven/cli/build_paths.py", "--project", str(mir)],
+                            cwd=mir, env=mise_env)
+    if ok_raven:
+        ok_raven, _ = run.stage("raven-build", ["mise", "run", "--skip-deps", "build:port-raven"], cwd=mir, env=mise_env)
     vectors_path = run.R / "vectors.txt"
     if ok_raven:
         raven = mir / ".raven" / "raven"

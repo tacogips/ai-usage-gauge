@@ -12,7 +12,7 @@ from unittest.mock import Mock
 class ResidentMirror(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([sys.executable, "-B", "cli/build_paths.py"], check=True)
+        subprocess.run([sys.executable, "-B", "vendor/raven/cli/build_paths.py", "--project", "."], check=True)
 
     def test_api_closure_allows_only_approved_test_imports(self):
         gate = runpy.run_path("odin/resident_app/check.py")
@@ -117,7 +117,7 @@ class ResidentMirror(unittest.TestCase):
             self.assertTrue((root / "odin/dashboard_scene/example/main.odin").is_file())
             build_root = Path(tmp) / "non-default-build-root"
             env = dict(os.environ, RAVEN_BUILD_ROOT=str(build_root))
-            resolver = [sys.executable, "-B", "cli/build_paths.py", "--project", str(root)]
+            resolver = [sys.executable, "-B", "vendor/raven/cli/build_paths.py", "--project", str(root)]
             expected = Path(subprocess.check_output([*resolver, "--print-path"], cwd=root, env=env, text=True).strip())
             subprocess.run(resolver, cwd=root, env=env, check=True)
             self.assertEqual((root / ".raven").resolve(), expected)
@@ -139,13 +139,14 @@ class ResidentMirror(unittest.TestCase):
             source = root / pkg / "forbidden_replay_probe.odin"
             self.assertFalse(source.exists())
             subprocess.run(args, cwd=root, env=env, check=True)
+            # quint-odin is a link to the library in the submodule: either name reaches the same directory.
             for path in ("quint-odin", "vendor/raven/quint-odin"):
                 with self.subTest(path=path):
                     source.write_text(f'package resident_app\nimport q "../../{path}"\nReplay_Probe :: q.Trace\n')
                     try:
                         result = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True)
                         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                        self.assertIn("forbidden " + path, result.stdout.splitlines(), result.stdout + result.stderr)
+                        self.assertIn("forbidden vendor/raven/quint-odin", result.stdout.splitlines(), result.stdout + result.stderr)
                     finally:
                         source.unlink()
                     subprocess.run(args, cwd=root, env=env, check=True)

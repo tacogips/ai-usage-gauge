@@ -4,7 +4,7 @@ Checks, from the repository root:
   1. `git ls-files '*.lean'` is covered 100%: each file is either a proof proved by a
      gate reachable from `[tasks.test]` (task `depends` plus `mise run <task>` steps) or a
      driver/tooling file whose parent gate is reachable and references it.
-  2. No tracked file (except the audit driver lean-odin/Audit.lean) contains a proof
+  2. No tracked file contains a proof
      placeholder (`sorry`, tactic-position `admit`) or a custom `axiom` declaration.
      The scan is syntax-aware: comments and string literals are removed first, and
      `admit` is a placeholder only in tactic position, so the valid identifier
@@ -20,7 +20,6 @@ import tomllib
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-AUDIT_DRIVER = "lean-odin/Audit.lean"
 MIGRATION_VERIFY = "scripts/migration/verify.py"
 
 # lean file -> (gate, kind). gate is a script path that must be reachable from
@@ -59,7 +58,6 @@ GATES = {
     "odin/gauge_app/proofs/QueryRelease.lean": ("odin/gauge_app/check.py", "proof"),
     "odin/gauge_app/proofs/FilterPrefs.lean": ("odin/gauge_app/check.py", "proof"),
     "odin/gauge_app/proofs/FoldPlan.lean": ("odin/gauge_app/check.py", "proof"),
-    AUDIT_DRIVER: ("lean-odin/audit_axioms.py", "driver"),
 }
 # Scripts that the migration verify.py runs for a package (see its `commands`).
 MIGRATION_RUNS = {"usage_sources", "usage_snapshot", "gauge_app", "dashboard_surface"}
@@ -102,10 +100,6 @@ def reachable_scripts(tasks, names):
         for pkg in re.findall(re.escape(MIGRATION_VERIFY) + r"\s+(\w+)", text):
             scripts.add(f"{MIGRATION_VERIFY}:{pkg}")
             scripts.add(f"odin/{pkg}/check.py")
-    # lean-odin/audit_axioms.py runs under every `raven lean prove`.
-    if any("raven lean prove" in "\n".join(run_commands(tasks[n])) or "raven verify" in "\n".join(run_commands(tasks[n]))
-           for n in names) or scripts:
-        scripts.add("lean-odin/audit_axioms.py")
     return scripts
 
 
@@ -262,8 +256,6 @@ def main():
     files = tracked_lean()
     problems, covered = coverage(files, tasks)
     for f in files:
-        if f == AUDIT_DRIVER:
-            continue
         for ln, kind, text in violations((ROOT / f).read_text(encoding="utf-8")):
             problems.append(f"{f}:{ln}: {kind} placeholder/declaration: {text}")
     problems += self_test(tasks)

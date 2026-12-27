@@ -61,11 +61,9 @@ class Publication(unittest.TestCase):
         self.base = Path(scratch.name)
         self.repo = self.base / "Gauge checkout"
         self.repo.mkdir()
-        for folder in ("scripts", "cli"):
-            (self.repo / folder).mkdir()
+        (self.repo / "scripts").mkdir()
         for source in (ROOT / "scripts").glob("gauge*.py"):
             shutil.copy(source, self.repo / "scripts")
-        shutil.copy(ROOT / "cli/build_paths.py", self.repo / "cli")
         for folder in ("odin", "vendor"):
             (self.repo / folder).symlink_to(ROOT / folder)
         shutil.copytree(ROOT / "Resources", self.repo / "Resources")

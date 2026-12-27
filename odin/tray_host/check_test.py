@@ -3,7 +3,7 @@
 
     python3 -B odin/tray_host/check_test.py -v
 
-Children are real subprocesses. Raven's own path policy (cli/build_paths.py)
+Children are real subprocesses. Raven's own path policy (vendor/raven/cli/build_paths.py)
 runs against a synthetic checkout and home, so no user output is touched.
 """
 
@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import check  # noqa: E402
 
-BUILD_PATHS = os.path.join(check.ROOT, "cli", "build_paths.py")
+BUILD_PATHS = os.path.join(check.ROOT, "vendor/raven/cli", "build_paths.py")
 KEYS = ["RAVEN_BUILD_ROOT", "TMPDIR", "ODIN_BUILD_ROOT", "TRAY_HOST_PROBE"]
 PRINT_ENV = "import json, os; print(json.dumps({k: os.environ.get(k) for k in %r}))" % KEYS
 
