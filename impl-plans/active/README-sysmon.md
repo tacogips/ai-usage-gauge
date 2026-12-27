@@ -171,7 +171,12 @@ Completion check (log `reconcile/check-modes-alignment.log`):
 - tray-model: `odin check` and `odin test odin/tray_model` (94/94).
 - menubar-remaining-rate: `odin test odin/tray_model`, `odin/tray_model/replay` and `odin/gauge_app/app` (both AppKit defines; 146+ plus gauge-app's new tests after wave 2).
 - dashboard-panel: `odin check` and `odin test odin/dashboard_scene` (73/73) and `odin test odin/dashboard_scene/state` (baseline count).
-- tray-host: `odin check` and `odin test odin/tray_host` (16/16 host) and `odin test odin/tray_host/portable` (14/14).
+- tray-host: `odin check` and `odin test odin/tray_host` (16/16 host) and `odin test odin/tray_host/portable` (14/14). Session 6 round 2: the host suite runs as 14 processes, mirroring `odin/tray_host/check.py` `native_tests`:
+  - `worker_rejection` with `ODIN_TEST_INLINE=false`;
+  - each of the 12 main-thread scenarios alone, with `INLINE=true` and `THREADS=1`;
+  - the 3 pure tests together.
+
+  A single threaded run fails the AppKit main-thread guard (`Wrong_Thread`). The manifest has the exact 16 commands.
 
 A failure in the final stage is attributed to the plan whose diff caused it.
 
@@ -342,4 +347,9 @@ Gauge-app is wave 3.
   - gauge-app moves to wave 3, and its `dependsOn` adds the closeout plan.
   - The archive has 17 files. Manifest checks 2 and 3 are updated.
   - There is no design change: the `afterWave1` order and content are unchanged. 1A and 1B are accepted and unchanged.
+- 2026-12-27, session 6 checkpoint amendment round 2 of 2, the final round (blocked-wave-scope-or-contract, implementation-wave-outcome comm-000295, wave-004, previous checkpoint `199c35d`):
+  - `plan-sysmon-wave1-closeout` stopped in 0c at tray-host recheck 2. The single threaded `odin test odin/tray_host` failed 10/16 with `Wrong_Thread`.
+  - The tray-host recheck becomes the 16-command `check.py`-style split. 0c now has 44 commands. `host_test.odin` is unchanged and no test is weakened.
+  - The closeout resumes idempotently: 0b is verified, not re-applied, then 0c reruns from the first command.
+  - No DAG, planId or writePaths change. This is a plan-level clarification for Step 5. If it is rejected, it becomes a design-revision blocker.
 - 2026-12-27, same round-1 decision, corrected per Step 5 SYS-PLAN-AMD-01 (comm-000130): with no pre-wave Reconcile, step 0b never ran (no 0b edit at `e3823fd`). 0b now runs in the first serial Reconcile stage that executes, at the latest before the wave-3 R2/R5 gates, and its completion log is a precondition for wave-3 R2. gauge-app command 9 is relative (the non-mode line count is unchanged by its edit). resident-app keeps the `TEST_FLAGS` define if present and never adds it. Site tables, ownership, DAG and planIds are unchanged.

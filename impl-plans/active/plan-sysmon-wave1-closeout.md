@@ -102,7 +102,7 @@ Gauge-app is dispatched only after this plan is accepted. The design order and c
 - `L/afterwave1-step3-adoption.log` ends with `adopted`.
 - `tail -1 tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log` = `0b completion: PASS`.
 - `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug" | wc -l` = 1.
-- Every `tmp/sysmon-cpu-mem-20261227/<archive-only planId>/afterwave1-recheck-*.log` ends with `exit=0`, and there are 31 logs in total (3+10+2+2+3+2+3+3+3 commands, in manifest order).
+- Every `tmp/sysmon-cpu-mem-20261227/<archive-only planId>/afterwave1-recheck-*.log` ends with `exit=0`, and there are 44 logs in total (3+10+2+2+3+2+3+3+16 commands, in manifest order; the tray-host list was 3 before round 2, see §9).
 - The four 0b files differ from HEAD only by added flags (`git diff -U0 -- <file>` shows no removed flag, test name or assertion), and nothing else changed outside `writePaths`.
 - Protected 6/6 OK; nothing staged; `joined_tree.py`, `tree-before-wave1.json` and `orchestration-changes.txt` still hash to the literal values.
 
@@ -124,3 +124,28 @@ Write nothing under `impl-plans/progress`.
 - No design change: the design order (step 3 → 0b → 0c → dispatch) and content are unchanged.
 - `afterWave2` keeps its 0b precondition (now satisfied by this plan's log) and `step0c again`.
 - Previous checkpoint `34dd1e9feec2e1bf382c96532373fe357c4f1d57`.
+
+## 9. Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 2)
+
+Session 6 checkpoint amendment round 2 of 2, the final round (implementation-wave-outcome comm-000295, wave-004; previous checkpoint `199c35d9547ad1e96e2c12294866ee1d8d03da3e`). `writePaths`, `dependsOn`, the wave and §1–§7 stay valid except where this section overrides them.
+
+**Blocker.** The previous run adopted step 3 and finished step 0b (`0b completion: PASS`). Step 0c passed 29 commands. Then `plan-sysmon-tray-host` recheck 2 (`odin test odin/tray_host …`, one threaded run) exited 1 with 10/16 failed (`Wrong_Thread`, application init), and recheck 3 was not run. Evidence: `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/afterwave1-recheck-2.log` and `L/tray-host-failure.log`.
+
+**Decision (blocker path `odin/tray_host/host_test.odin`).** The tests are correct and stay untouched. `odin/tray_host` is unchanged vs HEAD. The 10 failures are exactly the main-thread `NATIVE` scenarios of `odin/tray_host/check.py:native_tests`. They assert the AppKit main-thread guard, so they cannot pass on the test runner's worker threads. `worker_rejection` needs the opposite, a worker thread.
+
+The manifest's `acceptedDependencies[plan-sysmon-tray-host].recheck` is now 16 commands, mirroring `check.py`'s `native_tests` with `-o:none` and the existing `G`:
+1. `odin check odin/tray_host …`, unchanged.
+2. `tray_host.worker_rejection` alone, with `-define:ODIN_TEST_INLINE=false` → `Finished 1 test`.
+3. Commands 3–14: each of `guards_on_main`, `set_defer_display_guards`, `dirty_storage`, `detached_update_stores_desired_only`, `attach_without_application_fails`, `forced_attach_refusal_and_recovery`, `commit_attach_failure_detaches_handle`, `fixture_perform_id_initial_revision`, `reentry_is_busy`, `valid_host_refusals_snapshot`, `mapping_spec_fields`, `mapping_maximal_fixture` alone, with `-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1` → `Finished 1 test` each. Each runs in its own process because NSApp state is process-global, for example `attach_without_application_fails` versus the fixture tests.
+4. Command 15: `map_spec_max_rows`, `mapping_publishes_one_settings_and_no_preference_rows` and `menu_itf_admission` together, with INLINE=true and THREADS=1 → `Finished 3 tests`.
+5. Command 16: `odin test odin/tray_host/portable …`, unchanged → 14/14.
+
+Together this is the same 16/16 host plus 14/14 portable that the design requires. Run the manifest strings verbatim. Never collapse them into one run, never edit or skip a tray_host test, and never add `ODIN_TEST_NAMES` exclusions beyond this split.
+
+**Resume procedure** (log every step in `progress.md` under a `## Round 2 resume` heading):
+1. Step 1 roots and step 2 adoption: rerun all checks. The nine wave-1 digests must still equal the precheck `tree-after-wave1.json`. Append to `L/afterwave1-step3-adoption.log`, ending `adopted`.
+2. Step 0b: **do not re-apply.** First confirm that `tail -1 tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log` is `0b completion: PASS`, and that `shasum -a 256 mise.toml tests/settings_gesture.py odin/gauge_app/check.py odin/resident_app/check.py` equals the `after` values in `L/step0b-hashes.log`. If either differs, report `blocked` (drift) and edit nothing. Re-applying would duplicate flags. Then rerun the four completion checks, append them to `check-modes-alignment.log` under a `round 2` marker, and write `0b completion: PASS` again as the last line only if all four pass.
+3. Step 0c: rerun **all 44** commands from the first, in manifest order. Each writes `tmp/sysmon-cpu-mem-20261227/<planId>/afterwave1-recheck-<k>.log` with `exit=<n>` and overwrites any earlier file with that name. The tray-host logs are k = 1..16, and the round-1 logs for k = 2, 3 are replaced. Expected counts are as in §4 step 5, plus the tray-host counts above. Stop at the first failure and report `blocked` with its log. No repair, and no budget remains for another amendment.
+4. Step 6: final hashes. The four 0b files must still equal the `step0b-hashes.log` `after` values. Protected files 6/6 OK. `git diff --cached --quiet`.
+
+**Done criteria (round 2):** adoption log ends `adopted`; `check-modes-alignment.log` ends `0b completion: PASS`; 44 recheck logs all end `exit=0`, with tray-host `Finished 1 test` ×13 and `Finished 3 tests` ×1 in the host runs; the four 0b file hashes are unchanged since round 1.

@@ -135,3 +135,12 @@ Source: design revision 8 §1, §8.2, §10 and §11, accepted by Step 3 comm-000
 - **Applied preventively** (comm-000128): before its first odin command, the worker runs `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host`, then `test -d` on the same path → exit 0. A missing `G` is never a stop condition. The `STRIP_MAX_W :: 3890` dependency check still applies.
 - **Fallback (only if `mkdir -p G` exits nonzero):** `G' = tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/bin`. Substitute it in every `-out:`, including the oracle binary. Record `generated-root-fallback: <exit status>` in the progress log and continue. Reconcile reruns the gates with the real `G`.
 - **Unchanged:** ownership, `dependsOn: [plan-sysmon-tray-model]`, tests and done criteria.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 2; session 6)
+
+This plan is archive-only and its code is unchanged. The `afterWave1` step 0c recheck (`acceptedDependencies[plan-sysmon-tray-host].recheck` in the dispatch manifest) is now 16 commands. A single threaded `odin test odin/tray_host` failed 10/16 with `Wrong_Thread`. The new commands mirror `odin/tray_host/check.py` `native_tests` with `-o:none`:
+- `worker_rejection` with `ODIN_TEST_INLINE=false`;
+- each of the 12 main-thread scenarios alone, with `INLINE=true` and `THREADS=1`;
+- the 3 pure tests together.
+
+The recheck still covers 16/16 host and 14/14 portable. No test is edited or skipped. See `plan-sysmon-wave1-closeout.md` §9.
