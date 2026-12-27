@@ -208,7 +208,7 @@ usage_grid :: proc(t: ^testing.T) {
 	}
 	buf: [PANEL_MAX_LABELS][PANEL_MAX_TEXT]u8
 	labels,n := settings_labels(&p,960,720,&buf)
-	testing.expect(t,n == 66 && labels[0].text == "Settings")
+	testing.expect(t,n == 67 && labels[0].text == "Settings")
 }
 
 @(test)

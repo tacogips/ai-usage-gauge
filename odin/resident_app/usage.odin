@@ -193,20 +193,26 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) || is_extra_setting(id) {return general_bounds(id,w,h)}
 	l := settings_layout(w,h)
 	pw := f64(l.w)
-	start := f64(85)
-	pitch := min(f64(42),f64(int((h-20-start)/13)))
+	start := f64(86)
+	pitch := min(f64(38),f64(int((h-16-start)/14)))
 	cw := (pw-124)/3
-	row,col := int(id-2)/3,int(id-2)%3
-	if id == USAGE_ALL || id == USAGE_NONE {row,col=len(USAGE_ROWS)+1,int(id-USAGE_ALL)}
-	if id == USAGE_SPENT_AMOUNT {row,col=len(USAGE_ROWS)+1,2}
-	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}
+	gap := f32(1)
+	if id == USAGE_ALL || id == USAGE_NONE {
+		y := start
+		if y+pitch-2 > h {return {}}
+		half := (cw - 6) / 2
+		x := f64(l.x) + 124 + (0 if id == USAGE_ALL else half + 6)
+		return {left=f32(x), top=f32(y), width=f32(half), height=f32(pitch)-gap}
+	}
+	row,col := 1 + int(id-2)/3, int(id-2)%3
+	if id == USAGE_SPENT_AMOUNT {row,col=0,2}
+	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=1+len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}
 	if is_system_setting(id) {
 		system_row, system_col, _ := system_cell(id)
-		row, col = len(USAGE_ROWS)+2+system_row, system_col
+		row, col = 2+len(USAGE_ROWS)+system_row, system_col
 	}
 	y := start+f64(row)*pitch
 	if y+pitch-2 > h {return {}}
-	gap := f32(1)
 	return {left=l.x+f32(124+f64(col)*cw), top=f32(y),width=f32(cw)-gap,height=f32(pitch)-gap}
 }
 

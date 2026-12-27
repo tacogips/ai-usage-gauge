@@ -12,9 +12,9 @@ system_settings_geometry :: proc(t: ^testing.T) {
   row, col, _ := system_cell(id)
   r := usage_bounds(id,960,720)
   v := usage_bounds(u8(2+col),960,720)
-  testing.expect(t, r.top == f32(631+42*row) && r.left == v.left && r.width == v.width && r.height == 41)
+  testing.expect(t, r.top == f32(580+38*row) && r.left == v.left && r.width == v.width && r.height == 37)
   small := usage_bounds(id,300,320)
-  if row == 0 {testing.expect(t, small.top == 293 && small.height == 15)} else {testing.expect(t, small == {})}
+  testing.expect(t, small.top == f32(281+15*row) && small.height == 14)
  }
  legacy_usage_bounds_contract(t)
 }
@@ -44,8 +44,7 @@ system_settings_keyboard :: proc(t: ^testing.T) {
   a.settings_submitted_panel=a.panel; a.settings_submitted_panel.usage_focus=USAGE_NONE; a.settings_visible=true
   h := attempt_hooks()
   expected := [7]u8{SYSTEM_CPU_MENU,SYSTEM_CPU_ICON,SYSTEM_CPU_VALUE,SYSTEM_MEM_MENU,SYSTEM_MEM_ICON,SYSTEM_MEM_VALUE,USAGE_BACK}
-  n := 7 if size[0] == 960 else 4
-  if n == 4 {expected[3] = USAGE_BACK}
+  n := 7
   for i in 0..<n {
    _ = h.key(&w,&a.host,{kind=.Down,key_code=VK_TAB})
    testing.expect_value(t,a.mb.panel_keys[i].usage_id,expected[i])
@@ -66,13 +65,6 @@ system_settings_keyboard :: proc(t: ^testing.T) {
   _ = h.key(&w,&a.host,{kind=.Down,key_code=VK_TAB})
   _ = h.key(&w,&a.host,{kind=.Down,key_code=VK_SPACE})
   testing.expect_value(t,a.mb.panel_key_count,u8(1))
-  if size[0] == 300 {
-   a.mb.panel_key_count=0; a.settings_submitted_panel.usage_focus=SYSTEM_MEM_MENU
-   for code in ([2]u16{VK_SPACE,VK_RETURN}) {
-    _ = h.key(&w,&a.host,{kind=.Down,key_code=code})
-    testing.expect_value(t,a.mb.panel_key_count,u8(0))
-   }
-  }
  }
 }
 
@@ -94,16 +86,11 @@ system_settings_drawing :: proc(t: ^testing.T) {
    testing.expect(t,found)
   }
   if width == 300 {
-   before: [MAX_QUADS]ui.Command
-   cmds := ui.window_commands(&a.settings_win)
-   count := len(cmds)
-   copy(before[:],cmds)
+   before_count := len(ui.window_commands(&a.settings_win))
    a.panel.system_mask = system_bit(SYSTEM_MEM_MENU) | system_bit(SYSTEM_MEM_ICON) | system_bit(SYSTEM_MEM_VALUE)
    testing.expect(t,commit_settings_scene(&a,width,height))
-   after := ui.window_commands(&a.settings_win)
-   if testing.expect_value(t,len(after),count) {
-    for cmd,i in after {testing.expect(t,cmd.rect == before[i].rect && cmd.color == before[i].color)}
-   }
+   after_count := len(ui.window_commands(&a.settings_win))
+   testing.expect(t,after_count > before_count)
    a.panel.system_mask = 0
   }
   labels,n := settings_labels(&a.panel,width,height,&a.panel_label_text)
@@ -114,8 +101,8 @@ system_settings_drawing :: proc(t: ^testing.T) {
     help=true; testing.expect(t,label.clip.top >= usage_bounds(SYSTEM_MEM_MENU,width,height).top+usage_bounds(SYSTEM_MEM_MENU,width,height).height)
    }
   }
-  testing.expect(t,cpu && (mem == (width == 960)))
-  if height == 720 {testing.expect(t,n == 66 && !help)}
+  testing.expect(t,cpu && mem)
+  if height == 720 {testing.expect(t,n == 67 && help)}
   if height == 800 {testing.expect(t,n == 67 && help)}
  }
 }

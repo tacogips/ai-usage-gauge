@@ -177,8 +177,15 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_box(w,r,ds.BUTTON_RADIUS,ds.FOCUS_RING,sc) {return false}
 				r = {r.left+1,r.top+1,r.width-2,r.height-2}
 			}
+			is_action := id == USAGE_ALL || id == USAGE_NONE
 			is_toggle := id < USAGE_ALL || id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT
-			if is_toggle && r.width >= 96 {
+			if is_action {
+				// Distinct raised action button with bright border so Show all / Hide all clearly read as buttons.
+				pad := f32(3) if r.height >= 26 else f32(1)
+				br := ui.Rect{r.left, r.top + pad, r.width, r.height - 2*pad}
+				if !settings_box(w, br, ds.BUTTON_RADIUS+1, {0.46, 0.49, 0.55, 1}, sc, true) ||
+				   !settings_box(w, {br.left+1, br.top+1, br.width-2, br.height-2}, ds.BUTTON_RADIUS, {0.26, 0.28, 0.33, 1}, sc) {return false}
+			} else if is_toggle && r.width >= 96 {
 				// Keep cell background neutral; the iPhone toggle switch itself shows ON/OFF.
 				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.BUTTON, sc) {return false}
 				if !settings_toggle_switch(w, r, usage_on(p, id), usage_enabled(p, id), sc, 34, 18, false) {return false}
