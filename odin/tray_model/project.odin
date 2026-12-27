@@ -1,6 +1,5 @@
 package tray_model
 
-import "core:math"
 import uw "../usage_windows"
 
 // Projection: canonical input bank -> one coherent slot (strip, entries,
@@ -310,7 +309,7 @@ put_aligned_percent :: proc(p: ^Pool, o: OptF64) {
 		pool_bytes(p, " ‒‒%")
 		return
 	}
-	r := u64(math.round(clamp_f64(o.value, 0, 100)))
+	r := percent_value(o)
 	digits := 1
 	if r >= 100 {
 		digits = 3
@@ -435,60 +434,6 @@ find_provider :: proc(inp: ^Input, k: ProviderKey) -> (^Provider, bool) {
 	return nil, false
 }
 
-// Used fraction (used/100) of a provider chart, with normalized non-finite.
-@(private)
-chart_fraction :: proc(inp: ^Input, chart: int) -> (f: f64, ok: bool) {
-	pk: ProviderKey
-	which := 0 // 0 five hour, 1 weekly, 2 credit
-	switch chart {
-	case 1:
-		pk, which = .Claude, 0
-	case 2:
-		pk, which = .Claude, 1
-	case 3:
-		pk, which = .Codex, 0
-	case 4:
-		pk, which = .Codex, 1
-	case 5:
-		pk, which = .Gemini, 0
-	case 6:
-		pk, which = .Gemini, 1
-	case 7:
-		pk, which = .Kiro, 2
-	case 8:
-		pk, which = .Muse, 0
-	case 9:
-		pk, which = .Muse, 1
-	case 10: pk, which = .Claude, 2
-	case 11: pk, which = .Codex, 2
-	case:
-		return 0, false
-	}
-	prov, found := find_provider(inp, pk)
-	if !found {
-		return 0, false
-	}
-	used: OptF64
-	switch which {
-	case 0:
-		if prov.five_hour.present {
-			used = norm_opt(prov.five_hour.used)
-		}
-	case 1:
-		if prov.weekly.present {
-			used = norm_opt(prov.weekly.used)
-		}
-	case:
-		if prov.credits.present && prov.credits.enabled {
-			used = norm_opt(prov.credits.used)
-		}
-	}
-	if !used.present {
-		return 0, false
-	}
-	return used.value / 100.0, true
-}
-
 @(private)
 effective_refresh :: proc(inp: ^Input) -> u32 {
 	if inp.override_refresh.present {
@@ -548,9 +493,12 @@ build_key :: proc(inp: ^Input) -> StripKey {
 			it.unknown = inp.budget.present && !inp.sample.present
 			if inp.sample.present && inp.budget.present {
 				f, has = budget_fraction(inp.sample.spend, inp.budget.value)
+				if has {f = 1.0 - f}
 			}
 		} else {
-			f, has = chart_fraction(inp, i)
+			r := chart_remaining(inp, i)
+			has = r.present
+			if has {f = clamp_f64(r.value, 0, 100) / 100.0}
 		}
 		if has {
 			it.has_frac = true
@@ -567,7 +515,11 @@ build_key :: proc(inp: ^Input) -> StripKey {
 		}
 		if text && has {
 			p := Pool{buf = it.label[:], ok = true}
-			pool_i64(&p, ratio_percent(f))
+			if i == 0 {
+				pool_i64(&p, ratio_percent(f))
+			} else {
+				pool_u128(&p, u128(percent_value(chart_remaining(inp, i))))
+			}
 			pool_bytes(&p, "%")
 			if p.ok {
 				it.has_label = true
@@ -577,6 +529,7 @@ build_key :: proc(inp: ^Input) -> StripKey {
 		key.items[key.n] = it
 		key.n += 1
 	}
+	system_key(inp, &key)
 	return key
 }
 
@@ -806,7 +759,7 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 			if inp.menu_mask & CHARTS[row.chart].bit == 0 {
 				continue
 			}
-			rem: OptF64
+			rem := chart_remaining(inp, int(row.chart))
 			reset: Stamp
 			mark = b.p.n
 			switch row.kind {
@@ -814,7 +767,6 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 				if found {
 					win := prov.weekly if row.kind == 0 else prov.five_hour
 					if win.present {
-						rem = norm_opt(win.remaining)
 						reset = win.reset
 					}
 				}
@@ -825,10 +777,8 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 				cr := prov.credits if found else Credits{}
 				if cr.present && cr.enabled {
 					reset = cr.reset
-					used := norm_opt(cr.used)
 					bal := norm_opt(cr.balance)
-					if used.present {
-						rem = OptF64{true, clamp_f64(100.0 - used.value, 0, 100)}
+					if rem.present {
 						put_aligned_percent(&b.p, rem)
 					} else if bal.present {
 						put_balance(&b.p, bal.value)

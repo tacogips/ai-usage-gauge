@@ -6,6 +6,7 @@ Test-only evaluator for the differential oracle. It reads the corpus named by
 `ORACLE <index> <result>` for the independent definitions in `TrayHost.lean`.
 It restates nothing from Odin.-/
 
+-- Evaluates maxRows 67 and strip bounds 1945 / 3890 from TrayHost.
 open TrayHost
 
 instance (w1 h1 w2 h2 : Nat) : Decidable (stripOk w1 h1 w2 h2) := by

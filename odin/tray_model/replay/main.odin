@@ -329,8 +329,8 @@ build_input :: proc(sel: u32, u: Inp, provs: ^[5]tm.Provider) -> tm.Input {
 		used := tm.OptF64{true, f64(value)}
 		switch chart {
 		case CREDIT_CHART_A, CREDIT_CHART_B, CREDIT_CHART_C: p.credits = tm.Credits{present = true, enabled = true, used = used}
-		case 1, 3, 5, 8: p.five_hour = tm.Window{present = true, used = used}
-		case: p.weekly = tm.Window{present = true, used = used}
+		case 1, 3, 5, 8: p.five_hour = tm.Window{present = true, used = used, remaining = tm.OptF64{true, f64(100 - value)}}
+		case: p.weekly = tm.Window{present = true, used = used, remaining = tm.OptF64{true, f64(100 - value)}}
 		}
 	}
 	if u.pv == 1 || u.pv == 2 {

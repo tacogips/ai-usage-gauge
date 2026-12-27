@@ -25,10 +25,10 @@ oracle_labels_credit_fractions_by_source :: proc(t: ^testing.T) {
 	e := strip_expected(&s)
 	testing.expect_value(t, e.count, 2)
 	testing.expect_value(t, e.items[0].chart, 10)
-	testing.expect_value(t, e.items[0].fraction, 0.1)
+	testing.expect_value(t, e.items[0].fraction, 0.9)
 	testing.expect_value(t, e.items[1].chart, 11)
-	testing.expect_value(t, e.items[1].fraction, 0.8)
-	testing.expect_value(t, e.items[1].ratio, "80%")
+	testing.expect_value(t, e.items[1].fraction, 0.2)
+	testing.expect_value(t, e.items[1].ratio, "20%")
 	// Equal-width labels: only glyph and arc evidence separates the sources.
-	testing.expect(t, glyph_rank('1') < glyph_rank('0') && glyph_rank('0') < glyph_rank('8'))
+	testing.expect(t, glyph_rank('2') < glyph_rank('0'))
 }

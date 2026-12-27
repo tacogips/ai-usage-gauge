@@ -1,3 +1,4 @@
+#+test
 package dashboard_state
 
 import "core:testing"

@@ -54,3 +54,7 @@ yet because nothing has been run).
 
 Read `.raven/dashboard-scene-check.log`, then the log named by each failed
 stage, before changing code.
+
+## System panel
+
+`system_panel_test.odin` checks frame guards and rollback, collapse routing and failure, history gaps and tooltips, 128-core hit geometry, the full-panel budget, and the three bounded memory fixtures. The memory fixture tests inspect painted quads and every segment pixel through hit testing, including a zero-width Free segment and the bounded Cached tooltip. Test-only scene and state files carry `#+test` so production dependency closures exclude them.

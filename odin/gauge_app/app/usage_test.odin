@@ -124,7 +124,7 @@ vendor_usage_pixels :: proc(t: ^testing.T) {
 			for a in v.strip.px1 {sum1 += u64(a)}
 			for a in v.strip.px2 {sum2 += u64(a)}
 			if used == 90 {
-				testing.expectf(t,.StripKey in changes && sum1 > old1 && sum2 > old2,"chart %d: %d -> %d, %d -> %d",chart,old1,sum1,old2,sum2)
+				testing.expectf(t,.StripKey in changes && sum1 < old1 && sum2 < old2,"chart %d: %d -> %d, %d -> %d",chart,old1,sum1,old2,sum2)
 			}
 			old1,old2 = sum1,sum2
 		}

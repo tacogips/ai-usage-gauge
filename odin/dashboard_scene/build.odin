@@ -529,6 +529,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 			if b.resident && !b_collapsed(&b, .Charts) {
 				compose_hover_tooltip(&b)
 			}
+			if b.resident && !b_collapsed(&b, .System) { compose_system_tooltip(&b) }
 		}
 	}
 	if b.err != .None {

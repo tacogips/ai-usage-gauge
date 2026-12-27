@@ -166,6 +166,10 @@ theorem strip_width_bound (n s : Nat) (h1 : 1 ≤ n) (h2 : n ≤ 12) (hs : s ≤
     s + (n - 1) * 14 ≤ 3682 := by
   omega
 
+theorem strip_with_system_bound (n s : Nat) (h1 : 1 ≤ n) (h2 : n ≤ 12) (hs : s ≤ n * 294) :
+    s + (n - 1) * 14 + 2 * (14 + 36 + 6 + 48) ≤ 3890 := by
+  omega
+
 /-! ### 2x2 RGBA8 reduction bounds -/
 
 theorem downsample_alpha (a0 a1 a2 a3 : Nat)
@@ -658,8 +662,8 @@ theorem strip1_last_byte (w1 y x : Nat) (hy : y < 18) (hx : x < w1) :
   have h : y * w1 ≤ 17 * w1 := Nat.mul_le_mul_right w1 (by omega)
   omega
 
-theorem strip_buffers_fit_fixed_arrays (w : Nat) (h : w ≤ 3682) :
-    w * 36 * 4 ≤ 3682 * 36 * 4 ∧ w * 36 ≤ 3682 * 36 := by
+theorem strip_buffers_fit_fixed_arrays (w : Nat) (h : w ≤ 3890) :
+    w * 36 * 4 ≤ 3890 * 36 * 4 ∧ w * 36 ≤ 3890 * 36 := by
   omega
 
 /-! ### 2x2 reduction as executable decisions -/

@@ -182,7 +182,7 @@ ratio_only_budget_and_vendor_icon_rules :: proc(t: ^testing.T) {
 	testing.expect_value(t, key.items[0].chart, u8(0))
 	testing.expect(t, !key.items[0].show_icon)
 	testing.expect(t, key.items[0].has_label)
-	testing.expect_value(t, label_of(&key.items[0]), "25%")
+	testing.expect_value(t, label_of(&key.items[0]), "75%")
 	testing.expect(t, key.items[1].show_icon) // the selected pie
 
 	// A ratio-only vendor shows an icon and text.
@@ -508,11 +508,11 @@ render_outputs_stay_inside_their_buffers :: proc(t: ^testing.T) {
 credit_chart_disabled_is_absent :: proc(t: ^testing.T) {
 	providers := [1]Provider{{key = .Kiro, credits = Credits{present = true, enabled = false, used = OptF64{true, 68}}}}
 	inp := Input{providers = providers[:]}
-	_, present := chart_fraction(&inp, 7)
-	testing.expect(t, !present)
+	rem := chart_remaining(&inp, 7)
+	testing.expect(t, !rem.present)
 	providers[0].credits.enabled = true
-	fraction, enabled_present := chart_fraction(&inp, 7)
-	testing.expect(t, enabled_present && fraction == 0.68)
+	rem = chart_remaining(&inp, 7)
+	testing.expect(t, rem.present && rem.value == 32)
 }
 
 @(test)

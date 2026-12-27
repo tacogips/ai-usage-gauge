@@ -51,3 +51,11 @@ oracle controls (`control-oracle-*`), 2 falsified Lean boundaries and
 
 - A run of any of the above after the retry-18 edits.
 - Time and state counts of `quint-tlc` on `stepSmall` (unmeasured).
+
+## System status coverage
+
+`system_test.odin` exercises System_Input validation, system row labels and ordering, procedural artwork and strip projection. The legacy 12-chart maximum is 3682 pixels; adding both maximum system labels reaches 3890. A zero System_Input preserves the existing pinned output and replay behavior. VendorRows denotes vendor and system status rows, and generation follows projected output.
+
+## Remaining rate coverage
+
+`remaining_test.odin` checks all 11 charts, Gemini 5h, rounding and absent values, Budget and system utilization. Replay and observed usage exercise remaining fill direction.

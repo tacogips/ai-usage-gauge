@@ -7,11 +7,11 @@ import tm "../../tray_model"
 // native types, no allocation. A row's numeric ID is its zero-based position
 // plus one, meaningful only inside the revision that published it.
 
-MAX_ROWS :: 64
+MAX_ROWS :: 67
 MAX_LABEL :: 1024
 MAX_TOOLTIP :: 16384
 MAX_GAUGES :: 11
-STRIP_MAX_W :: 1841
+STRIP_MAX_W :: 1945
 STRIP_H :: 18
 GAUGE_W :: 110
 GAUGE_H :: 18
@@ -197,7 +197,7 @@ check_view :: proc(v: tm.View) -> Map_Error {
 // hidden entry is rejected rather than merely not displayed.
 published :: proc(id: string) -> bool {
 	switch id {
-	case "open_dashboard", "refresh", "open_settings", "budget_summary", "quit":
+	case "open_dashboard", "refresh", "open_settings", "budget_summary", "quit", "system_cpu", "system_mem":
 		return true
 	}
 	return has_prefix(id, "vendor_hdr_") || has_prefix(id, "vendor_gauge_") || has_prefix(id, "vendor_reset_")

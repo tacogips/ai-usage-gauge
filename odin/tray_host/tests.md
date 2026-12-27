@@ -329,3 +329,5 @@ and the new `check.py` stages.
 Run the command above. Fix Lean, TLC and replay failures first, then write
 `Eval.lean` and the oracle, then close weaknesses 1 to 10 and re-run until
 the exit status is 0 with no MISSING or SKIPPED record.
+
+System rows `system_cpu` and `system_mem` are published as disabled information; `sep_system` remains kind-routed. The host accepts 67 entries and strips up to 1945 pixels at 1x (3890 at 2x).

@@ -73,7 +73,7 @@ setup :: proc(c: ^p.Core) -> bool {
 
 lookup_cases :: proc(o: ^Oracle) {
 	ids := [?]u64{0, 1, 2, 3, 10, 63, 64, 65, 70, max(u64)}
-	counts := [?]int{0, 1, 2, 10, 64}
+	counts := [?]int{0, 1, 2, 10, 64, 66, 67, 68}
 	for id in ids {
 		for n in counts {
 			i, ok := p.index_of(id, n)
@@ -108,7 +108,7 @@ geometry :: proc(role: p.Image_Role, w1, h1, w2, h2: u32) -> bool {
 }
 
 geometry_cases :: proc(o: ^Oracle, role: p.Image_Role, tag: string) {
-	widths := [?]u32{0, 1, 2, 109, 110, 111, 1840, 1841, 1842}
+	widths := [?]u32{0, 1, 2, 109, 110, 111, 1840, 1841, 1842, 1944, 1945, 1946}
 	heights := [?]u32{17, 18, 19}
 	for w1 in widths {
 		for h1 in heights {

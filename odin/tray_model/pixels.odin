@@ -11,7 +11,7 @@ ART_N :: 36
 @(private)
 STRIP_H :: 36
 @(private)
-STRIP_MAX_W :: 3682
+STRIP_MAX_W :: 3890
 @(private)
 BAR_W :: 220
 @(private)
@@ -34,6 +34,15 @@ StripItem :: struct {
 	unknown:   bool,
 }
 
+@(private)
+System_Strip_Item :: struct {
+ show_icon, has_data: bool,
+ pct: u8,
+ has_label: bool,
+ label_len: u8,
+ label: [4]u8,
+}
+
 // The complete input of the strip renderer. Plain data; compared with ==.
 @(private)
 StripKey :: struct {
@@ -43,6 +52,7 @@ StripKey :: struct {
 	ncmd:        u8,
 	cmd:         [5]u8, // ProviderKey of failed commands, in input order
 	items:       [CHART_COUNT]StripItem,
+ system: [2]System_Strip_Item,
 }
 
 @(private)
@@ -369,6 +379,12 @@ strip_width :: proc(key: ^StripKey) -> int {
 		w += strip_item_width(it)
 		drawn += 1
 	}
+	for it in key.system {
+        if !it.show_icon {continue}
+        w += ART_N
+        if it.has_label {w += 6 + 12 * int(it.label_len)}
+        drawn += 1
+    }
 	if drawn > 1 {
 		w += (drawn - 1) * STRIP_ICON_GAP
 	}
@@ -448,6 +464,23 @@ render_strip :: proc(key: ^StripKey, planes: []u8, out2, out1: []u8) -> int {
 			}
 		}
 	}
+    for it, k in key.system {
+        if !it.show_icon {continue}
+        if !first {x += STRIP_ICON_GAP}
+        first = false
+        system_art_init()
+        artwork_render(&sys_art[k], it.has_data, f64(it.pct) / 100, alpha)
+        for y in 0 ..< ART_N {
+            for col in 0 ..< ART_N {
+                rgba[(y * width + x + col) * 4 + 3] = alpha[y * ART_N + col]
+            }
+        }
+        x += ART_N
+        if it.has_label {
+            x += 6
+            for j in 0 ..< int(it.label_len) {draw_glyph(rgba, width, x, it.label[j]); x += 12}
+        }
+    }
 	downsample2x(rgba, width, STRIP_H, out1)
 	return width
 }

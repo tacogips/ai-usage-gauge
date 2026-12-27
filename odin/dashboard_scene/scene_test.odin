@@ -1,3 +1,4 @@
+#+test
 package dashboard_scene
 
 import "core:math"

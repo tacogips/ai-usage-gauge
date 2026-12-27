@@ -2,6 +2,7 @@
 package portable
 
 import "core:strings"
+import "core:fmt"
 import "core:testing"
 import tm "../../tray_model"
 import uw "../../usage_windows"
@@ -584,4 +585,38 @@ prepare_finish_guards :: proc(t: ^testing.T) {
 	testing.expect_value(t, c.installed.revision, u64(11))
 	testing.expect_value(t, c.installed.lifetime, u64(11))
 	tm.invalidate(&c.model)
+}
+
+@(test)
+system_host_boundaries :: proc(t: ^testing.T) {
+ testing.expect(t, published("system_cpu") && published("system_mem"))
+ testing.expect(t, !published("system_x") && !published("sep_system"))
+ entries: [68]tm.Entry
+ for i in 0..<len(entries) {entries[i] = tm.Entry{id = fmt.tprintf("row_%d", i), label = "row", kind = .Text}}
+ view := tm.View{entries = entries[:67]}
+ testing.expect_value(t, check_view(view), Map_Error.None)
+ view.entries = entries[:68]
+ testing.expect_value(t, check_view(view), Map_Error.Entries)
+ c := new(Core)
+ defer free(c)
+ inp := fixture(false)
+ inp.system = tm.System_Input{rows = 3, cpu_present = true, cpu_pct = 23, mem_present = true, mem_used = 35, mem_total = 100}
+ testing.expect(t, setup(c, &inp))
+ names := [?]string{"system_cpu", "system_mem"}
+ for name in names {
+  id, ok := find_id(c, name)
+  testing.expect(t, ok)
+  rep: Report
+  _, routed := route(c, Event_In{0, 5, 5, id}, &rep)
+  testing.expect(t, !routed && rep.outcome == .Disabled)
+ }
+ widths := [?]int{1945, 1946}
+ for width in widths {
+  px1 := make([]u8, width * 18 * 4)
+  px2 := make([]u8, width * 2 * 36 * 4)
+  im := tm.Image{w1 = u32(width), h1 = 18, w2 = u32(width * 2), h2 = 36, stride1 = u32(width * 4), stride2 = u32(width * 8), px1 = px1, px2 = px2, template = true}
+  testing.expect(t, image_ok(im, .Strip) == (width == 1945))
+  delete(px1)
+  delete(px2)
+ }
 }

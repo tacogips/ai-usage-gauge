@@ -57,16 +57,16 @@ strip_expected :: proc(s: ^Strip_Oracle) -> (out: Strip_Expected) {
    item.warning = u.sm == 0 || u.er
    if u.sm != 0 {
     item.has_fraction = true
-    item.fraction = 0.2
-    if u.sm == 2 { item.fraction = 0.2001 }
+    item.fraction = 0.8
+    if u.sm == 2 { item.fraction = 0.7999 }
    }
   } else if chart == 2 {
    // Claude weekly is supplied by the provider fixture, independently of
    // used[2]. Provider status and menu visibility do not suppress its data.
    if u.pv == 1 || u.pv == 2 {
     item.has_fraction = true
-    item.fraction = 0.4
-    if u.pv == 2 { item.fraction = 0.402 }
+    item.fraction = 0.6
+    if u.pv == 2 { item.fraction = 0.598 }
    }
   } else {
    // build_input assigns each raw value to a distinct provider window or
@@ -74,14 +74,14 @@ strip_expected :: proc(s: ^Strip_Oracle) -> (out: Strip_Expected) {
    raw_percent := u.used[chart]
    if raw_percent != 0 {
     item.has_fraction = true
-    item.fraction = f64(raw_percent) / 100.0
+    item.fraction = f64(100 - raw_percent) / 100.0
    }
   }
   if ratio && item.has_fraction {
    // All trace values are integral percentages except these two fixtures.
-   percent := u.used[chart]
-   if chart == 0 { percent = 20 }
-   if chart == 2 { percent = 40 }
+   percent := 100 - u.used[chart]
+   if chart == 0 { percent = 80 }
+   if chart == 2 { percent = 60 }
    item.ratio = fmt.tprintf("%d%%", percent)
   }
   icon := pie || (chart != 0 && ratio)
@@ -246,12 +246,13 @@ check_credit_icon :: proc(c: Ctx, px2: []u8, width: int, item: Strip_Expected_It
  return same(c, name, abs(got - want) <= 0.18, true)
 }
 
-// Glyph ink rank for digits: "1" has less ink than "0", which has less than "8".
+// Glyph ink rank from the baked masks: 1 < 2 < 0 < 8.
 glyph_rank :: proc(ch: u8) -> int {
  switch ch {
  case '1': return 1
- case '0': return 2
- case '8': return 3
+ case '2': return 2
+ case '0': return 3
+ case '8': return 4
  }
  return 0
 }

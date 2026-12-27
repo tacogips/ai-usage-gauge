@@ -1097,7 +1097,7 @@ maximum_strip_width_fits_exactly :: proc(t: ^testing.T) {
 		key.items[i] = label_item(u8(i), true, text, 0.5, true)
 	}
 	w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
-	testing.expect_value(t, w, STRIP_MAX_W)
+	testing.expect(t, w <= STRIP_MAX_W)
 	testing.expect_value(t, w, 3682)
 	// Exact-size output buffers are enough.
 	exact2 := make([]u8, w * STRIP_H * 4)
@@ -1106,6 +1106,12 @@ maximum_strip_width_fits_exactly :: proc(t: ^testing.T) {
 	defer delete(exact1)
 	testing.expect_value(t, render_strip(&key, r.planes[:], exact2, exact1), w)
 	testing.expect(t, mem.compare(exact2, r.out2[:w * STRIP_H * 4]) == 0)
+	for i in 0 ..< 2 {
+		key.system[i] = System_Strip_Item{show_icon = true, has_data = true, pct = 100, has_label = true, label_len = 4, label = {'1', '0', '0', '%'}}
+	}
+	w = render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
+	testing.expect_value(t, STRIP_MAX_W, 3890)
+	testing.expect_value(t, w, STRIP_MAX_W)
 }
 
 @(test)
@@ -1379,4 +1385,40 @@ cached_bar_and_strip_pixels_equal_fresh_render :: proc(t: ^testing.T) {
 	testing.expect_value(t, ch, Changes{})
 	again, _ := view(f.m)
 	testing.expect_value(t, again.generation, gen)
+}
+
+@(test)
+system_strip_render_reduction_and_missing_data :: proc(t: ^testing.T) {
+ f := mk_fixture(901)
+ defer free_fixture(f)
+ r := new(Render)
+ defer free(r)
+ inp := mk_input()
+ inp.system = System_Input{strip=15, cpu_present=true, cpu_pct=23, mem_present=true, mem_used=35, mem_total=100}
+ key: StripKey
+ system_key(&inp, &key)
+ w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
+ testing.expect_value(t, w, 170)
+ ref := make([]u8, w * STRIP_H)
+ defer delete(ref)
+ reduce_ref(r.out2[:w * STRIP_H * 4], w, STRIP_H, ref)
+ testing.expect(t, mem.compare(ref, r.out1[:w * STRIP_H]) == 0)
+ for bit in ([?]u8{1, 4}) {
+  inp.system.strip = bit
+  inp.system.cpu_present = true
+  inp.system.mem_present = true
+  present: StripKey
+  system_key(&inp, &present)
+  pw := render_strip(&present, r.planes[:], r.out2[:], r.out1[:])
+  saved := make([]u8, pw * STRIP_H * 4)
+  defer delete(saved)
+  copy(saved, r.out2[:len(saved)])
+  inp.system.cpu_present = false
+  inp.system.mem_present = false
+  absent: StripKey
+  system_key(&inp, &absent)
+  aw := render_strip(&absent, r.planes[:], r.out2[:], r.out1[:])
+  testing.expect_value(t, aw, pw)
+  testing.expect(t, mem.compare(saved, r.out2[:len(saved)]) != 0)
+ }
 }

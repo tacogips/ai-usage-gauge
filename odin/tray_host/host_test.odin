@@ -2,6 +2,7 @@
 package tray_host
 
 import "core:testing"
+import "core:fmt"
 import si "gekko:status_item"
 import tm "../tray_model"
 import uw "../usage_windows"
@@ -291,6 +292,22 @@ reentry_is_busy :: proc(t: ^testing.T) {
 	testing.expect_value(t, invalidate(h).outcome, Outcome.Ok)
 }
 
+@(test)
+map_spec_max_rows :: proc(t: ^testing.T) {
+	entries: [p.MAX_ROWS]tm.Entry
+	for i in 0 ..< len(entries) {
+		entries[i] = tm.Entry{id = fmt.tprintf("vendor_hdr_%d", i), label = "row", kind = .Text}
+	}
+	view := tm.View{entries = entries[:]}
+	if !testing.expect_value(t, p.check_view(view), p.Map_Error.None) {return}
+	rows: [p.MAX_ROWS]si.Row
+	secs: [1]si.Section
+	spec := map_spec(view, &rows, &secs)
+	testing.expect_value(t, len(spec.sections[0].rows), 67)
+	testing.expect_value(t, spec.sections[0].rows[0].id, p.numeric_id(0))
+	testing.expect_value(t, spec.sections[0].rows[66].id, p.numeric_id(66))
+}
+
 // ---- mapping -----------------------------------------------------------------------
 // Pure mapping checks: no facade call, no application. They build a real model
 // view, validate it, map it and compare every produced record with the view.
@@ -435,6 +452,19 @@ mapping_maximal_fixture :: proc(t: ^testing.T) {
 	check_mapping(t, v)
 	testing.expect(t, v.strip.w1 >= 1 && v.strip.w2 == 2 * v.strip.w1 && v.strip.w2 <= 3682)
 	testing.expect(t, len(v.tooltip) <= p.MAX_TOOLTIP)
+ tm.invalidate(&c.model)
+ inp.system = tm.System_Input{rows = 3, strip = 15, cpu_present = true, cpu_pct = 23, mem_present = true, mem_used = 35, mem_total = 100}
+ v, ok = mapped(t, c, &inp)
+ if !ok {return}
+ check_mapping(t, v)
+ testing.expect(t, v.strip.w2 <= 3890)
+ found_sep, found_cpu, found_mem := false, false, false
+ for e in v.entries {
+  if e.id == "sep_system" {found_sep = e.kind == .Separator}
+  if e.id == "system_cpu" {found_cpu = !e.enabled}
+  if e.id == "system_mem" {found_mem = !e.enabled}
+ }
+ testing.expect(t, found_sep && found_cpu && found_mem)
 }
 
 // Product-level view of the installed rows, independent of check_mapping's

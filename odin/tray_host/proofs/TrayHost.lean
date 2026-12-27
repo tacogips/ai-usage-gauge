@@ -51,18 +51,18 @@ theorem numeric_injective (i j : Nat) (h : numericId i = numericId j) : i = j :=
   omega
 
 /-- Capacity limits: `MAX_ROWS` in `portable/map.odin` (the projection limit
-    enforced by `check_view`) and the native `st.MAX_ROWS`. Both are 64. The
+    enforced by `check_view`) and the native `st.MAX_ROWS`. Both are 67. The
     emitted-row bound derived from them is `map_spec_len_le` below. -/
-def maxRows : Nat := 64
-def nativeRows : Nat := 64
+def maxRows : Nat := 67
+def nativeRows : Nat := 67
 
-theorem row_capacity_limits : maxRows = 64 ∧ nativeRows = 64 ∧ maxRows ≤ nativeRows := by
+theorem row_capacity_limits : maxRows = 67 ∧ nativeRows = 67 ∧ maxRows ≤ nativeRows := by
   decide
 
 /-! ### Paired media geometry -/
 
 def stripOk (w1 h1 w2 h2 : Nat) : Prop :=
-  1 ≤ w1 ∧ w1 ≤ 1841 ∧ h1 = 18 ∧ w2 = 2 * w1 ∧ h2 = 2 * h1
+  1 ≤ w1 ∧ w1 ≤ 1945 ∧ h1 = 18 ∧ w2 = 2 * w1 ∧ h2 = 2 * h1
 
 def gaugeOk (w1 h1 w2 h2 : Nat) : Prop :=
   w1 = 110 ∧ h1 = 18 ∧ w2 = 2 * w1 ∧ h2 = 2 * h1
@@ -72,7 +72,7 @@ def packedLen (w h : Nat) : Nat := stride w * h
 
 /-- Gekko's physical ceilings 4096 × 512 follow without widening acceptance. -/
 theorem strip_fits_gekko (w1 h1 w2 h2 : Nat) (h : stripOk w1 h1 w2 h2) :
-    w2 ≤ 4096 ∧ h2 ≤ 512 ∧ w2 ≤ 3682 ∧ h2 = 36 := by
+    w2 ≤ 4096 ∧ h2 ≤ 512 ∧ w2 ≤ 3890 ∧ h2 = 36 := by
   unfold stripOk at h
   omega
 
@@ -82,7 +82,7 @@ theorem gauge_fits_gekko (w1 h1 w2 h2 : Nat) (h : gaugeOk w1 h1 w2 h2) :
   omega
 
 theorem strip_cost_bound (w1 h1 w2 h2 : Nat) (h : stripOk w1 h1 w2 h2) :
-    packedLen w1 h1 + packedLen w2 h2 ≤ 662760 := by
+    packedLen w1 h1 + packedLen w2 h2 ≤ 700200 := by
   unfold stripOk at h
   obtain ⟨a, b, c, d, e⟩ := h
   unfold packedLen stride
@@ -353,7 +353,7 @@ theorem map_spec_len_le (es : List Ent) : (mapSpec es).length ≤ es.length := b
   have := mapGo_len es false false
   simpa [mapSpec] using this
 
-/-- Emitted rows ≤ 64 for any admitted projection (≤ `maxRows` entries), within
+/-- Emitted rows ≤ 67 for any admitted projection (≤ `maxRows` entries), within
     the native capacity. -/
 theorem row_capacity (es : List Ent) (h : es.length ≤ maxRows) :
     (mapSpec es).length ≤ nativeRows := by
@@ -408,8 +408,8 @@ theorem map_spec_separators (es : List Ent) :
       · simpa [mapGo] using ih
       · right; simp [mapGo, chk, mapGo_chk]
 
-/-- Boundary witness: maximal 64-entry input, all published. -/
-example : (mapSpec (List.replicate 64 (Ent.row 1 true))).length = 64 := by decide
+/-- Boundary witness: maximal 67-entry input, all published. -/
+example : (mapSpec (List.replicate 67 (Ent.row 1 true))).length = 67 := by decide
 
 /-- Boundary witness: 64 entries alternating row/separator drop the trailing one. -/
 example : (mapSpec (List.flatten (List.replicate 32 [Ent.row 1 true, Ent.sep]))).length = 63 := by

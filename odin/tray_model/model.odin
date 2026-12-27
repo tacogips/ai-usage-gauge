@@ -39,6 +39,7 @@ init :: proc(m: ^Model, instance: u64) -> Error {
 	if m.state != .Zero || m.instance != 0 {
 		return .AlreadyInitialized
 	}
+	system_art_init()
 	m.instance = instance
 	m.state = .Init
 	return .None

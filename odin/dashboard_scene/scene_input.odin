@@ -168,10 +168,14 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 			sub_changed = true
 		}
 	}
+	sys_kind, sys_idx := Sys_Hover_Kind.None, 0
+	if kind == .Move || kind == .Enter || kind == .Down { sys_kind, sys_idx = system_hit(s,x,y) }
+	sys_changed := sys_kind != s.sys_hover_kind || sys_idx != s.sys_hover_idx
+	s.sys_hover_kind, s.sys_hover_idx = sys_kind, sys_idx
 	sys_click := false
 	if s.resident && s.st.status == .Ready && kind != .Leave && inside(s, x, y) {
 		l, ok := layout_cached(s, s.st.vp.w, s.st.vp.h, dst.visible_provider_count(s.st, source_info(&s.src)), true, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
-		r := dst.collapse_slot(l.sections[.System])
+		r := system_collapse_slot(l)
 		hit := ok && l.sections[.System].w > 0 && x >= f64(r.x) && x < f64(r.x+r.w) && y+f64(s.st.sy) >= f64(r.y) && y+f64(s.st.sy) < f64(r.y+r.h)
 		if kind == .Down && hit { s.sys_collapse_pressed = true; ev.target = {}; ev.panel = .None; ev.over_plot = false }
 		if kind == .Up && s.sys_collapse_pressed { sys_click = hit; s.sys_collapse_pressed = false; if hit { ev.target = {}; ev.panel = .None; ev.over_plot = false } }
@@ -192,7 +196,7 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 		s.sys_toggle_serial += 1
 		out.changed = true
 	}
-	if (sub_changed || kf_changed) && !out.changed {
+	if (sub_changed || sys_changed || kf_changed) && !out.changed {
 		if ce := stage_and_commit(s, s.st, &s.src, s.reason); ce != .None {
 			s.keyboard_focus = prev_kf
 			return {}, ce

@@ -36,15 +36,17 @@ check_observations :: proc(t: ^testing.T) {
 	checked := 0
 	for chart,index in ([11]int{0,0,1,1,2,2,3,4,4,0,1}) {
 		item := &b.providers[chart]
-		used := &item.weekly.used
+		value := &item.weekly.remaining
+		credit := false
 		switch index {
-		case 0,2,4,7: used = &item.five_hour.used
+		case 0,2,4,7: value = &item.five_hour.remaining
 		case 6,9,10:
 			if !item.credits.enabled {continue}
-			used = &item.credits.used
+			value = &item.credits.used
+			credit = true
 		}
-		if !used.present {
-			if (index == 6 || index >= 9) && item.credits.balance.present {
+		if !value.present {
+			if credit && item.credits.balance.present {
 				mask := u32(1)<<tm.CHART_BITS[1+index]
 				inp := tm.Input{now={secs=now},cycle={kind=.Daily},default_refresh=60,
 					response_present=true,providers=b.providers[:],pie_mask=mask,ratio_mask=mask}
@@ -55,12 +57,12 @@ check_observations :: proc(t: ^testing.T) {
 			}
 			continue
 		}
-		old := used.value
+		old := value.value
 		inp := tm.Input{now={secs=now},cycle={kind=.Daily},default_refresh=60,
 			response_present=true,providers=b.providers[:],pie_mask=u32(1)<<tm.CHART_BITS[1+index]}
 		prev1,prev2: u64
 		for sample,i in ([2]f64{old,100 if old < 50 else 0}) {
-			used.value = sample
+			value.value = sample
 			e,changes := tm.update(m,&inp,scratch)
 			if !testing.expect_value(t,e,tm.Error.None) {return}
 			v,ve := tm.view(m)
@@ -69,12 +71,14 @@ check_observations :: proc(t: ^testing.T) {
 			for a in v.strip.px1 {sum1 += u64(a)}
 			for a in v.strip.px2 {sum2 += u64(a)}
 			if i == 1 {
+				increases := sample > old
+				if credit {increases = sample < old}
 				if !testing.expect(t,.StripKey in changes && sum1 != prev1 && sum2 != prev2 &&
-					(sum1 > prev1) == (sample > old) && (sum2 > prev2) == (sample > old)) {return}
+					(sum1 > prev1) == increases && (sum2 > prev2) == increases) {return}
 			}
 			prev1,prev2 = sum1,sum2
 		}
-		used.value = old
+		value.value = old
 		checked += 1
 	}
 	testing.expect(t,checked > 0)
