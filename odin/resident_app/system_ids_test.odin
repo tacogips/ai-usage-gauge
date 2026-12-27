@@ -1,3 +1,4 @@
+#+test
 #+build darwin
 package resident_app
 
@@ -16,7 +17,10 @@ system_id_contract :: proc(t: ^testing.T) {
   testing.expect_value(t, system_bit(id), u8(1) << u32(n))
   _, _, usage_ok := usage_cell(id)
   testing.expect(t, !usage_ok && usage_enabled(&p,id))
-  testing.expect(t, usage_bounds(id,960,720) == {})
+  r := usage_bounds(id,960,720)
+  vendor := usage_bounds(u8(2+col),960,720)
+  pitch := min(f64(42),f64(int((720-105)/13)))
+  testing.expect(t, r.top == f32(631+row*42) && r.left == vendor.left && r.width == vendor.width && r.height == f32(pitch)-1)
  }
  _, _, ok := system_cell(USAGE_BACK)
  testing.expect(t, !ok && system_bit(USAGE_BACK) == 0)

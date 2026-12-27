@@ -64,8 +64,8 @@ usage_keyboard_navigation :: proc(t: ^testing.T) {
 	// The two budget controls precede All and None in the painted grid.
 	a.mb.panel_key_count = 0
 	a.settings_submitted_panel.usage_focus = USAGE_BUDGET_ICON
-	for _ in 0..<5 { _ = h.key(&w, &a.host, {kind = .Down, key_code = VK_TAB}) }
-	for id, i in ([5]u8{USAGE_BUDGET_PERCENT, USAGE_ALL, USAGE_NONE, USAGE_BACK, USAGE_TAB}) {
+	for _ in 0..<8 { _ = h.key(&w, &a.host, {kind = .Down, key_code = VK_TAB}) }
+	for id, i in ([8]u8{USAGE_BUDGET_PERCENT, USAGE_ALL, USAGE_NONE, SYSTEM_CPU_MENU, SYSTEM_CPU_ICON, SYSTEM_CPU_VALUE, USAGE_BACK, USAGE_TAB}) {
 		testing.expect_value(t, a.mb.panel_keys[i].usage_id, id)
 	}
 }
@@ -140,7 +140,7 @@ budget_submitted_pointer_and_keyboard :: proc(t: ^testing.T) {
 			a.settings_submitted_panel.usage_focus = USAGE_NONE
 			_ = h.key(&window, &a.host, {kind = .Down, key_code = VK_TAB})
 			testing.expect_value(t, a.mb.panel_key_count, u8(1))
-			testing.expect_value(t, a.mb.panel_keys[0].usage_id, u8(USAGE_BACK))
+			testing.expect_value(t, a.mb.panel_keys[0].usage_id, u8(SYSTEM_CPU_MENU))
 			a.mb.panel_key_count = 0
 			_, claude, _ := usage_cell(3)
 			a.settings_submitted_panel.usage[1] = claude

@@ -56,7 +56,7 @@ def main():
         lean = Path(run("mise", "where", "github:leanprover/lean4").strip()) / "bin" / "lean"
         expected = vectors(run(lean, "--run", proof))
         native = vectors(run(
-            "odin", "test", "odin/resident_app", "-vet", "-collection:gekko=vendor/gekko",
+            "odin", "test", "odin/resident_app", "-o:none", "-define:ODIN_TEST_THREADS=1", "-vet", "-collection:gekko=vendor/gekko",
             "-custom-attribute:raven_checked", "-define:ODIN_TEST_INLINE=true",
             "-define:ODIN_TEST_NAMES=resident_app.settings_gesture_vectors",
             "-define:GAUGE_GESTURE_VECTORS=true", f"-out:{work / 'gesture'}",

@@ -639,13 +639,13 @@ def main() -> int:
             os.close(lock_fd2)
     # The installed menu fixture calls AppKit and must run on the main thread.
     ok &= run_stage(logs, "test-app",
-                    [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+                    [odin, "test", str(PKG / "app"), "-o:" + check_modes.modes()[0], COLLECTION, ATTRS,
                      "-define:ODIN_TEST_INLINE=true",
                      "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
                      "-define:ODIN_TEST_THREADS=1"])[0]
     g2_ok, g2_text = run_stage(
         logs, "g2-live",
-        [odin, "test", str(PKG / "app"), COLLECTION, ATTRS,
+        [odin, "test", str(PKG / "app"), "-o:" + check_modes.modes()[0], COLLECTION, ATTRS,
          "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
          "-define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit",
          "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1"],
@@ -684,7 +684,7 @@ def main() -> int:
     mut_root = run_dir / "mutroot"
     shutil.copytree(ROOT / "odin", mut_root / "odin")
     pristine, pristine_log = run_stage(logs, "ctl-pristine",
-                                       [odin, "test", "odin/gauge_app", *STRICT], cwd=mut_root)
+                                       [odin, "test", "odin/gauge_app", "-o:" + check_modes.modes()[0], *STRICT], cwd=mut_root)
     anchor = "is_current_live := !was_canceled && r.epoch == s.settings_epoch"
     mut_path = mut_root / PKG / "state.odin"
     mut_text = mut_path.read_text(encoding="utf-8")
@@ -698,7 +698,7 @@ def main() -> int:
     else:
         mut_path.write_text(mut_text.replace(anchor, "is_current_live := !was_canceled"), encoding="utf-8")
         killed, reason = run_stage(logs, "ctl-mutant-killed",
-                                   [odin, "test", "odin/gauge_app", *STRICT], cwd=mut_root,
+                                   [odin, "test", "odin/gauge_app", "-o:" + check_modes.modes()[0], *STRICT], cwd=mut_root,
                                    expect_code=1)
         if not killed or not re.search(r"g6_vector_edit_epoch_fencing\(\)\] expected e.publish to be None, got Ready", reason):
             FAILURES.append("ctl-mutant-witness")

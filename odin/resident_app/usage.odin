@@ -187,7 +187,6 @@ usage_cell :: proc(id: u8) -> (column: int, bit: u32, ok: bool) {
 
 usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return {}}
-	if is_system_setting(id) {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
 	if id == USAGE_BACK {return panel_bounds(.Back,w,h)}
 	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) || is_extra_setting(id) {return general_bounds(id,w,h)}
@@ -199,6 +198,10 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	row,col := int(id-2)/3,int(id-2)%3
 	if id == USAGE_ALL || id == USAGE_NONE {row,col=len(USAGE_ROWS)+1,int(id-USAGE_ALL)}
 	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}
+	if is_system_setting(id) {
+		system_row, system_col, _ := system_cell(id)
+		row, col = len(USAGE_ROWS)+2+system_row, system_col
+	}
 	y := start+f64(row)*pitch
 	if y+pitch-2 > h {return {}}
 	gap := f32(1)
@@ -214,6 +217,13 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false,scan_hidden := false)
 		// Sum in f64: an f32 sum can round past the edge into the next cell.
 		if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
 	}
+	if open {
+		for id in u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE) {
+			r := usage_bounds(id,w,h)
+			if r.width <= 0 || r.height <= 0 {continue}
+			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
+		}
+	}
 	if !open {
 		for id in u8(GENERAL_COST)..=u8(CYCLE_CUSTOM) {
 			if id == SOURCES_CHANGE && !sources { continue }
@@ -225,6 +235,11 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false,scan_hidden := false)
 		}
 	}
 	return 0
+}
+
+@(private = "package")
+system_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
+	return p.system_mask & system_bit(id) != 0
 }
 
 usage_on :: proc(p: ^Settings_Panel,id: u8) -> bool {

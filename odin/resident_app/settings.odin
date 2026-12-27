@@ -200,7 +200,24 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			if !usage_enabled(p,id) {title = "Locked"}
 			add(labels[:],&n,title,r,9 if compact else 12,ds.INK if usage_on(p,id) && usage_enabled(p,id) else ds.DIM,3 if compact else 8)
 		}
-		if last := usage_bounds(USAGE_ALL,width,height); last.height > 0 && f64(last.top+last.height)+24 <= height {
+		last := usage_bounds(USAGE_ALL,width,height)
+		for id in u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE) {
+			r := usage_bounds(id,width,height)
+			if r.width <= 0 || r.height <= 0 {continue}
+			row,col,_ := system_cell(id)
+			if col == 0 {
+				add(labels[:],&n,"CPU" if row == 0 else "Memory",{l.x,r.top,124,r.height},10 if compact else 13,ds.INK,0)
+				last = r
+			}
+			title := "✓  On" if system_on(p,id) else "Off"
+			if width >= 570 {
+				names_on := [3]string{"Visible","Icon","Icon + value"}
+				if system_on(p,id) {title = names_on[col]}
+				if col == 1 && system_on(p,id+1) && !system_on(p,id) {title = "Included with value"}
+			}
+			add(labels[:],&n,title,r,9 if compact else 12,ds.INK if system_on(p,id) else ds.DIM,3 if compact else 8)
+		}
+		if last.height > 0 && f64(last.top+last.height)+24 <= height {
 			help := "Expanded menu: dropdown rows  •  Menu bar icon: gauge icon  •  Value: % next to icon (saves at once)."
 			if width < 570 {help = "Menu: dropdown  •  Icon: menu bar  •  Value: % text."}
 			add(labels[:],&n,help,{l.x,last.top+last.height+8,l.w,18},11 if width >= 570 else 9,ds.DIM,0)

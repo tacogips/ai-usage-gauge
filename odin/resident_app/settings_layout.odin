@@ -171,6 +171,20 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_button(w,r,usage_on(p,id),sc) {return false}
 			}
 		}
+		for id in u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE) {
+			r := usage_bounds(id,width,height)
+			if r.width <= 0 || r.height <= 0 {continue}
+			if p.usage_focus == id {
+				if !settings_box(w,r,ds.BUTTON_RADIUS,ds.FOCUS_RING,sc) {return false}
+				r = {r.left+1,r.top+1,r.width-2,r.height-2}
+			}
+			if r.width >= 96 {
+				if !settings_box(w,r,ds.BUTTON_RADIUS,ds.BUTTON,sc) {return false}
+				if !settings_toggle_switch(w,r,system_on(p,id),true,sc,34,18,false) {return false}
+			} else {
+				if !settings_button(w,r,system_on(p,id),sc) {return false}
+			}
+		}
 	} else {
 		has_fetch_row := fetch_source_bounds(FETCH_KIRO, width, height).width > 0
 		for i in 0..<2 {
