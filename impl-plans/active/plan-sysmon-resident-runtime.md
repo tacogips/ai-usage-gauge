@@ -146,7 +146,7 @@ Declare all of them `@(private = "package")`.
 - **4.** Plan-local closure (README rule 10):
   - `mkdir -p G/deps-resident`;
   - `odin build odin/resident_app -build-mode:obj -no-entry-point -o:none -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:G/deps-resident/entry.o -export-dependencies:json -export-dependencies-file:G/deps-resident/files.json`;
-  - the manifest `closureChecker` with `G/deps-resident/files.json -odin/sys_metrics/darwin` → `ok`.
+  - the manifest `closureChecker` with `G/deps-resident/files.json -odin/sys_metrics/darwin`, output to `L/closure.log` → `ok`, or exactly the one line `odin/resident_app/system_ids_test.odin` (amendment round 1, below).
 - **5.** `python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/app.odin` → exit 0.
 - **6.** `wc -l odin/resident_app/app.odin odin/resident_app/system.odin` → each < 1000. The `app.odin` growth is ≤ 20 lines over 964.
 - **7.** `shasum -a 256` of the six protected files → equal to command 0. `sed -n 1,2p odin/resident_app/system_test.odin` → `#+test`, then `#+build darwin`.
@@ -185,3 +185,33 @@ List only files you actually changed. New files use `before=absent`.
 - `progress.md` holds the attribution block.
 
 Reconcile (`afterWave1`, not run by the worker) runs the combined 29-name test and the joined-tree check. A failure comes back here.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+Source: implementation-wave-outcome comm-000230, previous checkpoint `2a7740720786cb2e785148861d2a80275115627d`. Plan ID, `writePaths`, `dependsOn` and wave are unchanged. There is no design change.
+
+**Blocker decided.** `L/closure.log` rejected four paths: `odin/resident_app/system_ids_test.odin`, `vendor/gekko/accessibility/attachment_darwin_test.odin`, `press_test.odin` and `validation_test.odin`. None is in this plan's `writePaths`, and you never edit them.
+
+1. **Vendor test files.** These three files lack `#+test`, so they enter every production closure that imports `gekko/accessibility`. Editing vendor files is a non-goal. Design D18 forbids test files under `odin/` only (`deps.py --forbid-tests-under odin`). The manifest `closureChecker` therefore now rejects `*_test.odin` only under `odin/`; every other rule is unchanged. Use the checker string from the current manifest, never the old one.
+2. **`system_ids_test.odin`.** This file has no `#+test` at HEAD. The design §10 `#+test` table (line 450) assigns that edit to 1B, and the note at line 454 says `resident_app` closures include this file until it is tagged. 1B is gated on Q6. So for this plan, command 4 passes when `L/closure.log` is either `ok` (exit 0) or exactly the single line `odin/resident_app/system_ids_test.odin` (exit 1). Check it with:
+   - `grep -vx 'ok' L/closure.log | grep -vx 'odin/resident_app/system_ids_test.odin' | wc -l` → `0`.
+   - Any other line fails. That includes `system.odin`, `system_test.odin` and any new test file. Record which of the two accepted outputs you got in `progress.md`.
+   - The strict `ok` closure of `odin/resident_app` now runs on the combined tree in `afterWave1` step 2, after 1B's `#+test` edit.
+
+**Resume contract (the work is incomplete; this is not a scope change).** The previous run left `app.odin` at 970 lines, `system.odin` and `system_test.odin` partly done. Its focused run found 5 of 8 tests.
+- Before each edit, read the file fresh and record its `shasum -a 256`. Continue from the current content; do not revert it.
+- Add the missing pinned tests with every §7 case:
+  - `system_update_carries_tray`;
+  - `system_click_routed_before_correction`;
+  - `system_collapse_persistence_and_repaint`.
+- Complete the §7 cases still missing from `system_correction_guard_table` (all five rows, using real `Scope` fixtures) and from `system_scene_push_rules` (all four situations).
+- `app.odin` growth over 964 stays ≤ 20 lines.
+- Attribution `before` stays the HEAD hash for `app.odin` (`67d01d441df5af6d7675efde2c99a68cb586b0b2f7edb5d51cda8308bc32fac2`) and `absent` for the two new files. `after` is the final hash.
+- Rewrite the single `## Attribution` block. Never add a second one.
+
+**Pitfalls.**
+- Do not satisfy the closure gate by tagging or editing `system_ids_test.odin`. Do not add exclusions to the checker. Do not touch `vendor/`.
+- Do not shrink `ODIN_TEST_NAMES` or rename pinned tests to get a count of 8.
+- `hook_outcome` (`dashboard.odin:193`) may only be called, never edited.
+
+**Done criteria (amended).** Commands −1 to 10 pass as written, with command 4 as amended. `Finished 8 tests` is required. The closure line check prints `0`. Protected hashes are unchanged.

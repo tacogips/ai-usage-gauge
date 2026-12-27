@@ -179,3 +179,11 @@ That is one line per changed file, in exactly this format.
 - `progress.md` holds the attribution block.
 
 Reconcile (`afterWave1`) runs the combined 29-name test and the joined-tree check. A failure comes back here.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+Source: implementation-wave-outcome comm-000230, previous checkpoint `2a7740720786cb2e785148861d2a80275115627d`.
+
+- **Blocker:** scope amendment A-S5-1. The evidence is the manifest's `approved: false`. The resume criterion is "Approve A-S5-1 and checkpoint the four amended writePaths."
+- **Decision:** unchanged. A blocked-wave checkpoint amendment cannot grant Q6 (`design-docs/user-qa/system-monitor-defaults.md`, no default). Only an explicit user approval, applied through README "Q6 approval checkpoint", may set `approved: true` and append the four paths. The previous run's no-edit `blocked-awaiting-scope-approval` record (`L/progress.md`, `L/scope-gate.log`) is the correct behaviour. Plan ID, `writePaths`, `dependsOn` and the §0 gate are unchanged.
+- **Closure note (from 1A's round-1 decision):** the manifest `closureChecker` now rejects `*_test.odin` only under `odin/` (D18). `vendor/gekko/accessibility/*_test.odin` no longer fails command 4. Your `#+test` edit to `system_ids_test.odin` is what makes the combined `odin/resident_app` closure print `ok`, and `afterWave1` step 2 checks it. Command 4 still requires `ok`.
