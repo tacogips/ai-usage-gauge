@@ -1,6 +1,6 @@
 # Design: Realtime CPU and Memory Monitor (menu bar, popover, dashboard)
 
-Revision 4. Revision 3 (accepted by Step 3 review comm-000008) addressed SYS-DES-01 … SYS-DES-06; see §14. Revision 4 adds the AI-usage menu bar remaining-rate change (§8.4), raises the system label limit to 128 bytes (§8.2), and fixes the evidence root and AppKit test flags in the verification policy (§10); see §15. Revision 5 (session 3) keeps every revision-4 decision. It adds the per-chart remaining-rate rule including chart 5 / observed index 4 (Gemini 5h) (§8.4.1, §12.2), fixes the `resident_app` test invocation (§10), and records the session-3 plan topology and archive step (§11); see §16. Revision 7 resolves the open parts of SYS-DES-11 … SYS-DES-13 from review comm-000108: mode alignment and recovery for `depends` failures, full `deps.py` commands, and archive-only root preparation; see §18. Revision 8 completes SYS-DES-11 from review comm-000110: unoptimized-mode alignment for every `odin test` reached by a required Reconcile gate, including `dashboard_scene` and `tray_model/replay`, with no new AppKit defines; see §19. Revision 6 resolves Step 3 findings SYS-DES-11 … SYS-DES-14: aggregate AppKit flags and native stages, explicit `deps.py` production gates, split `.raven`/`tmp` output roots, and bounded memory-bar segments (§9.2.1, §10, §11, §12.3); see §17. Revision 9 (session 4) keeps every revision-8 decision. It records the HEAD `820c9c0` baseline, which has 9 committed plans and 2 remaining. It runs `plan-sysmon-resident-app` before `plan-sysmon-gauge-app` because `gauge_app/app` imports `resident_app`, lists the rechecks for the four newly committed plans, and fixes the archive set; see §20. Revision 10 resolves Step 3 findings SYS-DES-S4-01 … S4-04 from comm-000169. It assigns the session-4 topology handoff to Step 4, requires `demand_prev` to be recorded on every turn path, keeps per-source readings after a partial sampler error, and gives `do_correct` package visibility. It also adds the turn-level design check §20.1 (§5, §8.3, §20). Revision 11 resolves SYS-DES-S4-01 and S4-05 from comm-000171. The Step 4 handoff now binds the manifest's final Reconcile and Step 8 archive to gauge-app wave 2 and checks this with `jq`, and the Quint turn-model assignments are grouped (§20.1).
+Revision 4. Revision 3 (accepted by Step 3 review comm-000008) addressed SYS-DES-01 … SYS-DES-06; see §14. Revision 4 adds the AI-usage menu bar remaining-rate change (§8.4), raises the system label limit to 128 bytes (§8.2), and fixes the evidence root and AppKit test flags in the verification policy (§10); see §15. Revision 5 (session 3) keeps every revision-4 decision. It adds the per-chart remaining-rate rule including chart 5 / observed index 4 (Gemini 5h) (§8.4.1, §12.2), fixes the `resident_app` test invocation (§10), and records the session-3 plan topology and archive step (§11); see §16. Revision 7 resolves the open parts of SYS-DES-11 … SYS-DES-13 from review comm-000108: mode alignment and recovery for `depends` failures, full `deps.py` commands, and archive-only root preparation; see §18. Revision 8 completes SYS-DES-11 from review comm-000110: unoptimized-mode alignment for every `odin test` reached by a required Reconcile gate, including `dashboard_scene` and `tray_model/replay`, with no new AppKit defines; see §19. Revision 6 resolves Step 3 findings SYS-DES-11 … SYS-DES-14: aggregate AppKit flags and native stages, explicit `deps.py` production gates, split `.raven`/`tmp` output roots, and bounded memory-bar segments (§9.2.1, §10, §11, §12.3); see §17. Revision 9 (session 4) keeps every revision-8 decision. It records the HEAD `820c9c0` baseline, which has 9 committed plans and 2 remaining. It runs `plan-sysmon-resident-app` before `plan-sysmon-gauge-app` because `gauge_app/app` imports `resident_app`, lists the rechecks for the four newly committed plans, and fixes the archive set; see §20. Revision 10 resolves Step 3 findings SYS-DES-S4-01 … S4-04 from comm-000169. It assigns the session-4 topology handoff to Step 4, requires `demand_prev` to be recorded on every turn path, keeps per-source readings after a partial sampler error, and gives `do_correct` package visibility. It also adds the turn-level design check §20.1 (§5, §8.3, §20). Revision 11 resolves SYS-DES-S4-01 and S4-05 from comm-000171. The Step 4 handoff now binds the manifest's final Reconcile and Step 8 archive to gauge-app wave 2 and checks this with `jq`, and the Quint turn-model assignments are grouped (§20.1). Revision 12 (session 5) keeps every revision-11 rule. It replaces `plan-sysmon-resident-app` with two parallel wave-1 plans that write disjoint files, `plan-sysmon-resident-runtime` (1A) and `plan-sysmon-resident-settings` (1B), with gauge-app as wave 2. It gives the idle bound the effective demand `demand && sampler_ok`, puts `#+test` first in `system_ids_test.odin`, and sets the 15-file archive. The four extra Settings files, including `PANEL_MAX_LABELS` 72, form scope amendment A-S5-1, which needs approval before 1B is dispatched. Round 2 resolves SYS-DES-S5-01 … S5-04 from comm-000201. Round 3 (comm-000203) adds the progress policy and per-worker attribution. Round 4 (comm-000205) replaces the joined-tree gate with a digest-based capture and check that covers evidence files, removals and baseline content. Round 5 (comm-000207) fixes the session-5 Reconcile order: 0a, self-test and capture come before either dispatch, and the joined-tree check comes before 0b and 0c; see §21.
 
 ## 1. Context and baseline
 
@@ -133,7 +133,7 @@ resident_app do_next → Scope.system_frame (copy), Scope.system_tray := derive(
   - **Every path records demand (revision 10, SYS-DES-S4-02).** Step 1 reads the *prior* `demand_prev`, and step 3 runs on every path, including a sampled turn. There is no return between the sample and step 3: `sampled` is computed and returned only after step 3. Otherwise a sampled turn would leave `demand_prev = false`, every later due turn would count as a rising edge and call `cpu_reset`, and CPU would stay absent.
   - **Partial sampler errors (revision 10, SYS-DES-S4-03).** `smd.sample` returns the first failing source as `Sample_Error` (`sampler.odin:98–120`). The per-source flags in `Raw` (`cpu_ok`, `vm_ok`, `mem_ok`, `swap_ok`) stay valid whatever error it returns. The host keeps `Raw` as filled and ignores the error value when deciding what is present. Only `cpu_step` and `mem_build` decide presence from the flags (§3, §4). Each due turn records exactly one point. For example, a swap-only error keeps CPU and memory, and a CPU-only error keeps memory and swap. On `.Clock` or `.Not_Initialized` the sampler leaves `Raw` zeroed, so every flag is false and the point is a gap for both series. The host's own `now_ns` stamp keeps the cadence.
 - **Resumption**: the deadline survives demand changes. A quick toggle does not sample early. Example: last sample at 59.0 s, demand off at 59.1 s and back on at 59.2 s. Nothing is sampled at 59.2 s. The next sample waits for the existing deadline at 60.0 s, so it is 1 s after the previous point and the 60-point capacity bound still holds. If the deadline has already passed when demand returns (an off period ≥ 1 s), the sample runs in that same turn. In both cases the first sample after resumption is a CPU baseline, because of `cpu_reset`. CPU is absent for that one frame, while memory is present. Expiry drops stale points without any history reset.
-- **Idle**: under demand, `idle_timeout_ms = min(existing, clamp(next_due - now, 16, 1000))`. Without demand it is unchanged.
+- **Idle**: under **effective** demand (`demand && sampler_ok`, the same value passed to `system_turn`), `idle_timeout_ms = min(existing, clamp(next_due - now, 16, 1000))`. Otherwise it is unchanged. Revision 12: with a failed `sampler_init`, `next_due_ns` never advances, so passing raw demand would clamp the sleep to 16 ms on every turn (a busy wake). Checked by `session5.qnt` `noBusyWake` (§21).
 - `ra.Input` gains `system: ^sm.Frame` (nil when there is no new sample this turn; borrowed until `next` returns) and `system_mask: u8` (sent every turn).
 
 ## 6. Preferences: `system-monitor-v1`
@@ -154,6 +154,7 @@ resident_app do_next → Scope.system_frame (copy), Scope.system_tray := derive(
   - `is_system_setting(id)`, `system_cell(id) -> (row, col)`. `usage_cell` returns `ok=false` for these IDs, so `usage_enabled` returns true for them unchanged.
 - **Keyboard path**, with no edit to `dashboard.odin`. Its Tab and Shift-Tab loop walks the IDs `1 … USAGE_BACK` in painted order (vendor cells, then Budget icon/%, then Show/Hide all), then the system IDs in ascending order (CPU Menu, Icon, Value, then Memory Menu, Icon, Value), then Back. It skips zero-bound or disabled targets and stores `key.usage_id`. Space and Return activate only `focus == submitted usage_focus` with non-zero bounds. The host's existing `apply_panel_key` usage-open branch (`usage_focus = key.usage_id`; Space/Return → `toggle_usage`) then routes the key. No scope amendment is needed.
 - **Geometry**: `usage_bounds` places the system IDs at rows `len(USAGE_ROWS)+2` and `+3` using the **unchanged** pitch formula (`/13`), so every existing control keeps its exact bounds. A row with `y+pitch-2 > h` returns `{}`, which makes it hidden, inert and skipped by Tab. At 960×720 both rows are visible. At the 300×320 minimum the Memory row is hidden. The help text moves below the last visible system row.
+- **Labels and help (revision 12).** `settings_labels` adds a `CPU` and a `Memory` row name plus one title per visible cell. The titles follow the vendor-row rule: `Visible`/`Icon`/`Icon + value` and "Included with value" at width ≥ 570, otherwise `✓  On`/`Off`. The help label anchors to the last visible row among All/None, CPU and Memory, and keeps the existing condition `bottom + 24 ≤ h`. So at 960×720 (Memory row bottom 714) the help is hidden, and it shows from h ≥ 738. At 960×720 the page then has 65 labels (58 today), and a window of h ≥ 738 has 66. That exceeds `PANEL_MAX_LABELS :: 64` (`types.odin:105`), where `add` silently drops labels, so the constant becomes **72**. The label edits and this constant are applied only under the approved scope amendment A-S5-1 (§21, Q6). Every user, including the protected `dashboard.odin:91/903`, refers to it by name, so no protected file changes.
 - **Hit test**: the open-page `usage_hit` loop scans `1 … USAGE_BUDGET_PERCENT` plus the system IDs. `Settings_Panel` gains `system_mask: u8`, and `panel_changed` compares it.
 - **Routing**: `toggle_usage` → `is_system_setting(id)` → `apply_system(c, id)`. It flips one bit, saves the record and updates `Ctx.system.mask`. It does not set `publish_pending`: the tray changes through §8.3.
 
@@ -203,7 +204,7 @@ System_Input :: struct {
 
 ### 8.3 System correction (`resident_app/system.odin`, guard in `resident_app/policy`)
 - **`Scope` additions**: `system_frame`, `have_system_frame`, `system_mask`, `system_tray: tm.System_Input`, `system_submitted: tm.System_Input`, `system_pushed_attempt`, `system_pushed_seq`. `do_next` copies `in_.system^` when it is non-nil, copies `in_.system_mask`, and recomputes `system_tray`.
-- `tray_input(sc, snap, open)` merges `sc.system_tray` into every authoritative update (`do_update`, `do_correct`) and records `system_submitted` after the model accepts it.
+- Every authoritative update (`do_update`, `do_correct`) carries `sc.system_tray`, and `system_submitted` is recorded after the model accepts it. Revision 12: the merge is a `system.odin` wrapper `system_tray_input(sc, snap, open) -> tm.Input`. It calls the unchanged package-private `tray_input(snap, open)` (`tray.odin:21`) and sets `.system`, so `tray.odin` is not edited.
 - **Guard**: the pure read-only predicate `pol.system_correct_allowed(s: State) -> bool` lives in the policy package. It adds no `Op` and no state. It is true iff all of these hold:
   - `s.initialized && s.attached`
   - `s.accepted > 0` and `s.candidate == 0`
@@ -446,7 +447,7 @@ Each command runs from the repository root after `mise run build:port-raven`, wi
   | `odin/dashboard_scene/scene_test.odin` | `package dashboard_scene` | `plan-sysmon-dashboard-panel` (wave 1) |
   | `odin/dashboard_scene/state/state_test.odin` | `package dashboard_state` | `plan-sysmon-dashboard-panel` (wave 1; panel-order is committed, so the `state/*` restriction no longer applies to this tag-only edit) |
   | `odin/dashboard_scene/state/compact_test.odin` | `package dashboard_state` | `plan-sysmon-dashboard-panel` (wave 1) |
-  | `odin/resident_app/system_ids_test.odin` | `#+build darwin` (kept above `#+test`) | `plan-sysmon-resident-app` (wave 3; already co-owned) |
+  | `odin/resident_app/system_ids_test.odin` | `#+build darwin` (revision 12: `#+test` becomes line 1 and `#+build darwin` line 2, because `odin/resident_app/check.py:901–903` rejects any `*_test.odin` whose first line is not `#+test`; `usage_keyboard_test.odin` uses the same order) | `plan-sysmon-resident-settings` (session-5 wave 1B) |
 
   - Counts stay the same after tagging. The dashboard-panel plan records the `Finished N tests` counts of `odin test odin/dashboard_scene` and `odin test odin/dashboard_scene/state` from an untouched-tree baseline run before its first edit. After the edit, it requires the state count to be unchanged and the scene count to be the baseline plus its new tests.
   - The resident-app focused run still reports `resident_app.system_id_contract` and `resident_app.legacy_usage_bounds_contract`.
@@ -873,8 +874,11 @@ Acceptance: every `seg-*` line in `sysmon-status.txt` reads `exit=0`. `sysmon-se
 - **D20** The memory bar uses prefix-clamped used segments, Cached bounded by available and Free as the remainder. One edge helper serves drawing and hover, and the legend keeps raw values (§9.2.1, SYS-DES-14).
 - **D21** (revision 9) In session 4, `plan-sysmon-resident-app` runs before `plan-sysmon-gauge-app`. `odin/gauge_app/app/main.odin:22` imports `ra "../../resident_app"`, and the intake requires this order whenever such an import exists. The two plans' `writePaths` do not overlap, so the order only keeps the gauge-app gates from compiling a `resident_app` that is still being edited (§20).
 - **D22** (revision 9) The `system-monitor-v1` read and save code stays in the new `odin/gauge_app/app/system.odin`, as `plan-sysmon-gauge-app` §3 says. The intake names `prefs.odin`, but `prefs.odin` (`settings-v1`) is not changed (D4). Archive: all 11 plan files, `README-sysmon.md` and `sysmon-cpu-mem-20261227-dispatch.json` move to `impl-plans/completed/`, following the existing `odin-audit-resolution-20261222-dispatch.json` example there (§20).
+- **D23** (revision 12) The resident work is split into two parallel wave-1 plans that write disjoint files and share package `resident_app`. 1A `plan-sysmon-resident-runtime` covers the runtime: `System_Scope`, tray merge, guarded correction, scene push, collapse persistence and `system_panel_wanted`. 1B `plan-sysmon-resident-settings` covers Settings: bounds, hit test, Tab order, painting, labels and the label cap. `plan-sysmon-gauge-app` is wave 2 and depends on both. `plan-sysmon-resident-app` is superseded and archived without being implemented (§21).
+- **D24** (revision 12, round 2) Wave-1 `writePaths` are exactly the effective input lists plus the authorized log and generated roots. 1B's §7 outcomes technically need four more files: `settings.odin` (labels and help text), `types.odin` (`PANEL_MAX_LABELS` 64 → 72), and expectation-only edits in `settings_test.odin` and `usage_keyboard_test.odin`. Without them the rows are unlabeled, the help overlaps the CPU row, labels are dropped and three focused tests fail. These files form scope amendment A-S5-1, which needs explicit user approval (Q6) before 1B is dispatched. It is never assumed by default. `tray.odin`, `settings_visual_test.odin`, `settings_geometry_replay_test.odin`, `check.py` and the package `design.md`/`tests.md` are not edited (§21).
+- **D25** (revision 12) `system_idle_bound` takes the effective demand `demand && sampler_ok`, so a failed `sampler_init` never shortens the idle sleep (§5, §21).
 - **Divergence from btm**: memory "used" follows Activity Monitor (app + wired + compressed); every component is still shown (Q3).
-- User decisions with defaults are recorded in `design-docs/user-qa/system-monitor-defaults.md` (Q1–Q4).
+- User decisions are recorded in `design-docs/user-qa/system-monitor-defaults.md`: Q1–Q5 have defaults, and Q6 (scope amendment A-S5-1) needs explicit approval before 1B is dispatched.
 
 ## 14. Review feedback addressed (revisions 2 and 3)
 
@@ -1124,3 +1128,385 @@ Acceptance: every `seg-*` line in `sysmon-status.txt` reads `exit=0`. `sysmon-se
 | SYS-DES-S4-04 (mid) | §8.3 "Visibility": `do_correct` becomes `@(private = "package")` in resident-app's existing `app.odin` edit; no export, duplication, guard bypass or protected-file edit |
 | SYS-DES-S4-01 (mid, revision 11) | The handoff also rewrites `reconcile.step0a`/`step0c`/`step0Timing`/`afterWave1`/`afterWave2`, deletes `afterWave3`, and makes `archive` follow `afterWave2`. Final R2–R6, the nine rechecks and the `turn-*` replay are bound to gauge-app wave 2. The extended `jq -e` predicate fails while any final gate or the archive still refers to wave 3 |
 | SYS-DES-S4-05 (mid, revision 11) | `system_turn.qnt` assignments are grouped. The QNT000 baseline is kept above. The four-command replay is pending, because the Step 2 sandbox needs approval |
+
+## 21. Revision 12 (session-5 intake)
+
+**Issue reference.** The effective `workflowInput` of execution `opus-terra-design-and-implement-review-loop-session-5` (`workflowMode: issue-resolution`, `gitPush=false`). No GitHub issue URL or number was supplied. Title: "Finish final sysmon resident-app (split into 2 parallel plans) and gauge-app wiring, then archive all completed plans". No Codex-reference input applies.
+
+**Baseline at HEAD `8e8285f`.** Checked with `ls`, `grep`, `wc` and `jq` before this revision.
+- The nine committed plans of §20 stay archive-only. `odin/resident_app/system.odin`, `system_test.odin`, `system_settings_test.odin`, `odin/gauge_app/app/system.odin` and `system_test.odin` do not exist. `impl-plans/progress/` does not exist. Session-5 workers keep progress records in their log root (§21 ownership rule).
+- `usage.odin:190` still returns `{}` for system IDs. `settings_chrome` (`settings_layout.odin:140`) paints only ids `2 … USAGE_BUDGET_PERCENT`. `settings_labels` (`settings.odin:157`) draws the help at All/None bottom + 8.
+- Line counts: `app.odin` 964, `usage.odin` 240, `settings.odin` 325, `settings_layout.odin` 241, `tray.odin` 207.
+- `system_ids_test.odin` is the only `odin/resident_app` test file without `#+test` (`grep -rL "^#+test"`). Its line 19 asserts `usage_bounds(id,960,720) == {}`.
+- The dispatch has `waves` = resident-app (1), gauge-app (2), and `reconcile.archive` names 11 plan files.
+
+**Baseline drift observed in round 3.** During this Step 2 run, HEAD moved from the intake head `8e8285f` to `f13bf3df6b54025d137533706f968fbd84154b63`, "Hide dashboard title bar and keep window draggable", authored by the user. That commit contains exactly the six preserved chromeless-window files, so `git status` no longer lists them as modified. This design's handling:
+- The six files stay **protected**: no plan edits them.
+- Reconcile step 0a records their SHA-256 values from the current committed content into `reconcile/protected-before.log`. Every later protected-hash check compares against that file.
+- They cannot enter the session commit, because they have no diff.
+- Step 4 writes `originalHead` as the HEAD at Step 4 time (`git rev-parse HEAD`, currently `f13bf3d…`). It keeps `8e8285f` as `intakeHead`.
+- The design anchors in that commit were re-verified unchanged: `dashboard.odin:91/903` (`PANEL_MAX_LABELS`), `:193` (`hook_outcome`), `:359` (`settings_chrome(a,width,height,…)`) and `:735–753` (the Tab loop).
+
+**Facts that settle the split (intake unknowns).** The pitch is `min(42, int((h-105)/13))`.
+
+| Size | Pitch | CPU row (13) | Memory row (14) | Help | Labels (today 58) |
+|---|---|---|---|---|---|
+| 960×720 | 42 | 631–672, visible | 673–714, visible | hidden (714+24 > 720) | 65 |
+| 300×320 | 16 | 293–308, visible | hidden (323 > 320) | hidden (308+24 > 320) | 61 |
+| h ≥ 738 (pitch 42) | 42 | visible | visible | shown | 66 |
+
+- Today the help label sits at 638–656 (All/None bottom 630 + 8), inside the CPU row at 960×720. So the label code in `settings.odin` has to change.
+- `PANEL_MAX_LABELS :: 64` (`types.odin:105`) is smaller than 65 and 66. `add` (`settings.odin:165`) silently drops the overflow, so the constant becomes 72 (D24). All users refer to it by name, including the protected `dashboard.odin:91/903`, so the protected bytes do not change.
+- Three focused tests pin the old behavior:
+  - `usage_grid` asserts `n == 58` (`settings_test.odin:211`);
+  - `usage_keyboard_navigation` expects Tab from USAGE_NONE to reach USAGE_BACK at 300×320 (`usage_keyboard_test.odin:67–70`);
+  - `budget_submitted_pointer_and_keyboard` expects USAGE_NONE → Tab → USAGE_BACK at both sizes (`:140–143`).
+
+  The CPU row is visible at both sizes, so all three change. `PANEL_MAX_KEYS :: 8` still holds the 8-key sequence.
+- `odin/resident_app/check.py:901–903` requires `#+test` as the **first** line of every `*_test.odin`. §10's old wording ("`#+build darwin` kept above `#+test`") would fail `verify:resident-app`, so it is corrected (§10 table).
+- No change is needed in these files:
+  - `tray.odin`: the merge goes through the `system.odin` wrapper (§8.3).
+  - `settings_visual_test.odin`: `settings_visual` only writes PNGs when `VISUAL_PATH` is set, with no golden image, and its loops stop at `USAGE_BUDGET_PERCENT`.
+  - `settings_geometry_replay_test.odin`: it is guarded by `SETTINGS_GEOMETRY_REPLAY` and never calls `usage_bounds`.
+  - `check.py`: test files come from `rglob`, the mirror copies the whole tree, and `TEST_FLAGS` belongs to Reconcile step 0b.
+
+**Session-5 topology (D23).** `writePaths` in the same wave never overlap.
+
+| Wave | Plan | dependsOn |
+|---|---|---|
+| committed | the nine plans of §20 (archive only) | – |
+| superseded | `plan-sysmon-resident-app` (never implemented; archived with a "superseded by 1A + 1B" note) | – |
+| 1 (parallel) | `plan-sysmon-resident-runtime` (1A) and `plan-sysmon-resident-settings` (1B) | `[]` |
+| 2 | `plan-sysmon-gauge-app` | `["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"]` |
+| archive (Step 8) | 15 files → `impl-plans/completed/` | after `afterWave2` |
+
+**Ownership rule (revision 12, SYS-DES-S5-01).** Each Wave-1 plan writes exactly the files the effective input lists, plus its own log root `L` and generated root `G`, which the input authorizes separately. **Progress policy (revision 12 round 3, SYS-DES-S5-01).** One rule covers all three session-5 workers (1A, 1B and gauge-app): the progress record is `tmp/sysmon-cpu-mem-20261227/<planId>/progress.md`, inside that plan's own log root `L`. No worker writes under `impl-plans/progress/`.
+- The record keeps everything README rule 6 requires: tasks started and finished, `shasum -a 256` of each edited file before and after the edit, every verification command with its exit status and full `L/<step>.log` path, every changed test expectation (old → new and the reason), and drift notes.
+- It also holds the attribution record defined below.
+- Progress records are evidence under `tmp/`, so they are never staged or committed. `odin/resident_app/design.md` and `tests.md` are **not** edited in session 5; this design's §7, §8.3, §9.4 and §21 are the authoritative description. Any file beyond the input lists needs the explicit scope amendment A-S5-1 below, approved by the user before that plan is dispatched.
+
+**1A `plan-sysmon-resident-runtime`.**
+- `writePaths` (exactly the effective input):
+  - `odin/resident_app/system.odin` (new);
+  - `odin/resident_app/app.odin`;
+  - `odin/resident_app/system_test.odin` (new; line 1 `#+test`, line 2 `#+build darwin`);
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime` (`L`, which holds the logs and `progress.md`).
+- Generated root: `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime`, which the worker creates with `mkdir -p` (external, not in `writePaths`).
+- 1A needs no amendment. `tray.odin` is not edited (§8.3 wrapper), and every other helper it uses is already package-visible or is recomputed in `system.odin`.
+- Contract (unchanged names from the superseded plan §3): `System_Scope`, `system_tray_of`, `system_take_input`, `system_panel_wanted` and `sync_system`, plus the wrapper `system_tray_input(sc, snap, open) -> tm.Input` (§8.3).
+- `sync_system` order: tray correction only when `system.tray != system.submitted && pol.system_correct_allowed(sc.s)`; then the §9.4 scene push; then collapse persistence into `view_state`.
+- `app.odin` (≤ 20 added lines, result < 1000):
+  - the `Scope.system` field;
+  - `system_take_input` right after `sc.cfg.next` in `do_next`;
+  - `system_panel_wanted` in `view_of`;
+  - `sync_system` after `sync_dashboard_spinner(sc)` in `ordinary_turn`;
+  - `a.system_mask != b.system_mask` in `panel_changed`;
+  - `do_update`/`do_correct` call `system_tray_input`, and record `sc.system.submitted = in_.system` only when `rep.model_accepted`;
+  - the `do_correct` attribute becomes `@(private = "package")`.
+- Pinned tests: `system_tray_of_mapping`, `system_correction_guard_table`, `system_update_carries_tray`, `system_click_routed_before_correction`, `system_scene_push_rules`, `system_collapse_persistence_and_repaint`, `system_panel_wanted_rules`. The last one also asserts that `panel_changed` reports a `system_mask` difference.
+
+**1B `plan-sysmon-resident-settings`.**
+- Base `writePaths` (exactly the effective input):
+  - `odin/resident_app/usage.odin`;
+  - `odin/resident_app/settings_layout.odin`;
+  - `odin/resident_app/system_ids_test.odin`;
+  - `odin/resident_app/system_settings_test.odin` (new; `#+test` then `#+build darwin`);
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings` (`L`, which holds the logs and `progress.md`).
+- Generated root: `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings`, created with `mkdir -p` (external).
+- **Scope amendment A-S5-1 (pending; needs explicit user approval before 1B is dispatched; user-QA Q6).** It adds exactly these four paths, and nothing else:
+  - `odin/resident_app/settings.odin`: the `CPU`/`Memory` row names, the cell titles and the help anchor (§7, revision 12). The label renderer `settings_labels` lives only here (`settings.odin:157–207`).
+  - `odin/resident_app/types.odin`: only the line `PANEL_MAX_LABELS :: 72`. The 64 cap drops the 65th and 66th labels.
+  - `odin/resident_app/settings_test.odin`: only the `usage_grid` count.
+  - `odin/resident_app/usage_keyboard_test.odin`: only the two Tab expectations below.
+
+  The four base files cannot reach the §7 labels, the label capacity or green focused gates. Every pinned 1B test below depends on A-S5-1.
+
+  Dispatch rule:
+  - Step 4 writes the plan and the manifest entry with the base `writePaths` and a `scopeAmendment` object `{"id": "A-S5-1", "paths": [the four paths], "approved": false}`.
+  - The dispatcher must not start 1B while `scopeAmendment.approved != true`. 1A dispatches independently.
+  - When the user approves Q6, a checkpoint amendment sets `approved: true` and appends exactly the four paths to `writePaths` in both the plan and the manifest. Then 1B dispatches.
+  - If the user declines, 1B is recorded as `blocked-awaiting-scope-approval` and Wave 2 does not start. 1B is never dispatched with a reduced scope or weakened gates.
+- Changes in the base files:
+  - `usage.odin`: `usage_bounds` rows 13/14 (the temporary `{}` is removed), `usage_hit` scans the system IDs and skips zero rectangles, and `system_on(p, id)`.
+  - `settings_layout.odin`: only the `settings_chrome` system loop from the round-1 checkpoint amendment; the signature stays byte-identical.
+- Changes in the A-S5-1 files: `settings.odin` labels and help anchor, and `PANEL_MAX_LABELS :: 72`.
+- Expectation deltas, and nothing else in those files (the first three need A-S5-1):
+  - `usage_grid`: `n == 58` becomes `n == 65`.
+  - `usage_keyboard_navigation`: 8 Tabs from USAGE_BUDGET_ICON give `USAGE_BUDGET_PERCENT, USAGE_ALL, USAGE_NONE, SYSTEM_CPU_MENU, SYSTEM_CPU_ICON, SYSTEM_CPU_VALUE, USAGE_BACK, USAGE_TAB` (Memory is hidden at 300×320).
+  - `budget_submitted_pointer_and_keyboard`: USAGE_NONE + Tab gives `SYSTEM_CPU_MENU`.
+  - `system_id_contract`: line 19 becomes the real-bounds assertion; first line `#+test`.
+- Pinned tests: `system_settings_geometry`, `system_settings_hit`, `system_settings_keyboard`, `system_settings_drawing`. Drawing covers the `CPU`/`Memory` labels, hidden help at 960×720, help below the Memory row at 960×800, 65 labels at 960×720 and painted visible cells.
+
+**Wave-1 sibling rule (README rule 9, both directions).** 1A and 1B compile the same package. A diagnostic that points only into the sibling's `writePaths` is recorded with its log path as `blocked-by-sibling` and rerun after the sibling's edit lands. A worker never edits sibling files. 1A needs nothing from 1B and 1B needs nothing from 1A, because each one's tests use only its own new names.
+
+**Gates (foreground; worker creates `G` and `L` with `mkdir -p`; full output in `L/<step>.log` with exit status).** Both plans run:
+- command 0: protected SHA-256 values;
+- command 1: `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap`;
+- command 3: `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:<G>/resident_policy_test`;
+- commands 4–7 as in the superseded plan, each over its own files, and command 7 re-hashes the protected files:
+  - 1A: `python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/app.odin`, and `wc -l` on `app.odin` and `system.odin`.
+  - 1B: `python3 -B .agents/odin-safety/check.py odin/resident_app/usage.odin odin/resident_app/settings_layout.odin odin/resident_app/system_ids_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/settings.odin odin/resident_app/types.odin odin/resident_app/settings_test.odin odin/resident_app/usage_keyboard_test.odin`, and `wc -l` on `usage.odin`, `settings_layout.odin` and `settings.odin`. The last four paths are present because A-S5-1 is a dispatch precondition.
+- **Per-worker attribution (SYS-DES-S5-05).** A worker never checks a checkout-wide diff against its own paths: the sibling's authorized edits are visible in the same tree, and untracked new files do not appear in `git diff`. Instead, each worker keeps an `## Attribution` block in `L/progress.md`. It holds:
+  - `edited:` the exact list of repository files the worker created or changed, including new files such as `system.odin`, `system_test.odin` and `system_settings_test.odin`;
+  - for each listed file, its `before` hash (`absent` for a new file) and its `after` hash.
+
+  The worker's gate passes only if every `edited:` path is in its own `writePaths` and each file's current `shasum -a 256` equals its recorded `after`. Sibling edits never enter this check, so they cannot fail it.
+
+Command 2 differs:
+- 1A: `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_tray_of_mapping,resident_app.system_correction_guard_table,resident_app.system_update_carries_tray,resident_app.system_click_routed_before_correction,resident_app.system_scene_push_rules,resident_app.system_collapse_persistence_and_repaint,resident_app.system_panel_wanted_rules,resident_app.limits_dashboard_states -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/resident_app_test`, which must report `Finished 8 tests`. 1A also runs the superseded plan's checks 8–9 (`do_correct` attribute, guarded calls).
+- 1B: the same flags with `-define:ODIN_TEST_NAMES=resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract,resident_app.system_settings_geometry,resident_app.system_settings_hit,resident_app.system_settings_keyboard,resident_app.system_settings_drawing,resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_back_keyboard,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.label_text_never_touches_a_saturated_slot,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap` and `-out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/resident_app_test`, which must report `Finished 21 tests`. 1B also runs the round-1 checks 10–11 (`settings_chrome` signature, `dashboard.odin:359`) and `sed -n 1,2p odin/resident_app/system_ids_test.odin`, which must print `#+test` then `#+build darwin`.
+
+Neither list contains `dashboard_surface_live` or a fixture define.
+
+**Session-5 Reconcile order (SYS-DES-S5-05, round 5).** This is the only order. It supersedes the inherited "first serial Reconcile stage" timing of steps 0a, 0b and 0c (README lines 111 and 154, manifest `step0Timing`). Each step records its exit status and full log path, and a failed step stops everything after it.
+- **`beforeWave1`, pre-dispatch, common to both workers.** It runs serially in this order:
+  1. Step 4 checks 1–3.
+  2. Step 0a, unchanged in content: the roots, including `tmp/sysmon-cpu-mem-20261227/reconcile` and `.raven/sysmon-cpu-mem-20261227/reconcile`, checked with `test -d`; `reconcile/protected-before.log`; and `reconcile/prepare.log`. 0a therefore stays before 0b and 0c, and whatever it creates is in the baseline.
+  3. The joined-tree self-test (Step 4 handoff), which must pass.
+  4. The capture.
+
+  **Dispatch precondition for both 1A and 1B:** `test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json`, the self-test log records a pass, and the capture hashes are in the Riela stage output. If the capture failed or is missing, neither worker is dispatched. Q6 (`scopeAmendment.approved == true`) is an additional precondition for 1B only. If 1B is approved after 1A started, the baseline is not re-captured, and the approval edits are recorded in `O`.
+- **`afterWave1`, serial.** Both Wave-1 results must exist first. The steps run in this order:
+  1. Worker exit statuses and protected SHA-256 values.
+  2. The 29-test run.
+  3. The joined-tree check, which must exit 0.
+  4. Step 0b, unchanged in content.
+  5. Step 0c, all nine rechecks writing their archive-only logs.
+  6. Gauge-app is dispatched.
+
+  The joined-tree check runs before any Reconcile writer outside `E`. That way the 0b edits (`mise.toml`, `tests/settings_gesture.py`, `odin/gauge_app/check.py`, `odin/resident_app/check.py`) and the nine 0c log roots never enter its comparison, and no extra exemption is needed. The 0b/0c obligations and the `check-modes-alignment.log` precondition of `afterWave2` are unchanged, and `step0c again` stays in `afterWave2`.
+
+**`afterWave1` detail (serial, before gauge-app is dispatched).**
+- Check the exit statuses both workers recorded, and check that the protected SHA-256 values are unchanged.
+- Run the combined focused run once: the 29 names above, with `-out:.raven/sysmon-cpu-mem-20261227/reconcile/resident_app_wave1_test`, logged to `tmp/sysmon-cpu-mem-20261227/reconcile/resident_app_wave1_test.log`. It must exit 0 and report `Finished 29 tests`.
+- **Joined-tree check (SYS-DES-S5-05, round 4).** This check covers the whole checkout: tracked and untracked files, content changes as well as status changes, and additions as well as removals. `.raven/` is gitignored and `tmp/` is not, so files under `tmp/` appear in `git status`. One script, `tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py`, has two modes, `capture` and `check`. Step 4 writes it and self-tests it (see the handoff). It reads `git status --porcelain=v1 -z --untracked-files=all` and parses the NUL-separated records. For an `R` or `C` record it reads both the destination and the source field, and both enter the path set. For each path it records a digest:
+  - a regular file: `shasum -a 256`;
+  - a missing path: `absent`;
+  - a symlink: `link:<readlink>`;
+  - a directory entry (a submodule or nested repository): its `git -C <p> rev-parse HEAD` plus the SHA-256 of its own `-z` status.
+  - **Capture (`reconcile.beforeWave1` step 4), bound to the pre-dispatch handoff.** It runs once, after checks 1–3, step 0a and the self-test pass, and before either Wave-1 worker is dispatched:
+    1. `mkdir -p tmp/sysmon-cpu-mem-20261227/reconcile` and `test -d` on it (idempotent after 0a), exit status recorded.
+    2. `python3 -B …/joined_tree.py capture` writes `reconcile/status-before-wave1.z` (raw status) and `reconcile/tree-before-wave1.json`: `{head, entries: {path: {xy, digest}}}`.
+    3. The script runs `git status` before it creates either file, so the baseline never lists its own snapshot. The baseline does list `joined_tree.py`, which already exists at that point.
+    4. Reconcile writes the `shasum -a 256` of `tree-before-wave1.json` and of `joined_tree.py` into its stage output, the Riela communication record outside the checkout. The check recomputes both and stops if either differs, so the baseline cannot be edited inside the tree without detection.
+  - **Check (`afterWave1` step 3: after the 29-test run, before 0b and 0c).** `joined_tree.py check` writes `reconcile/status-after-wave1.z` and `reconcile/tree-after-wave1.json`, then evaluates the rules below. It writes one line per violation, naming the rule and the path, to `reconcile/joined-tree.log`, and exits non-zero on any violation. The sets are:
+    - `B`: the baseline entries.
+    - `A`: the after entries.
+    - `now(p)`: the current digest of any path.
+    - `E`, the evidence prefixes: exactly `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/`, `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/` and `tmp/sysmon-cpu-mem-20261227/reconcile/`. These three roots are named explicitly, and nothing else under `tmp/` is exempt. The reconcile prefix covers the two snapshot pairs (`status-*-wave1.z`, `tree-*-wave1.json`), `joined_tree.py`, `joined-tree.log`, `resident_app_wave1_test.log`, `protected-before.log` and `orchestration-changes.txt`.
+    - `W`, the worker source paths: 1A's three files, 1B's four base files, and the four A-S5-1 files only when `scopeAmendment.approved == true`. The `tmp/` roots in `writePaths` are covered by `E`.
+    - `O`, the authorized orchestration changes. These are the lines of `reconcile/orchestration-changes.txt`, `path<TAB>before<TAB>after<TAB>reason`, which Reconcile appends when it edits a file after capture. The only such edit is the Q6 approval checkpoint, which may touch only `impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` (`approved: true`), `impl-plans/active/plan-sysmon-resident-settings.md` and `impl-plans/active/README-sysmon.md`. An `O` line is valid only if its path is one of these three, its `before` equals `B`'s digest (or the HEAD blob digest if the path is clean at baseline), and its `after` equals `now(p)`. Any other `O` line fails.
+  - The rules:
+    1. **Baseline preserved.** Every `p ∈ B` that is not in `W ∪ O` and not under `E` must have `now(p) == B[p].digest` and the same `xy`. This catches further edits to a file that was dirty at baseline, the deletion of a baseline untracked file (`absent`), a revert of a baseline-dirty file to HEAD (it leaves the status, but its digest changes), and status changes. The six protected files are clean at HEAD `f13bf3d`, so they are not in `B`. If one of them changes it appears in `A \ B` and fails rule 2, and rule 4 checks them again.
+    2. **No unauthorized new or removed path.** Every `p ∈ A \ B` must be in `W ∪ O` or under `E`. This catches new untracked files and tracked deletions (` D`, `D `) outside the authorized set. With rule 1, both directions of the path-set difference are checked.
+    3. **Source delta equals attribution.** For `p ∈ W`, the baseline digest is `B[p].digest`, or for a path clean at baseline the `shasum -a 256` of `git show <head>:<p>` (`absent` if the path is not in HEAD). `changed(W) = {p ∈ W : now(p) ≠ baseline digest}` must equal the union of 1A's and 1B's `edited:` lists. For each listed file, `before` must equal its baseline digest and `after` must equal `now(p)`. A source file that changed without attribution, or an attributed file that did not change, fails.
+    4. **Protected SHA-256**, unchanged and independent: the six protected files' hashes equal `reconcile/protected-before.log`.
+  - The stage passes only if `joined-tree.log` records exit 0, rules 1–4 report no violation, and the 29-test run passed. The check never writes outside `E`. Steps 0b and 0c start only after this pass.
+- Step 0a, which runs in `beforeWave1`, adds `mkdir -p .raven/sysmon-cpu-mem-20261227/reconcile` and `test -d` for it.
+- No Raven-home writer runs here.
+
+**Wave 2 `plan-sysmon-gauge-app` (delta only; revision-10/11 amendment text kept).**
+- `dependsOn` is `["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"]`. It starts after `afterWave1` passes.
+- `system_idle_bound(&c.system, demand && c.system.sampler_ok, now, idle_timeout_ms(c, v))`. This supersedes plan §4 line 91 (raw `demand`), following §5 Idle and D25.
+- **Production-entry regression (SYS-DES-S5-04).** New test `system_app_next_sampler_failure_no_busy_wake` in the already-owned `odin/gauge_app/app/system_test.odin`. It is headless and follows the `make_ctx`/`free_ctx` + `app_next(ra.View{phase = .Live, attempt = 7}, c)` fixture in `intent_test.odin:99–118`.
+  - Arrange:
+    - `c.system.mask = SYSTEM_DEFAULT_MASK`, so the CPU row is enabled and raw demand is true;
+    - `c.system.sampler_ok = false`;
+    - `c.system.next_due_ns = 0` and `seq = 0`;
+    - a base idle of 1000 ms, asserted as the precondition `idle_timeout_ms(c, v) == 1000`. If `make_ctx` gives a different base, the test clears only its own `Ctx` fields (`state.deadline_secs = 0`, no cached limits) and records that.
+  - Act: `out := app_next(v, c)`, the production call site.
+  - Assert:
+    - `out.idle_timeout_ms == 1000`, so there is no 16 ms wake;
+    - `out.system == nil`, so no frame is published;
+    - `c.system.next_due_ns == 0` and `c.system.seq == 0`, so no sample ran;
+    - `out.system_mask == SYSTEM_DEFAULT_MASK`.
+
+  With the legacy raw-demand wiring (plan §4 line 91), the idle value is 16 and the test fails. The helper-level `system_idle_bound` cases stay. No native window, no new file, and no ownership change. The test runs in the unchanged command 2 (`gauge_app_test.log`).
+- **Command 6 (SYS-DES-S5-03).** `L/design-check.sh` is the §12 script with `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`, plus the four §20.1 `turn-*` lines and the four `s5-*` lines below, before `cat`. That gives 6 + 4 + 4 = 14 status lines. Expect:
+  - `sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh` → exit 0;
+  - `grep -c 'exit=0' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check/sysmon-status.txt` → `14`;
+  - `sysmon-test.log` → 10 passing, `sysmon-turn-test.log` → 5 passing, `sysmon-s5-test.log` → 5 passing;
+  - `sysmon-run.log`, `sysmon-turn-run.log` and `sysmon-s5-run.log` → no violation;
+  - `sysmon-lean.log`, `sysmon-turn-lean.log` and `sysmon-s5-lean.log` → no errors.
+
+  This supersedes the session-4 "→ 10" status count.
+- `writePaths`, preferences in `system.odin` (D22), the sampler, cadence, host wiring, gates 1–5 and 7–11 and the AppKit defines are unchanged.
+
+**Step 4 handoff (before dispatch).**
+- New plan files `plan-sysmon-resident-runtime.md` and `plan-sysmon-resident-settings.md` carry the text above.
+- `plan-sysmon-resident-app.md` gains a "Superseded (session 5, revision 12)" amendment: do not dispatch, archive only.
+- `plan-sysmon-gauge-app.md` gains the wave-2 delta.
+- `README-sysmon.md`: the plan table, rule 9's wave-1 row for 1A ↔ 1B, `afterWave1`, and step 0a adding the `reconcile` generated root.
+- Dispatch JSON:
+  - `session` session-5, `originalHead` = `git rev-parse HEAD` at Step 4 (currently `f13bf3df6b54025d137533706f968fbd84154b63`), `intakeHead` `8e8285f26360aa4d8c9da6fa33fc210b806ef0e8`, `designRevision` 12;
+  - `waves`, and `plans[]` holding the three active plans;
+  - `supersededPlans: ["plan-sysmon-resident-app"]` and nine `acceptedDependencies`;
+  - 1A `writePaths` exactly as above; 1B base `writePaths` plus `scopeAmendment` (A-S5-1, `approved: false`);
+  - `reconcile.beforeWave1` (capture) and `reconcile.afterWave1` as above, and `afterWave2` (revision 11 order) whose replay entry names both `turn-*` and `s5-*`;
+  - `archive` naming the 15 files and triggered after `afterWave2`.
+- `plan-sysmon-gauge-app.md` gains the command-6 count of 14 and the `app_next` regression. `README-sysmon.md` R4 and the manifest replay list `turn-*` and `s5-*`.
+- **Progress policy carried through (SYS-DES-S5-01).**
+  - `README-sysmon.md` rule 6 now reads: "Each session-5 plan writes its progress record only to `tmp/sysmon-cpu-mem-20261227/<planId>/progress.md` (inside its log root)". The required contents are unchanged, plus the `## Attribution` block. Rule 4's "record `shasum` in your progress log" points to the same file.
+  - `plan-sysmon-resident-runtime.md` and `plan-sysmon-resident-settings.md` name `L/progress.md` as their only progress path.
+  - In `plan-sysmon-gauge-app.md` (line 16) and in its manifest entry, Step 4 removes `impl-plans/progress/plan-sysmon-gauge-app.md` from `writePaths`. It adds an amendment line saying its progress record is `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/progress.md`. Every earlier "progress log" reference in that plan means this file.
+  - README `afterWave1` gains the joined-tree check (round 4). README's step-0a/0b/0c timing lines (111 and 154) are rewritten to the session-5 Reconcile order (round 5): 0a, self-test and capture are in `beforeWave1`, before either dispatch; 0b and 0c run in `afterWave1` after the joined-tree check passes and before gauge-app; `step0c again` stays in `afterWave2`.
+- **Joined-tree script and self-test (SYS-DES-S5-05, round 4).**
+  - Step 4 writes `tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py`, with stdlib only and `subprocess` calls to `git status --porcelain=v1 -z --untracked-files=all`, `git show` and `shasum -a 256`. It takes `--root`, `--config` (W, E, the allowed `O` paths and the `edited:` sources) and `--out`.
+  - The manifest gains `reconcile.beforeWave1`, an ordered array: checks 1–3, step 0a, the self-test, the capture, and the dispatch precondition for both workers. `reconcile.afterWave1` is an ordered array: statuses and protected hashes, the 29-test run, `joined_tree.py check` (naming `tree-before-wave1.json`, `orchestration-changes.txt` and rules 1–4), `step0b`, `step0c`, then gauge-app dispatch. The tokens `step0b` and `step0c` appear only in their own elements, so check 2's index-order test is unambiguous. `reconcile.step0Timing` is rewritten: "0a in beforeWave1; 0b and 0c in afterWave1 after the joined-tree check passes; check-modes-alignment.log passing is a precondition of afterWave2; step0c again in afterWave2". `reconcile.step0c` keeps "again in `afterWave2`".
+  - Self-test, in the foreground, after step 0a and before the capture. The config takes `W` and the log roots from the real manifest (`jq -r '.plans[] | select(.wave==1) | .writePaths[]'`, with A-S5-1 included only if approved) and uses `E` and the three `O` paths above. The scratch repository creates those real relative paths. It runs in a scratch repository created with `git init` under `.raven/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest/` (gitignored, so it never appears in the checkout's status), using the same script with `--root` pointed at the scratch repository. The fixture has: a committed clean `W` file; a committed file left modified (dirty) outside `W`; an untracked file outside `W`; and a `tmp/.../reconcile/` directory. Each case captures, mutates and then checks, and the full output and exit status go to `tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest.log`:
+    - T0 (valid, prescribed order):
+      1. capture;
+      2. edit a 1A file and create a 1B file (`system_settings_test.odin`), with both `edited:` lists matching;
+      3. write reconcile snapshots, logs and the 29-test log under `E`;
+      4. check → exit 0;
+      5. only then simulate the 0b edits (`mise.toml`, `tests/settings_gesture.py`, `odin/gauge_app/check.py`, `odin/resident_app/check.py`) and a 0c log under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-core/`.
+
+      T0 records the check's exit 0 before the simulated 0b/0c writes, as the log order shows;
+    - T1: T0, plus a further edit to the baseline-dirty file → non-zero (rule 1);
+    - T2: T0, plus deletion of the baseline untracked file → non-zero (rule 1);
+    - T3: T0, plus a new file outside `W ∪ E` → non-zero (rule 2);
+    - T4: T0, plus `git checkout --` of the baseline-dirty file (a revert to HEAD) → non-zero (rule 1);
+    - T5: T0, with the second `W` file left out of `edited:` → non-zero (rule 3);
+    - T6: T0, plus an `O` line for a path outside the three allowed files → non-zero;
+    - T7 (order guard): T0 steps 1–3, then the simulated 0b/0c writes, then check → non-zero (rule 2). This shows why the check must precede 0b and 0c;
+    - T8 (missing capture): check with no `tree-before-wave1.json` → non-zero. The dispatch precondition `test -s …/tree-before-wave1.json` also fails, so neither worker is dispatched.
+
+    Completion: T0 exits 0, and T1–T8 each exit non-zero with the expected rule or reason in the log.
+- Completion check for this part, with exit status recorded: `rg -n 'impl-plans/progress' impl-plans/active/README-sysmon.md impl-plans/active/plan-sysmon-resident-runtime.md impl-plans/active/plan-sysmon-resident-settings.md impl-plans/active/plan-sysmon-gauge-app.md impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json`.
+  - Hits are allowed only in superseded pre-session-5 plan text that a later session-5 amendment overrides. There must be no hit in rule 6 or in any `writePaths`. Check it with `jq -e '[.plans[].writePaths[] | select(startswith("impl-plans/progress"))] | length == 0' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` → `true`.
+- Completion check: three commands on the **same** session-5 manifest, each with its exit status recorded. These replace the revision-11 predicate of §20.1, which encodes the session-4 topology and must not be evaluated in session 5.
+  1. `python3 -B -m json.tool impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` → exit 0.
+  2. Structure and scope:
+     ```sh
+     jq -e '([.plans[].planId] == ["plan-sysmon-resident-runtime","plan-sysmon-resident-settings","plan-sysmon-gauge-app"]) and (.waves == [{wave:1,plans:["plan-sysmon-resident-runtime","plan-sysmon-resident-settings"]},{wave:2,plans:["plan-sysmon-gauge-app"]}]) and ((.plans[] | select(.planId=="plan-sysmon-gauge-app") | .dependsOn) == ["plan-sysmon-resident-runtime","plan-sysmon-resident-settings"]) and ((.acceptedDependencies | length) == 9) and (.supersededPlans == ["plan-sysmon-resident-app"]) and ((.plans[] | select(.planId=="plan-sysmon-resident-runtime") | .writePaths | sort) == (["odin/resident_app/system.odin","odin/resident_app/app.odin","odin/resident_app/system_test.odin","tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime"] | sort)) and ((.plans[] | select(.planId=="plan-sysmon-resident-settings") | .scopeAmendment.paths | sort) == (["odin/resident_app/settings.odin","odin/resident_app/types.odin","odin/resident_app/settings_test.odin","odin/resident_app/usage_keyboard_test.odin"] | sort)) and ((.plans[] | select(.planId=="plan-sysmon-resident-settings")) as $p | ($p.writePaths | sort) == ((["odin/resident_app/usage.odin","odin/resident_app/settings_layout.odin","odin/resident_app/system_ids_test.odin","odin/resident_app/system_settings_test.odin","tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings"] + (if $p.scopeAmendment.approved == true then $p.scopeAmendment.paths else [] end)) | sort)) and ([.plans[] | select(.wave==1) | .writePaths[]] | group_by(.) | all(length == 1)) and (.reconcile.afterWave1 | join(" ") | (contains("Finished 29 tests") and contains("joined_tree.py check") and contains("tree-before-wave1.json") and contains("orchestration-changes.txt"))) and (.reconcile.beforeWave1 | join(" ") | (contains("mkdir -p tmp/sysmon-cpu-mem-20261227/reconcile") and contains("joined_tree.py capture") and contains("step0a") and contains("self-test") and contains("test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json"))) and (.reconcile.afterWave1 | (map(test("joined_tree.py check")) | index(true)) as $j | (map(test("step0b")) | index(true)) as $b | (map(test("step0c")) | index(true)) as $c | ($j != null and $b != null and $c != null and $j < $b and $b < $c)) and (.reconcile.step0Timing | contains("after the joined-tree check"))' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json
+     ```
+     → `true`.
+  3. Final gates and archive:
+     ```sh
+     jq -e '(.reconcile | has("afterWave3") | not) and (.reconcile.afterWave2 | join(" ") | (contains("mise run verify:gauge-app") and contains("mise run verify:resident-app") and contains("mise run verify:dashboard-panels") and contains("mise run verify:sys-metrics") and contains("mise run verify:safety") and contains("mise run verify:check-modes") and contains("deps.py: resident_app, gauge_app") and contains("step0c again") and contains("turn-*") and contains("s5-*") and contains("mise run test") and contains("protected SHA-256") and (contains("verify:tray-host") | not))) and (.reconcile.archive | contains("afterWave2")) and (.reconcile.archive | contains("15")) and (.reconcile.step0c | contains("afterWave2")) and (.reconcile.step0Timing | contains("afterWave2"))' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json
+     ```
+     → `true`.
+- Common dispatch gate for 1A and 1B: checks 1–3 → `true`, step 0a exit 0, the self-test completion above, and `test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json` → exit 0, with the capture hashes in the Riela stage output.
+- Additional gate for 1B only: `jq -e '.plans[] | select(.planId=="plan-sysmon-resident-settings") | .scopeAmendment.approved == true' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` → `true`. Until then 1B is not dispatched. 1A needs the common gate only, never Q6.
+
+**Archive and commit (Step 8).**
+- Move these 15 files with `git mv` to `impl-plans/completed/`:
+  - the 13 plan files: the nine committed plans, `plan-sysmon-resident-app` (superseded), `plan-sysmon-resident-runtime`, `plan-sysmon-resident-settings` and `plan-sysmon-gauge-app`;
+  - `README-sysmon.md`;
+  - `sysmon-cpu-mem-20261227-dispatch.json`.
+- Completion checks:
+  - `ls impl-plans/active | grep -cE '^(plan-sysmon-|plan-menubar-remaining-rate|README-sysmon|sysmon-cpu-mem-20261227-dispatch)'` prints `0`;
+  - the same `grep -cE` over `impl-plans/completed` prints `15`.
+- One local commit on `main`, with no push, merge or base integration. This replaces the §20 commit list, including its "progress logs" item. Stage paths explicitly:
+  - each plan's source and test files from `writePaths`, excluding the `tmp/` log roots (1B's A-S5-1 files only if the amendment was approved). No `impl-plans/progress/` file exists or is staged, and the three `L/progress.md` records stay uncommitted under `tmp/`;
+  - the step-0b edits;
+  - the 15 renames;
+  - this design and `design-docs/user-qa/system-monitor-defaults.md`.
+- `git diff --cached --name-only` lists none of the six protected files, `tmp/` or `.raven/`, and their SHA-256 values equal `reconcile/protected-before.log`. Progress records stay in `tmp/` and are not committed.
+
+**Acceptance invariant (revision 12).** `session5Safe` in `.riela/design-check/session5.qnt` (gitignored scratch):
+- `noBusyWake`: `!samplerOk ⇒ idle == ms`.
+- `idleBounded`: `idle ≤ ms`, and under effective demand with `ms ≥ 16`, `idle ≥ 16`.
+- `cadenceKept`: under effective demand with `nextDue − now ≥ 16`, `idle ≤ nextDue − now`.
+- `labelsFit`: `labelCount(h) ≤ 72`.
+- `rowsHideBottomUp`: `memVis ⇒ cpuVis`.
+- `tabOrder`: after Show/Hide all, Tab visits the visible system IDs in ascending order, then Back.
+- `helpBelowRows`: the help label never overlaps a visible system row.
+
+Model:
+- Initial state: `initWith(h0, ok)` with `h0 ∈ {320, 400, 560, 670, 671, 720, 737, 738, 900}`, `ok` nondeterministic, `now = nextDue = 0` and idle 1000.
+- Transitions:
+  - `turnWith(dt, dem, ms)` is one `app_next`: effective demand, then a sample when due, then the idle bound. `dt ∈ {0, 5, 300, 995, 1000, 2500, 60000}` ms and `ms ∈ {0, 5, 16, 500, 1000}`.
+  - `resize(h1)` changes the window height.
+- Failure cases: a failed sampler, the rejected raw-demand variant (`idleBug`), the minimum window, the row-hiding boundaries 670/671 and 737/738, and the old 64-label cap.
+- Directed tests (5): `samplerFailNoBusyWakeTest` (non-vacuity: `idleBug == 16`), `samplerOkCadenceTest`, `settings960x720Test`, `settings300x320Test`, `tallWindowOverflowsOldCapTest` (non-vacuity: 66 > 64).
+
+`.riela/design-check/Session5.lean` (core Lean 4, no imports, `sorry`, `admit` or axioms) proves `no_busy_wake`, `idle_le_ms`, `wakes_by_deadline`, `raw_demand_busy_wakes`, `ok_cadence`, `b2n_le`, `labels_fit`, `mem_implies_cpu`, `at_960x720`, `at_300x320` and `old_cap_overflows`, plus `#print axioms`.
+
+The reviewed `safe` (§12, `correctionSafe`/`gateTest` for 1A's guard) and `turnSafe` (§20.1) are reused unchanged.
+
+Replay: append these lines to the §12 script before `cat`, using the same `check` helper. They run in gauge-app command 6 and in `afterWave2`.
+```sh
+check s5-typecheck quint typecheck "$dir/session5.qnt"
+check s5-test      quint test --backend rust --match 'Test$' "$dir/session5.qnt"
+check s5-run       quint run --backend rust --invariant=session5Safe --max-samples 500 --max-steps 30 --seed=0x5335 --verbosity 1 "$dir/session5.qnt"
+check s5-lean      lean "$dir/Session5.lean"
+```
+Acceptance:
+- every `s5-*` line reads `exit=0`;
+- `sysmon-s5-test.log` lists 5 passing tests;
+- `sysmon-s5-run.log` reports no violation at seed `0x5335`, 500 samples and 30 steps;
+- `sysmon-s5-lean.log` has no errors, and its axioms are limited to `propext`, `Quot.sound` (and `Classical.choice` if it appears).
+
+**Evidence (revision 12, Step 2 author run).**
+- `quint --version`, `lean --version` and `mise exec -- quint --version` each returned "This command requires approval" in this sandbox, with no exit code and no log. The new sources are therefore **unverified (blocked), not passed**.
+- A hand evaluation of every directed test matches its `.expect`. Example at 960×720: pitch 42, rows 631/673, Memory bottom 714, 714 + 24 > 720, labels 57 + 4 + 4 = 65.
+- Acceptance needs the four `s5-*` commands to exit 0 in the Step 3 rerun, gauge-app command 6 or `afterWave2`.
+
+**Evidence (Step 3 reviewer run, comm-000201; Quint 0.35.0, Lean 4.36.0).** This is the exit-1 baseline.
+- Sources:
+  - `session5.qnt`, unchanged since that run;
+  - `Session5.lean`, which that run checked at its revision-12 first version.
+- Results:
+  - `quint typecheck .riela/design-check/session5.qnt` → exit 0 (transcript `9ccc9d`).
+  - `quint test --backend rust --match 'Test$' .riela/design-check/session5.qnt` → exit 0, 5 passing (`24106f`).
+  - `quint run --backend rust --invariant=session5Safe --max-samples 500 --max-steps 30 --seed=0x5335 --verbosity 1 .riela/design-check/session5.qnt` → exit 0, no violation (`173f26`).
+  - `lean .riela/design-check/Session5.lean` → **exit 1** at line 69 (`mem_implies_cpu`: "No usable constraints found"; its axiom report includes `sorryAx`) (`456023`).
+  - Same run, reused sources: the `system_turn.qnt` typecheck, test (5 passing) and run (`turnSafe`, seed `0x5354`, no violation) each exited 0; `lean SystemTurn.lean` exited 0 with 8 theorems.
+- That run created no log files; the transcripts are identified by chunk ID.
+
+**Revision-12 round-2 change (SYS-DES-S5-02).** `mem_implies_cpu` keeps its statement. The proof no longer uses `simp` and works in three steps:
+1. `of_decide_eq_true hm` turns the Boolean hypothesis into `rowTop h 14 + pitchOf h - 2 ≤ h`.
+2. After `unfold rowTop`, `omega` derives `rowTop h 13 + pitchOf h - 2 ≤ h` from the same pitch.
+3. `decide_eq_true` closes the Boolean goal.
+
+No other theorem, definition, model line or replay command changed, and the file has no `sorry`, `admit` or axiom.
+
+**Round-2 Step 2 status.** `quint --version` and `lean --version` again returned "This command requires approval", with no exit code. The revised `Session5.lean` is therefore **unverified (blocked), not passed**.
+
+Required current-source replay, from the repository root with the §12 `check` helper and `out=.raven/design-check`:
+- `sysmon-s5-typecheck.log`, `sysmon-s5-test.log`, `sysmon-s5-run.log` and `sysmon-s5-lean.log` must exist, and `sysmon-status.txt` must show four `s5-* exit=0` lines;
+- the test log shows 5 passing, and the run log shows no violation at seed `0x5335`, 500 samples and 30 steps;
+- the Lean log shows no errors and 11 `#print axioms` reports, none of which contains `sorryAx`.
+
+This runs in the Step 3 rerun, in gauge-app command 6 and in `afterWave2`. The exit-1 baseline above stays recorded.
+
+| Intake item | Resolution |
+|---|---|
+| Split resident-app into 2 parallel plans whose files never overlap | 1A/1B above (D23). Overlap and exact-scope checks are in Step 4 check 2 |
+| 1A scope (`system.odin`, `app.odin`, `system_test.odin`) | Exactly these 3 files plus the authorized `L`/`G` roots. `tray.odin` is not needed (§8.3 wrapper), and no package docs or `impl-plans/progress` path is written |
+| 1B scope (4 files) | Base `writePaths` are exactly these 4 plus the roots. The 4 extra files are amendment A-S5-1, pending explicit user approval (Q6). 1B does not dispatch until approval is given (D24) |
+| `system_ids_test.odin` tags | `#+test` line 1, `#+build darwin` line 2 (check.py rule) |
+| Wave 2 sampler, cadence, prefs and host; no busy wake | Gauge-app delta above; §5 Idle; D25; `noBusyWake`; `system_app_next_sampler_failure_no_busy_wake` through production `app_next`; command 6 = 14 statuses |
+| `odin check` and focused `-o:none` runs with logs and binaries roots | Gates above; §10 unchanged |
+| Archive all completed plans at Step 8; one local commit | 15-file archive and commit above |
+
+**Revision 12, round 2 (Step 3 review comm-000201).**
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-S5-01 (high) | Wave-1 `writePaths` are exactly the input lists plus the authorized roots. Package docs and `impl-plans/progress` are removed, and progress goes to `L/progress.md`. The four extra Settings files are amendment A-S5-1, with `approved: false` until the user approves Q6, and 1B dispatch is gated by `jq -e … .scopeAmendment.approved == true`. The 8, 21 and 29-test gates and the protected checks stay. D24 and Q6 are rewritten (no default) |
+| SYS-DES-S5-02 (mid) | `mem_implies_cpu` is proved through Nat bounds (`of_decide_eq_true` → `omega` → `decide_eq_true`) with the statement unchanged. The reviewer's exit-1 baseline and Quint passes are recorded. The current-source Lean replay is pending, because the author sandbox needs approval |
+| SYS-DES-S5-03 (mid) | The revision-11 predicate is not used in session 5. Step 4 checks 2 (structure and scope) and 3 (final gates with `turn-*` and `s5-*`, archive, `step0c`, `step0Timing` after `afterWave2`) both run on the same manifest. Gauge-app command 6 now expects 14 statuses and 10/5/5 passing tests |
+| SYS-DES-S5-04 (mid) | The headless `system_app_next_sampler_failure_no_busy_wake` test runs through production `app_next` in the owned `system_test.odin`: idle 1000, no frame, deadline and seq unchanged. It fails under raw-demand wiring |
+
+**Revision 12, round 3 (Step 3 review comm-000203).** Step 3 verified S5-02, S5-03 and S5-04 as resolved: `lean Session5.lean` exit 0 with 11 reports (transcript `273a9b`); `session5.qnt` typecheck 0, test 0 (5 passing), run 0 with no violation (`6cfb72`, `8334ab`, `bbe6b4`).
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-S5-01 (mid, remaining part) | One progress policy for 1A, 1B and gauge-app: `tmp/sysmon-cpu-mem-20261227/<planId>/progress.md`, with rule-6 contents kept. Step 4 rewrites README rule 6 (and rule 4's pointer), names `L/progress.md` in both Wave-1 plans, and removes `impl-plans/progress/plan-sysmon-gauge-app.md` from the gauge-app plan and manifest `writePaths`, with an `rg` and `jq` completion check. Step-8 staging excludes progress records |
+| SYS-DES-S5-05 (mid) | The checkout-wide per-worker `git diff` gate is removed. Workers attribute their own edits (`edited:` list with before/after hashes, new files included). Serial `afterWave1` compares `git status --porcelain=v1 --untracked-files=all` against the recorded pre-wave baseline and checks that every new path is in the union of the authorized Wave-1 paths and log roots, so tracked and untracked files are both covered. The protected SHA-256 check stays separate |
+
+**Revision 12, round 4 (Step 3 review comm-000205).** Step 3 verified S5-01 through S5-04 and the S5-05 attribution as resolved, and confirmed baseline HEAD `f13bf3d`. Q6 is still pending.
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-S5-05 (mid, joined-tree gate) | The line-diff gate is replaced by `joined_tree.py`. The capture (`reconcile.beforeWave1`) is bound to the pre-dispatch handoff: it runs after checks 1–3 and the self-test, immediately before the first Wave-1 dispatch, and after `mkdir -p`/`test -d` of the reconcile root. It records `-z` status plus a per-path digest. Its own snapshot and script hashes go to the Riela stage output. The check exempts only three named evidence roots (the two worker log roots and the reconcile root, which holds both snapshot pairs), with no global `tmp/` exemption. Rule 1 keeps every baseline path's digest and status (content edits, removals and reverts). Rule 2 rejects any after-only path outside `W ∪ O ∪ E` (additions and tracked deletions). Rule 3 makes the `W` content delta equal the union of the `edited:` lists. Rule 4 is the independent protected SHA-256 check. Authorized orchestration edits (the Q6 approval checkpoint, three named files) are listed with before/after hashes in `orchestration-changes.txt`. Step 4 self-tests T0 (pass) and T1–T6 (fail) in a gitignored scratch repository and adds `beforeWave1`/`afterWave1` terms to check 2. `writePaths`, attribution, the Q6 gate, the 29-test gate and the protected hashes are unchanged |
+
+**Revision 12, round 5 (Step 3 review comm-000207).** Step 3 verified that the gate accounts for its own snapshots and detects changes to baseline-dirty files. Q6 is still pending.
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-S5-05 (mid, sequencing) | There is now one "Session-5 Reconcile order". `beforeWave1` runs checks 1–3 → step 0a (roots, `protected-before.log`) → self-test → capture. Both workers need `test -s …/tree-before-wave1.json` and a passing self-test. Q6 applies only to 1B, and the "1A on checks 1–3 alone" clause is replaced. `afterWave1` runs statuses/protected → 29-test run → joined-tree check (exit 0) → step 0b → step 0c → gauge-app dispatch, so 0b edits and 0c logs never enter the comparison and need no new exemption. The README timing lines 111/154 and manifest `beforeWave1`, `afterWave1` and `step0Timing` are rewritten. Check 2 asserts the presence and the index order `joined_tree.py check` < `step0b` < `step0c`; the jq expression returned `true` on an ordered sample and `false` on a reordered one. The self-test T0 follows the prescribed order using the real manifest scope (check exit 0 before simulated 0b/0c writes). T7 (check after 0b/0c → fail) and T8 (missing capture → fail, blocks both dispatches) are added, and T1–T6 are kept. The 0b/0c obligations, `step0c again` in `afterWave2`, attribution, protected hashes, the 29-test gate and Q6 are unchanged |
+
+

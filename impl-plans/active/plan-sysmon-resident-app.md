@@ -306,3 +306,11 @@ Source: design revision 11 (§8.3 "Visibility", §20, §20.1), accepted by Step 
   - 10. `grep -n "^settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool" odin/resident_app/settings_layout.odin` → exactly 1 line (signature unchanged).
   - 11. `grep -n "settings_chrome(a,width,height" odin/resident_app/dashboard.odin` → line 359 unchanged, and the protected SHA-256 values are unchanged.
 - **Done criteria additions.** Commands 0–11 meet their expectations. The diff of `settings_layout.odin` touches only `settings_chrome`, and the progress log quotes the added loop. Nothing outside `writePaths` changed, and nothing is staged.
+
+## Superseded (session 5, revision 12)
+
+- **Do not dispatch. Archive only.** Design revision 12 §21 (D23, accepted by Step 3 comm-000209) splits this plan, which was never implemented, into two parallel Wave-1 plans with disjoint files:
+  - `plan-sysmon-resident-runtime` (1A): `system.odin`, `app.odin`, `system_test.odin`;
+  - `plan-sysmon-resident-settings` (1B): `usage.odin`, `settings_layout.odin`, `system_ids_test.odin`, `system_settings_test.odin`, plus amendment A-S5-1 pending user-QA Q6.
+- This plan appears in the manifest only as `supersededPlans`. Its `writePaths`, gates and the 27-name list are void. `tray.odin`, `check.py`, `design.md`, `tests.md`, `settings_visual_test.odin`, `settings_geometry_replay_test.odin` and `impl-plans/progress/` are not edited in session 5 (design §21 "No change is needed").
+- Step 8 moves this file to `impl-plans/completed/` with the other 15 files.

@@ -1,19 +1,20 @@
 {
   "taskId": "sysmon-cpu-mem-20261227",
-  "session": "opus-terra-design-and-implement-review-loop-session-4",
+  "session": "opus-terra-design-and-implement-review-loop-session-5",
   "workflowMode": "issue-resolution",
   "implementationBranch": "main",
   "baseBranch": "main",
   "remote": "origin",
   "gitPush": false,
-  "originalHead": "820c9c04354f84fa4b51d46212733e6964de74b1",
+  "originalHead": "f13bf3df6b54025d137533706f968fbd84154b63",
+  "intakeHead": "8e8285f26360aa4d8c9da6fa33fc210b806ef0e8",
   "evidenceRoot": "tmp/sysmon-cpu-mem-20261227",
   "designDocPaths": [
     "design-docs/specs/design-system-monitor.md",
     "design-docs/user-qa/system-monitor-defaults.md",
     "impl-plans/active/README-sysmon.md"
   ],
-  "designRevision": "11 (accepted by Step 3 comm-000173)",
+  "designRevision": "12 (accepted by Step 3 comm-000209)",
   "outputRoots": {
     "generated": ".raven/sysmon-cpu-mem-20261227/<planId>",
     "logs": "tmp/sysmon-cpu-mem-20261227/<planId>",
@@ -22,15 +23,18 @@
     "generatedRootFallback": "tmp/sysmon-cpu-mem-20261227/<planId>/bin. Used only if mkdir -p G exits nonzero. The worker substitutes it for G in every -out:, deps-* and fixture path of its plan, records 'generated-root-fallback: <exit status>' in its progress log, and continues. It lies inside the plan's declared artifact root L. Reconcile reruns that plan's gates with the real G.",
     "resolveCommand": "python3 -B -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' \".raven/sysmon-cpu-mem-20261227/<planId>\"",
     "resolvedRavenAtAuthoring": "/Users/taco/.builds/raven/ai-usage-gauge-dc18e8fd4da8c987",
-    "note": "Binaries, closure exports, ITF traces and generated fixtures go only to the generated root (external, through the .raven symlink; declared as externalGeneratedRoot, never in writePaths/artifactRoots); logs go only to the log root (the only artifactRoot). Reconcile step 0a creates the archive-only roots; each worker creates its own roots. No target/ directory exists or is used."
+    "note": "Binaries, closure exports, ITF traces and generated fixtures go only to the generated root (external, through the .raven symlink; declared as externalGeneratedRoot, never in writePaths/artifactRoots); logs and session-5 progress records go only to the log root (the only artifactRoot). The wave-0 baseline plan runs step 0a (archive-only roots and the reconcile roots); each worker creates its own roots. No target/ directory exists or is used."
   },
   "reviewContext": {
-    "issueReference": "workflowInput of opus-terra-design-and-implement-review-loop-session-4: 'Complete final 2 sysmon plans (plan-sysmon-resident-app and plan-sysmon-gauge-app) and archive all completed sysmon plans'. No GitHub issue was supplied; gitPush=false.",
-    "userProblem": "Finish the realtime CPU and memory monitor by wiring resident_app (Settings CPU/Memory rows, guarded tray correction, dashboard set_system push, collapse persistence) and gauge_app/app (Darwin sampler on a 1 s demand-gated cadence, system-monitor-v1 preference, toggle routing, verify:sys-metrics), then archive all 11 sysmon plans plus README-sysmon.md and this file, and commit locally.",
+    "issueReference": "workflowInput of opus-terra-design-and-implement-review-loop-session-5: 'Finish final sysmon resident-app (split into 2 parallel plans) and gauge-app wiring, then archive all completed plans'. No GitHub issue was supplied; gitPush=false; no Codex reference.",
+    "userProblem": "Finish the realtime CPU and memory monitor. Split the never-implemented plan-sysmon-resident-app into two parallel Wave-1 plans with disjoint files: 1A runtime (system.odin, app.odin, system_test.odin) and 1B settings (usage.odin, settings_layout.odin, system_ids_test.odin, system_settings_test.odin, plus A-S5-1 after Q6 approval). Then wire gauge_app/app in wave 2 with effective demand (demand && sampler_ok) so a failed sampler never busy-wakes. Verify with odin check and focused -o:none tests, archive all completed sysmon plans and commit locally.",
     "requiredOutcomes": [
-      "resident_app (wave 1): System_Scope, system_tray_of, system_take_input, system_panel_wanted, guarded sync_system (do_correct raised to @(private = \"package\")), scene push, collapse persistence, Settings CPU/Memory rows and geometry, #+test on system_ids_test.odin, focused AppKit-flagged run 'Finished 27 tests' (design §7, §8.3, §9.4, §10, §20.1).",
-      "gauge_app/app (wave 2, after resident-app): sampler ownership, system_turn recording demand_prev on every path, partial sampler errors keep Raw per-source flags, system-monitor-v1, apply_system routing, the idle bound, and the verify:sys-metrics task (design §5, §6, §7, §20.1).",
-      "Final Reconcile (afterWave2): step 0b precondition, aggregates, deps.py resident_app/gauge_app, all nine acceptedDependencies rechecks, the design-check replay (§12 + rem/cov/seg/turn), mise run test with full-suite recovery, unchanged protected hashes. Then Step 8 archives the 11 plans, README-sysmon.md and this file."
+      "Wave 0 plan-sysmon-wave1-baseline: Step 4 checks 1-3, step 0a, joined-tree self-test T0-T10 PASS, capture tree-before-wave1.json; both capture SHA-256 values in the worker's final report (design §21 beforeWave1).",
+      "Wave 1A plan-sysmon-resident-runtime: System_Scope, system_tray_of, system_take_input, system_panel_wanted, guarded sync_system, the system_tray_input wrapper (tray.odin untouched), do_correct @(private = \"package\"), focused run 'Finished 8 tests' (design §8.3, §9.4, §21).",
+      "Wave 1B plan-sysmon-resident-settings: only after Q6 approval of A-S5-1. Settings CPU/Memory rows (geometry, hit, Tab, painting, labels and help anchor, PANEL_MAX_LABELS 72), #+test first in system_ids_test.odin, focused run 'Finished 21 tests'. Otherwise blocked-awaiting-scope-approval with no edit (design §7, §21, D24).",
+      "afterWave1 in order: worker statuses and protected hashes, combined 'Finished 29 tests', joined-tree check exit 0, step0b, step0c, then gauge-app dispatch.",
+      "Wave 2 plan-sysmon-gauge-app: effective demand to system_turn and system_idle_bound, the system_app_next_sampler_failure_no_busy_wake regression, design-check 14 statuses with 10/5/5 tests (design §5, D25, §21).",
+      "Final Reconcile (afterWave2): aggregates, deps.py resident_app/gauge_app, all nine rechecks, the design-check replay (§12 + rem/cov/seg/turn/s5), mise run test with recovery, unchanged protected hashes. Then Step 8 archives 16 files and makes one local commit."
     ],
     "nonGoals": [
       "Per-process lists, network, disk, GPU, temperature, non-darwin samplers, persisted history.",
@@ -45,9 +49,9 @@
       "Every odin test uses -o:none (never -o:speed) and an -out: under the plan's generated root; ODIN_CHECK_RELEASE and GAUGE_G2 stay unset; modes come from scripts/check_modes.py.",
       "Every odin test odin/gauge_app/app passes -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1. Every odin test odin/resident_app also passes a literal focused -define:ODIN_TEST_NAMES list, never dashboard_surface_live, and never SURFACE_* or GAUGE_*_FIXTURE.",
       "Prefer odin check over odin build. odin build is only for rule-10 obj closures and shipped binaries.",
-      "Workers never run build:port-raven, .raven/raven, deps.py, mise run verify:*, package check.py drivers or tests/test_resident_mirror.py; Reconcile runs them serially.",
-      "Workers record SHA-256 before and after each edit, edit only their writePaths and progress log, and never run git commit/stash/checkout/reset/worktree/branch.",
-      "Session 4 is serial: plan-sysmon-gauge-app (wave 2) starts only after plan-sysmon-resident-app (wave 1) has passed its gates. A resident_app diagnostic seen by gauge-app goes back to resident-app for serial repair; there is no same-wave sibling and no blocked-by-sibling record.",
+      "Workers never run build:port-raven, .raven/raven, deps.py, mise run verify:*, package check.py drivers or tests/test_resident_mirror.py; Reconcile runs them serially. Only the wave-0 baseline plan runs mise run builds:prepare (step 0a), alone.",
+      "Workers record SHA-256 before and after each edit, edit only their writePaths, write progress only to tmp/sysmon-cpu-mem-20261227/<planId>/progress.md (1A/1B with an Attribution block), and never run git commit/add/stash/checkout/reset/worktree/branch on the checkout.",
+      "Session 5: wave 0 baseline, then 1A and 1B in parallel on disjoint files of the same package (README rule 9 both directions), then gauge-app after both and afterWave1. 1B edits nothing unless scopeAmendment.approved == true.",
       "All commands run in the foreground; no detached processes."
     ],
     "designDecisionsAndRationale": [
@@ -59,7 +63,9 @@
       {"decision": "D20: memory bar prefix-clamped partition with one shared edge helper.", "rationale": "SYS-DES-14 (revision 6)."},
       {"decision": "Amendment 2026-12-27 round 1 (blocked-wave-scope-or-contract, comm-000128): each worker creates its own L and G (fallback G' = L/bin); steps 0a/0b/0c run in the first serial post-wave Reconcile stage; gauge-app mode audit command 9 is relative.", "rationale": "Accepted by Step 5 comm-000132; unchanged in session 4."},
       {"decision": "Session 4 (design revisions 9-11, accepted comm-000173): D21 serial order resident-app (wave 1) then gauge-app (wave 2, dependsOn plan-sysmon-resident-app); D22 13-file archive after the afterWave2 Reconcile; §5 demand_prev recorded on every turn path and partial Sample_Error keeps Raw per-source flags; §8.3 do_correct package visibility; turn-level design check system_turn.qnt (turnSafe) + SystemTurn.lean; the four session-3 plans move to acceptedDependencies.", "rationale": "odin/gauge_app/app/main.odin:22 imports resident_app. Step 3 findings SYS-DES-S4-01..S4-05 resolved; reviewer runs: turn typecheck 0, test 5 passed, run seed 0x5354 no violation, lean 0; §12 safe replay passed (comm-000169)."},
-      {"decision": "Amendment 2026-12-27 round 1 (session 4, blocked-wave-scope-or-contract): add odin/resident_app/settings_layout.odin to plan-sysmon-resident-app writePaths so settings_chrome can paint the six system control backgrounds (SYSTEM_CPU_MENU..SYSTEM_MEM_VALUE) after the existing 2..USAGE_BUDGET_PERCENT loop, skipping zero-size hidden rows; settings_chrome signature unchanged; protected odin/resident_app/dashboard.odin (sole caller, :359) stays out of writePaths.", "rationale": "Blocked plan: plan-sysmon-resident-app (evidence tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/render-scope.log). Resolved gap: the Settings CPU/Memory drawing acceptance criterion (design §7) had no authorized edit path. Plan IDs, waves, dependsOn, 9 acceptedDependencies and plan-sysmon-gauge-app unchanged; no writePaths overlap; accepted by Step 5 comm-000185 (previous checkpoint 2409c0c)."}
+      {"decision": "Amendment 2026-12-27 round 1 (session 4, blocked-wave-scope-or-contract): add odin/resident_app/settings_layout.odin to plan-sysmon-resident-app writePaths so settings_chrome can paint the six system control backgrounds (SYSTEM_CPU_MENU..SYSTEM_MEM_VALUE) after the existing 2..USAGE_BUDGET_PERCENT loop, skipping zero-size hidden rows; settings_chrome signature unchanged; protected odin/resident_app/dashboard.odin (sole caller, :359) stays out of writePaths.", "rationale": "Blocked plan: plan-sysmon-resident-app (evidence tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/render-scope.log). Resolved gap: the Settings CPU/Memory drawing acceptance criterion (design §7) had no authorized edit path. Plan IDs, waves, dependsOn, 9 acceptedDependencies and plan-sysmon-gauge-app unchanged; no writePaths overlap; accepted by Step 5 comm-000185 (previous checkpoint 2409c0c)."},
+      {"decision": "Session 5 (design revision 12, accepted comm-000209): D23 splits resident-app into 1A/1B (wave 1, disjoint) and gauge-app wave 2 depends on both. D24: exact writePaths, with A-S5-1 (settings.odin, types.odin, settings_test.odin, usage_keyboard_test.odin) gated by Q6. D25: effective demand at the app_next idle bound. Progress records live in log roots. Joined-tree audit with ordered beforeWave1/afterWave1. plan-sysmon-resident-app is superseded.", "rationale": "The intake requires one-turn parallel plans with exact file lists. Settings labels exceed the 64 cap at 960x720 (65) and at h>=738 (66). A failed sampler with raw demand clamps idle to 16 ms (session5.qnt noBusyWake)."},
+      {"decision": "Plan-level clarifications (Step 4, for Step 5 acceptance): wave-0 plan-sysmon-wave1-baseline executes beforeWave1, so the archive becomes 16 files. joined_tree.py exempts exactly the Riela orchestrator roots tmp/riela-fanout/ and tmp/opus-terra-waves/opus-terra-design-and-implement-review-loop-session-5/. Workflow checkpoint commits of unchanged design-docs/ or impl-plans/active/ files pass rule 1 only when the HEAD blob digest equals the baseline digest.", "rationale": "No pre-wave Reconcile exists (session-3 round 1). The Step 4 sandbox cannot run git status or python3 (approval required). The orchestrator writes tmp/riela-fanout and tmp/opus-terra-waves inside the checkout during every wave, and tmp/ is not gitignored. The checkpoint commit happens between Step 4 and dispatch."}
     ],
     "intentionalTradeoffs": [
       "The first frame after demand resumes shows CPU absent (baseline) while memory is present (D10).",
@@ -87,6 +93,10 @@
       "design-docs/specs/design-system-monitor.md",
       "design-docs/user-qa/system-monitor-defaults.md",
       "impl-plans/active/README-sysmon.md",
+      "impl-plans/active/plan-sysmon-wave1-baseline.md",
+      "impl-plans/active/plan-sysmon-resident-runtime.md",
+      "impl-plans/active/plan-sysmon-resident-settings.md",
+      "tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py",
       "impl-plans/active/plan-sysmon-resident-app.md",
       "impl-plans/active/plan-sysmon-gauge-app.md",
       "impl-plans/active/plan-sysmon-tray-model.md",
@@ -242,78 +252,159 @@
       "expect": "exit 0 each; tray_host 16/16 host and 14/14 portable as recorded at HEAD 820c9c0; logs tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/<step>.log"
     }
   ],
+  "supersededPlans": ["plan-sysmon-resident-app"],
   "waves": [
-    {"wave": 1, "plans": ["plan-sysmon-resident-app"]},
+    {"wave": 0, "plans": ["plan-sysmon-wave1-baseline"]},
+    {"wave": 1, "plans": ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"]},
     {"wave": 2, "plans": ["plan-sysmon-gauge-app"]}
   ],
   "plans": [
     {
-      "planId": "plan-sysmon-resident-app",
-      "planPath": "impl-plans/active/plan-sysmon-resident-app.md",
-      "wave": 1,
+      "planId": "plan-sysmon-wave1-baseline",
+      "planPath": "impl-plans/active/plan-sysmon-wave1-baseline.md",
+      "wave": 0,
       "dependsOn": [],
       "writePaths": [
-        "odin/resident_app/system.odin",
-        "odin/resident_app/system_test.odin",
-        "odin/resident_app/system_settings_test.odin",
-        "odin/resident_app/app.odin",
-        "odin/resident_app/tray.odin",
-        "odin/resident_app/usage.odin",
-        "odin/resident_app/settings.odin",
-        "odin/resident_app/settings_layout.odin",
-        "odin/resident_app/system_ids_test.odin",
-        "odin/resident_app/settings_test.odin",
-        "odin/resident_app/usage_keyboard_test.odin",
-        "odin/resident_app/settings_visual_test.odin",
-        "odin/resident_app/settings_geometry_replay_test.odin",
-        "odin/resident_app/check.py",
-        "odin/resident_app/design.md",
-        "odin/resident_app/tests.md",
-        "impl-plans/progress/plan-sysmon-resident-app.md",
-        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app"
+        "tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py",
+        "tmp/sysmon-cpu-mem-20261227/reconcile"
       ],
       "sharedPaths": [],
       "sharedPathNotes": [
-        {"path": "odin/resident_app/app.odin", "intendedEdit": "Plan §4 hooks only (Scope.system, system_take_input in do_next, system_panel_wanted in view_of, sync_system after sync_dashboard_spinner, tray_input(sc, ...) call sites at do_update/do_correct, panel_changed system_mask) plus one attribute change above do_correct (app.odin:289) from @(private = \"file\") to @(private = \"package\") (design §8.3 Visibility, SYS-DES-S4-04). <= 20 added lines; do_correct is not exported, duplicated or modified otherwise."},
-        {"path": "odin/resident_app/system_ids_test.odin", "intendedEdit": "Insert #+test as line 2 below #+build darwin; replace the temporary usage_bounds == {} assertion with real geometry assertions, keeping the test names."},
-        {"path": "odin/resident_app/settings_layout.odin", "intendedEdit": "Checkpoint amendment 2026-12-27 (blocked-wave-scope-or-contract, session 4 round 1): in settings_chrome only, after the existing `for id in u8(2)..=u8(USAGE_BUDGET_PERCENT)` loop, paint control backgrounds for the six system IDs SYSTEM_CPU_MENU..SYSTEM_MEM_VALUE. Skip zero-width or zero-height (hidden) rows. Mirror the vendor-cell body: focus ring when p.usage_focus == id; width >= 96 → settings_box + settings_toggle_switch(w, r, system_on(p, id), true, sc, 34, 18, false); else settings_button(w, r, system_on(p, id), sc); false returns propagate. Keep the settings_chrome(a,width,height,sc) signature unchanged (the protected caller dashboard.odin:359 stays untouched). Painting of IDs 2..USAGE_BUDGET_PERCENT, the other helpers and every other proc stay byte-identical."},
-        {"path": "odin/resident_app/usage.odin", "intendedEdit": "Replace the committed temporary usage_bounds early return (usage.odin:190) with real system-row geometry using the unchanged pitch formula."},
-        {"path": "odin/resident_app/check.py", "intendedEdit": "If TEST_FLAGS contains -define:ODIN_TEST_THREADS=1 (step 0b), keep it; never add or remove it (0b owns it). Touch the file only if the mirror or closure checks need system.odin listed."},
-        {"path": "odin/resident_app/settings_test.odin", "intendedEdit": "Update only expectations changed by the two new Settings rows."},
-        {"path": "odin/resident_app/usage_keyboard_test.odin", "intendedEdit": "Update only Tab-sequence expectations changed by the new system IDs."},
-        {"path": "odin/resident_app/settings_visual_test.odin", "intendedEdit": "Update only help-text position and label-count expectations."},
-        {"path": "odin/resident_app/settings_geometry_replay_test.odin", "intendedEdit": "Update only geometry expectations changed by the new rows."}
+        {"path": "tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py", "intendedEdit": "Written by Step 4. Edit only to fix a defect that a self-test case exposes, recording the diff and the reason. Never add exemptions or relax a rule."}
       ],
-      "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app"],
-      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app",
+      "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/reconcile"],
+      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/reconcile",
       "acceptanceCriteria": [
-        "System_Scope, system_tray_of, system_take_input, system_panel_wanted and sync_system exist; corrections only under pol.system_correct_allowed; submitted changes only on acceptance; the scene push follows design §9.4; collapse persists into view_state.",
-        "do_correct is declared @(private = \"package\") and called from system.odin only behind pol.system_correct_allowed; `grep -n -B1 '^do_correct ::' odin/resident_app/app.odin` shows the package attribute.",
-        "Settings CPU/Memory rows: existing controls keep exact bounds (captured table); the Memory row is hidden at 300x320; Tab order CPU Menu..Mem Value..Back.",
-        "The focused resident test reports 'Finished 27 tests' with both AppKit defines and never selects dashboard_surface_live; the policy package passes; system_ids_test.odin lines 1-2 are #+build darwin / #+test.",
-        "The six protected files' SHA-256 values are unchanged.",
-        "Final Reconcile (afterWave2): verify:resident-app, the deps.py gate resident_app and the resident-contract recheck pass."
+        "Step 4 checks 1-3 pass: json.tool exits 0, and README 'Session-5 manifest checks' 2 and 3 print true.",
+        "Step 0a done: all 19 roots pass test -d, and reconcile/protected-before.log is written.",
+        "reconcile/joined-tree-selftest.log ends with 'selftest PASS (11 cases, 0 failed)'.",
+        "tree-before-wave1.json and status-before-wave1.z exist, and both capture SHA-256 lines are in the final report.",
+        "Nothing changed outside tmp/sysmon-cpu-mem-20261227/, tmp/riela-fanout/ and tmp/opus-terra-waves/, and nothing is staged."
       ],
       "verification": [
-        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app",
-        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app",
+        "mkdir -p tmp/sysmon-cpu-mem-20261227/reconcile .raven/sysmon-cpu-mem-20261227/reconcile",
+        "test -d tmp/sysmon-cpu-mem-20261227/reconcile",
+        "test -d .raven/sysmon-cpu-mem-20261227/reconcile",
+        "python3 -B -m json.tool impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json",
+        "<README Session-5 manifest check 2 jq -e predicate, verbatim>",
+        "<README Session-5 manifest check 3 jq -e predicate, verbatim>",
+        "<README step 0a block> > tmp/sysmon-cpu-mem-20261227/reconcile/prepare.log 2>&1",
+        "shasum -a 256 odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py > tmp/sysmon-cpu-mem-20261227/reconcile/protected-before.log",
+        "python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py selftest --scratch .raven/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest --log tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest.log",
+        "python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py capture --root . --out tmp/sysmon-cpu-mem-20261227/reconcile",
+        "test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json",
+        "shasum -a 256 tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py"
+      ]
+    },
+    {
+      "planId": "plan-sysmon-resident-runtime",
+      "planPath": "impl-plans/active/plan-sysmon-resident-runtime.md",
+      "wave": 1,
+      "dependsOn": ["plan-sysmon-wave1-baseline"],
+      "writePaths": [
+        "odin/resident_app/system.odin",
+        "odin/resident_app/app.odin",
+        "odin/resident_app/system_test.odin",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime"
+      ],
+      "sharedPaths": [],
+      "sharedPathNotes": [
+        {"path": "odin/resident_app/app.odin", "intendedEdit": "At most 20 added lines: the Scope.system field; system_take_input after sc.cfg.next in do_next; system_panel_wanted in view_of; sync_system after sync_dashboard_spinner in ordinary_turn; system_mask in panel_changed; system_tray_input at do_update/do_correct, with submitted recorded only on rep.model_accepted; and the do_correct attribute changed from @(private = \"file\") to @(private = \"package\")."},
+        {"path": "odin/resident_app/system_test.odin", "intendedEdit": "New file: line 1 #+test, line 2 #+build darwin, then the seven pinned system_* tests."}
+      ],
+      "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime"],
+      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime",
+      "acceptanceCriteria": [
+        "The contract names exist in system.odin. Corrections happen only under tray != submitted && pol.system_correct_allowed, submitted changes only on model acceptance, the scene push follows design §9.4, collapse persists into view_state, and tray.odin is unchanged.",
+        "do_correct is @(private = \"package\") and otherwise unchanged; app.odin grows by at most 20 lines and stays under 1000.",
+        "The focused run reports 'Finished 8 tests' with both AppKit defines; the policy package passes; the closure is ok; the safety check exits 0.",
+        "Protected SHA-256 values are unchanged, and the Attribution block lists exactly the changed files with matching hashes."
+      ],
+      "verification": [
+        "test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json",
+        "grep -q \"selftest PASS\" tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest.log",
+        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime",
+        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime",
+        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime",
         "shasum -a 256 odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py",
         "odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract,resident_app.system_tray_of_mapping,resident_app.system_correction_guard_table,resident_app.system_update_carries_tray,resident_app.system_click_routed_before_correction,resident_app.system_scene_push_rules,resident_app.system_collapse_persistence_and_repaint,resident_app.system_panel_wanted_rules,resident_app.system_settings_geometry,resident_app.system_settings_hit,resident_app.system_settings_keyboard,resident_app.system_settings_drawing,resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap,resident_app.limits_dashboard_states -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_app_test",
-        "grep -n \"Finished 27 tests\" tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_app_test.log",
-        "odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_policy_test",
-        "python3 -B -c \"import ast, sys; ast.parse(open(sys.argv[1]).read())\" odin/resident_app/check.py",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/deps-resident",
-        "odin build odin/resident_app -build-mode:obj -no-entry-point -o:none -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/deps-resident/entry.o -export-dependencies:json -export-dependencies-file:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/deps-resident/files.json",
-        "<closureChecker> .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/deps-resident/files.json -odin/sys_metrics/darwin",
-        "python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/app.odin odin/resident_app/tray.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/settings_layout.odin odin/resident_app/system_ids_test.odin",
-        "wc -l odin/resident_app/app.odin odin/resident_app/system.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/settings_layout.odin",
-        "grep -n \"^settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool\" odin/resident_app/settings_layout.odin",
-        "grep -n \"settings_chrome(a,width,height\" odin/resident_app/dashboard.odin",
-        "sed -n 1,2p odin/resident_app/system_ids_test.odin",
+        "odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_tray_of_mapping,resident_app.system_correction_guard_table,resident_app.system_update_carries_tray,resident_app.system_click_routed_before_correction,resident_app.system_scene_push_rules,resident_app.system_collapse_persistence_and_repaint,resident_app.system_panel_wanted_rules,resident_app.limits_dashboard_states -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/resident_app_test",
+        "grep -n \"Finished 8 tests\" tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/resident_app_test.log",
+        "odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/resident_policy_test",
+        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/deps-resident",
+        "odin build odin/resident_app -build-mode:obj -no-entry-point -o:none -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/deps-resident/entry.o -export-dependencies:json -export-dependencies-file:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/deps-resident/files.json",
+        "<closureChecker> .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/deps-resident/files.json -odin/sys_metrics/darwin",
+        "python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/app.odin",
+        "wc -l odin/resident_app/app.odin odin/resident_app/system.odin",
+        "sed -n 1,2p odin/resident_app/system_test.odin",
         "grep -n -B1 '^do_correct ::' odin/resident_app/app.odin",
         "grep -n \"do_correct(\" odin/resident_app/system.odin",
+        "shasum -a 256 odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py",
+        "shasum -a 256 odin/resident_app/system.odin odin/resident_app/app.odin odin/resident_app/system_test.odin"
+      ]
+    },
+    {
+      "planId": "plan-sysmon-resident-settings",
+      "planPath": "impl-plans/active/plan-sysmon-resident-settings.md",
+      "wave": 1,
+      "dependsOn": ["plan-sysmon-wave1-baseline"],
+      "writePaths": [
+        "odin/resident_app/usage.odin",
+        "odin/resident_app/settings_layout.odin",
+        "odin/resident_app/system_ids_test.odin",
+        "odin/resident_app/system_settings_test.odin",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings"
+      ],
+      "scopeAmendment": {
+        "id": "A-S5-1",
+        "paths": [
+          "odin/resident_app/settings.odin",
+          "odin/resident_app/types.odin",
+          "odin/resident_app/settings_test.odin",
+          "odin/resident_app/usage_keyboard_test.odin"
+        ],
+        "approved": false,
+        "question": "design-docs/user-qa/system-monitor-defaults.md Q6 (no default)",
+        "onApproval": "A checkpoint amendment sets approved to true, appends the four paths to writePaths here and in the plan, adds a README history line, and records the three orchestration-changes.txt lines.",
+        "onDecline": "blocked-awaiting-scope-approval: no edit, and Wave 2 does not start."
+      },
+      "sharedPaths": [],
+      "sharedPathNotes": [
+        {"path": "odin/resident_app/usage.odin", "intendedEdit": "Remove the temporary usage_bounds early return (:190). Add system rows 13/14 with the unchanged /13 pitch. usage_hit scans SYSTEM_CPU_MENU..SYSTEM_MEM_VALUE and skips zero rects. Add system_on(p, id)."},
+        {"path": "odin/resident_app/settings_layout.odin", "intendedEdit": "settings_chrome only: add the system-cell loop after the 2..USAGE_BUDGET_PERCENT loop, skipping zero rects. The signature stays byte-identical (protected caller dashboard.odin:359)."},
+        {"path": "odin/resident_app/system_ids_test.odin", "intendedEdit": "Insert #+test as the new line 1 (#+build darwin becomes line 2). Line 19 becomes the real-bounds assertion. Test names are kept."},
+        {"path": "odin/resident_app/system_settings_test.odin", "intendedEdit": "New file: line 1 #+test, line 2 #+build darwin, then system_settings_geometry, hit, keyboard and drawing."}
+      ],
+      "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings"],
+      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings",
+      "acceptanceCriteria": [
+        "If scopeAmendment.approved != true: progress.md records blocked-awaiting-scope-approval, and no source file changed.",
+        "Otherwise: existing controls keep their exact bounds; CPU and Memory are visible at 960x720 and Memory is hidden at 300x320; Tab order is CPU Menu..Mem Value..Back; help is hidden at 960x720 and below Memory at 960x800; there are 65 labels at 960x720; PANEL_MAX_LABELS :: 72.",
+        "The focused run reports 'Finished 21 tests' with both AppKit defines; system_ids_test.odin and system_settings_test.odin start with #+test then #+build darwin; the settings_chrome signature is unchanged.",
+        "Protected SHA-256 values are unchanged, and the Attribution block lists exactly the changed files with matching hashes."
+      ],
+      "verification": [
+        "jq -e '.plans[] | select(.planId==\"plan-sysmon-resident-settings\") | .scopeAmendment.approved == true' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json",
+        "test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json",
+        "grep -q \"selftest PASS\" tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest.log",
+        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings",
+        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings",
+        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings",
+        "shasum -a 256 odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py",
+        "odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract,resident_app.system_settings_geometry,resident_app.system_settings_hit,resident_app.system_settings_keyboard,resident_app.system_settings_drawing,resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_back_keyboard,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.label_text_never_touches_a_saturated_slot,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/resident_app_test",
+        "grep -n \"Finished 21 tests\" tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/resident_app_test.log",
+        "odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/resident_policy_test",
+        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/deps-resident",
+        "odin build odin/resident_app -build-mode:obj -no-entry-point -o:none -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/deps-resident/entry.o -export-dependencies:json -export-dependencies-file:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/deps-resident/files.json",
+        "<closureChecker> .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-settings/deps-resident/files.json -odin/sys_metrics/darwin",
+        "python3 -B .agents/odin-safety/check.py odin/resident_app/usage.odin odin/resident_app/settings_layout.odin odin/resident_app/system_ids_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/settings.odin odin/resident_app/types.odin odin/resident_app/settings_test.odin odin/resident_app/usage_keyboard_test.odin",
+        "wc -l odin/resident_app/usage.odin odin/resident_app/settings_layout.odin odin/resident_app/settings.odin",
+        "sed -n 1,2p odin/resident_app/system_ids_test.odin",
+        "sed -n 1,2p odin/resident_app/system_settings_test.odin",
+        "grep -n \"^settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool\" odin/resident_app/settings_layout.odin",
+        "grep -n \"settings_chrome(a,width,height\" odin/resident_app/dashboard.odin",
+        "grep -n \"^PANEL_MAX_LABELS :: 72\" odin/resident_app/types.odin",
         "shasum -a 256 odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py"
       ]
     },
@@ -321,7 +412,7 @@
       "planId": "plan-sysmon-gauge-app",
       "planPath": "impl-plans/active/plan-sysmon-gauge-app.md",
       "wave": 2,
-      "dependsOn": ["plan-sysmon-resident-app"],
+      "dependsOn": ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"],
       "writePaths": [
         "odin/gauge_app/app/system.odin",
         "odin/gauge_app/app/system_test.odin",
@@ -331,12 +422,13 @@
         "odin/gauge_app/design.md",
         "odin/gauge_app/tests.md",
         "mise.toml",
-        "impl-plans/progress/plan-sysmon-gauge-app.md",
         "tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"
       ],
       "sharedPaths": [],
       "sharedPathNotes": [
-        {"path": "mise.toml", "intendedEdit": "Read fresh; Reconcile step 0b may run before or after this plan. Keep any step-0b define and -o: addition that is present, never adding or removing one; add only [tasks.\"verify:sys-metrics\"] (modes from scripts/check_modes.py, deps.py with --forbid-tests-under odin) and 'mise run verify:sys-metrics' in [tasks.test].run."}
+        {"path": "mise.toml", "intendedEdit": "Read fresh. In session 5, Reconcile step 0b runs in afterWave1, before this plan. Keep every step-0b define and -o: addition, never adding or removing one. Add only [tasks.\"verify:sys-metrics\"] (modes from scripts/check_modes.py, deps.py with --forbid-tests-under odin) and 'mise run verify:sys-metrics' in [tasks.test].run."},
+        {"path": "odin/gauge_app/app/app_loop.odin", "intendedEdit": "Session 5 (D25): compute eff := demand && c.system.sampler_ok once and pass it to both system_turn and system_idle_bound (app_loop.odin:434)."},
+        {"path": "odin/gauge_app/app/system_test.odin", "intendedEdit": "Session 5: add system_app_next_sampler_failure_no_busy_wake, which runs through production app_next using the intent_test.odin:99-118 fixture."}
       ],
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
@@ -345,7 +437,9 @@
         "real_sample keeps Raw per-source flags whatever Sample_Error returns; only cpu_step and mem_build decide presence; each due turn records exactly one point.",
         "Consecutive due turns 0/1/2 s (CPU absent, present, present; one reset), swap-only error (CPU and memory present, swap absent), CPU-only error (memory and swap present; next good turn baseline; then CPU), quick-toggle, elapsed-resume, stall, edge-count, idle-bound, pref-record and demand tests pass in the AppKit-flagged gauge_app run.",
         "mise.toml has verify:sys-metrics in the task list and [tasks.test].run; the relative mode audit holds; step-0b defines present are not reduced; tests/check_modes/check.py exits 0.",
-        "design-check.sh (the §12 script with out= redirected to the log root, plus the four §20.1 turn-* lines) exits 0; all 10 status lines read exit=0; 10 (§12) + 5 (turn) directed tests pass.",
+        "Session 5: system_turn and system_idle_bound receive the same effective demand (demand && c.system.sampler_ok). system_app_next_sampler_failure_no_busy_wake passes: idle 1000, no frame, next_due_ns and seq stay 0, and system_mask is the default.",
+        "design-check.sh (the §12 script with out= redirected to the log root, plus the four §20.1 turn-* and the four §21 s5-* lines) exits 0. All 14 status lines read exit=0; 10 (§12), 5 (turn) and 5 (s5) directed tests pass; there is no invariant violation and no Lean error.",
+        "The progress record is tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/progress.md; nothing is written under impl-plans/progress.",
         "Final Reconcile (afterWave2): verify:gauge-app, verify:sys-metrics, verify:check-modes, verify:safety, the deps.py gate gauge_app, then mise run test with recovery."
       ],
       "verification": [
@@ -374,13 +468,16 @@
         "sed -n '/^\\[tasks.\"verify:sys-metrics\"\\]/,/^\\[/p' mise.toml | grep -n \"odin test\"",
         "grep -c -- \"-define:ODIN_TEST_INLINE=true\" mise.toml",
         "wc -l odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/system.odin",
-        "grep -nE \"return\" odin/gauge_app/app/system.odin"
+        "grep -nE \"return\" odin/gauge_app/app/system.odin",
+        "grep -n \"system_idle_bound(\" odin/gauge_app/app/app_loop.odin",
+        "grep -n \"system_app_next_sampler_failure_no_busy_wake\" tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test.log",
+        "grep -c 's5-.*exit=0' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check/sysmon-status.txt"
       ]
     }
   ],
   "reconcile": {
-    "owner": "serial Reconcile stage (README-sysmon.md 'Reconcile stage'); never concurrent with a wave",
-    "step0a": "mise run builds:prepare; then, with every path written out (no brace expansion), mkdir -p and test -d the .raven and tmp roots of all nine archive-only plans (plan-sysmon-policy-guard, plan-sysmon-panel-order, plan-sysmon-core, plan-sysmon-darwin-sampler, plan-sysmon-resident-contract, plan-sysmon-tray-model, plan-menubar-remaining-rate, plan-sysmon-dashboard-panel, plan-sysmon-tray-host) plus tmp/sysmon-cpu-mem-20261227/reconcile; record the six protected-file SHA-256 values in reconcile/protected-before.log.",
+    "owner": "serial Reconcile stage (README-sysmon.md 'Reconcile stage' and 'Session-5 Reconcile order'); beforeWave1 is executed by the wave-0 plan plan-sysmon-wave1-baseline; never concurrent with a wave",
+    "step0a": "mise run builds:prepare; then, with every path written out (no brace expansion), mkdir -p and test -d the .raven and tmp roots of all nine archive-only plans (plan-sysmon-policy-guard, plan-sysmon-panel-order, plan-sysmon-core, plan-sysmon-darwin-sampler, plan-sysmon-resident-contract, plan-sysmon-tray-model, plan-menubar-remaining-rate, plan-sysmon-dashboard-panel, plan-sysmon-tray-host) plus tmp/sysmon-cpu-mem-20261227/reconcile; record the six protected-file SHA-256 values in reconcile/protected-before.log. Session 5: runs in beforeWave1 (wave 0) before the self-test and capture.",
     "step0b": {
       "ownedFiles": ["mise.toml", "tests/settings_gesture.py", "odin/gauge_app/check.py", "odin/resident_app/check.py"],
       "appkitSites": ["mise.toml:131 -o:none +THREADS", "mise.toml:184 +INLINE", "mise.toml:187 +INLINE +THREADS", "mise.toml:269 -o:none +THREADS", "mise.toml:270 -o:none", "mise.toml:507 -o:none +THREADS", "mise.toml:550 -o:none", "mise.toml:565 -o:none", "mise.toml:627 -o:none +INLINE +THREADS", "tests/settings_gesture.py:59-62 \"-o:none\" \"-define:ODIN_TEST_THREADS=1\"", "odin/gauge_app/check.py:641-652 \"-o:\" + check_modes.modes()[0]", "odin/resident_app/check.py:53-58 \"-define:ODIN_TEST_THREADS=1\""],
@@ -392,10 +489,24 @@
       ],
       "expect": "every AppKit line has both defines and -o:; the second grep prints only the settings-persistence run_odin body (line 592, or its shifted position after gauge-app's verify:sys-metrics edit); verify:check-modes exits 0; log tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log"
     },
-    "step0c": "Run acceptedDependencies[].recheck (all nine) in the first serial Reconcile stage that executes, after 0a/0b, and again in afterWave2. No worker depends on it.",
-    "step0Timing": "Step 0b has not run at HEAD 820c9c0: the non-mode odin test grep prints 16 lines and odin/resident_app/check.py TEST_FLAGS lacks ODIN_TEST_THREADS. Steps 0a/0b/0c run once in the first serial post-wave Reconcile stage that executes; 0b runs at the latest before the afterWave2 aggregates, and reconcile/check-modes-alignment.log passing is a precondition of afterWave2. Site lists are anchored by task and package path, so line shifts do not change them. No worker depends on 0a/0b/0c.",
-    "beforeEachWave": "Optional (blocked-wave round 1): mkdir -p and test -d the .raven and tmp roots of the plan in the wave. Workers create their own G and L as their first commands, so a skipped pre-wave step never blocks a wave.",
-    "afterWave1": ["odin/resident_app gates recorded by the worker (commands 0-7); no Raven-home writer. The serial stage checks the recorded exit statuses and the protected SHA-256 values before plan-sysmon-gauge-app (wave 2) is dispatched."],
+    "step0c": "Session 5: run acceptedDependencies[].recheck (all nine) in afterWave1 after step0b, which itself follows the joined-tree check, and again in afterWave2. No worker depends on it.",
+    "step0Timing": "Session 5: step0a runs in beforeWave1 (wave 0, plan-sysmon-wave1-baseline), before the self-test and capture. step0b and step0c run in afterWave1 after the joined-tree check passes and before gauge-app is dispatched. reconcile/check-modes-alignment.log passing is a precondition of afterWave2, and step0c runs again in afterWave2. Site lists are anchored by task and package path. No worker depends on 0a/0b/0c.",
+    "beforeEachWave": "Superseded in session 5 by beforeWave1; workers still create their own G and L as their first commands.",
+    "beforeWave1": [
+      "1. Step 4 checks 1-3: python3 -B -m json.tool on this manifest exits 0, and README 'Session-5 manifest checks' 2 and 3 print true",
+      "2. step0a (README 0a block, including mkdir -p tmp/sysmon-cpu-mem-20261227/reconcile and mkdir -p .raven/sysmon-cpu-mem-20261227/reconcile; writes reconcile/protected-before.log)",
+      "3. joined-tree self-test: python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py selftest --scratch .raven/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest --log tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest.log; the log ends with 'selftest PASS (11 cases, 0 failed)'",
+      "4. capture: python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py capture --root . --out tmp/sysmon-cpu-mem-20261227/reconcile; copy the shasum -a 256 of tree-before-wave1.json and joined_tree.py into the wave-0 final report",
+      "5. common dispatch gate for 1A and 1B: test -s tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json and a self-test PASS; 1B additionally requires scopeAmendment.approved == true"
+    ],
+    "afterWave1": [
+      "1. worker exit statuses (1A commands -1..10, 1B commands 0..12), worker attribution gates, and protected SHA-256 equal to reconcile/protected-before.log",
+      "2. combined focused run: odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_tray_of_mapping,resident_app.system_correction_guard_table,resident_app.system_update_carries_tray,resident_app.system_click_routed_before_correction,resident_app.system_scene_push_rules,resident_app.system_collapse_persistence_and_repaint,resident_app.system_panel_wanted_rules,resident_app.limits_dashboard_states,resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract,resident_app.system_settings_geometry,resident_app.system_settings_hit,resident_app.system_settings_keyboard,resident_app.system_settings_drawing,resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_back_keyboard,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.label_text_never_touches_a_saturated_slot,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/reconcile/resident_app_wave1_test > tmp/sysmon-cpu-mem-20261227/reconcile/resident_app_wave1_test.log 2>&1; must exit 0 and report 'Finished 29 tests'",
+      "3. python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py check --root . --out tmp/sysmon-cpu-mem-20261227/reconcile --manifest impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json --baseline-sha <wave-0 report> --script-sha <wave-0 report> > tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree.log 2>&1. It compares against tree-before-wave1.json, validates orchestration-changes.txt and applies rules 1-4; it must exit 0 with 'violations 0'",
+      "4. step0b (README 0b; completion log reconcile/check-modes-alignment.log)",
+      "5. step0c (all nine acceptedDependencies rechecks)",
+      "6. dispatch plan-sysmon-gauge-app (wave 2)"
+    ],
     "afterWave2": [
       "precondition: step0b has run and tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log shows every completionChecks entry passing; if 0b has not run, run it first",
       "mise run verify:gauge-app",
@@ -406,7 +517,7 @@
       "mise run verify:check-modes",
       "deps.py: resident_app, gauge_app",
       "step0c again (all nine rechecks)",
-      "design-check replay: §12 + rem-* + cov-* + seg-* + turn-* with out=.raven/design-check",
+      "design-check replay: §12 + rem-* + cov-* + seg-* + turn-* + s5-* with out=.raven/design-check",
       "mise run test with full-suite recovery (README R5)",
       "protected SHA-256 unchanged (R6)"
     ],
@@ -424,6 +535,6 @@
     "nativeStages": ["verify:dashboard-surface (resident_app.dashboard_surface_live via protected surface_live.py)", "verify:dashboard-panels GAUGE_G2 (mise.toml:270-275)", "native fixtures mise.toml:520, :565, :612", "odin/resident_app/check.py smoke cases", "verify:gauge-app stage g2-live"],
     "nativeRule": "native-blocked only when the first failing command is a native stage and the log shows WindowServer/AppKit unavailable; never a pass.",
     "fullSuiteRecovery": "The original test.log and exit status are kept. A depends failure triggers reruns of every dependency and then every run entry from the first; a run failure triggers reruns of each entry after it. Native stages are listed. Only the original exit 0 counts as a pass.",
-    "archive": "After the afterWave2 Reconcile stage passes and its results are recorded, the workflow plan-archive node (Step 8) moves the 11 plan files, README-sysmon.md and this file to impl-plans/completed/."
+    "archive": "After the afterWave2 Reconcile stage passes and its results are recorded, the workflow plan-archive node (Step 8) moves 16 files to impl-plans/completed/: the 14 plan files (nine archive-only plans, the superseded plan-sysmon-resident-app, plan-sysmon-wave1-baseline, plan-sysmon-resident-runtime, plan-sysmon-resident-settings, plan-sysmon-gauge-app), README-sysmon.md and this file."
   }
 }

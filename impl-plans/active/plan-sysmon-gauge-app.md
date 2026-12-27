@@ -13,8 +13,7 @@
   - `odin/gauge_app/design.md`
   - `odin/gauge_app/tests.md`
   - `mise.toml`
-  - `impl-plans/progress/plan-sysmon-gauge-app.md`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (log root `L`; the only artifact root)
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (log root `L`; the only artifact root; it also holds the progress record `L/progress.md`. Session 5 removed `impl-plans/progress/plan-sysmon-gauge-app.md`, see the session-5 amendment)
 - **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"]`
@@ -270,3 +269,44 @@ Source: design revision 11 (§5 "Every path records demand" and "Partial sampler
   - `system_turn` has a single final `return`;
   - nothing outside `writePaths` changed, nothing is staged, and `odin/resident_app/**` and `.riela/**` are untouched;
   - the progress log has hashes, `N0`, the INLINE count, and every command with its exit status and log path.
+
+## Amendment 2026-12-27 (session 5, design revision 12)
+
+Source: design revision 12 §5 "Idle", §21 "Wave 2 `plan-sysmon-gauge-app`", D25, the progress policy and the "Session-5 Reconcile order", accepted by Step 3 comm-000209. This section overrides every earlier statement it contradicts. That includes line 5, the session-4 "Wave and dependencies" bullet, §4's `system_idle_bound(&c.system, demand, …)` line (line 91), command 6's "→ 10" count, and every "progress log" path.
+
+- **Wave and dependencies.** Session-5 **wave 2**, `dependsOn: ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"]`. The plan starts only after both Wave-1 plans are accepted and the serial `afterWave1` stage has passed: the 29-test run, then the joined-tree check, then 0b, then 0c. `plan-sysmon-resident-app` is superseded and never dispatched. A diagnostic that points only into `odin/resident_app/**` is recorded with its log path and goes back to the owning Wave-1 plan (1A: `system.odin`/`app.odin`/`system_test.odin`; 1B: the Settings files) for serial repair. Never edit `odin/resident_app/**`.
+- **Progress record (SYS-DES-S5-01).** The only progress record is `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/progress.md`, inside `L`. `impl-plans/progress/plan-sysmon-gauge-app.md` is removed from `writePaths` here and in the manifest. Every earlier "progress log" in this plan means `L/progress.md`. Never create anything under `impl-plans/progress/`.
+- **Effective demand (D25; supersedes §4 line 91).** In `app_next`, compute `demand := system_demand(c.system.mask, v)` and `eff := demand && c.system.sampler_ok` once. Pass `eff` to **both** `system_turn(&c.system, eff, now, real_sample, &c.system)` and `out.idle_timeout_ms = system_idle_bound(&c.system, eff, now, idle_timeout_ms(c, v))` (`app_loop.odin:434`). After a failed `sampler_init`, `next_due_ns` never advances, so passing raw `demand` would clamp the sleep to 16 ms on every turn, which is a busy wake. The design check `session5.qnt` `noBusyWake` covers this.
+- **Production-entry regression (SYS-DES-S5-04).** Add the test `system_app_next_sampler_failure_no_busy_wake` to the already-owned `odin/gauge_app/app/system_test.odin`. It is headless and uses the `make_ctx`/`free_ctx` + `app_next(ra.View{phase = .Live, attempt = 7}, c)` fixture of `intent_test.odin:99–118`.
+  - Arrange:
+    - `c.system.mask = SYSTEM_DEFAULT_MASK` (CPU row on, so raw demand is true);
+    - `c.system.sampler_ok = false`;
+    - `c.system.next_due_ns = 0` and `c.system.seq = 0`;
+    - assert the precondition `idle_timeout_ms(c, v) == 1000`. If `make_ctx` gives another base, clear only this test's `Ctx` fields (`state.deadline_secs = 0`, no cached limits) and record that.
+  - Act: `out := app_next(v, c)`.
+  - Assert:
+    - `out.idle_timeout_ms == 1000`;
+    - `out.system == nil`;
+    - `c.system.next_due_ns == 0` and `c.system.seq == 0`;
+    - `out.system_mask == SYSTEM_DEFAULT_MASK`.
+
+  With the legacy raw-demand wiring the idle is 16 and the test fails. Keep the helper-level `system_idle_bound` cases. The test runs in the unchanged command 2 (`L/gauge_app_test.log`).
+- **Command 6 (SYS-DES-S5-03; supersedes "→ 10").** `L/design-check.sh` is the design §12 script with `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`. Before `cat`, it adds the four §20.1 `turn-*` lines and then these four lines, verbatim (design §21):
+  ```
+  check s5-typecheck quint typecheck "$dir/session5.qnt"
+  check s5-test      quint test --backend rust --match 'Test$' "$dir/session5.qnt"
+  check s5-run       quint run --backend rust --invariant=session5Safe --max-samples 500 --max-steps 30 --seed=0x5335 --verbosity 1 "$dir/session5.qnt"
+  check s5-lean      lean "$dir/Session5.lean"
+  ```
+  Expect:
+  - `sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh` → exit 0;
+  - `grep -c 'exit=0' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check/sysmon-status.txt` → `14`;
+  - `sysmon-test.log` 10 passing, `sysmon-turn-test.log` 5 passing, `sysmon-s5-test.log` 5 passing;
+  - `sysmon-run.log`, `sysmon-turn-run.log` and `sysmon-s5-run.log` show no violation;
+  - `sysmon-lean.log`, `sysmon-turn-lean.log` and `sysmon-s5-lean.log` show no errors, and their axioms are limited to `propext`, `Quot.sound` (and `Classical.choice` if present).
+
+  Never edit `.riela/design-check/*`. A failure there is a design blocker.
+- **Additional verification:** 12. `grep -n "system_idle_bound(" odin/gauge_app/app/app_loop.odin` → the call passes the same effective-demand variable as `system_turn` (quote both lines in `L/progress.md`). 13. `grep -n "system_app_next_sampler_failure_no_busy_wake" L/gauge_app_test.log` → listed as passing.
+- **Unchanged:** the other `writePaths` (`system.odin`, `system_test.odin`, `main.odin`, `app_loop.odin`, `usage.odin`, `odin/gauge_app/design.md`, `odin/gauge_app/tests.md`, `mise.toml`, `L`), preferences in `system.odin` (D22), the sampler, the cadence (S4-02/S4-03), host wiring, gates 1–5 and 7–11, and the AppKit defines.
+- **Reconcile (`afterWave2`, not run by the worker):** the revision-11 order, with the design-check replay naming `turn-*` and `s5-*`. Then Step 8 archives 16 files.
+- **Done criteria (mechanical):** commands 1–13 meet their expectations (9–10 in the relative form). The command-6 count is 14. The new regression passes. `L/progress.md` holds hashes, `N0`, the INLINE count and every command with its exit status and log path. Nothing outside `writePaths` changed, and nothing is staged.
