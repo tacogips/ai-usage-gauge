@@ -12,6 +12,7 @@
   - `odin/resident_app/tray.odin`
   - `odin/resident_app/usage.odin`
   - `odin/resident_app/settings.odin`
+  - `odin/resident_app/settings_layout.odin` (added by the session-4 round-1 checkpoint amendment at end of file; `settings_chrome` only)
   - `odin/resident_app/system_ids_test.odin`
   - `odin/resident_app/settings_test.odin`
   - `odin/resident_app/usage_keyboard_test.odin`
@@ -278,3 +279,30 @@ Source: design revision 11 (§8.3 "Visibility", §20, §20.1), accepted by Step 
   - the six protected SHA-256 values are unchanged;
   - nothing outside `writePaths` changed and nothing is staged;
   - the progress log holds the bounds table, hashes, every command with its exit status and log path, and any helper-visibility decision.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Scope.** Session 4, checkpoint amendment round 1 of 2 (amendmentRound 0 → 1), from implementation-wave-outcome comm-000183. Previous checkpoint commit `2409c0c`. This section is separate from the session-1 and session-3 round-1 sections above. It overrides them and §4 only where it contradicts them.
+- **Blocker (verbatim).** "The required CPU and Memory control backgrounds are painted by settings_chrome in settings_layout.odin, which is outside the assigned writePaths and sharedPaths. Its caller is in protected dashboard.odin. The existing renderer only paints controls through USAGE_BUDGET_PERCENT." Evidence: `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/render-scope.log`. The worker made no source edits.
+- **Decision.**
+  - Add exactly `odin/resident_app/settings_layout.odin` to `writePaths`, here and in `impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json`.
+  - `odin/resident_app/dashboard.odin` is **not** added. It stays protected, and its SHA-256 must stay unchanged.
+  - No design change is needed. Design §7 already requires the rows to be drawn, and the §11 rollout note routes Settings integration through `settings*.odin`.
+  - planId, wave 1, `dependsOn: []`, the §3 contract, the 27-name focused test list and the gauge-app plan are unchanged.
+- **Allowed edit in `settings_layout.odin` (baseline at HEAD `2409c0c`, 241 lines; re-read before editing).**
+  - Edit `settings_chrome` (`settings_layout.odin:140`) only. Its signature `settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool` stays byte-identical, because the protected caller `dashboard.odin:359` (`if !settings_chrome(a,width,height,int(clamp(scale,1,2))) {`) must keep compiling unchanged.
+  - Inside the `if p.usage_open {` branch, directly after the existing `for id in u8(2)..=u8(USAGE_BUDGET_PERCENT) {` loop (`:159–173`), add a loop over `u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE)` (`usage.odin:15–20`). Its body mirrors the existing vendor-cell body (all vendor cells satisfy `id < USAGE_ALL`, so they take the toggle path):
+    - `r := usage_bounds(id,width,height)`; `if r.width <= 0 || r.height <= 0 {continue}`, so hidden rows are skipped (for example the Memory row at 300×320). `ui.Rect` fields are `left/top/width/height`;
+    - focus ring exactly as `:161–164` when `p.usage_focus == id`;
+    - `if r.width >= 96` → `settings_box(w, r, ds.BUTTON_RADIUS, ds.BUTTON, sc)`, then `settings_toggle_switch(w, r, system_on(p, id), true, sc, 34, 18, false)`; else `settings_button(w, r, system_on(p, id), sc)`. System cells are always enabled; there is no chart-eligibility rule;
+    - every helper call returns `false` on failure exactly as `:162–171` do.
+  - Do **not** change painting for IDs `2..USAGE_BUDGET_PERCENT`, the helpers `settings_box`/`settings_toggle_switch`/`settings_button`, `settings_layout`, `panel_bounds` or any other proc. Pixels and bounds of every existing control stay identical (the §7 captured bounds table and `settings_style`/`usage_grid` tests).
+  - If `system_on` or the `SYSTEM_*` IDs are not visible from `settings_layout.odin`, add or raise them in `usage.odin`/`system.odin` (already owned) to `@(private = "package")`. Never edit `dashboard.odin`.
+  - Label text and help-text movement stay in `settings.odin` as §4 says. `settings_layout.odin` paints control backgrounds only.
+- **Tests.** The existing `system_settings_drawing` test in the 27-name list must assert that each visible system control rectangle is painted (non-background pixels inside `usage_bounds(id)`) and that a hidden row paints nothing. No new test name is added, so the run still reports `Finished 27 tests`.
+- **Verification changes (also in the dispatch manifest).**
+  - Command 5 appends `odin/resident_app/settings_layout.odin` to the `.agents/odin-safety/check.py` file list → exit 0.
+  - Command 6 appends `odin/resident_app/settings_layout.odin` to `wc -l` → each < 1000.
+  - 10. `grep -n "^settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool" odin/resident_app/settings_layout.odin` → exactly 1 line (signature unchanged).
+  - 11. `grep -n "settings_chrome(a,width,height" odin/resident_app/dashboard.odin` → line 359 unchanged, and the protected SHA-256 values are unchanged.
+- **Done criteria additions.** Commands 0–11 meet their expectations. The diff of `settings_layout.odin` touches only `settings_chrome`, and the progress log quotes the added loop. Nothing outside `writePaths` changed, and nothing is staged.
