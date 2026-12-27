@@ -334,3 +334,101 @@ Session 6 checkpoint amendment round 1 of 2 (implementation-wave-outcome comm-00
   The 0c evidence is in the closeout plan's accepted output (31 `afterwave1-recheck-<k>.log` files ending `exit=0`). Do not wait for any other serial stage, and do not rerun 0b, 0c or the joined-tree check. If either check fails, report `blocked` with the log path, and make no edit.
 - **`mise.toml`:** 0b has run, so `N0` for command 9 is expected to be 1 (relative form unchanged). The `-define:ODIN_TEST_INLINE=true` count recorded before your edit must not drop. Keep every 0b flag. Add only `verify:sys-metrics` and its `[tasks.test].run` entry.
 - **Never edit** `tests/settings_gesture.py`, `odin/gauge_app/check.py` or `odin/resident_app/check.py`. They belong to the closeout plan's 0b.
+
+## Amendment 2026-12-27 (session 7)
+
+Source: `workflowInput` of `opus-terra-design-and-implement-review-loop-session-7` (intake comm-000307), Step 2 decisions S7-D1 … S7-D10, accepted by Step 3 comm-000311 (prior review comm-000309, findings SYS-DES-S7-01 and SYS-DES-S7-02 resolved). Design rev 12 is reused unchanged. **This section is the only executable contract for session 7.** It overrides every earlier statement it contradicts, including: line 5; every earlier "Wave and dependencies"/"Wave" bullet; the session-6 round-1 readiness command R; §4 lines 86–87 and 91 ("Early, compute …", the `system_turn` call, the idle line) and the session-5 D25 `eff` bullet; §8 command 3's `odin/sys_metrics`/`odin/sys_metrics/darwin` loops and closure sub-steps; §9's Reconcile sentence; the session-4/5 commands 12 and 13; and every Reconcile, `afterWave1`, `afterWave2`, step 0b/0c, joined-tree and README rule-9/10 reference. Earlier amendments are dated history only.
+
+### S7.1 Intent and context
+
+- All other sysmon plans (policy-guard, panel-order, core, darwin-sampler, resident-contract, tray-model, menubar-remaining-rate, dashboard-panel, tray-host, resident-runtime, resident-settings, wave1-baseline, wave1-closeout) are committed at HEAD `20e3d72ec2f33fda925833823d8b6e20da94b488`. They are accepted dependencies: never re-dispatched, never re-tested by this worker.
+- **Wave 1, `dependsOn: []`. No readiness gate.** Start immediately. Do not look for or wait on any earlier log under `tmp/sysmon-cpu-mem-20261227/` (that directory does not exist at HEAD).
+- Committed inputs you consume (read only; verify by grep before coding, never edit):
+  - `odin/resident_app/types.odin`: `Input.system: ^sm.Frame`, `Input.system_mask: u8`, `View.system_panel_wanted: bool`, `Settings_Panel.system_mask: u8`.
+  - `odin/resident_app/usage.odin`: `SYSTEM_CPU_MENU … SYSTEM_MEM_VALUE`, `is_system_setting(id)`, `system_bit(id)`.
+  - `odin/sys_metrics`: `cpu_reset`, `cpu_step`, `mem_build`, `history_record`, `point_of`, `frame_build`, `INTERVAL_NS`.
+  - `odin/sys_metrics/darwin` (`smd`): `sampler_init`, `sampler_destroy`, `sample`, `monotonic_ns :: proc() -> (ns: i64, ok: bool)`.
+- If any of these differ from the description, record the mismatch with a log path in `L/progress.md` and stop. Never edit `odin/resident_app/**` or `odin/sys_metrics/**`.
+
+### S7.2 Contract delta (S7-D7; adds exactly one name to §3)
+
+Everything in §3 and the session-4 S4-02/S4-03 text stays. `system_turn`'s signature, order and single final `return sampled` do not change. Add in `system.odin`:
+
+```
+system_host_turn :: proc(st: ^System_State, demand, clock_ok: bool, now_ns: i64, sample: Sample_Proc, user: rawptr) -> (sampled: bool, bound_demand: bool)
+```
+
+Semantics (decisions, not code):
+- `eff := demand && st.sampler_ok`.
+- `clock_ok` true → `sampled = system_turn(st, eff, now_ns, sample, user)`.
+- `clock_ok` false → only the edge part: if `eff && !st.demand_prev` call `sm.cpu_reset(&st.delta)`; then `st.demand_prev = eff`. Do **not** touch `next_due_ns`, `history`, `seq` or `frame`; do not call `sample`; `sampled = false`.
+- `bound_demand = eff && clock_ok`.
+
+`app_next` wiring (`app_loop.odin`):
+- **Placement:** exactly one block, after the second `want_quit` → `.Quit` emission block (currently lines 411–414, "Publication above may have latched want_quit") and before output assembly (currently line 416, `if c.panel.active && v.phase == .Live …`). By then every tray intent, panel key, `toggle_usage` → `apply_system` mask change, the launch-route `apply_intent`, and both `stopping_turn` returns (currently lines 136 and 335) have run. Re-locate these anchors by symbol after a fresh read; line numbers may drift.
+- In that block: `now, clock_ok := smd.monotonic_ns()`, then `sampled, bound := system_host_turn(&c.system, system_demand(c.system.mask, v), clock_ok, now, real_sample, &c.system)`.
+- At output assembly: `out.system = &c.system.frame` only when `sampled`; `out.system_mask = c.system.mask` every ordinary turn; `out.panel.system_mask = c.system.mask` next to the other `out.panel.*` fields; and `out.idle_timeout_ms = system_idle_bound(&c.system, bound, now, idle_timeout_ms(c, v))` replacing the current line 434.
+- `stopping_turn` is not modified. Shutdown turns neither sample nor bound the idle.
+
+Pitfalls:
+- Do **not** compute demand or call `system_turn` early in `app_next` (the old §4 line 86). A Settings toggle later in the same turn would make the sampled mask differ from the delivered mask.
+- Do **not** skip the whole system turn on a failed clock (the SYS-DES-S7-01 bug). Demand must still be recorded, or a quick off/on during a clock failure reuses a stale CPU baseline.
+- Do **not** pass raw `demand` or `eff` to `system_idle_bound`. Pass `bound` (D25 plus clock).
+- `out.system` must point at `c.system.frame`, never a stack local.
+
+### S7.3 Tests added (S7-D9) in `odin/gauge_app/app/system_test.odin`
+
+The first two lines of the file are `#+test` then `#+build darwin`, followed by `package main` (copy `intent_test.odin`). Keep every earlier §7, session-4 and session-5 case, including `system_app_next_sampler_failure_no_busy_wake`. Add:
+
+- `system_host_turn_clock_fail_rebaselines` (fake `Sample_Proc` with increasing per-core ticks, `st.sampler_ok = true`, `system_host_turn` driven directly with explicit `clock_ok`):
+  - 0 s, 1 s … 59 s, `clock_ok` true, demand on → 60 samples.
+  - 59.1 s, `clock_ok` false, demand off → `sampled == false`, `bound == false`, `system_idle_bound(st, bound, now, 1000) == 1000`, `demand_prev == false`; `next_due_ns == 60e9`; `seq`, history count and `frame.seq` unchanged from 59 s.
+  - 59.2 s, `clock_ok` true, demand on → no sample, `delta.has_prev == false` (exactly one reset), `next_due_ns == 60e9`.
+  - 59.9 s → no sample.
+  - 60.0 s → exactly one sample; `frame.cpu.present == false`, `frame.mem.present == true`; history count 60, oldest point at 1 s.
+  - 61.0 s → `frame.cpu.present == true`.
+  - Sub-case: `st.sampler_ok = false`, `clock_ok` false, demand on → `bound == false`, and `system_idle_bound(st, bound, now, 1000) == 1000`.
+
+### S7.4 Verification (complete list; foreground; each with exit status and full log)
+
+`L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`, `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. `ODIN_CHECK_RELEASE` and `GAUGE_G2` stay unset. Workers never run `mise run …`, `.raven/raven …`, `deps.py` or package `check.py` drivers.
+
+- S0 setup: `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` then `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` → exit 0, logged to `L/setup-generated-root.log`. On failure: record it, compile nothing and report `blocked-generated-root`.
+- S1 baseline (before any `mise.toml` edit), to `L/mode-audit.log`: `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug" | wc -l` → record as `N0` (expected 1), and `grep -c -- "-define:ODIN_TEST_INLINE=true" mise.toml` → record as `I0` (expected 21).
+1. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0 (`L/odin_check.log`).
+2. `env -u GAUGE_G2 -u ODIN_CHECK_RELEASE odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test` → exit 0, every test passing (`L/gauge_app_test.log`).
+3. `python3 -B -c "import tomllib, sys; tomllib.load(open(sys.argv[1], 'rb'))" mise.toml` → exit 0 (`L/toml_parse.log`). No package test loops: the new task runs once, inside the post-plan `mise run test`.
+4. `python3 -B tests/check_modes/check.py` → exit 0 (`L/check_modes.log`).
+5. `python3 -B .agents/odin-safety/check.py odin/gauge_app/app/system.odin odin/gauge_app/app/system_test.odin odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/usage.odin` → exit 0 (`L/safety.log`).
+6. Design-check replay: `L/design-check.sh` is the design §12 script with only `out=` changed to `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`, plus the four §20.1 `turn-*` lines and the four §21 `s5-*` lines before `cat`. `sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh` → exit 0. `grep -c 'exit=0' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check/sysmon-status.txt` → 14. Test logs: 10/5/5 passing. No violation in `run`/`turn-run`/`s5-run`. Lean logs have no errors and no `sorryAx`. If quint or lean are unavailable, report `blocked`, never pass.
+7. `wc -l odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/system.odin` → each < 1000 (`L/wc.log`).
+8. `grep -n 'verify:sys-metrics' mise.toml` → the task header and the `[tasks.test].run` entry (`L/grep_task.log`).
+9. After the edit, the S1 `N0` command prints the same value, and `sed -n '/^\[tasks."verify:sys-metrics"\]/,/^\[/p' mise.toml | grep -n "odin test"` shows `-o:"$mode"` on every line (`L/mode-audit.log`).
+10. `grep -c -- "-define:ODIN_TEST_INLINE=true" mise.toml` ≥ `I0` (`L/mode-audit.log`).
+11. `grep -nE "return" odin/gauge_app/app/system.odin` → inside `system_turn` the only `return` is the final `return sampled`. Quote the lines in `L/progress.md`.
+12. `grep -nE 'system_host_turn\(|system_idle_bound\(' odin/gauge_app/app/app_loop.odin` → exactly one of each. The `system_idle_bound` argument is the `bound_demand` returned by `system_host_turn` on the same turn (`L/wiring.log`).
+13. `grep -nE 'system_app_next_sampler_failure_no_busy_wake|system_host_turn_clock_fail_rebaselines' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test.log` → both listed as passing.
+
+### S7.5 Progress record
+
+Use `L/progress.md` only. Record: tasks started and finished; `shasum -a 256` before and after each edited file (`absent` before for `system.odin` and `system_test.odin`); `N0` and `I0`; every command above with exit status and full log path; deviations with the reason. Never stage or commit anything under `tmp/` or `.raven/`, and run no git write command.
+
+### S7.6 Post-plan gate `afterGaugeApp` (serial, run by the workflow after this worker passes; not by the worker)
+
+Logs go to `tmp/sysmon-cpu-mem-20261227/reconcile/`. Order:
+1. `env -u ODIN_CHECK_RELEASE mise run verify:safety` → exit 0.
+2. `env -u ODIN_CHECK_RELEASE mise run verify:check-modes` → exit 0.
+3. `env -u ODIN_CHECK_RELEASE mise run build:port-raven`, then `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/gauge_app/app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --require odin/sys_metrics/darwin` → exit 0.
+4. `git diff --quiet HEAD -- odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py` → exit 0.
+5. `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run test` → exit 0 (`reconcile/test.log`), using README R5 recovery and native-blocked classification on failure. This is the only execution of `verify:sys-metrics`. `verify:gauge-app` and `verify:check-modes` also run through `[tasks.test].depends`.
+
+There is no standalone `mise run verify:sys-metrics`, `verify:resident-app` or `verify:dashboard-panels` run, and no recheck of a committed plan. A failure that points only outside this plan's `writePaths` is recorded as a blocker with its log path. Those files are not edited and Step 8 does not start. A failure inside `writePaths` comes back here for serial repair.
+
+### S7.7 Done criteria (mechanical)
+
+- S0, S1 and commands 1–13 meet their expectations, with logs under `L`.
+- The §3 names plus `system_host_turn` exist exactly as specified.
+- Both new and all earlier `system_test.odin` cases pass in `L/gauge_app_test.log`.
+- Nothing outside `writePaths` changed (`git status --porcelain` lists only `writePaths` and `tmp/`). Nothing is staged.
+- `L/progress.md` is complete.
+- Step 8 (workflow, after `afterGaugeApp` passes): `git mv` 17 files to `impl-plans/completed/` (15 plan files including the superseded `plan-sysmon-resident-app`, `README-sysmon.md`, the dispatch JSON). Then one local commit on `main` with `gitPush=false`, staging only this plan's source `writePaths` (not `tmp/`) and the renames.

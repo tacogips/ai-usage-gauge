@@ -4,6 +4,12 @@ Source of truth: `design-docs/specs/design-system-monitor.md` revision 12 (§21,
 
 Issue: the effective `workflowInput` of `opus-terra-design-and-implement-review-loop-session-5`, "Finish final sysmon resident-app (split into 2 parallel plans) and gauge-app wiring, then archive all completed plans". `workflowMode: issue-resolution`, `gitPush=false`. No GitHub issue or Codex reference applies.
 
+**Session 7 overrides everything below (2026-12-27, `opus-terra-design-and-implement-review-loop-session-7`, Step 3 comm-000311).**
+- Only `plan-sysmon-gauge-app` is active: wave 1, `dependsOn: []`, no readiness gate. The 13 other plans are committed at HEAD `20e3d72` and are archive-only. None of them is dispatched or rechecked.
+- The plan's "Amendment 2026-12-27 (session 7)" section and the dispatch JSON `reconcile.afterGaugeApp` are the only executable gates. The topology table, rule 9, rule 10, the "Reconcile stage" steps 0a/0b/0c and R1–R4/R6, the "Session-5 Reconcile order", the session-5 manifest checks and the session-5 Step 8 below are history.
+- Rules still in force: 1 (protected files), 2, 3 (output roots `G`/`L`, `-o:none`, no worker `mise run`), 3a (AppKit defines for `odin/gauge_app/app`), 4 (fresh reads, hashes, drift), 5, 6 (progress in `L/progress.md`; no Attribution block needed), 7 (per-plan safety check), 8. R5 recovery and the native-stage classification apply to `afterGaugeApp` step 5, and R7 applies to the Step 8 commit.
+- Step 8 archives 17 files: the 15 plan files, this README and `sysmon-cpu-mem-20261227-dispatch.json`.
+
 **Session 5 overrides.** Where this README's session-3/4 text conflicts with the "Session 5" sections below (topology, rules 6 and 9, Reconcile order, manifest checks), the session-5 text wins.
 
 ## Plans and waves (design §20, session-4 topology, D21)
