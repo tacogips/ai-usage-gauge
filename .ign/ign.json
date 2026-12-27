@@ -2,14 +2,14 @@
   "template": {
     "url": "https://github.com/tacogips/ign-template/odin-v1",
     "path": "odin-v1",
-    "ref": "6333a4941c45d8af1ab72abe7caac6eb45374a8d"
+    "ref": "main"
   },
-  "hash": "da85501b5bf5038914e7382cae61f6c8b1b0fbe56442f9bc02e571dca3b31aa3",
+  "hash": "17823fca0c1199a47224155b020120973b02abaa9b962b8841750b4e0066253c",
   "metadata": {
-    "generated_at": "2026-12-14T17:51:40.80477+09:00",
-    "generated_by": "ign checkout",
+    "generated_at": "2026-12-27T14:19:29.769648+09:00",
+    "generated_by": "ign update",
     "template_name": "odin-v1",
     "template_version": "1.0.0",
-    "ign_version": "0.1.25"
+    "ign_version": "0.1.26"
   }
 }

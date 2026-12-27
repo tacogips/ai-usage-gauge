@@ -29,6 +29,8 @@ windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
 _.path = ["./bin"]
+# Select only the Lean executable while Raven is pinned to the initial revision.
+RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
 
 [tasks.odin]
 description = "Build, run, or test an Odin package with output outside the checkout"
@@ -360,10 +362,10 @@ run = "python -IB vendor/raven/cli/build_paths.py --project . --migrate"
 [tasks."build:cli"]
 depends = ["builds:prepare"]
 description = "Build bin/raven and its alias links from the pinned submodule"
-sources = ["vendor/raven/cli/*.odin", "vendor/raven/ir/args/*.odin", "vendor/raven/cli/run_dir.py", "vendor/raven/cli/raven-builds.md", "vendor/raven/cli/build_paths.py"]
+sources = ["vendor/raven/cli/*", "vendor/raven/ir/args/*.odin", "vendor/raven/.git", "scripts/raven-setup.py"]
 outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
 run = [
-  "odin build vendor/raven/cli -out:.raven/raven-boot",
+  "odin build vendor/raven/cli -o:none -out:.raven/raven-boot",
   ".raven/raven-boot install bin",
 ]
 
@@ -375,7 +377,19 @@ run = "bin/raven ir build-worker"
 [tasks."build:port-raven"]
 description = "Build the pinned Raven CLI used for the application port"
 depends = ["builds:prepare"]
-run = "odin build vendor/raven/cli -out:.raven/raven"
+run = "odin build vendor/raven/cli -o:none -out:.raven/raven"
+
+[tasks."verify:safety"]
+description = "Find unsafe thread, defer and memory patterns and test the safe examples"
+depends = ["builds:prepare"]
+run = '''
+set -eu
+safety=.agents/odin-safety
+python -B "$safety/check.py"
+python -B "$safety/test_check.py"
+odin check src -vet-nil-deref -vet-uninitialized -vet-atomic-access
+python -B scripts/odin-build.py test "$safety/examples" -vet -vet-nil-deref -vet-uninitialized -vet-atomic-access -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+'''
 
 [tasks."port:reference"]
 description = "Restore the read-only Rust reference sources for the migration workflow"

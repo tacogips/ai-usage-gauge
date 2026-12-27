@@ -38,6 +38,21 @@ one real call site before moving code.
   otherwise import it. Keep C handles private and expose domain operations.
   Pin external source dependencies using this repository's submodule policy.
 
+## Select a platform implementation
+
+Keep a common API and select the implementation at build time using
+`*_darwin.odin` or `#+build darwin` for Apple bindings. At runtime inject
+a provider at the host boundary when a consumer needs a choice or a test
+double. Keep OS switches out of inner loops. Implement only requested targets.
+When adding another target, reuse behavioral tests and independently verify
+ownership, cancellation, failure cleanup and native presentation.
+
+Check direct framework imports with
+`python -B .agents/skills/odin-package-design/scripts/darwin_imports.py .`.
+Use `--portable relative/subtree` to forbid Apple imports even in tagged files
+under that directory. This scans production source, excluding vendor and
+hidden directories. Use the compiler closure check below for indirect imports.
+
 ## Verify the decision
 
 1. Name an entry package and its allowed dependencies. From the repository
@@ -49,10 +64,11 @@ one real call site before moving code.
    mise exec -- python .agents/skills/odin-package-design/scripts/deps.py counter
    ```
 
-   The helper checks the configured Raven output directory before compiling.
-   It prepares both `.raven` and `_apalache-out` through Raven. If either
-   conflicts with the configuration, inspect both entries and resolve the
-   conflict before retrying. The helper never migrates existing data.
+   The helper validates configured placement and runs paired preparation on every
+   invocation. If either output conflicts, it exits before compiling. Address
+   the conflicting entry independently before retrying. Follow
+   the pre-HOME preparation sequence in AGENTS.md for isolated runs. Run
+   `mise run verify:packages` to check the full package graph.
 
    Replace `counter` with the actual entry directory. Reproduce local
    collection flags with `--collection name=path` for each collection.
@@ -61,9 +77,16 @@ one real call site before moving code.
    directories in the compiler's source list. For example, add
    `--forbid vendor/gui` to check a headless library or `--require counter`
    for its consumer. This is a transitive source list for one build.
-   It can include test sources. Check for a test-only import before
-   moving any code. Inspect direct imports to explain a path,
-   and check the final linked binary separately for native dependencies.
+   Inspect direct imports to explain a path and check the final linked
+   binary separately for native dependencies.
+
+   With Odin dev-2026-12 the compiler can read files named `*_test.odin`
+   during a production build. Put `#+test` before the package declaration
+   in test-only files, preserving platform conditions such as `#+build darwin`.
+   Use `--forbid-tests-under odin` for a production entry with local sources
+   under `odin/`. Supply this flag once per source tree. Use `--forbid` for
+   fixture packages whose filenames do not follow the test convention.
+   Confirm that `odin test` still runs the expected cases.
 2. Exercise the API from an external consumer and run the affected package
    and host tests. Check failed allocation, rollback and release where
    ownership changes. Confirm the old dependency is absent from the

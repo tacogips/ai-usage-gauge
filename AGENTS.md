@@ -6,6 +6,14 @@ implement the smallest change that satisfies it, then run `mise run test`.
 Keep generated traces and binaries under .raven. Check in a minimized failing
 trace under tests when it becomes a regression test.
 
+Threads, `defer` cleanup, allocations and foreign callbacks follow the memory
+safety rules of the odin-coding skill, with details in `.agents/odin-safety/GUIDE.md`.
+Run `mise run verify:safety` after changing Odin code.
+
+Compile checks and tests with `-o:none`. Use `-o:speed` only for the release
+check (`ODIN_CHECK_RELEASE=1`), benchmarks and shipped binaries.
+Take the modes from `scripts/check_modes.py`, never from a list in a script; `mise run verify:check-modes` enforces this.
+
 Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
 Homebrew, tap formula updates and installation checks.
 
@@ -19,6 +27,3 @@ the configured root, including `~/.builds` symlinks. The default form returns
 the same directory with links resolved for tools that require it. Always
 quote the result. Run checks directly in the current background job without
 opening a terminal window or creating a `.command` launcher.
-
-Checks compile unoptimized. Only the release check, `mise run test:release` (`ODIN_CHECK_RELEASE=1`), adds `-o:speed`.
-Take the modes from `scripts/check_modes.py`, never from a list in a script; `mise run verify:check-modes` enforces this.
