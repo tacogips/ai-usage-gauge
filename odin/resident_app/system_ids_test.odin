@@ -19,8 +19,8 @@ system_id_contract :: proc(t: ^testing.T) {
   testing.expect(t, !usage_ok && usage_enabled(&p,id))
   r := usage_bounds(id,960,720)
   vendor := usage_bounds(u8(2+col),960,720)
-  pitch := min(f64(38),f64(int((720-16-86)/14)))
-  testing.expect(t, r.top == f32(86+(2+len(USAGE_ROWS)+row)*int(pitch)) && r.left == vendor.left && r.width == vendor.width && r.height == f32(pitch)-1)
+  pitch := min(f64(36),f64(int((720-16-86)/15)))
+  testing.expect(t, r.top == f32(86+(3+len(USAGE_ROWS)+row)*int(pitch)) && r.left == vendor.left && r.width == vendor.width && r.height == f32(pitch)-1)
  }
  _, _, ok := system_cell(USAGE_BACK)
  testing.expect(t, !ok && system_bit(USAGE_BACK) == 0)

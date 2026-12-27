@@ -35,6 +35,10 @@ FETCH_MUSE :: SOURCES_CHANGE+2
 CACHE_CLEAR :: FETCH_MUSE+1
 CYCLE_CUSTOM :: CACHE_CLEAR+1
 USAGE_SPENT_AMOUNT :: CYCLE_CUSTOM+1
+USAGE_ICON_ALL :: USAGE_SPENT_AMOUNT+1
+USAGE_ICON_NONE :: USAGE_ICON_ALL+1
+USAGE_VALUE_ALL :: USAGE_ICON_NONE+1
+USAGE_VALUE_NONE :: USAGE_VALUE_ALL+1
 FETCH_KIRO_BIT :: u32(1 << 0)
 FETCH_MUSE_BIT :: u32(1 << 1)
 SOURCES_HINT :: "Save quits Gauge. Reopen to refresh."
@@ -62,6 +66,9 @@ system_bit :: proc(id: u8) -> u8 {
 is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_LOGIN}
 is_fetch_source :: proc(id: u8) -> bool {return id == FETCH_KIRO || id == FETCH_MUSE}
 is_extra_setting :: proc(id: u8) -> bool {return id == CACHE_CLEAR || id == CYCLE_CUSTOM}
+is_bulk_action :: proc(id: u8) -> bool {
+	return id == USAGE_ALL || id == USAGE_NONE || (id >= USAGE_ICON_ALL && id <= USAGE_VALUE_NONE)
+}
 
 @(private = "package")
 refresh_default_secs :: proc(p: ^Settings_Panel) -> u32 {
@@ -194,22 +201,32 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	l := settings_layout(w,h)
 	pw := f64(l.w)
 	start := f64(86)
-	pitch := min(f64(38),f64(int((h-16-start)/14)))
+	pitch := min(f64(36),f64(int((h-16-start)/14)))
 	cw := (pw-124)/3
 	gap := f32(1)
-	if id == USAGE_ALL || id == USAGE_NONE {
+	if is_bulk_action(id) {
 		y := start
 		if y+pitch-2 > h {return {}}
-		half := (cw - 6) / 2
-		x := f64(l.x) + 124 + (0 if id == USAGE_ALL else half + 6)
+		col := 0
+		is_right := false
+		switch id {
+		case USAGE_ALL:        col, is_right = 0, false
+		case USAGE_NONE:       col, is_right = 0, true
+		case USAGE_ICON_ALL:   col, is_right = 1, false
+		case USAGE_ICON_NONE:  col, is_right = 1, true
+		case USAGE_VALUE_ALL:  col, is_right = 2, false
+		case USAGE_VALUE_NONE: col, is_right = 2, true
+		}
+		half := (cw - 7) / 2
+		x := f64(l.x) + 124 + f64(col)*cw + (half + 6 if is_right else 0)
 		return {left=f32(x), top=f32(y), width=f32(half), height=f32(pitch)-gap}
 	}
 	row,col := 1 + int(id-2)/3, int(id-2)%3
-	if id == USAGE_SPENT_AMOUNT {row,col=0,2}
 	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=1+len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}
+	if id == USAGE_SPENT_AMOUNT {row,col=2+len(USAGE_ROWS),2}
 	if is_system_setting(id) {
 		system_row, system_col, _ := system_cell(id)
-		row, col = 2+len(USAGE_ROWS)+system_row, system_col
+		row, col = 3+len(USAGE_ROWS)+system_row, system_col
 	}
 	y := start+f64(row)*pitch
 	if y+pitch-2 > h {return {}}
@@ -226,8 +243,10 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false,scan_hidden := false)
 		if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
 	}
 	if open {
-		if r := usage_bounds(USAGE_SPENT_AMOUNT,w,h); r.width > 0 && r.height > 0 {
-			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return USAGE_SPENT_AMOUNT}
+		for id in u8(USAGE_SPENT_AMOUNT)..=u8(USAGE_VALUE_NONE) {
+			r := usage_bounds(id,w,h)
+			if r.width <= 0 || r.height <= 0 {continue}
+			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
 		}
 		for id in u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE) {
 			r := usage_bounds(id,w,h)

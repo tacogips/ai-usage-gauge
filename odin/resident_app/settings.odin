@@ -202,7 +202,15 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			lbl_col := ds.INK if (is_action || (usage_on(p,id) && usage_enabled(p,id))) else ds.DIM
 			add(labels[:],&n,title,r,9 if compact else 12,lbl_col,3 if compact else 10)
 		}
+		for id in u8(USAGE_ICON_ALL)..=u8(USAGE_VALUE_NONE) {
+			r := usage_bounds(id, width, height)
+			if r.width <= 0 || r.height <= 0 {continue}
+			is_all := id == USAGE_ICON_ALL || id == USAGE_VALUE_ALL
+			title := ("Show all" if is_all else "Hide all") if width >= 570 else ("All" if is_all else "None")
+			add(labels[:], &n, title, r, 9 if compact else 12, ds.INK, 3 if compact else 10)
+		}
 		if r := usage_bounds(USAGE_SPENT_AMOUNT, width, height); r.width > 0 && r.height > 0 {
+			add(labels[:], &n, "Spent ($)", {l.x, r.top, 124, r.height}, 10 if compact else 13, ds.INK, 0)
 			cost_title := "Spent $" if width >= 570 else ("✓  $" if p.show_cost else "$ Off")
 			add(labels[:], &n, cost_title, r, 9 if compact else 12, ds.INK if p.show_cost else ds.DIM, 3 if compact else 8)
 		}

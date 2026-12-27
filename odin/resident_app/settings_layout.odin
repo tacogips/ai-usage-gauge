@@ -193,6 +193,18 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_button(w,r,usage_on(p,id),sc) {return false}
 			}
 		}
+		for id in u8(USAGE_ICON_ALL)..=u8(USAGE_VALUE_NONE) {
+			r := usage_bounds(id, width, height)
+			if r.width <= 0 || r.height <= 0 {continue}
+			if p.usage_focus == id {
+				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.FOCUS_RING, sc) {return false}
+				r = {r.left + 1, r.top + 1, r.width - 2, r.height - 2}
+			}
+			pad := f32(3) if r.height >= 26 else f32(1)
+			br := ui.Rect{r.left, r.top + pad, r.width, r.height - 2*pad}
+			if !settings_box(w, br, ds.BUTTON_RADIUS+1, {0.46, 0.49, 0.55, 1}, sc, true) ||
+			   !settings_box(w, {br.left+1, br.top+1, br.width-2, br.height-2}, ds.BUTTON_RADIUS, {0.26, 0.28, 0.33, 1}, sc) {return false}
+		}
 		if r := usage_bounds(USAGE_SPENT_AMOUNT, width, height); r.width > 0 && r.height > 0 {
 			if p.usage_focus == USAGE_SPENT_AMOUNT {
 				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.FOCUS_RING, sc) {return false}

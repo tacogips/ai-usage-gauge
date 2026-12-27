@@ -104,6 +104,11 @@ toggle_usage :: proc(c: ^Ctx,id: u8) {
 	patch: gauge.Patch
 	if id == ra.USAGE_ALL || id == ra.USAGE_NONE {
 		patch = {menu_set=true,menu_mask=VENDORS if id == ra.USAGE_ALL else 0}
+	} else if id == ra.USAGE_ICON_ALL || id == ra.USAGE_ICON_NONE {
+		patch = {pie_set=true,pie_mask=tm.CHART_ELIGIBLE_MASK if id == ra.USAGE_ICON_ALL else tm.BUDGET_BIT}
+	} else if id == ra.USAGE_VALUE_ALL || id == ra.USAGE_VALUE_NONE {
+		all_on := id == ra.USAGE_VALUE_ALL
+		patch = {ratio_set=true,ratio_mask=tm.CHART_ELIGIBLE_MASK if all_on else 0,cost_only_set=true,cost_only=!all_on}
 	} else {
 		col,bit,ok := ra.usage_cell(id)
 		if !ok {return}
