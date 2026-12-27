@@ -23,6 +23,7 @@ MAX_EFFECT_DEPTH :: 4
 
 @(private = "package")
 Scope :: struct {
+	system: System_Scope,
 	panel_order: po.Order, // Last committed drop survives dashboard close and reopen.
 	filter_state: Filter_State, // Last committed filter state survives close, reopen, and restart.
 	view_state: View_State, // Saved provider and collapsed panels, user actions only.
@@ -132,6 +133,7 @@ view_of :: proc(sc: ^Scope) -> View {
 		}
 	}
 	v := View {
+		system_panel_wanted = system_panel_wanted(sc),
 		panel_order       = sc.panel_order,
 		filter_state      = sc.filter_state,
 		view_state        = sc.view_state,
@@ -250,7 +252,7 @@ drain_hooks :: proc(sc: ^Scope) {
 
 @(private = "file")
 do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool, built: ^ds.Source_Data, has_built: bool) {
-	in_ := tray_input(snap, toggle)
+	in_ := system_tray_input(sc, snap, toggle)
 	rep := th.update(sc.host, &in_)
 	before := sc.s.terminal
 	e := feed(sc, pol.Input {
@@ -261,6 +263,7 @@ do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool, built: ^ds.Source_D
 		behind    = rep.phase == .Behind,
 	})
 	if rep.model_accepted {
+		sc.system.submitted = in_.system
 		sc.accepted = snap^
 		sc.have_accepted = true
 		// The accepted revision changed: any earlier retained source is stale.
@@ -286,10 +289,11 @@ do_update :: proc(sc: ^Scope, snap: ^Snapshot, toggle: bool, built: ^ds.Source_D
 	}
 }
 
-@(private = "file")
+@(private = "package")
 do_correct :: proc(sc: ^Scope, toggle: bool, depth: int) {
-	in_ := tray_input(&sc.accepted, toggle)
+	in_ := system_tray_input(sc, &sc.accepted, toggle)
 	rep := th.update(sc.host, &in_)
+	if rep.model_accepted { sc.system.submitted = in_.system }
 	before := sc.s.terminal
 	e := feed(sc, pol.Input {
 		op        = .Correct,
@@ -500,7 +504,7 @@ drain_panel_keys :: proc(sc: ^Scope, v: ^View) {
 @(private = "package")
 panel_changed :: proc(a_in, b_in: Settings_Panel) -> bool {
 	a, b := a_in, b_in
-	if a.interaction_epoch != b.interaction_epoch || a.usage_focus != b.usage_focus ||
+	if a.system_mask != b.system_mask || a.interaction_epoch != b.interaction_epoch || a.usage_focus != b.usage_focus ||
 	   a.usage != b.usage || a.usage_open != b.usage_open || a.active != b.active || a.focus != b.focus || a.configured_mask != b.configured_mask ||
 	   a.budget_blank != b.budget_blank ||
 	   a.show_cost != b.show_cost || a.sources_available != b.sources_available || a.refresh_secs != b.refresh_secs || a.login != b.login ||
@@ -534,6 +538,7 @@ do_next :: proc(sc: ^Scope) {
 	drain_panel_keys(sc, &v)
 	sc.closed_attempt = 0
 	in_ := sc.cfg.next(v, sc.cfg.user)
+	system_take_input(sc, &in_)
 	sc.next_idle_timeout_ms = 0
 	if (sc.s.phase == .Idle || sc.s.phase == .Live) && in_.command == .None && in_.replacement == nil {
 		settings_pending := sc.attempt != nil && sc.attempt.settings_candidate.sequence != 0
@@ -731,6 +736,7 @@ ordinary_turn :: proc(sc: ^Scope) -> win.Resident_Request {
 	handle(sc, e, 0)
 	if !sc.s.quitting {
 		sync_dashboard_spinner(sc)
+		sync_system(sc)
 	}
 	return answer(sc)
 }
