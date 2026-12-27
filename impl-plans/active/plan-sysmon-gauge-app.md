@@ -19,6 +19,11 @@
   - `odin/gauge_app/app/limits_proc.odin`
   - `odin/gauge_app/app/remote_ssh.odin`
   - `odin/gauge_app/worker.odin`
+  - `odin/resident_app/system_test.odin`
+  - `odin/dashboard_scene/check.py`
+  - `odin/dashboard_paint/check.py`
+  - `odin/tray_model/check.py`
+  - `odin/tray_host/consumer/main.odin`
   - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (log root `L`; the only artifact root; it also holds the progress record `L/progress.md`. Session 5 removed `impl-plans/progress/plan-sysmon-gauge-app.md`; see the session-5 amendment)
 - **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
@@ -26,7 +31,9 @@
 - **sharedPathNotes**:
   - `mise.toml`: Reconcile step 0b also edits it, serially, in the first post-wave Reconcile stage (possibly before or after this plan). This plan reads it fresh, keeps any step-0b define and `-o:` addition that is present without adding or removing any, adds the `verify:sys-metrics` task and adds it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
   - `odin/gauge_app/app/dir_cache_parallel.odin`, `odin/gauge_app/app/limits.odin`, `odin/gauge_app/app/limits_fetch.odin`, `odin/gauge_app/app/limits_proc.odin`, `odin/gauge_app/app/remote_ssh.odin` and `odin/gauge_app/worker.odin`: added by the round-1 checkpoint amendment (2026-12-27) for INT-S7-02, safety findings only. See Amendment A3.
-- **Not authorized (A-S7-1, user-QA Q7)**: `odin/tray_host/consumer/main.odin` is scope amendment A-S7-1 (`approved:false`). Do not edit it until Q7 approves it.
+  - `odin/resident_app/system_test.odin`, `odin/dashboard_scene/check.py`, `odin/dashboard_paint/check.py` and `odin/tray_model/check.py`: added by the round-2 checkpoint amendment (2026-12-27) under A-S7-2, for test infrastructure only. See Amendment B1–B3.
+  - `odin/tray_host/consumer/main.odin`: owned conditionally by the round-2 amendment. See Amendment B4.
+- **Conditional (A-S7-1, user-QA Q7)**: you may edit `odin/tray_host/consumer/main.odin` only if Q7 records Answer (a). Otherwise `git diff --quiet HEAD -- odin/tray_host` must exit 0.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -517,6 +524,67 @@ Record the before and after `shasum -a 256` of every edited file in `L/progress.
 
 - A2: command 14 prints 0, command 15 exits 0, and N0 and the INLINE count are unchanged.
 - A3: commands 16–19 exit 0, and command 20 shows only the tray_host line.
-- `odin/tray_host/**` is unchanged (`git diff --quiet HEAD -- odin/tray_host`).
+- `odin/tray_host/**` is unchanged (`git diff --quiet HEAD -- odin/tray_host`). Round 2 B4 relaxes this only when Q7 records Answer (a).
 - Nothing outside the amended `writePaths` changed and nothing is staged.
 - `L/progress.md` records hashes and every command with its exit status and log path.
+
+## Amendment 2026-12-27 (integration-paths-outside-writePaths, round 2)
+
+This is the last amendment round (2 of 2). The previous checkpoint is `797f101`. Integration review r2 found four blockers. All of them are pre-existing, sit outside the round-1 `writePaths`, and none comes from gauge_app changes. Evidence is under `tmp/sysmon-cpu-mem-20261227/reconcile/` (`test-r2.log`, `test-continue-r2.log`, `test-remaining-r2/`, `verify-safety-r2.log`). The A1–A3 work is done and accepted by test-integrity and adversarial review (153/153, 86/86, 2/2, safety 0 findings in the owned files). Do not redo it.
+
+### B0. Authority
+
+- **A-S7-2** (Opus author decision, test infrastructure only, recorded in user-QA Q8, which the user may veto) authorizes exactly these files: `odin/resident_app/system_test.odin`, `odin/dashboard_scene/check.py`, `odin/dashboard_paint/check.py` and `odin/tray_model/check.py`. No runtime `.odin` source in `resident_app`, `tray_model`, `dashboard_scene` or `dashboard_paint` may change.
+- **A-S7-1** stays `approved:false`. `odin/tray_host/consumer/main.odin` is owned conditionally (B4).
+- Never weaken a test or a negative control. Never delete or skip a test, control, stage or assertion.
+
+### B1. INT-S7-R2-01: order-dependent `resident_app.system_click_routed_before_correction`
+
+- **Symptom.** In the full 137-test `-debug` list (from `odin/resident_app/check.py`, stage `test-app-debug`), the assertions at `system_test.odin:160-161` fail on 3 of 3 runs. The test passes alone (`resident-click-debug-r2-{1,2,3}.log`, `resident-click-onone-r2.log`).
+- **Context.** The test drives the real tray host: `si.begin_accessory`, `th.init(h,7)`, `th.update`, `th.attach`, then `th.fixture_perform_id(h, th.fixture_published_id("Refresh"))`. It then runs one `ordinary_turn` and expects exactly the stages Poll then Correct and one intent. A likely cause is native host or fixture state left behind by an earlier test, such as a queued action or a stale published id, so that the turn sees an extra intent or a different stage order. This is unconfirmed.
+- **Suite and flags (mirror `check.py` stage `test-app-debug`).** The failing stage runs only `suites["app"]` (`odin/resident_app/check.py:924`): every `@(test)` proc in the sorted `odin/resident_app/*_test.odin` files, excluding `native_smoke_test.odin`, `dashboard_surface_live_test.odin` and `settings_geometry_replay_test.odin`, which leaves 137 names. `proposal_fixture_darwin.odin` is outside the glob. The list is passed through `-define:ODIN_TEST_NAMES` with `TEST_FLAGS` (`check.py:53-59`: INLINE=true, THREADS=1, TRACK_MEMORY=true, FAIL_ON_BAD_MEMORY=true) and `VET` (`check.py:68`). Build the list once with manifest command 22(a) into `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/resident-app-names.txt` (asserting 137 entries). Every B1 run uses that file or a subset of it, with exactly those flags. Never run the whole package without `ODIN_TEST_NAMES`: that runs 143 procs, including the opt-in native-smoke and protected `dashboard_surface_live_test.odin` fixtures.
+- **Steps.**
+  0. Baseline before any edit: run manifest command 22(b) once. It must fail at `system_test.odin:160-161`, matching `test-r2.log:282-304` (`L/resident-full-b1-baseline.log`). If it passes, record `INT-S7-R2-01 not reproduced` and make no B1 edit.
+  1. Bisect with subsets of `resident-app-names.txt` in file order, always ending with `resident_app.system_click_routed_before_correction`, using the 22(b) flags (`-debug`, INLINE=true, THREADS=1, TRACK_MEMORY=true, FAIL_ON_BAD_MEMORY=true). Halve the predecessor prefix until you reach the shortest failing pair. Record each run.
+  2. Fix it only inside `system_test.odin`, with test-local setup. For example, before `fixture_perform_id`, drain or discard host intents that already exist, using existing public `th` or resident_app calls already used by other tests. Imitate how neighbouring tests in this file set up and tear down. Do not change the assertions at the old lines 160-161. Do not add sleeps.
+  3. If the leak can only be fixed in a non-test file, such as a missing cleanup in `tray_host` or resident_app runtime, do not edit it. Record `blocked: INT-S7-R2-01 needs <file>` with the bisect logs.
+- **Tests.** Before the edit, the full `resident-app-names.txt` list with the 22(b) flags fails (baseline). After the edit, the same list gives `Finished 137 tests` with `system_click_routed_before_correction` Successful on 3 consecutive `-debug` runs (command 22(d)) and 1 `-o:none` run (command 23). The bisect pair, run with the same flags, passes. The test count is unchanged.
+
+### B2. INT-S7-R2-02: control trees miss `sys_metrics`
+
+- `odin/dashboard_scene/scene.odin:16` has imported `"../sys_metrics"` since `2406274`. The control-tree builders only symlink `usage_windows` and `vendor`: `odin/dashboard_scene/check.py:186-194` `make_ctl_tree` (usage_windows symlink at line 193) and `odin/dashboard_paint/check.py:286-292` (line 290).
+- **Change.** In each builder, add exactly one line directly after the `usage_windows` symlink: `(base / "odin" / "sys_metrics").symlink_to(ROOT / "odin" / "sys_metrics")`. Change nothing else. Do not alter mutations, expectations or stage lists.
+- **Pitfall.** The symlink must point to the real `odin/sys_metrics` so that `../sys_metrics` resolves from the copied package at the same depth. Do not copy the directory.
+
+### B3. INT-S7-R2-03: stale `credit-source-swap` anchor
+
+- `odin/tray_model/check.py:186-189` mutates `project.odin` with the old string `case 10: pk, which = .Claude, 2\n\tcase 11: pk, which = .Codex, 2`. That text has not existed since `820c9c0`. The credit sources now live in the table at `odin/tray_model/project.odin:189-190`: Claude `{"credit","Credit",10,2}` and Codex `{"credit","Credit",11,2}`.
+- **Change.** Replace only the tuple's old and new strings. old is a span that occurs exactly once in `project.odin` and contains both credit entries. new is the same span with chart ids 10 and 11 swapped. Keep the file name `"project.odin"`, the trace `hiddenCreditUpdateRun` and the expected regex.
+- **Pitfall.** A bare `{"credit","Credit",10,2}` may not be unique, so check with `grep -cF`. The control must still be effective: after the mutation the directed trace must fail with the expected observable-strip message. Do not edit `project.odin`.
+
+### B4. INT-S7-R2-00: `odin/tray_host/consumer/main.odin:63` DEFER-RESULT (conditional)
+
+- Read Q7 in `design-docs/user-qa/system-monitor-defaults.md`.
+- **No recorded Answer, or Answer (b).** Make no edit. `git diff --quiet HEAD -- odin/tray_host` must exit 0. The workflow handles (b) through the waiver, using the r2 sub-step evidence.
+- **Answer (a).** Make the exit code a named result that is assigned outside the `defer`, so that a failed `th.invalidate` changes it without a defer assignment. Then run `python3 -B .agents/odin-safety/check.py` (0 findings) and `odin check odin/tray_host/consumer -vet -custom-attribute:raven_checked,raven_wrap` (exit 0).
+
+### B5. Verification (manifest commands 22–29, foreground, logs under L, binaries under G)
+
+Re-run 2, 16, 17 and 19. Then run:
+- 22: (a) build `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/resident-app-names.txt`, asserting 137 names; (b) the `test-app-debug` mirror is `odin test odin/resident_app … -debug -define:ODIN_TEST_NAMES=$(cat …/resident-app-names.txt)` with INLINE, THREADS=1, `ODIN_TEST_TRACK_MEMORY=true`, FAIL_ON_BAD_MEMORY and the `check.py` VET flags; (c) a baseline run fails before the edit; (d) 3 runs after the edit, each exit 0 with `Finished 137 tests`.
+- 23: the same name list and flags with `-o:none` → exit 0 and `Finished 137 tests`.
+- 24: the resident_app diff is limited to `system_test.odin`, the test count is unchanged, and the assertions are byte-identical.
+- 25: `py_compile` on the three drivers exits 0.
+- 26: the driver diff is exactly one symlink line per file.
+- 27: the new anchor occurs exactly once, and only the tuple strings changed.
+- 28: the tray_host condition holds.
+- 29: `check.py` on `system_test.odin` reports 0 findings.
+
+The worker never runs `mise run`, `.raven/raven` or package `check.py` drivers. `afterGaugeApp` (Reconcile) runs `mise run verify:resident-app`, `verify:dashboard-panels`, `verify:dashboard-paint` and `verify:tray-model` through `mise run test`.
+
+### B6. Done criteria
+
+- B1–B4 acceptance criteria in the manifest are met.
+- `afterGaugeApp` step 5 (`mise run test`) exits 0.
+- `afterGaugeApp` step 1 passes under Q7 (a), or under the Q7 (b) waiver.
+- If Q7 is still unanswered, Step 8 does not start, and the workflow reports Q7 as the single remaining user decision.

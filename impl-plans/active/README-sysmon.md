@@ -13,6 +13,9 @@ Issue: the effective `workflowInput` of `opus-terra-design-and-implement-review-
   - INT-S7-01: the `mise.toml` `odin test` lines become package-first.
   - INT-S7-02: the gauge-app writePaths gain six `odin/gauge_app` files, for safety findings only.
   - `odin/tray_host/consumer/main.odin` is scope amendment A-S7-1 (`approved:false`). `afterGaugeApp` step 1 and Step 8 stay blocked until user-QA Q7 in `design-docs/user-qa/system-monitor-defaults.md` is answered.
+- Round-2 checkpoint amendment (2026-12-27, after 797f101, last round), following the plan's "Amendment 2026-12-27 (integration-paths-outside-writePaths, round 2)" section:
+  - A-S7-2 (user-QA Q8, test infrastructure only) adds `odin/resident_app/system_test.odin`, `odin/dashboard_scene/check.py`, `odin/dashboard_paint/check.py` and `odin/tray_model/check.py` to the writePaths, for INT-S7-R2-01..03.
+  - `odin/tray_host/consumer/main.odin` is owned conditionally. It may be edited only after a Q7 Answer (a).
 
 **Session 5 overrides.** Where this README's session-3/4 text conflicts with the "Session 5" sections below (topology, rules 6 and 9, Reconcile order, manifest checks), the session-5 text wins.
 
