@@ -156,6 +156,21 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 		if !settings_button(w,settings_tab(width,height,menu),p.usage_open == menu,sc) {return false}
 	}
 	if p.usage_open {
+		// Visually group Column 0 ("Expanded menu") separately from Columns 1-2 ("Menu bar icon").
+		c0 := usage_bounds(2, width, height)
+		c1 := usage_bounds(3, width, height)
+		c2 := usage_bounds(4, width, height)
+		if c0.width > 0 && c1.width > 0 && c2.width > 0 {
+			if !settings_box(w, {c0.left, 70, c0.width, 14}, 3, CARD_TINT, sc) {return false}
+			bar_w := (c2.left + c2.width) - c1.left
+			if !settings_box(w, {c1.left, 70, bar_w, 14}, 3, ui.Color{0.14, 0.29, 0.25, 0.45}, sc) {return false}
+			last_r := usage_bounds(SYSTEM_MEM_MENU, width, height)
+			if last_r.height <= 0 { last_r = usage_bounds(USAGE_ALL, width, height) }
+			if last_r.height > 0 {
+				div_h := (last_r.top + last_r.height) - 70
+				if !settings_box(w, {c1.left - 1, 70, 1, div_h}, 0, ds.DIVIDER, sc) {return false}
+			}
+		}
 		for id in u8(2)..=u8(USAGE_BUDGET_PERCENT) {
 			r := usage_bounds(id,width,height)
 			if p.usage_focus == id {

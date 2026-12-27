@@ -173,11 +173,11 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 	add(labels[:],&n,"Menu bar",settings_tab(width,height,true),12,ds.INK if p.usage_open else ds.DIM,12)
 	if p.usage_open {
 		compact := width < 570 || height < 440
-		headings := [3]string{"Menu","Icon","Value"}
-		if width >= 570 {headings = {"Expanded menu","Menu bar icon","Value"}}
+		headings := [3]string{"Menu","Bar icon","Bar %"}
+		if width >= 570 {headings = {"Expanded menu","Menu bar · Icon","Menu bar · % / Text"}}
 		for title,i in headings {
 			r := usage_bounds(u8(i+2),width,height)
-			add(labels[:],&n,title,{r.left,70,r.width,14},10 if compact else 12,ds.DIM,3 if compact else 6)
+			add(labels[:],&n,title,{r.left,70,r.width,14},10 if compact else 11,ds.INK if i > 0 else ds.DIM,3 if compact else 6)
 		}
 		names := [len(USAGE_ROWS)]string{"Claude 5h","Claude weekly","Claude credit","Codex 5h","Codex weekly","Codex credit","Gemini 5h","Gemini weekly","Muse 5h","Muse weekly","Kiro credit"}
 		for id in u8(2)..=u8(USAGE_BUDGET_PERCENT) {
@@ -190,9 +190,9 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			title := "✓  On" if usage_on(p,id) else "Off"
 			if width >= 570 && id < USAGE_ALL {
 				col,_,_ := usage_cell(id)
-				names_on := [3]string{"Visible","Icon","Icon + value"}
+				names_on := [3]string{"In menu","Icon only","Icon + %"}
 				if usage_on(p,id) {title = names_on[col]}
-				if col == 1 && id != USAGE_BUDGET_ICON && usage_on(p,id+1) && !usage_on(p,id) {title = "Included with value"}
+				if col == 1 && id != USAGE_BUDGET_ICON && usage_on(p,id+1) && !usage_on(p,id) {title = "With %"}
 			}
 			if id == USAGE_BUDGET_PERCENT {title = "✓  %" if usage_on(p,id) else "% Off"}
 			if id == USAGE_ALL {title = "Show all" if width >= 570 else "All"}
@@ -211,15 +211,15 @@ settings_labels :: proc(p: ^Settings_Panel, width, height: f64, buf: ^[PANEL_MAX
 			}
 			title := "✓  On" if system_on(p,id) else "Off"
 			if width >= 570 {
-				names_on := [3]string{"Visible","Icon","Icon + value"}
+				names_on := [3]string{"In menu","Icon only","Icon + %"}
 				if system_on(p,id) {title = names_on[col]}
-				if col == 1 && system_on(p,id+1) && !system_on(p,id) {title = "Included with value"}
+				if col == 1 && system_on(p,id+1) && !system_on(p,id) {title = "With %"}
 			}
 			add(labels[:],&n,title,r,9 if compact else 12,ds.INK if system_on(p,id) else ds.DIM,3 if compact else 8)
 		}
 		if last.height > 0 && f64(last.top+last.height)+24 <= height {
-			help := "Expanded menu: dropdown rows  •  Menu bar icon: gauge icon  •  Value: % next to icon (saves at once)."
-			if width < 570 {help = "Menu: dropdown  •  Icon: menu bar  •  Value: % text."}
+			help := "Expanded menu: dropdown rows  •  Menu bar · Icon: gauge icon  •  Menu bar · % / Text: label next to icon (saves at once)."
+			if width < 570 {help = "Menu: dropdown  •  Bar icon: gauge  •  Bar %: label next to icon."}
 			add(labels[:],&n,help,{l.x,last.top+last.height+8,l.w,18},11 if width >= 570 else 9,ds.DIM,0)
 		}
 		return labels,n

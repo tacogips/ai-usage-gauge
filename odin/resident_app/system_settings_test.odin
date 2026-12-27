@@ -110,7 +110,7 @@ system_settings_drawing :: proc(t: ^testing.T) {
   cpu,mem,help := false,false,false
   for label in labels[:n] {
    cpu ||= label.text == "CPU"; mem ||= label.text == "Memory"
-   if label.text == "Expanded menu: dropdown rows  •  Menu bar icon: gauge icon  •  Value: % next to icon (saves at once)." {
+   if label.text == "Expanded menu: dropdown rows  •  Menu bar · Icon: gauge icon  •  Menu bar · % / Text: label next to icon (saves at once)." {
     help=true; testing.expect(t,label.clip.top >= usage_bounds(SYSTEM_MEM_MENU,width,height).top+usage_bounds(SYSTEM_MEM_MENU,width,height).height)
    }
   }
