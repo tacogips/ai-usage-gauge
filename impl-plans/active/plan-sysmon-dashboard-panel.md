@@ -13,7 +13,9 @@
   - `odin/dashboard_scene/design.md`
   - `odin/dashboard_scene/tests.md`
   - `impl-plans/progress/plan-sysmon-dashboard-panel.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel"]`
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -141,19 +143,33 @@ Sys_Hover_Kind :: enum u8 { None, Cpu_Plot, Mem_Plot, Core, Mem_Segment }
 
 ## 8. Verification (foreground; exit code and log path for each)
 
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel`. Run `mkdir -p R` first.
+
 1. `odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/dashboard_scene_test` → exit 0, with all existing tests passing.
+2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/dashboard_scene_test` → exit 0, with all existing tests passing.
 3. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0. The protected `dashboard.odin` still compiles.
-4. `python3 -B odin/dashboard_scene/check.py` → exit 0.
+4. Plan-local dependency closure (README rule 10): tag `scene`, package `odin/dashboard_scene`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`. Do not add a `+` rule. `python3 -B odin/dashboard_scene/check.py` writes `.raven/dashboard-scene.<random>/` and `.raven/dashboard-scene-check.log`, so it runs only in the Reconcile stage after wave 2, together with `mise run verify:dashboard-panels`.
 Command 3 compiles `odin/resident_app`, which wave-2 sibling `plan-sysmon-resident-contract` is editing. Apply README rule 9 if every diagnostic points into that plan's files.
 
 5. `python3 -B .agents/odin-safety/check.py odin/dashboard_scene/system_panel.odin odin/dashboard_scene/system_panel_test.odin odin/dashboard_scene/scene.odin odin/dashboard_scene/scene_input.odin odin/dashboard_scene/build.odin` → exit 0. The repo-wide check runs at reconcile.
 6. `wc -l odin/dashboard_scene/scene.odin odin/dashboard_scene/system_panel.odin odin/dashboard_scene/build.odin odin/dashboard_scene/scene_input.odin` → each < 1000.
-7. `git diff --stat -- odin/dashboard_scene/toolbar.odin odin/resident_app/dashboard.odin` → empty.
+7. `git diff --stat -- odin/dashboard_scene/toolbar.odin` → empty. `shasum -a 256 odin/resident_app/dashboard.odin` → equal to the hash recorded at plan start. That file carries pre-existing modifications, so its `git diff` is never empty.
 
 ## 9. Done criteria
 
 - §3 names are exact.
-- Commands 1–7 pass, with logs under `.raven/sysmon/plan-sysmon-dashboard-panel/`.
+- Commands 1–7 pass, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/`.
 - No reducer, `dst.State` or Toolbar changes.
 - The progress log is complete.
+- `python3 -B odin/dashboard_scene/check.py` and `mise run verify:dashboard-panels` pass in the Reconcile stage after wave 2. A failure comes back to this plan for serial repair.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Trigger**: this wave-2 plan has not been dispatched yet, but it had the same defect that blocked wave 1. Its test wrote `.raven/sysmon/dashboard_scene_test`, and `odin/dashboard_scene/check.py` writes `.raven/dashboard-scene.<random>/` and `.raven/dashboard-scene-check.log`, while `artifactRoots` was empty.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - The test binary and logs go there.
+  - `dashboard_scene/check.py` moves to the README Reconcile stage (after wave 2). It is replaced per plan by the README rule 10 closure export (no `odin/sys_metrics/darwin`) under `R`.
+  - The §4 out.changed collapse contract and its §7 assertions are unchanged and still run in command 2.
+  - Command 7 is corrected. The protected `dashboard.odin` has pre-existing modifications, so it is checked by SHA-256 equality with the start-of-plan hash instead of an empty `git diff`.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.

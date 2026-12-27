@@ -36,7 +36,12 @@ A file may be owned by two plans only when one transitively depends on the other
 
    Never add a value to an enum that `odin/resident_app/dashboard.odin` switches over completely, especially `ds.Toolbar`. That would break compilation of a file that cannot be edited.
 2. **No vendored changes.** Never change `vendor/gekko` or `vendor/raven`.
-3. **Compile and test modes.** Use `odin check` for compile checks and `-o:none` for tests. Use `-o:speed` only when `ODIN_CHECK_RELEASE=1` (modes come from `python3 -B scripts/check_modes.py modes`). Generated binaries and traces go under `.raven/` or `-out:.raven/<name>`.
+3. **Compile and test modes; generated output (amended 2026-12-27, round 1).** Use `odin check` for compile checks and `-o:none` for tests. Use `-o:speed` only when `ODIN_CHECK_RELEASE=1` (modes come from `python3 -B scripts/check_modes.py modes`).
+   - Every plan has exactly one artifact root, `tmp/sysmon-cpu-mem-20261227/<planId>`. It is listed in the plan's `writePaths` and declared as its only `artifactRoots` entry. Create it first with `mkdir -p tmp/sysmon-cpu-mem-20261227/<planId>`.
+   - All generated binaries, object files, traces, dependency reports and logs go only under that root, for example `-out:tmp/sysmon-cpu-mem-20261227/<planId>/<name>`.
+   - Never run `odin build` or `odin test` without an `-out:` inside your root, because the default output lands in the working directory.
+   - A per-plan gate never writes to `.raven/`. That rules out `mise run build:port-raven`, `.raven/raven …`, `mise run verify:*`, the package `check.py` drivers that create `.raven/<name>.<random>/`, `deps.py` (which builds in the Raven home) and `tests/test_resident_mirror.py`. These aggregate gates run only in the serial Reconcile stage below.
+   - `tmp/` is not gitignored. Never stage anything under `tmp/`.
 4. **Ownership and drift.**
    - Edit only your own `writePaths`.
    - Before each edit, read the file fresh and record its SHA-256 in your progress log (`shasum -a 256 <file>`). Record it again after the edit.
@@ -46,7 +51,7 @@ A file may be owned by two plans only when one transitively depends on the other
 6. **Progress log.** Each plan writes only `impl-plans/progress/<planId>.md`. Record:
    - each task started and finished;
    - file hashes before and after each edit;
-   - every verification command with its exit code and full log path (`.raven/sysmon/<planId>/<step>.log`);
+   - every verification command with its exit code and full log path (`tmp/sysmon-cpu-mem-20261227/<planId>/<step>.log`);
    - any deviation from the plan, with its reason.
 7. **Memory safety.**
    - Follow the memory-safety rules in `.agents/odin-safety/GUIDE.md`: `defer` cleanup, no hidden allocation, no threads or foreign callbacks unless the plan says so.
@@ -59,9 +64,9 @@ A file may be owned by two plans only when one transitively depends on the other
 
    | Wave | Plan | Gate | Sibling whose package it compiles |
    |---|---|---|---|
-   | 1 | panel-order | `odin test odin/gauge_app/app`, `odin check odin/resident_app`, `mise run verify:dashboard-panels` | tray-model, policy-guard |
+   | 1 | panel-order | `odin test odin/gauge_app/app`, `odin check odin/resident_app` | tray-model, policy-guard |
    | 2 | dashboard-panel | `odin check odin/resident_app` | resident-contract |
-   | 3 | resident-app and gauge-app | each other's package tests | each other |
+   | 3 | resident-app and gauge-app | each other's package tests and `odin check` | each other |
 
    When such a gate fails:
    - If every diagnostic points into a same-wave sibling's `writePaths`, record `blocked-by-sibling <planId>` in your progress log with the log path. Do not edit the sibling's files.
@@ -69,11 +74,61 @@ A file may be owned by two plans only when one transitively depends on the other
    - A diagnostic in your own `writePaths` is yours to fix.
 
    A plan is complete only when all its gates pass on the joined tree. A gate still blocked after the join is reported as blocked, never as passed.
+10. **Plan-local dependency closure (added 2026-12-27, round 1).** This replaces `deps.py`, which writes into the Raven home, inside a plan. `R` is your artifact root and `<tag>` a short name:
+    ```sh
+    mkdir -p R/deps-<tag>
+    odin build <package> -build-mode:obj -no-entry-point -o:none <collection flags> -custom-attribute:raven_checked,raven_wrap -out:R/deps-<tag>/entry.o -export-dependencies:json -export-dependencies-file:R/deps-<tag>/files.json
+    python3 -B -c '
+    import json, os, sys
+    root = os.path.realpath(".")
+    rules = sys.argv[2:]
+    allow = {os.path.join(root, r[1:]) for r in rules if r[0] == "+"}
+    forbid = [os.path.join(root, r[1:]) for r in rules if r[0] == "-"]
+    bad = []
+    for f in json.load(open(sys.argv[1]))["source_files"]:
+        f = os.path.realpath(f)
+        inside = f.startswith(root + os.sep)
+        if (f.endswith("_test.odin") or any(f.startswith(p + os.sep) for p in forbid)
+                or (allow and inside and os.path.dirname(f) not in allow)):
+            bad.append(os.path.relpath(f, root))
+    print("\n".join(bad) or "ok")
+    sys.exit(1 if bad else 0)
+    ' R/deps-<tag>/files.json <rules…>
+    ```
+    - `+dir` allows exactly that in-repo directory. When any `+` rule is given, every other in-repo source fails, and that includes `vendor/gekko`.
+    - `-dir` forbids that directory and everything below it.
+    - Sources outside the repository (Odin `base`/`core`) are always allowed.
+    - Exit 0 and `ok` mean the closure is as required. The Reconcile stage still runs the real `deps.py`.
 
 ## Reconcile stage (serial, after each wave joins, and before final integration review)
 
-Run from the repo root, in the foreground, recording exit codes and log paths:
+Run from the repo root, in the foreground, recording exit codes and log paths. Only this stage writes to `.raven/` (amended 2026-12-27, round 1). It never runs concurrently with a fanout wave.
 1. Re-run every gate that a plan recorded as `blocked-by-sibling`.
-2. `mise run verify:safety` → exit 0. This is the repo-wide memory-safety check required by AGENTS.md after Odin changes.
-3. After wave 3: `mise run test` → exit 0. If a window-server step is unavailable, record it as blocked with its output.
-4. `shasum -a 256` of the six protected files → equal to the hashes recorded before wave 1.
+2. Run the aggregate gates moved out of the plans by the round-1 amendment, once the owning plan's wave has joined. Attribute any failure to the owning plan, and send it back for serial repair before the next wave:
+   - After wave 1:
+     - `mise run build:port-raven`
+     - `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko` (core)
+     - `mise run verify:tray-model` (tray-model; includes Lean, the oracle, the replay and deps-py with the new forbid)
+     - `mise run verify:dashboard-panels` (panel-order; window-server G2 steps that cannot run are recorded as blocked with their output, never as passed)
+   - After wave 2:
+     - `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics/darwin --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko` (darwin-sampler)
+     - `mise run verify:tray-host` (tray-host; includes `Eval.lean` and the oracle comparison)
+     - `python3 -B odin/dashboard_scene/check.py` and `mise run verify:dashboard-panels` (dashboard-panel)
+     - `python3 -B -m unittest tests/test_resident_mirror.py` (resident-contract)
+   - After wave 3:
+     - `mise run verify:resident-app` (resident-app)
+     - `mise run verify:sys-metrics` and `mise run verify:check-modes` (gauge-app)
+3. `mise run verify:safety` → exit 0. This is the repo-wide memory-safety check required by AGENTS.md after Odin changes.
+4. After wave 3: `mise run test` → exit 0. If a window-server step is unavailable, record it as blocked with its output.
+5. `shasum -a 256` of the six protected files → equal to the hashes recorded before wave 1.
+6. Stage only the files the workflow changed, explicitly. Never stage `tmp/`, `.raven/` or the protected files.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Blocker**: wave 1 (core, tray-model, panel-order, policy-guard) was dispatched with `artifactRoots: []`, while the required commands wrote `.raven/sysmon/*` test binaries, `.raven/raven` (`build:port-raven`), `.raven/tray-model.<random>/` and the Raven-home mktemp directory of `verify:dashboard-panels`. All four workers stopped before any edit. Source: implementation-wave-outcome comm-000026, previous checkpoint `536c36c`.
+- **Decision** (applied to all ten plans, so that waves 2 and 3 do not hit the same blocker):
+  - Each plan declares exactly one artifact root, `tmp/sysmon-cpu-mem-20261227/<planId>`. It is listed in its `writePaths`, is not shared, does not overlap any source path and lies inside the dispatch `evidenceRoot`.
+  - Per-plan outputs and logs go only there (rules 3 and 6).
+  - Every gate that writes into the shared `.raven/` Raven home moves to the serial Reconcile stage, step 2. Each is mapped to its owning plan and wave: `build:port-raven`, `deps.py`, `mise run verify:*`, the package `check.py` drivers and the mirror unittest.
+  - Plans replace them with output-free checks (plain `lean`, `quint typecheck`/`test`, syntax checks, greps) or plan-local builds under their root (rule 10).
+- **Unchanged**: plan IDs, waves, dependencies, source `writePaths`, contracts and tests.

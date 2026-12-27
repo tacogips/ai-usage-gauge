@@ -10,7 +10,9 @@
   - `odin/resident_app/system_ids_test.odin`
   - `odin/resident_app/check.py`
   - `impl-plans/progress/plan-sysmon-resident-contract.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract"]`
 - **sharedPathNotes**:
   - `odin/resident_app/usage.odin`: this plan adds only constants and helpers. `plan-sysmon-resident-app` (wave 3) later replaces the temporary `usage_bounds` early return with real geometry.
   - `odin/resident_app/check.py`: this plan adds only `odin/sys_metrics` to `APP_DIRS`. `plan-sysmon-resident-app` may extend it later.
@@ -68,15 +70,33 @@ In `check.py`: add `"odin/sys_metrics"` to `APP_DIRS`, because `resident_app` no
 
 ## 6. Verification (foreground; exit code and log path for each)
 
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract`. Run `mkdir -p R` first.
+
 1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/resident_contract_test` → exit 0. Existing keyboard tests still pass, because the new IDs have zero bounds.
+2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/resident_contract_test` → exit 0. Existing keyboard tests still pass, because the new IDs have zero bounds.
 3. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-4. `python3 -B -m unittest tests/test_resident_mirror.py` → exit 0. It reads `APP_DIRS` from `check.py`.
+4. Output-free `check.py` checks:
+   - `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0.
+   - `grep -n '"odin/sys_metrics"' odin/resident_app/check.py` → present in `APP_DIRS`.
+   - `grep -n 'odin/sys_metrics/darwin' odin/resident_app/check.py` → present in the resident dependency-stage forbid list.
+   - Plan-local dependency closure (README rule 10): tag `resident`, package `odin/resident_app`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`.
+   - `python3 -B -m unittest tests/test_resident_mirror.py` runs `vendor/raven/cli/build_paths.py` and creates temporary directories, so it runs only in the Reconcile stage after wave 2.
 5. `python3 -B .agents/odin-safety/check.py odin/resident_app/types.odin odin/resident_app/usage.odin odin/resident_app/system_ids_test.odin` → exit 0. The repo-wide check runs at reconcile.
 
 ## 7. Done criteria
 
 - §3 is exact.
-- Commands 1–5 exit 0, with logs under `.raven/sysmon/plan-sysmon-resident-contract/`.
-- `git diff --stat -- odin/resident_app/dashboard.odin` is empty.
+- Commands 1–5 exit 0, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract/`.
+- The SHA-256 of `odin/resident_app/dashboard.odin` equals the value recorded at plan start. The file has pre-existing modifications, so `git diff --stat` is not empty; compare hashes instead.
 - The progress log is complete.
+- `python3 -B -m unittest tests/test_resident_mirror.py` passes in the Reconcile stage after wave 2. A failure comes back to this plan for serial repair.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Trigger**: this wave-2 plan has not been dispatched yet, but it had the same defect that blocked wave 1. Its test wrote `.raven/sysmon/resident_contract_test`, and the `tests/test_resident_mirror.py` unittest writes generated build-path state and temporary directories outside any declared root, while `artifactRoots` was empty.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - The test binary and logs go there.
+  - The mirror unittest moves to the README Reconcile stage (after wave 2). It is replaced per plan by an output-free syntax check, greps of the two `check.py` edits and a README rule 10 closure export under `R`.
+  - Corrected done criterion: `odin/resident_app/dashboard.odin` already carries pre-existing modifications, so "`git diff --stat` empty" could never hold. The criterion is now hash equality with the value recorded at start, which matches README rule 1 and reconcile step 5.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §5 tests.

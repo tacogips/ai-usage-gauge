@@ -21,7 +21,9 @@
   - `odin/resident_app/design.md`
   - `odin/resident_app/tests.md`
   - `impl-plans/progress/plan-sysmon-resident-app.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app"]`
 - **sharedPathNotes**:
   - `odin/resident_app/settings_test.odin`, `odin/resident_app/usage_keyboard_test.odin`, `odin/resident_app/settings_visual_test.odin` and `odin/resident_app/settings_geometry_replay_test.odin`: update only expectations changed by the two new Settings rows (help-text position, Tab sequence, label count). Never weaken unrelated assertions.
   - `odin/resident_app/system_ids_test.odin`: replace the temporary `usage_bounds == {}` assertion from the contract plan with the real geometry assertions.
@@ -150,19 +152,34 @@ sync_system :: proc(sc: ^Scope)                       // called from ordinary_tu
 
 ## 8. Verification (foreground; exit code and log path for each)
 
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`. Run `mkdir -p R` first.
+
 1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/resident_app_test` → exit 0.
-3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/resident_policy_test` → exit 0.
-4. `mise run verify:resident-app` → exit 0, covering mirror, closure, replay and ui-boundary.
+2. `odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/resident_app_test` → exit 0.
+3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/resident_policy_test` → exit 0.
+4. Output-free and plan-local replacements for `mise run verify:resident-app`. That task depends on `build:port-raven` and the Raven-home `verify:ui-boundary`/`verify:settings-gesture` tasks, so it runs in the Reconcile stage after wave 3, covering mirror, closure, replay and ui-boundary. Run:
+   - `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0 (only if you edited it).
+   - Plan-local dependency closure (README rule 10): tag `resident`, package `odin/resident_app`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`.
 5. `python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/app.odin odin/resident_app/tray.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/system_ids_test.odin` → exit 0. The repo-wide check runs at reconcile.
 
-`mise run verify:resident-app` also builds `gauge_app/app` paths, which wave-3 sibling `plan-sysmon-gauge-app` is editing. Apply README rule 9 to failures that point only into that plan's files.
+Commands 1 and 2 compile packages that wave-3 sibling `plan-sysmon-gauge-app` may be editing at the same time; `resident_app` imports nothing from `gauge_app`, but shared `sys_metrics` types may change shape. At reconcile, `mise run verify:resident-app` also builds `gauge_app/app` paths. Apply README rule 9 to failures that point only into that plan's files.
 6. `wc -l odin/resident_app/app.odin odin/resident_app/system.odin odin/resident_app/usage.odin odin/resident_app/settings.odin` → each < 1000.
 7. `git diff --stat -- odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin` → shows only the pre-existing modifications and no new hunks. Compare with the SHA-256 recorded at start; it must be unchanged.
 
 ## 9. Done criteria
 
 - §3 names are exact.
-- Commands 1–7 pass, with logs under `.raven/sysmon/plan-sysmon-resident-app/`.
+- Commands 1–7 pass, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/`.
 - The protected files' hashes are unchanged.
 - The progress log is complete.
+- `mise run verify:resident-app` passes in the Reconcile stage after wave 3, followed by `mise run test`. A failure comes back to this plan for serial repair.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Trigger**: this wave-3 plan has not been dispatched yet, but it had the same defect that blocked wave 1. Its tests wrote under `.raven/sysmon/`, and `mise run verify:resident-app` depends on `build:port-raven` (`.raven/raven`) and Raven-home tasks, while `artifactRoots` was empty.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - Both test binaries and logs go there.
+  - `mise run verify:resident-app` moves to the README Reconcile stage (after wave 3). It is replaced per plan by a syntax check of `check.py` and a README rule 10 closure export under `R`.
+  - The SYSMON-PLAN-02 `hook_outcome`/`a.mb.changed` assertion in §7 is unchanged and still runs in command 2.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.

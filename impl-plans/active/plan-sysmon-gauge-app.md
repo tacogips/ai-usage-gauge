@@ -14,7 +14,9 @@
   - `odin/gauge_app/tests.md`
   - `mise.toml`
   - `impl-plans/progress/plan-sysmon-gauge-app.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"]`
 - **sharedPathNotes**:
   - `mise.toml`: add a `verify:sys-metrics` task and add it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
 - Shared rules: `impl-plans/active/README-sysmon.md`
@@ -134,19 +136,39 @@ A sampler failure still records a point; it marks CPU and memory absent through 
 
 ## 8. Verification (foreground; exit code and log path for each)
 
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. Run `mkdir -p R` first.
+
 1. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/gauge_app_test` → exit 0.
-3. `mise run verify:sys-metrics` → exit 0.
-4. `mise run verify:check-modes` → exit 0.
-Commands 1–3 compile `odin/resident_app`, which wave-3 sibling `plan-sysmon-resident-app` is editing. Apply README rule 9: if every diagnostic points into that plan's files, record `blocked-by-sibling plan-sysmon-resident-app` with the log path, do not edit those files, and re-run after the wave joins.
+2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_test` → exit 0.
+3. Plan-local equivalent of the new `verify:sys-metrics` task. The task itself depends on `build:port-raven`, runs under `.raven/raven builds run` and calls `deps.py`, so it runs in the Reconcile stage after wave 3. Run each step in the foreground:
+   - `python3 -B scripts/check_modes.py modes` → print the modes. Do not hardcode them.
+   - For each printed mode `M`: `odin test odin/sys_metrics -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys-metrics-M` → exit 0.
+   - For each printed mode `M`: `odin test odin/sys_metrics/darwin -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys-metrics-darwin-M` → exit 0.
+   - Plan-local dependency closure (README rule 10): tag `sysm`, package `odin/sys_metrics`, rules `+odin/sys_metrics` → `ok`.
+   - Plan-local dependency closure: tag `scene`, package `odin/dashboard_scene`, collection flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`.
+   - `python3 -B -c "import tomllib, sys; tomllib.load(open(sys.argv[1], 'rb'))" mise.toml` → exit 0. The edited `mise.toml` parses.
+4. `python3 -B tests/check_modes/check.py` → exit 0. It is read-only; it lists files with `git ls-files` and scans them. Its self-test `tests/check_modes/test_check.py` creates temporary directories, so the full `mise run verify:check-modes` runs in the Reconcile stage after wave 3.
+Commands 1 and 2 compile `odin/resident_app`, which wave-3 sibling `plan-sysmon-resident-app` is editing. Apply README rule 9: if every diagnostic points into that plan's files, record `blocked-by-sibling plan-sysmon-resident-app` with the log path, do not edit those files, and re-run after the wave joins.
 
 5. `python3 -B .agents/odin-safety/check.py odin/gauge_app/app/system.odin odin/gauge_app/app/system_test.odin odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/usage.odin` → exit 0. The repo-wide check runs at reconcile.
-6. Design-check replay (unchanged sources; confirms the reviewed cadence model). Run the §12 script of `design-docs/specs/design-system-monitor.md` verbatim from the repo root → exit 0. `.raven/design-check/sysmon-status.txt` must show `exit=0` for all six commands, and `sysmon-test.log` must list 10 passing tests.
+6. Design-check replay (unchanged sources; confirms the reviewed cadence model). Run the §12 script of `design-docs/specs/design-system-monitor.md` from the repo root with exactly one change: the line `out=.raven/design-check` becomes `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`. Every other line stays verbatim. Save the edited script as `R/design-check.sh` and run `sh R/design-check.sh` → exit 0. `R/design-check/sysmon-status.txt` must show `exit=0` for all six commands, and `R/design-check/sysmon-test.log` must list 10 passing tests.
 7. `wc -l odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/system.odin` → each < 1000.
 
 ## 9. Done criteria
 
 - §3 names are exact.
-- Commands 1–7 pass, with logs under `.raven/sysmon/plan-sysmon-gauge-app/` and `.raven/design-check/`.
-- `mise run test` includes `verify:sys-metrics`.
+- Commands 1–7 pass, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/`, including `design-check/`.
+- `mise.toml` `[tasks.test].run` includes `mise run verify:sys-metrics` (grep).
 - The progress log is complete.
+- `mise run verify:sys-metrics`, `mise run verify:check-modes` and then `mise run test` pass in the Reconcile stage after wave 3. A failure comes back to this plan for serial repair.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Trigger**: this wave-3 plan has not been dispatched yet, but it had the same defect that blocked wave 1. Its test wrote `.raven/sysmon/gauge_app_test`, `verify:sys-metrics` needs `build:port-raven`, the Raven home and `deps.py`, `verify:check-modes` creates temporary directories, and the §12 replay wrote `.raven/design-check/`. All of this happened while `artifactRoots` was empty.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - The test binary, the per-mode `sys_metrics` test binaries, the dependency exports, the replay logs (`R/design-check/`) and all logs go there.
+  - `verify:sys-metrics` and `verify:check-modes` move to the README Reconcile stage (after wave 3). They are replaced per plan by the same per-mode `odin test` runs under `R`, README rule 10 closure exports, a `tomllib` parse of `mise.toml` and the read-only `tests/check_modes/check.py`.
+  - The §12 replay only redirects its `out=` line into `R`. The model, commands and acceptance criteria are unchanged.
+  - The `mise.toml` edits in §4 are still this plan's work and are unchanged. The task runs at reconcile.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.

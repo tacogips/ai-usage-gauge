@@ -16,7 +16,9 @@
   - `odin/tray_model/design.md`
   - `odin/tray_model/tests.md`
   - `impl-plans/progress/plan-sysmon-tray-model.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model"]`
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -127,15 +129,33 @@ System_Input :: struct {
 
 ## 8. Verification (foreground; exit code and log path for each)
 
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`. Run `mkdir -p R` first.
+
 1. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/tray_model_test` → exit 0. All old and new tests pass.
-3. `mise run verify:tray-model` → exit 0. Lean, oracle, replay and deps-py with the new forbid all pass.
+2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/tray_model_test` → exit 0. All old and new tests pass.
+3. Output-free proof and driver checks. These replace `mise run verify:tray-model`, which writes `.raven/raven` and `.raven/tray-model.<random>/` and now runs in the Reconcile stage after wave 1. Run:
+   - `lean odin/tray_model/proofs/TrayModel.lean` → exit 0, no errors. The file has no imports, and plain `lean` writes no output files.
+   - `grep -nE "\bsorry\b|\badmit\b|^axiom" odin/tray_model/proofs/TrayModel.lean` → no matches.
+   - `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/tray_model/check.py` → exit 0.
+   - `grep -n '"--forbid", "odin/sys_metrics"' odin/tray_model/check.py` → one match in the consumer `deps-py` stage.
+   - Plan-local dependency closure (README rule 10): tag `consumer`, package `odin/tray_model/consumer`, rules `-odin/sys_metrics -vendor/gekko -vendor/raven` → `ok`. Do not add a `+` rule.
 4. `python3 -B .agents/odin-safety/check.py odin/tray_model/types.odin odin/tray_model/model.odin odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin odin/tray_model/system_test.odin` → exit 0. The repo-wide check runs at reconcile.
 5. `wc -l odin/tray_model/*.odin` → `project.odin`, `pixels.odin` and `system.odin` each < 1000.
 
 ## 9. Done criteria
 
 - §3 names exist exactly.
-- Commands 1–5 exit 0, with logs under `.raven/sysmon/plan-sysmon-tray-model/`.
+- Commands 1–5 exit 0, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/`.
 - The progress log has hashes and results for every step.
 - No change outside `writePaths`.
+- `mise run verify:tray-model` (Lean via Raven, oracle, Quint replay, deps-py) passes in the Reconcile stage after wave 1. A failure there comes back to this plan for serial repair.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Blocker**: wave 1 dispatched this plan with `artifactRoots: []`. The required test wrote `.raven/sysmon/tray_model_test`. `odin/tray_model/check.py`, through `mise run verify:tray-model`, creates `.raven/tray-model.<random>/` and depends on `build:port-raven`, which writes `.raven/raven`. The worker stopped before any edit.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - The test binary and logs go there.
+  - `mise run verify:tray-model` moves to the README Reconcile stage. It is replaced per plan by output-free checks (plain `lean` on `TrayModel.lean`, a `sorry`/`admit` grep, a syntax check of the edited `check.py`, a grep of the new forbid) and a README rule 10 closure export under `R`.
+  - The pinned-hash, oracle-vector and Quint-replay identity for the zero `System_Input` is still asserted by the plan's Odin tests (§7). The full driver re-checks it at reconcile.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the tests.

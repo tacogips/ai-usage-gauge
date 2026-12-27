@@ -9,7 +9,9 @@
   - `odin/sys_metrics/darwin/sampler_test.odin`
   - `odin/sys_metrics/darwin/design.md`
   - `impl-plans/progress/plan-sysmon-darwin-sampler.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler"]`
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -112,15 +114,26 @@ Use exact C widths: `kern_return_t = i32`, `natural_t = u32`, `mach_msg_type_num
 
 ## 8. Verification (foreground; exit code and log path for each)
 
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler`. Run `mkdir -p R` first.
+
 1. `odin check odin/sys_metrics/darwin -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/sys_metrics/darwin -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/sys_metrics_darwin_test` → exit 0.
-3. `mise run build:port-raven`, then `.raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics/darwin --attribute raven_checked --attribute raven_wrap --forbid vendor/gekko` → exit 0.
+2. `odin test odin/sys_metrics/darwin -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys_metrics_darwin_test` → exit 0.
+3. Plan-local dependency closure (README rule 10): tag `darwin`, package `odin/sys_metrics/darwin`, rules `+odin/sys_metrics/darwin +odin/sys_metrics` → exit 0 and `ok`. No `vendor/gekko` and no other in-repo package. The Raven `deps.py` form writes under `.raven/` and runs only in the Reconcile stage after wave 2.
 4. `python3 -B .agents/odin-safety/check.py odin/sys_metrics/darwin` → exit 0. This plan owns the whole directory. There must be no unsafe `defer` or foreign findings. The repo-wide check runs at reconcile.
 5. `grep -n "exec\|posix_spawn\|popen" odin/sys_metrics/darwin/sampler.odin` → no matches.
 
 ## 9. Done criteria
 
 - §3 names are exact.
-- Commands 1–5 pass, with logs under `.raven/sysmon/plan-sysmon-darwin-sampler/`.
+- Commands 1–5 pass, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler/`.
 - `design.md` records the ABI table (416/104/38, the 152-byte prefix, offsets, `36 ≤ n ≤ 38`) and the independent-failure rule.
 - The progress log is complete.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Trigger**: this wave-2 plan has not been dispatched yet, but it had the same defect that blocked wave 1. Its test wrote `.raven/sysmon/sys_metrics_darwin_test`, and `build:port-raven` plus `deps.py` write under `.raven/` while `artifactRoots` was empty.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - The test binary and logs go there.
+  - `deps.py` moves to the README Reconcile stage (after wave 2). It is replaced per plan by the README rule 10 export under `R`.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.

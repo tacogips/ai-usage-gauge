@@ -8,7 +8,9 @@
   - `odin/resident_app/policy/transition.odin`
   - `odin/resident_app/policy/system_guard_test.odin`
   - `impl-plans/progress/plan-sysmon-policy-guard.md`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard` (artifact root; amendment round 1)
 - **sharedPaths**: `[]`
+- **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard"]`
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -49,7 +51,9 @@ Place it after `step` with a doc comment that cites design §8.3. It is used onl
 
 ## 6. Verification (foreground; exit code and log path for each)
 
-1. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon/policy_test` → exit 0. The existing matrix and transition tests still pass.
+`R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard`. Run `mkdir -p R` first. Logs go to `R/<step>.log`.
+
+1. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/policy_test` → exit 0. The existing matrix and transition tests still pass.
 2. `odin check odin/resident_app/policy -no-entry-point -vet` → exit 0.
 3. `python3 -B .agents/odin-safety/check.py odin/resident_app/policy/transition.odin odin/resident_app/policy/system_guard_test.odin` → exit 0. The repo-wide check runs at reconcile.
 
@@ -57,4 +61,13 @@ Place it after `step` with a doc comment that cites design §8.3. It is used onl
 
 - The signature exists exactly.
 - 13+ new test cases pass, and existing policy tests are unchanged and passing.
-- The progress log records hashes and results.
+- The progress log records hashes and results, with logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/`.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Blocker**: wave 1 dispatched this plan with `artifactRoots: []`, and the required test wrote `.raven/sysmon/policy_test`. The worker stopped before any edit.
+- **Decision**:
+  - Declare the bounded artifact root `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard`. It is in `writePaths` and is the only `artifactRoots` entry.
+  - The test binary moves to `-out:R/policy_test`, and logs go to `R/`.
+  - No other command of this plan generates output: `odin check` and the path-scoped safety checker write nothing.
+- **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §5 tests.
