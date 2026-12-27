@@ -39,7 +39,7 @@ s3_click_released s3_click_wheel s3_click_wheel_restore s3_settings_isolation s3
 s3_settings_return_redraw s3_settings_return_clear s3_settings_return_range
 s3_settings_return_pick_range s3_settings_return_pick_day
 s3_idle_submitted_frozen s3_closed_idle s3_reopen_blur s3_reopen_clear
-s3_reopen_total
+s3_reopen_total s3_grab_ready s3_live_chromeless s3_resize_kept_chromeless s3_command_w s3_reopen_chromeless
 """.split())
 ENDED = re.compile(
     r"SURFACE_EVIDENCE ended attempt=([12]) appearance_blur=true gpu_ok=true "

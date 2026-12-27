@@ -219,12 +219,12 @@ when ODIN_TEST {
 	// no synthetic-key sender and AppKit event construction is outside the
 	// package boundary, so this is the typed-event path available here.
 	@(private = "package")
-	test_send_key :: proc(key_code: u16, shift: bool) -> bool {
+	test_send_key :: proc(key_code: u16, shift: bool, modifiers: win.Modifiers = {}) -> bool {
 		sc := test_scope
 		if sc == nil || sc.attempt == nil || sc.attempt.win == nil {
 			return false
 		}
-		mods: win.Modifiers
+		mods := modifiers
 		if shift {
 			mods += {.Shift}
 		}
