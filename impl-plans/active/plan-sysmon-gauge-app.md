@@ -19,7 +19,7 @@
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"]`
 - **sharedPathNotes**:
-  - `mise.toml`: Reconcile step 0b edits it before wave 1. This plan reads it fresh, keeps every step-0b define and `-o:` addition, adds the `verify:sys-metrics` task and adds it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
+  - `mise.toml`: Reconcile step 0b also edits it, serially, in the first post-wave Reconcile stage (possibly before or after this plan). This plan reads it fresh, keeps any step-0b define and `-o:` addition that is present without adding or removing any, adds the `verify:sys-metrics` task and adds it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -137,7 +137,7 @@ A sampler failure still records a point; it marks CPU and memory absent through 
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (binaries and closure exports). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (logs, design-check logs and the edited replay script). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` first. In this section, `G/x` means `.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/x`, and `L/x` means `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/x`.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (binaries and closure exports). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (logs, design-check logs and the edited replay script). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`, `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` first (the worker creates its own `G`; see the blocked-wave round-1 amendment). In this section, `G/x` means `.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/x`, and `L/x` means `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/x`.
 
 1. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test` → exit 0 (146+ tests, including `main.real_host_deferred_pie_proposal_reaches_app`). Both AppKit defines are mandatory, because AppKit needs the main thread. A run without them is never recorded as a pass.
@@ -194,8 +194,8 @@ Source: design revision 8 §1, §5, §6, §10 and §11, accepted by Step 3 comm-
   - Session-3 wave 3, `dependsOn: ["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`.
   - The committed `sys_metrics`, `sys_metrics/darwin` and `resident_app` contracts already exist at HEAD `2406274`. `odin/gauge_app/app/system.odin` does not exist yet.
   - Wave-3 sibling: `plan-sysmon-resident-app`. Commands 1 and 2 compile `odin/resident_app` (README rule 9).
-- **`mise.toml`, after Reconcile step 0b.**
-  - Read the file fresh. Step 0b has added AppKit defines and `-o:none`/`-o:"$mode"` to the lines listed in README step 0b, including the mode-only lines 64, 137, 138, 266, 267, 426, 446 and 483. Keep every one of them, and never remove or reorder a flag.
+- **`mise.toml` (step 0b may or may not have run; see the round-1 amendment at the end of this file).**
+  - Read the file fresh. Keep every step-0b flag that is present (AppKit defines and `-o:none`/`-o:"$mode"` on the README step-0b sites). Do not add or remove any of them, and never reorder a flag; 0b is Reconcile's.
   - Add only:
     - `[tasks."verify:sys-metrics"]`;
     - `"mise run verify:sys-metrics"` in `[tasks.test].run`.
@@ -206,14 +206,14 @@ Source: design revision 8 §1, §5, §6, §10 and §11, accepted by Step 3 comm-
   - Pitfalls:
     - never write a literal mode list (`verify:check-modes` C1/C2);
     - the `modes=` line must be the exact assignment form and must come before the loop;
-    - every new `odin test` line has `-o:"$mode"`, so the completion grep `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` still prints only line 592, or its shifted equivalent: the `run_odin` body of `verify:settings-persistence`.
+    - every new `odin test` line has `-o:"$mode"`, so your edit adds no line to `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` (command 9 checks this relatively; the absolute "only the `run_odin` body" check belongs to Reconcile after 0b).
 - **Outputs (README rule 3).**
   - `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` holds the test binaries and `G/deps-sysm/` and `G/deps-scene/`.
   - `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` holds the logs, `L/design-check.sh` and `L/design-check/`.
 - **Verification (complete list):** §8 commands 1–7 as rewritten above, with every `R/` read as `G/` for binaries and closure exports and as `L/` for logs. `GAUGE_G2` and `ODIN_CHECK_RELEASE` stay unset. Also:
   8. `grep -n 'verify:sys-metrics' mise.toml` → the task header and the `[tasks.test].run` entry.
-  9. `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` → only the `verify:settings-persistence` `run_odin` body line (`L/mode-audit.log`).
-  10. `grep -c -- "-define:ODIN_TEST_INLINE=true" mise.toml` → not lower than the value recorded in the progress log before your edit. Step 0b's defines survive.
+  9. Relative mode audit (`L/mode-audit.log`). Before your first `mise.toml` edit, record `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug" | wc -l` as `N0` in the progress log. After the edit, the same command must print exactly `N0`. Also, `sed -n '/^\[tasks."verify:sys-metrics"\]/,/^\[/p' mise.toml | grep -n "odin test"` must show `-o:"$mode"` on every line. `N0` is 16 if step 0b has not run and 1 if it has; either is fine.
+  10. `grep -c -- "-define:ODIN_TEST_INLINE=true" mise.toml` → not lower than the value recorded in the progress log before your edit. Any step-0b defines present survive.
 
   Record the exit status and log path of each in the progress log.
 - **Reconcile after wave 3 (not run by the worker):** `mise run verify:gauge-app` (its `g2-live` stage is native), `verify:sys-metrics`, `verify:check-modes`, `verify:safety`, the `deps.py` gate `gauge_app` (`--require odin/sys_metrics/darwin`), and then `mise run test` with the full-suite recovery in README R5. A failure comes back here.
@@ -222,3 +222,14 @@ Source: design revision 8 §1, §5, §6, §10 and §11, accepted by Step 3 comm-
   - no edit to `odin/gauge_app/app/usage_test.odin` or `observed_usage_test.odin` (remaining-rate owns them);
   - no new Lean or Quint proof in the repository (the reviewed §12 cadence model is replayed by command 6).
 - **Done criteria (mechanical):** commands 1–10 meet their expectations; the progress log has hashes and results; nothing outside `writePaths` changed; nothing is staged.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Scope**: session 3, comm-000128. This is separate from the session-1 round-1 amendment above.
+- **Applied preventively** (comm-000128): before its first odin command, the worker runs `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`, then `test -d` on the same path → exit 0. A missing `G` is never a stop condition.
+- **Fallback (only if `mkdir -p G` exits nonzero):** `G' = tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/bin`. Substitute it in every `-out:`, `sys-metrics-*`, `deps-sysm`, `deps-scene` and closure-checker path. Record `generated-root-fallback: <exit status>` in the progress log and continue. Reconcile reruns the gates with the real `G`.
+- **Step 0b independence (Step 5 SYS-PLAN-AMD-01, comm-000130).** The same root cause (no pre-wave Reconcile) means step 0b has not run at `e3823fd`: 16 non-mode `odin test` lines in `mise.toml`. 0b now runs in the first serial Reconcile stage that executes, which may come before or after this plan (README step 0b). Therefore:
+  - keep every step-0b flag that is present in `mise.toml`, never add or remove one, and never edit `odin/gauge_app/check.py` or `tests/settings_gesture.py`;
+  - command 9 is relative: the count `N0` recorded before your edit equals the count after it, and every `verify:sys-metrics` `odin test` line has `-o:"$mode"`. The absolute "only the `run_odin` body" check is Reconcile's, after 0b;
+  - command 10 is unchanged (already relative).
+- **Unchanged:** ownership, `dependsOn`, tests and the remaining done criteria. Done criterion for commands 9–10 is the relative form above.

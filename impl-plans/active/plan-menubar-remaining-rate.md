@@ -125,7 +125,7 @@ percent_value   :: proc(o: OptF64) -> u64                    // u64(math.round(c
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`G` = `.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (binaries, observed fixture). `L` = `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/design-check` and `test -d .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` first. Write each command's full combined output to `L/<step>.log`, and record the exit status and log path in the progress log. The session-3 amendment adds commands 10–11.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (binaries, observed fixture). `L` = `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/design-check` then `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` and `test -d .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate` first (the worker creates its own `G`; see the blocked-wave round-1 amendment). Write each command's full combined output to `L/<step>.log`, and record the exit status and log path in the progress log. The session-3 amendment adds commands 10–11.
 
 1. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0.
 2. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_model_test` → exit 0, every test passing, new `remaining_test.odin` tests included.
@@ -206,3 +206,9 @@ Quote the final switch in the progress log.
   - no edit to `odin/gauge_app/app/usage.odin` or other gauge_app production files;
   - no `mise.toml` edit (step 0b already set `-o:none` and both defines on `mise.toml:627` `manual:observed-usage`).
 - **Done criteria (mechanical):** commands 1–11 meet their expectations; `chart_fraction` is gone; old → new expectations are logged; the six protected files are unchanged; nothing is staged.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Applied preventively** (comm-000128): the wave-1 plans stopped because no `G` existed. Before its first odin command, this worker runs `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate`, then `test -d` on the same path → exit 0. A missing `G` is never a stop condition.
+- **Fallback (only if `mkdir -p G` exits nonzero):** `G' = tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/bin`. Substitute it in every `-out:` and in the `observed-rates.json` path of command 10, including the `-define:OBSERVED_RATES=` value. Record `generated-root-fallback: <exit status>` in the progress log and continue. Reconcile reruns the gates with the real `G`.
+- **Unchanged:** ownership, `dependsOn: [plan-sysmon-tray-model]`, tests and done criteria. Command 11's grep expectations still apply.

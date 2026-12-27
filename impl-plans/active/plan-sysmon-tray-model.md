@@ -194,9 +194,9 @@ Source: design revision 8, accepted by Step 3 comm-000112 (§1, §10, §11). Thi
 - **Outputs (README rule 3).**
   - `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` holds the test binary and the closure export (`G/deps-consumer/`).
   - `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` holds every log (`L/<step>.log`).
-  - Both are in `writePaths` and `artifactRoots`. Rule 10 now writes its closure export under `G`.
+  - Only `L` is in `writePaths`/`artifactRoots`. `G` is the external generated root (plan-contract-validate round 1), and the worker creates it itself (blocked-wave round 1). Rule 10 writes its closure export under `G`.
 - **Verification (complete list, foreground).** Record the exit status and log path of each in the progress log:
-  1. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`, then `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` → exit 0. If it is missing, stop: Reconcile prepares it.
+  1. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`, then `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`, then `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` → exit 0. The worker creates its own `G` (blocked-wave round 1 amendment); a missing `G` is never a blocker. Only a failing `mkdir -p` triggers the fallback in the round-1 amendment at the end of this file.
   2. `odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0 (`L/check.log`).
   3. `odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/tray_model_test` → exit 0, every existing and new test passing (`L/tray_model_test.log`). Record the `Finished N tests` count.
   4. `lean odin/tray_model/proofs/TrayModel.lean` → exit 0 (`L/lean.log`). `grep -nE "\bsorry\b|\badmit\b|^axiom" odin/tray_model/proofs/TrayModel.lean` → no match.
@@ -209,3 +209,11 @@ Source: design revision 8, accepted by Step 3 comm-000112 (§1, §10, §11). Thi
 - **Reconcile after wave 1 (not run by the worker):** `mise run build:port-raven`, `mise run verify:tray-model`, and the `deps.py` gates `tray_model` and `tray_consumer` (README R3). A failure comes back here for serial repair.
 - **Non-goals added:** no remaining-rate change; no `mise.toml` or driver mode edit (Reconcile step 0b owns them); no edit to `odin/tray_model/replay/*`.
 - **Done criteria (mechanical):** commands 1–10 meet their expectations; the progress log lists hashes and results; `git status --short` shows no change outside `writePaths` from this plan; nothing is staged.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Scope**: session 3, comm-000128. This is separate from the session-1 round-1 amendment above, and it takes precedence over any earlier readiness rule for `G`.
+- **Blocker decided** (implementation-wave-outcome comm-000128, checkpoint `e3823fd`): wave 1 stopped at `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` (exit 1, log `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/generated-root-check.log`). The orchestrator ran no pre-wave Reconcile, so `G` did not exist. No source file was edited.
+- **Decision (additive readiness rule, no redesign):** the worker owns creation of its own `G`. Command 1 is now `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`, then `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model`, then `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` → exit 0. A missing `G` is never a stop condition. The parent `.raven/sysmon-cpu-mem-20261227` exists (checked at amendment time: `test -d` exit 0).
+- **Fallback (only if `mkdir -p G` exits nonzero):** use `G' = tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/bin` (`mkdir -p` it). Replace `.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model` with `G'` in every `-out:`, `deps-consumer` and closure-checker path of commands 3 and 7–9. Record `generated-root-fallback: <mkdir exit status>` in the progress log and continue. `G'` lies inside the declared artifact root `L`. Reconcile reruns the gates with the real `G`.
+- **Unchanged:** `writePaths`, `sharedPaths`, `artifactRoots`, `dependsOn: []`, symbols, tests, acceptance and done criteria. Keep the earlier blocked entry in `impl-plans/progress/plan-sysmon-tray-model.md` and append the redispatch results below it.

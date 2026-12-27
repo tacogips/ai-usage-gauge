@@ -73,7 +73,7 @@ In `proofs/TrayHost.lean`:
 
 ## 7. Verification (foreground; exit code and log path for each)
 
-`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (binaries). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` first. Write each command's full output to `L/<step>.log`.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (binaries). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host`, `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host` first (the worker creates its own `G`; see the blocked-wave round-1 amendment). Write each command's full output to `L/<step>.log`.
 
 1. `odin check odin/tray_host -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 2. `odin test odin/tray_host -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_test` → exit 0.
@@ -128,3 +128,10 @@ Source: design revision 8 §1, §8.2, §10 and §11, accepted by Step 3 comm-000
 - **Reconcile after wave 2 (not run by the worker):** `mise run verify:tray-host` (`Eval.lean`, Lean/Odin oracle comparison, replay; `odin/tray_host/check.py` already passes `-debug -o:none` from `check_modes.select`) and the `deps.py` gate `tray_host`. A failure comes back here.
 - **Non-goals added:** no `odin/tray_host/check.py` edit (its modes are already explicit; design §10); no `mise.toml` edit; no `odin/tray_model` edit.
 - **Done criteria (mechanical):** commands 1–7 meet their expectations; the progress log is complete; nothing outside `writePaths` changed; nothing is staged.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Scope**: session 3, comm-000128. This is separate from the session-1 round-1 amendment above.
+- **Applied preventively** (comm-000128): before its first odin command, the worker runs `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host`, then `test -d` on the same path → exit 0. A missing `G` is never a stop condition. The `STRIP_MAX_W :: 3890` dependency check still applies.
+- **Fallback (only if `mkdir -p G` exits nonzero):** `G' = tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/bin`. Substitute it in every `-out:`, including the oracle binary. Record `generated-root-fallback: <exit status>` in the progress log and continue. Reconcile reruns the gates with the real `G`.
+- **Unchanged:** ownership, `dependsOn: [plan-sysmon-tray-model]`, tests and done criteria.

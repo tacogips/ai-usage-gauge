@@ -153,7 +153,7 @@ sync_system :: proc(sc: ^Scope)                       // called from ordinary_tu
 
 ## 8. Verification (foreground; exit code and log path for each)
 
-`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (binaries, `G/deps-resident/`). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` first.
+`G` = `.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (binaries, `G/deps-resident/`). `L` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` (logs). Run `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`, `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` and `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` first (the worker creates its own `G`; see the blocked-wave round-1 amendment).
 
 1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 2. **Superseded by the session-3 amendment, command 2.** A full `odin test odin/resident_app` is never a gate, because it would run the unguarded protected `dashboard_surface_live`. Use the focused, AppKit-flagged command there.
@@ -203,7 +203,7 @@ Source: design revision 8 §1, §8.3, §9.4, §10 (`resident_app` test policy, `
   - Session-3 wave 3, `dependsOn: ["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`.
   - Resident-contract and policy-guard are committed. Their names exist at HEAD: `ra.Input.system`/`system_mask`, `View.system_panel_wanted`, the six system IDs with `USAGE_BACK = USAGE_NONE+9`, `is_system_setting`, `system_cell`, the temporary `usage_bounds` early return, and `pol.system_correct_allowed`.
   - Wave-3 sibling: `plan-sysmon-gauge-app` (README rule 9 in both directions).
-- **Baseline.** `odin/resident_app/system.odin` and `system_test.odin` do not exist yet. Read `types.odin`, `usage.odin`, `system_ids_test.odin` and `check.py` fresh. Reconcile step 0b has already added `"-define:ODIN_TEST_THREADS=1"` to `check.py` `TEST_FLAGS`; keep it. Before your first edit, capture the bounds table of every existing Settings control at 960×720 and 300×320 into the progress log. §7 asserts against it.
+- **Baseline.** `odin/resident_app/system.odin` and `system_test.odin` do not exist yet. Read `types.odin`, `usage.odin`, `system_ids_test.odin` and `check.py` fresh. If `check.py` `TEST_FLAGS` contains `"-define:ODIN_TEST_THREADS=1"` (Reconcile step 0b; it is absent at `e3823fd`), keep it. Never add or remove it: 0b owns it, and your focused command 2 passes both AppKit defines on its own command line. Before your first edit, capture the bounds table of every existing Settings control at 960×720 and 300×320 into the progress log. §7 asserts against it.
 - **`#+test` tag (SYS-DES-12).** `odin/resident_app/system_ids_test.odin` starts with `#+build darwin`. Insert `#+test` as the second line, so `#+build darwin` stays first, and change nothing else in the tag edit. The separate §4 geometry replacement in that file is still this plan's work. New test files start with `#+test` and `#+build darwin`, like `usage_keyboard_test.odin`.
 - **Pinned new test names** (so the focused list is literal):
   - `system_test.odin`: `system_tray_of_mapping`, `system_correction_guard_table`, `system_update_carries_tray`, `system_click_routed_before_correction`, `system_scene_push_rules`, `system_collapse_persistence_and_repaint`, `system_panel_wanted_rules`.
@@ -211,7 +211,7 @@ Source: design revision 8 §1, §8.3, §9.4, §10 (`resident_app` test policy, `
   - They carry the §7 cases. If you split a case further, add the name to the list below and log it.
 - **Outputs (README rule 3).** `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` holds the binaries and `G/deps-resident/`. `L = tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` holds the logs.
 - **Verification (complete list, foreground; full output to `L/<step>.log`, with exit status and log path in the progress log):**
-  0. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `shasum -a 256` of the six protected files → recorded.
+  0. `mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app`; `shasum -a 256` of the six protected files → recorded.
   1. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
   2. Focused resident test (README rule 3a; never a full run, never `dashboard_surface_live`, no fixture defines). Log: `L/resident_app_test.log`:
      ```
@@ -219,12 +219,12 @@ Source: design revision 8 §1, §8.3, §9.4, §10 (`resident_app` test policy, `
      ```
      → exit 0, and the log contains `Finished 27 tests`. A smaller count means a name did not match, and the gate fails. Rename nothing to make it match. If `legacy_usage_bounds_contract` asserts the temporary `usage_bounds == {}`, its §4 replacement keeps the name.
   3. `odin test odin/resident_app/policy -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_policy_test` → exit 0 (whole headless package).
-  4. `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0 (always, since step 0b edited it). Then run the rule-10 closure: tag `resident`, package `odin/resident_app`, flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`, with the export in `G/deps-resident/`. The checker rejects `*_test.odin`, so the `#+test` tag must be in place.
+  4. `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/resident_app/check.py` → exit 0 (always run, whether or not step 0b or this plan has edited it). Then run the rule-10 closure: tag `resident`, package `odin/resident_app`, flag `-collection:gekko=vendor/gekko`, rules `-odin/sys_metrics/darwin` → `ok`, with the export in `G/deps-resident/`. The checker rejects `*_test.odin`, so the `#+test` tag must be in place.
   5. `python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/app.odin odin/resident_app/tray.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/system_ids_test.odin` → exit 0.
   6. `wc -l odin/resident_app/app.odin odin/resident_app/system.odin odin/resident_app/usage.odin odin/resident_app/settings.odin` → each < 1000.
   7. `shasum -a 256` of the six protected files → equal to command 0. `sed -n 1,2p odin/resident_app/system_ids_test.odin` → `#+build darwin` then `#+test`.
 - **Reconcile after wave 3 (not run by the worker):**
-  - `mise run verify:resident-app`. This includes `tray_model/replay`, which step 0b gave `-o:none`, plus the mirror and `odin/resident_app/check.py` with its smoke cases (a native stage).
+  - `mise run verify:resident-app`. This includes `tray_model/replay`, which step 0b gives `-o:none` (0b runs before the wave-3 aggregates; README step 0b), plus the mirror and `odin/resident_app/check.py` with its smoke cases (a native stage).
   - The `deps.py` gate `resident_app`.
   - The committed resident-contract recheck.
   - `verify:dashboard-surface` inside `mise run test`.
@@ -232,7 +232,15 @@ Source: design revision 8 §1, §8.3, §9.4, §10 (`resident_app` test policy, `
   A failure comes back here.
 - **Non-goals added:**
   - no `mise.toml` or `tests/settings_gesture.py` edit;
-  - no edit to `check.py` `TEST_FLAGS` beyond keeping the step-0b define;
+  - no edit to `check.py` `TEST_FLAGS`; keep the step-0b define if present, and never add or remove it;
   - never add a `-define:ODIN_TEST_NAMES` entry for `dashboard_surface_live`;
   - no new Lean or Quint proof (the reviewed `correctionSafe` model already covers the guard).
 - **Done criteria (mechanical):** commands 0–7 meet their expectations; `Finished 27 tests`; the progress log has the bounds table, hashes and results; nothing outside `writePaths` changed; nothing is staged.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+- **Scope**: session 3, comm-000128. This is separate from the session-1 round-1 amendment above.
+- **Applied preventively** (comm-000128): command 0 now runs `mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app` before `test -d`. A missing `G` is never a stop condition.
+- **Fallback (only if `mkdir -p G` exits nonzero):** `G' = tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/bin`. Substitute it in every `-out:`, `deps-resident` and closure-checker path. Record `generated-root-fallback: <exit status>` in the progress log and continue. Reconcile reruns the gates with the real `G`.
+- **Step 0b independence (Step 5 SYS-PLAN-AMD-01, comm-000130).** Step 0b has not run at `e3823fd`, so `odin/resident_app/check.py` `TEST_FLAGS` lacks `-define:ODIN_TEST_THREADS=1`. The Baseline and command 4 no longer assume it. If the define is present, keep it; never add or remove it (0b owns it and runs serially in Reconcile before the wave-3 aggregates). Your focused command 2 passes both AppKit defines on the command line and does not depend on 0b.
+- **Unchanged:** ownership, `dependsOn`, the focused 27-name list, tests and done criteria.
