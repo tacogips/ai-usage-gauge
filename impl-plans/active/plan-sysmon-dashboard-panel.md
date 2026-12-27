@@ -2,7 +2,7 @@
 
 - **planId**: `plan-sysmon-dashboard-panel`
 - **planPath**: `impl-plans/active/plan-sysmon-dashboard-panel.md`
-- **wave / dependsOn**: wave 2, `["plan-sysmon-core", "plan-sysmon-panel-order"]`
+- **wave / dependsOn**: wave 2, `["plan-sysmon-core"]`. `plan-sysmon-panel-order` is committed in HEAD `350bb50` and is an accepted dependency (amendment round 2).
 - **designReference**: `design-docs/specs/design-system-monitor.md` §9.1–§9.4, §10 ("dashboard_scene"), D6; user-QA Q3
 - **writePaths**:
   - `odin/dashboard_scene/system_panel.odin`
@@ -173,3 +173,9 @@ Command 3 compiles `odin/resident_app`, which wave-2 sibling `plan-sysmon-reside
   - The §4 out.changed collapse contract and its §7 assertions are unchanged and still run in command 2.
   - Command 7 is corrected. The protected `dashboard.odin` has pre-existing modifications, so it is checked by SHA-256 equality with the start-of-plan hash instead of an empty `git diff`.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2)
+
+- `dependsOn` drops `plan-sysmon-panel-order`. The 5-panel order is committed in HEAD `350bb50` and is an accepted dependency, so the effective dependsOn is `["plan-sysmon-core"]`.
+- New wave-2 sibling overlap (README rule 9): `odin check odin/resident_app` also compiles `odin/tray_model`, which `plan-menubar-remaining-rate` is editing in the same wave.
+- Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/`; `target/` is never used. Everything else is unchanged.

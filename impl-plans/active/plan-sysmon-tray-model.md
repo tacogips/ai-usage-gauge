@@ -11,6 +11,7 @@
   - `odin/tray_model/pixels.odin`
   - `odin/tray_model/system.odin`
   - `odin/tray_model/system_test.odin`
+  - `odin/tray_model/model_more_test.odin` (amendment round 2)
   - `odin/tray_model/proofs/TrayModel.lean`
   - `odin/tray_model/check.py`
   - `odin/tray_model/design.md`
@@ -78,7 +79,7 @@ System_Input :: struct {
   - `add_system_rows(b: ^Builder, inp: ^Input)` emits rows only for set row bits:
     - `sep_system` (Separator), then `system_cpu` and/or `system_mem` (disabled Text rows, `Meta{comp = .Vendor}`).
     - Called in `render` immediately before `add_entry(&b, "sep_options", …)` (`project.odin:858`).
-  - Labels (design §8.2, ≤ 64 bytes):
+  - Labels (design §8.2, ≤ `SYSTEM_LABEL_MAX :: 128` bytes, a `@(private)` constant in `system.odin`; compose each label in a `[SYSTEM_LABEL_MAX]u8` `Pool` and require `p.ok` before copying it into the slot pool):
     - CPU: `CPU 23%  ·  user 15%  sys 8%  idle 77%`, or `CPU —` when absent.
     - Memory: `Memory 11.2 / 32.0 GB (35%)  ·  swap 0.5 / 2.0 GB`, or `…  ·  swap n/a` when swap is absent, or `Memory —` when memory is absent.
     - GB = GiB tenths `(bytes*10 + 2^29) >> 30` computed in `u128`. Percent = `(used*100 + total/2)/total`.
@@ -86,7 +87,7 @@ System_Input :: struct {
 - **`project.odin`**:
   - `SLOT_ENTRIES :: 67`.
   - The two call sites above.
-  - Confirm the pool size stays ≤ 32,768 (design: 26,152) and update the pool constant only if the existing static assert requires it.
+  - Confirm the pool size stays ≤ 32,768 (design revision 4: ≤ 26,280 with 128-byte labels) and update the pool constant only if the existing static assert requires it.
 - **`proofs/TrayModel.lean`**: the strip-width theorem near line 164 ("Twelve items … fit 3682") gains the two system items: `3682 + 2*(14+36+6+48) = 3890`. Keep zero `sorry`/`admit`/axioms.
 - **`check.py`**: in the `deps-py` stage for `consumer` (around line 1263), add `"--forbid", "odin/sys_metrics"`.
 - **`design.md` / `tests.md`**:
@@ -116,7 +117,8 @@ System_Input :: struct {
 - value bit set with data absent → icon with slash, no label.
 - mask tables: CPU and Memory solid masks equal independent 36-row ASCII literal tables written in the test.
 - rows 0x3 → entries `sep_system`, `system_cpu`, `system_mem` appear immediately before `sep_options`; rows 0 → none.
-- labels: CPU 23/15/8/77; Memory 11.2/32.0 GB 35 % with swap 0.5/2.0; swap absent → `swap n/a`; memory absent → `Memory —`; the maximum values give ≤ 64 bytes.
+- labels: CPU 23/15/8/77; Memory 11.2/32.0 GB 35 % with swap 0.5/2.0; swap absent → `swap n/a`; memory absent → `Memory —`. The worst-case memory label (mem and swap totals and used = `2^50`) is exactly 73 bytes: `Memory 1048576.0 / 1048576.0 GB (100%)  ·  swap 1048576.0 / 1048576.0 GB`. The worst-case CPU label `CPU 100%  ·  user 100%  sys 100%  idle 100%` is exactly 44 bytes. Both are `≤ SYSTEM_LABEL_MAX` (128).
+- strip width (`model_more_test.odin`, the assertions near line 1100): the 12-chart maximum keeps `w == 3682` (legacy width); the old `w == STRIP_MAX_W` becomes `w <= STRIP_MAX_W`. Add a case with the 12 chart items plus both system items with 4-glyph labels (`100%`) → `w == STRIP_MAX_W` and `STRIP_MAX_W == 3890`. Keep the `out2`/`out1` buffers sized by `STRIP_MAX_W`.
 - validation: pct 101 → `InvalidInput`; `strip = 0x10` → `InvalidInput`; `mem_used > mem_total` with `mem_present` → `InvalidInput`; the same values with `mem_present = false` → accepted.
 - equality:
   - identical input twice → no generation change;
@@ -139,7 +141,7 @@ System_Input :: struct {
    - `python3 -B -c "import ast, sys; ast.parse(open(sys.argv[1]).read())" odin/tray_model/check.py` → exit 0.
    - `grep -n '"--forbid", "odin/sys_metrics"' odin/tray_model/check.py` → one match in the consumer `deps-py` stage.
    - Plan-local dependency closure (README rule 10): tag `consumer`, package `odin/tray_model/consumer`, rules `-odin/sys_metrics -vendor/gekko -vendor/raven` → `ok`. Do not add a `+` rule.
-4. `python3 -B .agents/odin-safety/check.py odin/tray_model/types.odin odin/tray_model/model.odin odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin odin/tray_model/system_test.odin` → exit 0. The repo-wide check runs at reconcile.
+4. `python3 -B .agents/odin-safety/check.py odin/tray_model/types.odin odin/tray_model/model.odin odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin odin/tray_model/system_test.odin odin/tray_model/model_more_test.odin` → exit 0. The repo-wide check runs at reconcile.
 5. `wc -l odin/tray_model/*.odin` → `project.odin`, `pixels.odin` and `system.odin` each < 1000.
 
 ## 9. Done criteria
@@ -159,3 +161,14 @@ System_Input :: struct {
   - `mise run verify:tray-model` moves to the README Reconcile stage. It is replaced per plan by output-free checks (plain `lean` on `TrayModel.lean`, a `sorry`/`admit` grep, a syntax check of the edited `check.py`, a grep of the new forbid) and a README rule 10 closure export under `R`.
   - The pinned-hash, oracle-vector and Quint-replay identity for the zero `System_Input` is still asserted by the plan's Odin tests (§7). The full driver re-checks it at reconcile.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2)
+
+- **Source**: design-system-monitor.md revision 4 §8.2, §10, §11 (accepted by Step 3, comm-000063). Session-2 intake blocker (b).
+- **Decision**:
+  - The system label limit is `SYSTEM_LABEL_MAX :: 128` bytes (was 64), with exact worst-case lengths of 73 bytes (memory) and 44 bytes (CPU) asserted in `system_test.odin`.
+  - `odin/tray_model/model_more_test.odin` joins `writePaths`. It keeps the `3682` legacy-width assertion, turns `w == STRIP_MAX_W` into `w <= STRIP_MAX_W`, and adds the 12 + 2 system item case `== 3890`.
+  - The pool estimate goes to ≤ 26,280.
+  - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/`; `target/` is never used.
+  - `plan-menubar-remaining-rate` (wave 2) depends on this plan and later edits `project.odin`, `model_more_test.odin`, `design.md` and `tests.md`. Record the post-edit SHA-256 of those four files in the progress log so that plan can detect drift. Do **not** implement any remaining-rate change here.
+- **Unchanged**: planId, wave 1, dependsOn `[]`, the §3 contract and all other tests and commands.

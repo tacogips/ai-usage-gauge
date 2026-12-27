@@ -96,7 +96,7 @@ In `gauge_app/app/order.odin`:
 
 1. `odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
 2. `odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/dashboard_scene_order_test` → exit 0.
-3. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_order_test` → exit 0.
+3. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_order_test` → exit 0 (146+ tests). Both AppKit defines are mandatory (amendment round 2).
 4. `odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0. This proves the protected `dashboard.odin` still compiles unchanged.
 5. Plan-local proof, model and replay checks. These replace `mise run verify:dashboard-panels`, which writes a mktemp directory in the Raven home and depends on `build:port-raven`; it now runs in the Reconcile stage after wave 1, including the G2 restart and `A2345`. Run each step as a separate foreground command, with `p=odin/dashboard_scene/panel_order`:
    - `lean "$p/Order.lean"` → exit 0. The file imports only `Std`; plain `lean` writes no files.
@@ -131,3 +131,12 @@ Commands 3 and 4 compile `tray_model` and `resident_app/policy`, which wave-1 si
   - README rule 9 now lists only commands 3 and 4 as sibling-overlap gates for this plan.
   - Command 7 is corrected. The protected `odin/resident_app/dashboard.odin` has pre-existing working-tree modifications, so "`git diff --stat` empty" could never hold. It is now checked by SHA-256 equality with the start-of-plan hash.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §6 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2): integration-only recheck
+
+- **Status**: implemented and committed in HEAD `350bb50` ("feat(sysmon): add 5-panel order support and resident policy system guard"). The suites passed then: 21, 62 and 146 tests. This plan is **not reimplemented** and is **not dispatched** to implementation fanout. In the session-2 dispatch it is an accepted dependency, and its `writePaths` must not be edited by any worker.
+- **AppKit flags (SYS-DES-09)**: §7 command 3 above has been corrected in place. The earlier form and its dispatch counterpart omitted `-define:ODIN_TEST_INLINE=true`. The only valid gauge_app recheck is:
+  `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test`
+  Its full output goes to `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test.log`, and it must exit 0 with 146+ tests.
+- **Integration recheck** (README Reconcile stage, step 0 before wave 1, and again after wave 3; read-only apart from the artifact root): §7 commands 1, 2, 4 and 5, and the flagged command above. All outputs and logs go under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/`. `mise run verify:dashboard-panels` runs in Reconcile as before. A failure is a regression caused by a later plan; it is attributed to the plan whose diff caused it and repaired serially.
+- **Archive**: moved out of `impl-plans/active` by the workflow `plan-archive` node at Step 8, keeping the recheck results.

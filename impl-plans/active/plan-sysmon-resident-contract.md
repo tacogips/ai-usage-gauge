@@ -100,3 +100,8 @@ In `check.py`: add `"odin/sys_metrics"` to `APP_DIRS`, because `resident_app` no
   - The mirror unittest moves to the README Reconcile stage (after wave 2). It is replaced per plan by an output-free syntax check, greps of the two `check.py` edits and a README rule 10 closure export under `R`.
   - Corrected done criterion: `odin/resident_app/dashboard.odin` already carries pre-existing modifications, so "`git diff --stat` empty" could never hold. The criterion is now hash equality with the value recorded at start, which matches README rule 1 and reconcile step 5.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §5 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2)
+
+- New wave-2 sibling overlap (README rule 9): `odin test odin/resident_app` and `odin check odin/gauge_app/app` compile `odin/tray_model` (and `odin/gauge_app/app/usage_test.odin` when tests are compiled), which `plan-menubar-remaining-rate` edits in the same wave. Diagnostics that point only into its files are recorded as `blocked-by-sibling plan-menubar-remaining-rate` and re-run after the join.
+- Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract/`; `target/` is never used. Everything else is unchanged.

@@ -2,7 +2,7 @@
 
 - **planId**: `plan-sysmon-resident-app`
 - **planPath**: `impl-plans/active/plan-sysmon-resident-app.md`
-- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-dashboard-panel", "plan-sysmon-tray-model", "plan-sysmon-tray-host", "plan-sysmon-policy-guard"]`
+- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-dashboard-panel", "plan-sysmon-tray-model", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"]`. `plan-sysmon-policy-guard` is committed in HEAD `350bb50` and is an accepted dependency (amendment round 2).
 - **designReference**: `design-docs/specs/design-system-monitor.md` §2 data flow, §5 (`system_panel_wanted`), §7, §8.1, §8.3, §9.4, §10 ("resident_app"), §12 guard coverage, D2, D3, D8; user-QA Q2
 - **writePaths**:
   - `odin/resident_app/system.odin`
@@ -183,3 +183,13 @@ Commands 1 and 2 compile packages that wave-3 sibling `plan-sysmon-gauge-app` ma
   - `mise run verify:resident-app` moves to the README Reconcile stage (after wave 3). It is replaced per plan by a syntax check of `check.py` and a README rule 10 closure export under `R`.
   - The SYSMON-PLAN-02 `hook_outcome`/`a.mb.changed` assertion in §7 is unchanged and still runs in command 2.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2)
+
+- **Source**: design-system-monitor.md revision 4 §8.4 and §11 (accepted by Step 3, comm-000063).
+- **Decision**:
+  - `dependsOn` drops `plan-sysmon-policy-guard`, because `pol.system_correct_allowed` is committed in HEAD `350bb50` and is an accepted dependency.
+  - `dependsOn` adds `plan-menubar-remaining-rate`, because this plan's tests compile `odin/tray_model`, which that wave-2 plan edits.
+  - The AI-usage strip now shows remaining percent (design §8.4). Nothing in this plan changes for it. Do not touch provider strip semantics; `system_tray` and the CPU/Memory items keep utilization.
+  - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/`; `target/` is never used.
+- **Unchanged**: planId, wave 3, `writePaths`, the §3 contract, tests and commands.

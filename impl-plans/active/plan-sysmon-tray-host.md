@@ -98,3 +98,9 @@ In `proofs/TrayHost.lean`:
   - Both test binaries, the oracle build and logs go there.
   - `mise run verify:tray-host` moves to the README Reconcile stage. It is replaced per plan by plain `lean` on `TrayHost.lean`, a `sorry`/constant grep and an oracle compile under `R`. `Eval.lean` imports `TrayHost` and needs an olean, so it is checked only by the reconcile driver.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §6 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2)
+
+- New wave-2 sibling overlap (README rule 9): this plan's `odin test odin/tray_host` compiles `odin/tray_model`, which `plan-menubar-remaining-rate` is editing in the same wave. Diagnostics that point only into that plan's files are recorded as `blocked-by-sibling plan-menubar-remaining-rate` and re-run after the join.
+- `host_test.odin` keeps its legacy `v.strip.w2 <= 3682` check for its provider-only fixture. The remaining-rate change does not affect strip width.
+- Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/`; `target/` is never used. Everything else is unchanged.

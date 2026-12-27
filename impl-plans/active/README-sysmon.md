@@ -1,28 +1,32 @@
 # System monitor implementation plans (shared rules)
 
-Source of truth: `design-docs/specs/design-system-monitor.md` (Revision 3, accepted by Step 3 review
-comm-000008) and `design-docs/user-qa/system-monitor-defaults.md` (Q1–Q4). Issue: workflowInput
+Source of truth: `design-docs/specs/design-system-monitor.md` (Revision 4 round 3, accepted by Step 3 review
+comm-000063; revision 3 was accepted in comm-000008) and `design-docs/user-qa/system-monitor-defaults.md` (Q1–Q4). Issue: workflowInput
 "Add realtime CPU and memory usage monitoring to menu bar icon, popover, and dashboard (btm-inspired)",
 `workflowMode: issue-resolution`, `gitPush=false`. No Codex reference applies.
 
 ## Plans and waves
 
+Session 2 (design revision 4, accepted by Step 3 comm-000063). `plan-sysmon-policy-guard` and `plan-sysmon-panel-order` are committed in HEAD `350bb50`. They are **accepted dependencies**: they are not dispatched, only rechecked (Reconcile step 0 and after wave 3), and archived at Step 8. The new `plan-menubar-remaining-rate` implements design §8.4.
+
 | Wave | planId | dependsOn |
 |---|---|---|
+| accepted | `plan-sysmon-policy-guard` | – (HEAD `350bb50`) |
+| accepted | `plan-sysmon-panel-order` | – (HEAD `350bb50`) |
 | 1 | `plan-sysmon-core` | – |
 | 1 | `plan-sysmon-tray-model` | – |
-| 1 | `plan-sysmon-panel-order` | – |
-| 1 | `plan-sysmon-policy-guard` | – |
 | 2 | `plan-sysmon-darwin-sampler` | core |
 | 2 | `plan-sysmon-tray-host` | tray-model |
-| 2 | `plan-sysmon-dashboard-panel` | core, panel-order |
+| 2 | `plan-sysmon-dashboard-panel` | core |
 | 2 | `plan-sysmon-resident-contract` | core |
-| 3 | `plan-sysmon-resident-app` | resident-contract, dashboard-panel, tray-model, tray-host, policy-guard |
-| 3 | `plan-sysmon-gauge-app` | resident-contract, darwin-sampler, panel-order, core |
+| 2 | `plan-menubar-remaining-rate` | tray-model |
+| 3 | `plan-sysmon-resident-app` | resident-contract, dashboard-panel, tray-model, tray-host, menubar-remaining-rate |
+| 3 | `plan-sysmon-gauge-app` | resident-contract, darwin-sampler, core, menubar-remaining-rate |
 
 A file may be owned by two plans only when one transitively depends on the other:
-- `mise.toml`: panel-order (wave 1), then gauge-app (wave 3).
 - `odin/resident_app/usage.odin`, `odin/resident_app/check.py` and `odin/resident_app/system_ids_test.odin`: resident-contract (wave 2), then resident-app (wave 3).
+- `odin/tray_model/project.odin`, `odin/tray_model/model_more_test.odin`, `odin/tray_model/design.md` and `odin/tray_model/tests.md`: tray-model (wave 1), then menubar-remaining-rate (wave 2).
+- `mise.toml` is owned only by gauge-app. The panel-order `A2345` edit is already in HEAD.
 
 ## Rules for every plan
 
@@ -64,9 +68,13 @@ A file may be owned by two plans only when one transitively depends on the other
 
    | Wave | Plan | Gate | Sibling whose package it compiles |
    |---|---|---|---|
-   | 1 | panel-order | `odin test odin/gauge_app/app`, `odin check odin/resident_app` | tray-model, policy-guard |
-   | 2 | dashboard-panel | `odin check odin/resident_app` | resident-contract |
+   | 2 | dashboard-panel | `odin check odin/resident_app` | resident-contract, menubar-remaining-rate |
+   | 2 | tray-host | `odin test odin/tray_host` (compiles `odin/tray_model`) | menubar-remaining-rate |
+   | 2 | resident-contract | `odin test odin/resident_app`, `odin check odin/gauge_app/app` | menubar-remaining-rate, dashboard-panel |
+   | 2 | menubar-remaining-rate | the gauge_app/app package test (§8 command 4, AppKit defines) | resident-contract, dashboard-panel, tray-host |
    | 3 | resident-app and gauge-app | each other's package tests and `odin check` | each other |
+
+   Every `odin test odin/gauge_app/app` uses `-o:none -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1` and an `-out:` under the plan's artifact root. Each log records the exit status and full path. No plan creates, requires or reads `target/`.
 
    When such a gate fails:
    - If every diagnostic points into a same-wave sibling's `writePaths`, record `blocked-by-sibling <planId>` in your progress log with the log path. Do not edit the sibling's files.
@@ -103,6 +111,10 @@ A file may be owned by two plans only when one transitively depends on the other
 ## Reconcile stage (serial, after each wave joins, and before final integration review)
 
 Run from the repo root, in the foreground, recording exit codes and log paths. Only this stage writes to `.raven/` (amended 2026-12-27, round 1). It never runs concurrently with a fanout wave.
+0. Accepted-dependency integration recheck (session 2). Run it before wave 1 and again after wave 3. Commands come from the amendment round 2 sections of the two plans:
+   - `plan-sysmon-policy-guard` §6 commands 1–3, logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/`.
+   - `plan-sysmon-panel-order` §7 commands 1–5, logs under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/`. Command 3 is the flagged form: `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test`, with exit 0 and 146+ tests recorded in `gauge_app_order_test.log`.
+   - A failure after a wave is attributed to the plan whose diff caused it.
 1. Re-run every gate that a plan recorded as `blocked-by-sibling`.
 2. Run the aggregate gates moved out of the plans by the round-1 amendment, once the owning plan's wave has joined. Attribute any failure to the owning plan, and send it back for serial repair before the next wave:
    - After wave 1:
@@ -115,9 +127,12 @@ Run from the repo root, in the foreground, recording exit codes and log paths. O
      - `mise run verify:tray-host` (tray-host; includes `Eval.lean` and the oracle comparison)
      - `python3 -B odin/dashboard_scene/check.py` and `mise run verify:dashboard-panels` (dashboard-panel)
      - `python3 -B -m unittest tests/test_resident_mirror.py` (resident-contract)
+     - `mise run verify:tray-model` again (menubar-remaining-rate: Lean, oracle, Quint replay with the remaining-based strip oracle, deps-py)
+     - Design §12/§12.1 replay with `out=.raven/design-check`: the §12 script plus the four `rem-*` lines. It must exit 0, every `sysmon-status.txt` line must read `exit=0`, and the `rem` test log must show 6 passing (menubar-remaining-rate)
    - After wave 3:
      - `mise run verify:resident-app` (resident-app)
      - `mise run verify:sys-metrics` and `mise run verify:check-modes` (gauge-app)
+     - step 0 again (policy-guard 22/22 and the panel-order 21, 62 and 146 suites still pass)
 3. `mise run verify:safety` → exit 0. This is the repo-wide memory-safety check required by AGENTS.md after Odin changes.
 4. After wave 3: `mise run test` → exit 0. If a window-server step is unavailable, record it as blocked with its output.
 5. `shasum -a 256` of the six protected files → equal to the hashes recorded before wave 1.

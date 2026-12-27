@@ -1,14 +1,16 @@
 # Design: Realtime CPU and Memory Monitor (menu bar, popover, dashboard)
 
-Revision 3. It addresses Step 3 findings SYS-DES-01 … SYS-DES-06 (revision 2) and the open SYS-DES-01 and SYS-DES-04 items from the revision 2 review; see §14.
+Revision 4. Revision 3 (accepted by Step 3 review comm-000008) addressed SYS-DES-01 … SYS-DES-06; see §14. Revision 4 adds the AI-usage menu bar remaining-rate change (§8.4), raises the system label limit to 128 bytes (§8.2), and fixes the evidence root and AppKit test flags in the verification policy (§10); see §15.
 
 ## 1. Context and baseline
 
-- **Issue reference**: `workflowInput` (`workflowMode: issue-resolution`). No issue URL or number was supplied. Title: "Add realtime CPU and memory usage monitoring to menu bar icon, popover, and dashboard (btm-inspired)".
+- **Issue reference (revision 4)**: `local:no-github-issue`, the `workflowInput` of execution `opus-terra-design-and-implement-review-loop-session-2` (`workflowMode: issue-resolution`). Title: "Complete realtime CPU/memory monitor (remaining sysmon plans) and fix menu bar icon percentage to show remaining rate". `plan-sysmon-policy-guard` and `plan-sysmon-panel-order` are already in HEAD `350bb50`. They are checked for integration and archived, not reimplemented.
+- **Issue reference (revisions 1–3)**: `workflowInput` (`workflowMode: issue-resolution`). No issue URL or number was supplied. Title: "Add realtime CPU and memory usage monitoring to menu bar icon, popover, and dashboard (btm-inspired)".
 - **Baseline checked**: `design-docs/specs/design-odin-audit-resolution.md` keeps its package-boundary, quad-budget, pump-timeout, tray-generation and settings-record rules. `design-docs/user-qa/codex-quota-policy.md` is unrelated. Per-package contracts read: `odin/tray_model/design.md`, `odin/tray_host/design.md`, `odin/resident_app/design.md` + `ownership.md`, `odin/dashboard_scene/design.md` + `panel_order/design.md`, `odin/gauge_app/design.md`. None covers system resources. This dedicated document exists because the feature adds a package and touches seven existing ones. Per-package `design.md`/`tests.md` files receive only the deltas named here during implementation.
 - **Scope**:
   - Sampling about once per second on macOS. CPU: overall busy, user, system, nice and idle, plus per core. Memory: used, total, available, app, active, wired, compressed, cached files. Swap: used and total.
   - Four surfaces: menu bar strip, stay-open popover rows, a dashboard System panel, and Settings → Menu bar toggles.
+  - Revision 4: the AI-usage strip items (provider quota windows, credit accounts, Budget) show the **remaining** percentage, which matches the dropdown gauge rows (§8.4). The CPU and Memory strip items keep showing utilization.
 - **Out of scope**: per-process lists, network, disk, GPU, temperature, non-darwin samplers, persisted history, Gekko changes, and edits to the six preserved chromeless-window files (§11).
 
 ## 2. Package boundaries and data flow
@@ -180,11 +182,13 @@ System_Input :: struct {
   - The label is `NN%` (≤ 4 glyphs) when the value bit is set and data is present.
   - Output is a black 2x template, with 1x produced by the existing premultiplied 2×2 reduction.
 - **Non-empty icon invariant is preserved**: pie normalization still guarantees a drawable chart item, and system items only append.
-- `STRIP_MAX_W` becomes `3682 + 2*(14+36+6+48) = 3890` at 2x (1945 at 1x). `tray_host.STRIP_MAX_W` becomes 1945. Lean bounds change in `tray_model/proofs/TrayModel.lean` (3682 → 3890) and `tray_host/proofs/TrayHost.lean` (1841/3682 → 1945/3890, still ≤ 4096).
+- `STRIP_MAX_W` becomes `3682 + 2*(14+36+6+48) = 3890` at 2x (1945 at 1x). `odin/tray_model/model_more_test.odin` (around line 1100) currently asserts `w == STRIP_MAX_W` and `w == 3682` for the 12-chart maximum. It keeps the `3682` legacy-width assertion for the 12 chart items alone, replaces the `w == STRIP_MAX_W` equality with `w ≤ STRIP_MAX_W`, and adds a case where all 12 chart items plus both system items with 4-glyph labels give `w == STRIP_MAX_W == 3890`. `tray_host.STRIP_MAX_W` becomes 1945. Lean bounds change in `tray_model/proofs/TrayModel.lean` (3682 → 3890) and `tray_host/proofs/TrayHost.lean` (1841/3682 → 1945/3890, still ≤ 4096).
 - **Rows**: after the vendor sections and before `sep_options`, emitted only for set row bits. `sep_system` is a Separator; `system_cpu` and `system_mem` are disabled Text rows. Labels:
   - `CPU 23%  ·  user 15%  sys 8%  idle 77%`. Absent: `CPU —`.
   - `Memory 11.2 / 32.0 GB (35%)  ·  swap 0.5 / 2.0 GB`. When swap is absent: `…  ·  swap n/a`. When memory is absent: `Memory —`.
-  - GB uses GiB tenths `(bytes*10 + 2^29) >> 30` in `u128`. Percent is `(used*100 + total/2)/total`. `MEM_MAX` keeps each label ≤ 64 bytes.
+  - GB uses GiB tenths `(bytes*10 + 2^29) >> 30` in `u128`. Percent is `(used*100 + total/2)/total`.
+  - **Label limit (revision 4)**: `SYSTEM_LABEL_MAX :: 128` bytes, raised from 64. With `MEM_MAX = 2^50`, the worst-case memory label `Memory 1048576.0 / 1048576.0 GB (100%)  ·  swap 1048576.0 / 1048576.0 GB` is 73 bytes (the `·` is 2 UTF-8 bytes). The worst-case CPU label `CPU 100%  ·  user 100%  sys 100%  idle 100%` is 44 bytes. Both fit with margin. Tests assert both exact lengths and `≤ SYSTEM_LABEL_MAX`.
+  - The pool bound grows by at most 2 × 64 bytes over the revision-3 figure (26,152 → ≤ 26,280), still ≤ 32,768. The existing pool static assert decides; the constant changes only if that assert requires it.
 - **Dirty classification** adds no `Change` bit: system strip fields belong to `StripKey`; system row labels belong to `.VendorRows`, now documented as "vendor and system status rows"; row presence is covered by `.Structure`.
 - **Capacity**: `SLOT_ENTRIES` 64 → **67**. That is the current 63 without approval, plus 1 for approval, plus 3 system rows. The pool grows to 26,152 ≤ 32,768.
 - **`tray_host`**: `portable.published` accepts `system_cpu` and `system_mem`. `portable.MAX_ROWS` 64 → 67 (Gekko allows 128). `TrayHost.lean` sets `maxRows`/`nativeRows` to 67.
@@ -203,6 +207,37 @@ System_Input :: struct {
 - **Click ordering**: the turn's tray poll runs before `do_next` and `sync_system`. A stale queued click is still rejected and never retargeted.
 - **Validation**: `resident_app` checks `system_tray` against §8.1 before submitting. Invalid values are dropped and never sent, so a `tm` rejection cannot become a fatal `.Input`.
 - **Efficiency**: a native `si.update` happens only when the projected output changes (§8.1). Gekko cannot report whether the popover is open, so enabled popover rows republish on visible label changes even while it is closed (user-QA Q2).
+
+### 8.4 AI-usage strip shows the remaining rate (revision 4, `tray_model` only)
+
+**Current behavior.** In `odin/tray_model/project.odin`, `build_key` (line 523) fills each chart `StripItem` from `chart_fraction` (line 440), which returns `used/100`, or from `budget_fraction(spend, budget)` (line 550) for Budget. The same fraction drives the pie or disc fill (`artwork_render`, `budget_mask`) and the `NN%` label (`ratio_percent(f)`). The dropdown gauge rows (line 812–836) show **remaining**: `norm_opt(win.remaining)` for the 5-hour and weekly windows, and `clamp_f64(100 - used, 0, 100)` for credit accounts, through `put_aligned_percent`. So the strip and the dropdown disagree (used 30 % shows `30%` in the bar and `70%` in the menu).
+
+**Rule.** One remaining source feeds both surfaces.
+- New private `chart_remaining(inp: ^Input, chart: int) -> OptF64` in a new file `odin/tray_model/remaining.odin`. It returns remaining percent and keeps the existing chart → provider/window mapping of `chart_fraction`:
+  - Window charts (1–6, 8, 9): `norm_opt(win.remaining)` when `win.present`, otherwise absent. There is **no fallback** to `100 - used`. The dropdown has none, and production `gauge_app/app/limits.odin:limit_window` always sets both fields.
+  - Credit charts (7, 10, 11): when `credits.present && credits.enabled` and `norm_opt(credits.used)` is present, `clamp_f64(100 - used, 0, 100)`; otherwise absent. The balance-label fallback in `build_key` is unchanged.
+- New private `percent_value(o: OptF64) -> u64 = u64(math.round(clamp_f64(o.value, 0, 100)))`. This is the rounding `put_aligned_percent` already uses, extracted so that `put_aligned_percent` calls it.
+- The dropdown gauge row value becomes `rem := chart_remaining(inp, row.chart)`. This replaces the inline per-kind computation and leaves the output byte-identical (same `rem_present`/`rem_bits` in `Meta`, same bar, same label). The `put_balance` branch for credits with only a balance is unchanged.
+- `build_key` for charts 1–11: `r := chart_remaining(inp, i)`. When present: `has_frac = true`, `frac = clamp_f64(r.value, 0, 100) / 100`, label `percent_value(r)` followed by `%`. So the strip label digits are always the dropdown digits. `chart_fraction` is deleted. Its only callers are `build_key` and `model_edge_test.odin`.
+- Budget (chart 0): `f, has := budget_fraction(spend, budget)`; when `has`, `frac = 1.0 - f` and label `ratio_percent(1.0 - f)`. That is the remaining budget `100 % - spend/budget`: `100%` with no spend, `0%` at or over budget. `budget_fraction` and its exact-rounding proof, oracle vectors and Lean seed stay unchanged. `1.0 - f` is exact in binary64 for `f ≥ 0.5` and rounded once otherwise. Labels can therefore differ from the exact rational only at non-dyadic half boundaries, the same tolerance the used label already had. The dropdown has no Budget percentage row (`budget_summary` shows money), so there is nothing to match there.
+- **Missing data is unchanged.** An absent or non-finite remaining value draws the existing slash icon with no label, and the dropdown shows `‒‒%`. Budget `unset` (empty disc) and `unknown` (0.25 placeholder disc) are states, not fractions, and keep their current drawing.
+- **Fill follows the label.** The pie, credit and Budget disc fill shows the remaining share, like the dropdown bar (`render_usage_bar(remaining)`). No artwork, mask or `masks.gen.odin` change.
+- **CPU and Memory strip items are not affected.** Their fraction and label stay `cpu_pct` and memory used % (§8.2).
+- **Generation.** `StripKey` bits change once for any state with a present fraction, so the first update after upgrade advances the generation. `StripKey` is never persisted, and no migration is needed.
+
+**Tests that encode used semantics and must change** (existing oracles stay authoritative; mismatches are corrected in the oracle input, never suppressed):
+- `odin/tray_model/model_edge_test.odin` (`chart_fraction` cases at lines 511–515 become `chart_remaining`), `model_more_test.odin` and `model_test.odin`: every assertion whose expected label or fraction is derived from `used`.
+- `odin/tray_model/replay/main.odin` `build_input`: window fixtures also set `remaining = 100 - value`. `replay/strip_oracle.odin`: the expected fraction and label come from remaining. Budget fixtures go from `0.2`/`0.2001`/`20%` to `0.8`/`0.7999`/`80%`, Claude weekly from `0.4`/`0.402`/`40%` to `0.6`/`0.598`/`60%`, other charts from `raw/100` to `(100 - raw)/100`. The Budget arc probe (fraction `> 0.16`) still applies. `replay/strip_oracle_test.odin` is updated to match.
+- `odin/tray_model/model/tray_model.qnt` is **unchanged**. Its `fracOf` values are abstract presence and identity classes, and `build_input` keeps one remaining value per class, so the Quint replay traces stay valid.
+- `odin/gauge_app/app/usage_test.odin` `vendor_usage_pixels` sets used 10 → 90 (remaining 90 → 10) and now expects the alpha sums to **decrease**. `odin/gauge_app/app/observed_usage_test.odin` (`main.observed_usage`, run only with `OBSERVED_RATES`) mutates `remaining` for windows and `used` for credits, with the pixel-direction check following remaining.
+- Unchanged: `oracle_vectors_test.odin`, `oracle_lean_test.odin`, `oracle_lean_seed.txt`, `tools/oracle_vectors.py`, `proofs/TrayModel.lean`, `proofs/OracleDriver.lean`, `bar_reference_test.odin`, `masks.gen.odin`. They cover `budget_fraction`, `ratio_percent`, the dropdown bar and the artwork, none of which changes.
+
+**New tests** (`odin/tray_model/remaining_test.odin`):
+- For every chart 1–11 and remaining values `{absent, NaN, -5, 0, 12.5, 28.5, 70, 99.5, 100, 120}`, the strip label digits equal the dropdown percent digits, and `has_frac` equals `rem_present`.
+- Used present with remaining absent: slash, no label; the dropdown shows `‒‒%`.
+- Credit used 32 → `68%` on both surfaces.
+- Budget spend 2.5 of budget 10 → `75%`; spend 0 → `100%`; spend ≥ budget → `0%`; no budget → unset disc, no label.
+- With the CPU and Memory value bits set (`System_Input` from `plan-sysmon-tray-model`), their labels show `cpu_pct` and memory used %, whatever the provider remaining values are.
 
 ## 9. Dashboard System panel (`dashboard_scene`)
 
@@ -256,16 +291,30 @@ System_Input :: struct {
 ## 10. Verification plan
 
 Focused foreground commands from the repository root. Modes come from `scripts/check_modes.py`: `-o:none`, plus `-o:speed` only when `ODIN_CHECK_RELEASE=1`.
+
+**Verification policy (revision 4)**:
+- **Evidence root.** Each plan writes its binaries, logs and dependency reports only under `tmp/sysmon-cpu-mem-20261227/<planId>/`, its single artifact root. This repository has no `target/` directory. No plan, gate or policy creates, requires or reads `target/`. Each log records the command, its exit status and the full log path. A truncated log is not a pass.
+- **Check before build.** Use `odin check <pkg> -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` (add `-no-entry-point` for library packages) whenever nothing needs to run. `odin build` is used only for the README rule-10 dependency closure (`-build-mode:obj`) and for shipped binaries.
+- **Tests.** Every `odin test` uses `-o:none` (never `-o:speed`) and an `-out:` under the plan's evidence root.
+- **AppKit main thread.** Every `odin test odin/gauge_app/app` passes `-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1`, matching `mise.toml`. The package includes `main.real_host_deferred_pie_proposal_reaches_app`, and AppKit requires the main thread. Without these defines the run fails or hangs, and such a run is never recorded as a pass.
+- Gates that write into `.raven/` (`mise run verify:*`, `build:port-raven`, `deps.py`, package `check.py` drivers) run only in the serial Reconcile stage (`impl-plans/active/README-sysmon.md`). AGENTS.md keeps generated traces and binaries under `.raven`.
+Per-plan foreground gates (SYS-DES-10). `T` stands for `tmp/sysmon-cpu-mem-20261227`. Each test writes its binary only under the owning plan's artifact root, using the `-out:` name already used by that plan's §8 gate. The owning plan runs `mkdir -p T/<planId>` first. The owning plan's own command is authoritative; these lines are the same commands, not alternatives.
 ```
-odin check odin/sys_metrics -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap
-odin check odin/sys_metrics/darwin -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap
-odin test odin/sys_metrics -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin test odin/sys_metrics/darwin -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin test odin/tray_host -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
-odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true
+odin check odin/sys_metrics -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap                       # plan-sysmon-core
+odin check odin/sys_metrics/darwin -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap                # plan-sysmon-darwin-sampler
+odin test odin/sys_metrics -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-core/sys_metrics_test
+odin test odin/sys_metrics/darwin -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler/sys_metrics_darwin_test
+odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/tray_model_test
+odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_model_test
+odin test odin/tray_host -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_test
+odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_test
+odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_app_test
+odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test
+```
+Each log is `T/<planId>/<name>.log`, recording the exit status. `plan-menubar-remaining-rate` also runs the gauge_app line above with `-out:tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/gauge_app_test` (both AppKit defines) to cover `usage_test.odin`. `observed_usage_test.odin` is only checked for compilation there, because it needs `OBSERVED_RATES`.
+
+Serial Reconcile-stage gates (not per-plan; they write into `.raven/` by design and need no `-out:`):
+```
 mise run verify:tray-model && mise run verify:tray-host && mise run verify:dashboard-panels
 mise run verify:packages && mise run verify:safety && mise run verify:check-modes && mise run test
 ```
@@ -300,6 +349,8 @@ mise run verify:packages && mise run verify:safety && mise run verify:check-mode
 - **tray_model**:
   - A zero `System_Input` leaves every pinned hash and entry list identical.
   - Strip-bit combinations, widths, order and the slash. Mask tables, `NN%` glyphs, 1x reduction. A 67-entry fixture. Validation rejections. The never-empty strip for all masks.
+  - Worst-case labels: memory 73 bytes and CPU 44 bytes, both `≤ SYSTEM_LABEL_MAX` (128). The legacy 12-item width stays `3682`; 12 items plus both system items with 4-glyph labels give `STRIP_MAX_W = 3890` (`model_more_test.odin`).
+  - Remaining rate: the §8.4 test list (`remaining_test.odin`, the updated replay oracle and the gauge_app pixel-direction tests).
   - **Equality cases**: identical projected output → no generation change. Same memory % with `11.2 → 11.3 GB` → `.VendorRows` only. Swap tenths change → `.VendorRows`. Strip % change → `.StripKey`.
 - **tray_host**: mapping with system rows, 67-row and 1945-wide fixtures, and the `published` filter.
 - **resident_app**:
@@ -323,6 +374,27 @@ mise run verify:packages && mise run verify:safety && mise run verify:check-mode
 
 - Do not modify, revert or stage the six preserved files: `odin/dashboard_surface/design.md`, `odin/dashboard_surface/tests.md`, `odin/resident_app/dashboard.odin`, `odin/resident_app/dashboard_surface_live_test.odin`, `odin/resident_app/dashboard_test_hooks.odin`, `scripts/migration/surface_live.py`. None needs editing: the keyboard path reaches the new IDs through symbolic `USAGE_BACK` (§7). Integration goes through `app.odin`, `tray.odin`, `usage.odin`, `settings*.odin`, `types.odin` and the new `system.odin`. Stage files explicitly. `gitPush=false`.
 - No `vendor/gekko` change. Prefer `odin check` and focused `odin test -o:none`. Generated traces and binaries go under `.raven`. Production files stay < 1,000 lines; System rendering lives in a new `dashboard_scene/system_panel.odin`.
+- **Plan topology (revision 4)**. Step 4 applies these deltas. Each existing plan keeps its tasks and paths.
+  - `plan-sysmon-policy-guard` and `plan-sysmon-panel-order` are in HEAD `350bb50`. They are not reimplemented. Their integration is checked again (policy guard 22/22; panel order 21, 62 and 146 tests, with the gauge_app run using the §10 AppKit defines), and they are archived out of `impl-plans/active` at Step 8 together with the eight remaining plans.
+  - `plan-sysmon-tray-model` (wave 1): adds `odin/tray_model/model_more_test.odin` to `writePaths` and moves the label limit from 64 to 128 bytes (its §4 "Labels" and §7 "labels" lines).
+  - `plan-sysmon-gauge-app` (wave 3): its `odin test odin/gauge_app/app` gate adds `-define:ODIN_TEST_INLINE=true`.
+  - **AppKit recheck handoff (SYS-DES-09)**. Two existing runnable commands still pass only `-define:ODIN_TEST_THREADS=1`:
+    - `impl-plans/active/plan-sysmon-panel-order.md:99` (`-out:R/gauge_app_order_test`)
+    - its dispatch counterpart, `impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json:207`
+
+    Step 4 replaces both with the flagged integration-only recheck below and applies the same flags to the `plan-sysmon-gauge-app` plan gate (line 142) and its dispatch gate:
+    ```
+    odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test
+    ```
+    - Its log is `tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test.log`, with the exit status recorded. Exit 0 (146+ tests) is required before archive.
+    - Panel-order stays out of implementation fanout. This recheck and the policy-guard 22/22 recheck are integration-only gates, and their results are kept for the Step 8 archive.
+    - Completion check for Step 4: `rg -n 'odin test odin/gauge_app/app' design-docs/specs/design-system-monitor.md impl-plans/active` shows no runnable invocation without both `-define:ODIN_TEST_INLINE=true` and `-define:ODIN_TEST_THREADS=1`. Each such invocation also has `-o:none` and an `-out:` under the owning plan's evidence root.
+  - **New `plan-menubar-remaining-rate`** (wave 2, `dependsOn: [plan-sysmon-tray-model]`) implements §8.4. It is a separate plan, so that tray-model keeps its original tasks. It runs serially after tray-model because both write `odin/tray_model/project.odin`, `model_more_test.odin`, `design.md` and `tests.md`; README rule "two owners only along a dependency" holds.
+    - `writePaths`: `odin/tray_model/remaining.odin` (new), `remaining_test.odin` (new), `project.odin`, `model_edge_test.odin`, `model_more_test.odin`, `model_test.odin`, `replay/main.odin`, `replay/strip_oracle.odin`, `replay/strip_oracle_test.odin`, `design.md`, `tests.md`, `odin/gauge_app/app/usage_test.odin`, `odin/gauge_app/app/observed_usage_test.odin`, its progress log, and `tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate`.
+    - The README rule-9 sibling table gains wave-2 rows: tray-host, dashboard-panel and resident-contract compile `odin/tray_model` while this plan edits it.
+    - Its Reconcile gate after wave 2 is `mise run verify:tray-model` (Lean, oracle, Quint replay, deps-py).
+    - `project.odin` stays < 1,000 lines: `chart_fraction` (≈50 lines) is removed and the new logic goes into `remaining.odin`.
+  - The dispatch JSON (`impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json`) and the README wave table are reconciled with these write scopes.
 
 ## 12. Acceptance invariant and formal design check
 
@@ -407,6 +479,54 @@ Directed Quint tests (10). Each ends with `.expect(… and safe)`:
   - `safe` is strengthened, not weakened, and capacity stays at 60.
 - **Revision 3 Step 2 status**: in this sandbox, `quint --version` and `lean --version` returned "This command requires approval" again, with no exit code and no log. Revision 3 is therefore **unverified (blocked), not passed**. Acceptance is the replay above exiting 0 under the stated criteria.
 
+### 12.1 Remaining-rate check (revision 4)
+
+**Invariant `remainingSafe`** (`.riela/design-check/menubar_remaining.qnt`, gitignored scratch like the revision-3 model) is the conjunction of:
+- `windowsConsistent`: for the 5-hour and weekly windows, the strip item is present iff the dropdown percent is present, its label equals the dropdown percent, the label is in `[0,100]` and the fill is in `[0,1000]` permille.
+- `creditConsistent`: the same for a credit account (remaining `clamp(100 − used)`).
+- `budgetComplement`: with a positive budget, sample and set budget, `remN + usedN == budget`, the label is in `[0,100]`, spend ≥ budget gives `0`, spend ≤ 0 gives `100`; otherwise no item.
+- `systemUtilization`: the CPU label equals the sampled CPU %, and memory % is used % (≤ 100, and 100 at used = total).
+
+State: two windows, one credit account, a budget, CPU and memory. Initial state is all absent. Transitions: `setWin5`, `setWeekly`, `setCred` (tenths ∈ {−5, 0, 0.5, 12.5, 28.5, 30, 70, 99.5, 100, 120} %, with present/absent flags), `setBud` (spend ∈ {−1.00 … 2.50}, budget ∈ {−0.01, 0, 0.01, 1.00, 3.00}), `setSystem` and stutter. Failure cases covered: remaining absent with used present, non-positive budget, out-of-range values, over-budget spend.
+
+Directed tests (6, each ending in `.expect(… and remainingSafe)`):
+- `oldDiffersTest`: the revision-3 used-based strip shows 30 while the dropdown shows 70 (non-vacuity); the new strip shows 70.
+- `remainingAbsentTest`, `clampTest` (−0.5 → 0, 120 → 100, 28.5 → 29 on both surfaces), `creditTest` (used 32 → 68), `budgetTest` (75, 0, 100, absent) and `systemTest` (CPU 23, memory 11/32 → 34).
+
+**Lean** (`.riela/design-check/MenubarRemaining.lean`, core Lean 4, no imports, `sorry`, `admit` or axioms): `strip_eq_drop_win`, `win_absent_without_remaining`, `strip_eq_drop_cred` (through `clamp_idem`), `pct_le_100`, `pct_nonneg`, `rem_add_used`, `over_budget_zero`, `no_spend_full`, `rem_antitone`, `remLabel_le`, `remLabel_overspent` and `cpu_label_is_utilization`, plus `#print axioms`. Assumption: the proof covers the exact rational remaining budget. The Odin `1.0 - budget_fraction` approximation is bounded in §8.4.
+
+**Replay** (append to the §12 script before `cat`, same `check` helper, logs under `.raven/design-check/`):
+```sh
+check rem-typecheck quint typecheck "$dir/menubar_remaining.qnt"
+check rem-test      quint test --backend rust --match 'Test$' "$dir/menubar_remaining.qnt"
+check rem-run       quint run --backend rust --invariant=remainingSafe --max-samples 500 --max-steps 40 --seed=0x5250 --verbosity 1 "$dir/menubar_remaining.qnt"
+check rem-lean      lean "$dir/MenubarRemaining.lean"
+```
+Acceptance: every `rem-*` line in `sysmon-status.txt` reads `exit=0`; `sysmon-rem-test.log` lists 6 passed tests; `sysmon-rem-run.log` reports no violation of `remainingSafe` at seed `0x5250`, 500 samples and 40 steps; `sysmon-rem-lean.log` has no errors and the axioms are limited to `propext`, `Quot.sound` (and `Classical.choice` if it appears).
+
+**Evidence log (§12.1)**:
+- **Revision 4, first Step 2 run**: in the author sandbox, `quint --version`, `lean --version` and `mise exec -- quint --version` each returned "This command requires approval", with no exit code and no log.
+- **Revision 4, Step 3 reviewer run** (comm-000059; Quint 0.35.0, Lean 4.36.0).
+  - Baseline: the revision-3 replay passed. `typecheck` exit 0, `test` exit 0 (10 passing), `run --invariant=safe` exit 0 (no violation at seed `0x5157`, 300 samples, 80 steps), `lean SystemMonitorDesign.lean` exit 0 (axioms `propext`, `Quot.sound`).
+  - New model, source `54f19bea…`: all three Quint commands exited 1 with **QNT101**. The nondeterministic binder `enabled` at line 100 (`setCred`) collides with a Quint built-in (SYS-DES-07).
+  - New proof, source `d2a665b8…`: `lean MenubarRemaining.lean` exited 1 at `remLabel_le` (`sorryAx`). `Nat.div_le_of_le_mul` demanded `201 ≤ 200` at spend 0, budget 1 (SYS-DES-08).
+- **Revision 4, round-2 changes**:
+  - Quint:
+    - `nondet enabled` is renamed `creditEnabled`. It still fills the `enabled` record field, so the credit enabled and disabled cases are kept.
+    - The `Bud` field `set` (also a Map built-in name) is renamed `budgetSet`.
+    - Record literals after `if (…)` are replaced by the constructors `someOpt`/`mkItem`.
+    - The `budgetComplement` branch is grouped with `and { … }`.
+    - The `cpuItem` parameter is renamed `cpuPresent`.
+    - All 6 directed tests and every `remainingSafe` conjunct are unchanged in meaning.
+  - Lean: `remLabel_le` keeps its statement. A zero budget is discharged by `simp` (`x / 0 = 0`). For a positive budget the proof uses `0 < 2*b`, `rem_le` and `Nat.div_lt_iff_lt_mul` to show the quotient is `< 101`, the same pattern as `SystemMonitorDesign.lean:40`.
+- **Round-2 Step 3 reviewer run** (comm-000061). Current sources: `menubar_remaining.qnt` SHA-256 `5bbb2994…6440`, `MenubarRemaining.lean` SHA-256 `8ca4deb8…171c`.
+  - `quint typecheck` exited 0.
+  - `quint test --backend rust --match 'Test$'` exited 0 (6 passing).
+  - `quint run --backend rust --invariant=remainingSafe --max-samples 500 --max-steps 40 --seed=0x5250` exited 0 (no violation).
+  - `lean MenubarRemaining.lean` exited 0, with axioms limited to `propext` and `Quot.sound`.
+  - SYS-DES-07 and SYS-DES-08 are verified resolved. Those sources are unchanged since. The persisted `.raven/design-check/` replay artifacts are produced when the extended §12 script runs, at the latest in the Reconcile stage.
+- **Round-2 Step 2 status (historical)**: the author sandbox returned "This command requires approval" for `quint --version`, so these sources were unverified at authoring time. Acceptance needs the extended §12 script to exit 0 for the current sources with logs `.raven/design-check/sysmon-rem-{typecheck,test,run,lean}.log` and `sysmon-status.txt`. The QNT101 and `sorryAx` baselines above stay recorded.
+
 ## 13. Decisions and divergences
 
 - **D1** Sampling runs on the main thread inside `app_next`. The Mach and sysctl calls take tens of microseconds, so there is no worker thread or lock.
@@ -419,6 +539,9 @@ Directed Quint tests (10). Each ends with `.expect(… and safe)`:
 - **D8** System Settings IDs are numbered below `USAGE_BACK`, so the preserved key ingress reaches them unchanged.
 - **D9** History is windowed by the monotonic `CLOCK_MONOTONIC` clock, which continues across sleep. Cadence spacing is ≥ 1 s and capacity is 60.
 - **D10** The sample deadline (`next_due_ns`) survives demand changes. A rising demand edge resets the CPU baseline explicitly (`cpu_reset`) and never moves the deadline earlier. The first sample after resumption shows CPU absent for one frame, which is the price of never showing an average across the off period.
+- **D11** The AI-usage strip shows remaining percent from the same `chart_remaining` source as the dropdown rows, with no `100 - used` fallback for windows. Fill follows the label. Budget uses `1.0 - budget_fraction`, so `budget_fraction` and its proofs stay unchanged (§8.4).
+- **D12** The remaining-rate change is its own wave-2 plan (`plan-menubar-remaining-rate`) that depends on `plan-sysmon-tray-model`. That serializes the shared `odin/tray_model` files without growing tray-model's scope (§11).
+- **D13** The system label limit is 128 bytes, and the verification policy fixes the evidence root (`tmp/sysmon-cpu-mem-20261227/<planId>/`, never `target/`) and the AppKit inline test defines (§8.2, §10).
 - **Divergence from btm**: memory "used" follows Activity Monitor (app + wired + compressed); every component is still shown (Q3).
 - User decisions with defaults are recorded in `design-docs/user-qa/system-monitor-defaults.md` (Q1–Q4).
 
@@ -439,3 +562,28 @@ Directed Quint tests (10). Each ends with `.expect(… and safe)`:
 |---|---|
 | SYS-DES-01 (high, open) | The Quint grouping is fixed (`liveEvicted' = (liveEvicted or evictsLive(kept))`). The §12 replay has no pipes, records each tool's real exit status in `sysmon-status.txt` with full per-command logs, and exits non-zero on any failure. The evidence log keeps the revision 1 (QNT101) and revision 2 (QNT200/QNT000) failure baselines and the Lean pass. Current-source runs are still blocked by sandbox approval in Step 2 and are recorded as unverified, not passed |
 | SYS-DES-04 (mid, partial) | §5 keeps `next_due_ns` across demand changes. A rising edge only calls `cpu_reset`, and a sample runs when the existing deadline is reached, or in the same turn if it has already passed. §3 adds `cpu_reset`. §10 adds quick-toggle, elapsed-resume and edge-count tests. §12 adds `deadlineHonoured`, `quickToggleTest` (no sample at 60.2 s, a `resume` baseline at 61.0 s, 60 points, no live eviction) and `resumeElapsedTest`. D10 is recorded |
+
+## 15. Revision 4 (session-2 intake)
+
+| Item | Resolution |
+|---|---|
+| Blocker (a): evidence root | §10 verification policy: per-plan evidence only under `tmp/sysmon-cpu-mem-20261227/<planId>/`. `target/` is never created, required or read. Intake grep: no `target/` reference in `impl-plans/active/*.md` or this design |
+| Blocker (b): label limit and write scope | §8.2: `SYSTEM_LABEL_MAX` = 128 bytes (worst cases 73 and 44 bytes). `model_more_test.odin` joins the `plan-sysmon-tray-model` write scope, keeps the 3682 legacy assertion and covers `STRIP_MAX_W = 3890` (§8.2, §11). `plan-sysmon-tray-model.md` lines 81 and 119 move from 64 to 128 in Step 4 |
+| Blocker (c): AppKit defines | §10 command list and policy: every `odin test odin/gauge_app/app` uses `-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1`. `plan-sysmon-gauge-app.md` line 142 is updated in Step 4. The archived `plan-sysmon-panel-order` re-check uses the same defines |
+| New requirement: remaining rate | §8.4, D11, D12, new `plan-menubar-remaining-rate` (§11), formal check §12.1 |
+| Already committed plans | `plan-sysmon-policy-guard` and `plan-sysmon-panel-order`: integration re-check and archive only (§11) |
+
+### Revision 4, round 2 (review comm-000059)
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-07 (high) | The Quint binder is renamed to `creditEnabled`, and the related name and literal hazards are removed (§12.1 evidence log). The 6 directed tests and `remainingSafe` are kept. The QNT101 baseline is recorded. The current-source replay is pending, because the author sandbox blocks `quint` |
+| SYS-DES-08 (high) | `remLabel_le` now splits zero and positive budget and uses the strict quotient bound through `Nat.div_lt_iff_lt_mul`. The statement is unchanged, with no `sorry`, `admit` or axioms. The `sorryAx` baseline is recorded. The current-source `lean` run is pending, because the author sandbox blocks `lean` |
+| SYS-DES-09 (mid) | §11 names `plan-sysmon-panel-order.md:99` and `dispatch.json:207` and assigns Step 4 to replace them with the flagged integration-only recheck. It gives the exact command, log path and `rg` completion check, and applies the same flags to the gauge-app plan and dispatch gates |
+
+### Revision 4, round 3 (review comm-000061)
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-07, SYS-DES-08 | Verified resolved by the reviewer; evidence is recorded in §12.1. The Quint and Lean sources are unchanged in round 3 |
+| SYS-DES-10 (mid) | In the §10 per-plan command block, every runnable `odin test` has `-o:none` and an `-out:` under its owning plan's `tmp/sysmon-cpu-mem-20261227/<planId>/`, using the plans' existing names. The gauge_app line keeps both AppKit defines. Reconcile-only `mise` gates are separated and labelled. The §11 integration-only AppKit command and the Step 4 assignments are unchanged |

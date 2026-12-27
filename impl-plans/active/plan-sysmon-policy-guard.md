@@ -71,3 +71,9 @@ Place it after `step` with a doc comment that cites design §8.3. It is used onl
   - The test binary moves to `-out:R/policy_test`, and logs go to `R/`.
   - No other command of this plan generates output: `odin check` and the path-scoped safety checker write nothing.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §5 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2): integration-only recheck
+
+- **Status**: implemented and committed in HEAD `350bb50` (`odin/resident_app/policy/transition.odin` `system_correct_allowed`, `system_guard_test.odin`; 22/22 tests passed). This plan is **not reimplemented** and **not dispatched**. In the session-2 dispatch it is an accepted dependency of `plan-sysmon-resident-app`, and no worker edits its `writePaths`.
+- **Integration recheck** (README Reconcile stage, step 0 before wave 1, and again after wave 3): §6 commands 1–3, with output under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/` (for example `-out:tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard/policy_test` and `policy_test.log`). The policy suite must still pass, with the 22 guard cases included.
+- **Archive**: moved out of `impl-plans/active` by the workflow `plan-archive` node at Step 8.

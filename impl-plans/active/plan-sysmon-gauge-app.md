@@ -2,7 +2,7 @@
 
 - **planId**: `plan-sysmon-gauge-app`
 - **planPath**: `impl-plans/active/plan-sysmon-gauge-app.md`
-- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-darwin-sampler", "plan-sysmon-panel-order", "plan-sysmon-core"]`
+- **wave / dependsOn**: wave 3, `["plan-sysmon-resident-contract", "plan-sysmon-darwin-sampler", "plan-sysmon-core", "plan-menubar-remaining-rate"]`. `plan-sysmon-panel-order` is already committed in HEAD `350bb50`, so it is an accepted dependency; see amendment round 2.
 - **designReference**: `design-docs/specs/design-system-monitor.md` §2, §5, §6, §7 ("Routing"), §10 ("gauge_app/app" plus the command list), §12, D1, D4, D9, D10; user-QA Q1
 - **writePaths**:
   - `odin/gauge_app/app/system.odin`
@@ -139,7 +139,7 @@ A sampler failure still records a point; it marks CPU and memory absent through 
 `R` = `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. Run `mkdir -p R` first.
 
 1. `odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap` → exit 0.
-2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_test` → exit 0.
+2. `odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/gauge_app_test` → exit 0 (146+ tests, including `main.real_host_deferred_pie_proposal_reaches_app`). Both AppKit defines are mandatory, because AppKit needs the main thread. A run without them is never recorded as a pass.
 3. Plan-local equivalent of the new `verify:sys-metrics` task. The task itself depends on `build:port-raven`, runs under `.raven/raven builds run` and calls `deps.py`, so it runs in the Reconcile stage after wave 3. Run each step in the foreground:
    - `python3 -B scripts/check_modes.py modes` → print the modes. Do not hardcode them.
    - For each printed mode `M`: `odin test odin/sys_metrics -o:M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:R/sys-metrics-M` → exit 0.
@@ -172,3 +172,15 @@ Commands 1 and 2 compile `odin/resident_app`, which wave-3 sibling `plan-sysmon-
   - The §12 replay only redirects its `out=` line into `R`. The model, commands and acceptance criteria are unchanged.
   - The `mise.toml` edits in §4 are still this plan's work and are unchanged. The task runs at reconcile.
 - **Unchanged**: planId, wave, dependsOn, source `writePaths`, the §3 contract and the §7 tests.
+
+## Amendment 2026-12-27 (design revision 4, session 2, round 2)
+
+- **Source**: design-system-monitor.md revision 4 §10 and §11 (accepted by Step 3, comm-000063). Session-2 intake blocker (c).
+- **Decision**:
+  - §8 command 2 now passes `-define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1`. Every other `odin test odin/gauge_app/app` run of this plan must carry both defines too, along with `-o:none` and an `-out:` under `R`.
+  - `dependsOn` drops `plan-sysmon-panel-order`. It is committed in HEAD `350bb50` and recorded as an accepted dependency, with its flagged integration recheck in the README Reconcile stage.
+  - `dependsOn` adds `plan-menubar-remaining-rate` (wave 2), which edits `odin/gauge_app/app/usage_test.odin` and `observed_usage_test.odin`. This package's test run must start only after those edits have joined. This plan does not edit those two files.
+  - `mise.toml` is now owned only by this plan. The panel-order `A2345` edit is already in HEAD; leave it untouched.
+  - §8 command 6 (design-check replay) stays the §12 script of the design only: six commands and 10 passing tests. The §12.1 remaining-rate commands are run by `plan-menubar-remaining-rate` and by the Reconcile stage, not here.
+  - Evidence goes only under `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/`; `target/` is never used.
+- **Unchanged**: planId, wave 3, source `writePaths`, the §3 contract and the §7 tests.
