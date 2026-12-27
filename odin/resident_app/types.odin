@@ -5,6 +5,7 @@ package resident_app
 // ownership.md for ownership and failure precedence.
 
 import "core:mem"
+import sm "../sys_metrics"
 import po "../dashboard_scene/panel_order"
 import pol "policy"
 import dst "../dashboard_scene/state"
@@ -138,6 +139,7 @@ Settings_Panel :: struct {
 	refresh_default: u32,
 	refresh_min:     u32,
 	refresh_max:     u32,
+	system_mask: u8,
 }
 
 // Persisted dashboard filter state (`dashboard-filters-v1`).
@@ -187,6 +189,7 @@ View :: struct {
 	panel_keys:       [PANEL_MAX_KEYS]Panel_Key,
 	panel_key_count:  u8,
 	panel_overflow:   bool,
+	system_panel_wanted: bool,
 }
 
 Event :: struct {
@@ -246,6 +249,9 @@ Input :: struct {
 	// Longest sleep the caller allows the next pump while the driver is Idle
 	// (no window, no worker). Zero means PUMP_TIMEOUT_MS. Ignored when not Idle.
 	idle_timeout_ms: u32,
+	// Borrowed until next returns; nil means no new sample.
+	system: ^sm.Frame,
+	system_mask: u8,
 }
 
 Config :: struct {

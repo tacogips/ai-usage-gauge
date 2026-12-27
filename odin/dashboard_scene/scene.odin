@@ -13,6 +13,7 @@ import "core:mem"
 import dst "state"
 import po "panel_order"
 import uw "../usage_windows"
+import sm "../sys_metrics"
 import ui "../../vendor/gekko/ui"
 
 DEFAULT_REASON :: "Usage unavailable"
@@ -57,6 +58,13 @@ Scene :: struct {
 	subday_hover_active: bool,
 	subday_hover_ci:     int,
 	subday_hover_idx:    int,
+	// System-monitor state is owned by the scene, outside the reducer.
+	sys_frame:            sm.Frame,
+	sys_have:             bool,
+	sys_hover_kind:       Sys_Hover_Kind,
+	sys_hover_idx:        int,
+	sys_collapse_pressed: bool,
+	sys_toggle_serial:    u64,
 	// Keyboard focus ring visibility: true only after keyboard focus navigation,
 	// cleared on pointer clicks so clicking/double-clicking never alters button style.
 	keyboard_focus:      bool,
@@ -423,6 +431,7 @@ toggle_sidebar :: proc(s: ^Scene) -> Error {
 	}
 	s.st = cand
 	s.subday_hover_active = false
+	s.sys_hover_kind, s.sys_hover_idx = .None, 0
 	return .None
 }
 
@@ -431,6 +440,11 @@ toggle_panel :: proc(s: ^Scene, panel: po.Panel) -> Error {
 	if s == nil || !s.initialized { return .Closed }
 	if s.busy { return .Busy }
 	if !s.resident || s.st.status != .Ready || panel == .None { return .None }
+	return toggle_panel_commit(s, panel)
+}
+
+@(private)
+toggle_panel_commit :: proc(s: ^Scene, panel: po.Panel) -> Error {
 	s.busy = true
 	defer s.busy = false
 	cand := s.st
@@ -448,6 +462,7 @@ toggle_panel :: proc(s: ^Scene, panel: po.Panel) -> Error {
 	}
 	s.st = cand
 	s.subday_hover_active = false
+	s.sys_hover_kind, s.sys_hover_idx = .None, 0
 	return .None
 }
 
@@ -502,6 +517,7 @@ select_provider :: proc(s: ^Scene, key: string) -> (found: bool, err: Error) {
 	}
 	s.st = cand
 	s.subday_hover_active = false
+	s.sys_hover_kind, s.sys_hover_idx = .None, 0
 	return true, .None
 }
 
@@ -641,6 +657,7 @@ source_commit :: proc(s: ^Scene, fresh_in: ^Source_Data) -> (e: Error) {
 	s.src = fresh
 	s.st = cand
 	s.subday_hover_active = false
+	s.sys_hover_kind, s.sys_hover_idx = .None, 0
 	held_destroy(&s.held, s.allocator)
 	reg_prune_days(s)
 	return .None
@@ -717,6 +734,7 @@ set_status :: proc(s: ^Scene, status: dst.Status, reason := "") -> Error {
 	s.st = cand
 	s.selected_mask = 0
 	s.subday_hover_active = false
+	s.sys_hover_kind, s.sys_hover_idx = .None, 0
 	return .None
 }
 

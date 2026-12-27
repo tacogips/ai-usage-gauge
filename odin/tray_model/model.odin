@@ -197,6 +197,7 @@ valid_window :: proc(w: Window) -> bool {
 
 @(private)
 valid_input :: proc(inp: ^Input) -> bool {
+	if !system_input_valid(inp.system) {return false}
 	if inp.sample.present && !uw.decimal_valid(inp.sample.spend) {
 		return false
 	}

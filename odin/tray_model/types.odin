@@ -111,6 +111,20 @@ Sample :: struct {
 	spend:   uw.Decimal,
 }
 
+SYSTEM_STRIP_MASK :: u8(0xF)
+SYSTEM_ROWS_MASK :: u8(0x3)
+SYSTEM_MEM_MAX :: u64(1) << 50
+
+System_Input :: struct {
+ cpu_present: bool,
+ cpu_pct, cpu_user_pct, cpu_system_pct, cpu_idle_pct: u8,
+ mem_present: bool,
+ mem_used, mem_total: u64,
+ swap_present: bool,
+ swap_used, swap_total: u64,
+ strip, rows: u8,
+}
+
 // The complete replacement input of `update`. The host resolves every value;
 // the model reads no clock, file, setting or process.
 Input :: struct {
@@ -134,6 +148,7 @@ Input :: struct {
 	login_enabled:    bool,
 	approval_required: bool,
 	refreshing:       bool,
+	system:           System_Input,
 }
 
 // Bits of the chart masks. Bits 3 and 6 are legacy credit charts that are

@@ -168,6 +168,14 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 			sub_changed = true
 		}
 	}
+	sys_click := false
+	if s.resident && s.st.status == .Ready && kind != .Leave && inside(s, x, y) {
+		l, ok := layout_cached(s, s.st.vp.w, s.st.vp.h, dst.visible_provider_count(s.st, source_info(&s.src)), true, s.st.subscriptions, s.st.order, false, s.st.sidebar_folded, s.st.collapsed)
+		r := dst.collapse_slot(l.sections[.System])
+		hit := ok && l.sections[.System].w > 0 && x >= f64(r.x) && x < f64(r.x+r.w) && y+f64(s.st.sy) >= f64(r.y) && y+f64(s.st.sy) < f64(r.y+r.h)
+		if kind == .Down && hit { s.sys_collapse_pressed = true; ev.target = {}; ev.panel = .None; ev.over_plot = false }
+		if kind == .Up && s.sys_collapse_pressed { sys_click = hit; s.sys_collapse_pressed = false; if hit { ev.target = {}; ev.panel = .None; ev.over_plot = false } }
+	} else if kind == .Leave || kind == .Up { s.sys_collapse_pressed = false }
 	prev_kf := s.keyboard_focus
 	kf_changed := false
 	if (kind == .Down || kind == .Up) && s.keyboard_focus {
@@ -178,6 +186,11 @@ on_pointer :: proc(s: ^Scene, kind: dst.Pointer_Kind, x, y: f64) -> (Outcome, Er
 	if err != .None {
 		s.keyboard_focus = prev_kf
 		return out, err
+	}
+	if sys_click && s.resident && s.st.status == .Ready && !s.busy {
+		if e := toggle_panel_commit(s, .System); e != .None { return {}, e }
+		s.sys_toggle_serial += 1
+		out.changed = true
 	}
 	if (sub_changed || kf_changed) && !out.changed {
 		if ce := stage_and_commit(s, s.st, &s.src, s.reason); ce != .None {

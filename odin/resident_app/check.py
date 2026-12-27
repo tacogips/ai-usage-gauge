@@ -104,7 +104,7 @@ INDEP_SETS = {
 }
 APP_DIRS = {
     "odin/resident_app", "odin/resident_app/policy", "odin/tray_host", "odin/tray_host/portable",
-    "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_scene/panel_order",
+    "odin/sys_metrics", "odin/tray_model", "odin/dashboard_scene", "odin/dashboard_scene/panel_order",
     "odin/dashboard_paint", "odin/dashboard_surface", "vendor/gekko/status_item",
     "vendor/gekko/scene_paint", "vendor/gekko/window", "vendor/gekko/accessibility",
 }
@@ -130,7 +130,7 @@ FORBIDDEN_IN_PRODUCTION = (
 ) + tuple(sorted(DEP_TEST_ONLY_DIRS))
 NEG_FORBID = {  # dir entries whose imports must never contain a subtree
     "policy": ["vendor/gekko", "quint-odin", "vendor/raven/quint-odin"],
-    "resident_app": ["quint-odin", "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime", *sorted(DEP_TEST_ONLY_DIRS)],
+    "resident_app": ["odin/sys_metrics/darwin", "quint-odin", "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime", *sorted(DEP_TEST_ONLY_DIRS)],
     "consumer": ["quint-odin", "vendor/raven/quint-odin", "odin/dashboard_scene/replay/decode", "vendor/gekko/paths", "vendor/gekko/ime", *sorted(DEP_TEST_ONLY_DIRS)],
 }
 

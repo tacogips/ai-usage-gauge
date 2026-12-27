@@ -7,7 +7,7 @@ import uw "../usage_windows"
 // text). Everything is written into caller-owned fixed storage.
 
 @(private)
-SLOT_ENTRIES :: 64
+SLOT_ENTRIES :: 67
 @(private)
 POOL_BYTES :: 32768
 @(private)
@@ -853,6 +853,8 @@ render :: proc(bk: ^Bank, slot: ^Slot, prev: ^Slot, planes: []u8) -> Error {
 			add_entry(&b, pool_id(&b, "vendor_reset_", v.key, "_", row.period), rl, .Text, false, false, Meta{comp = .Vendor})
 		}
 	}
+
+	add_system_rows(&b, inp)
 
 	// Options.
 	add_entry(&b, "sep_options", "", .Separator, false, false, Meta{})

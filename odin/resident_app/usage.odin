@@ -12,7 +12,13 @@ USAGE_ALL :: 2+3*len(USAGE_ROWS)
 USAGE_NONE :: USAGE_ALL+1
 USAGE_BUDGET_ICON :: USAGE_NONE+1
 USAGE_BUDGET_PERCENT :: USAGE_NONE+2
-USAGE_BACK :: USAGE_NONE+3
+SYSTEM_CPU_MENU  :: USAGE_NONE+3
+SYSTEM_CPU_ICON  :: USAGE_NONE+4
+SYSTEM_CPU_VALUE :: USAGE_NONE+5
+SYSTEM_MEM_MENU  :: USAGE_NONE+6
+SYSTEM_MEM_ICON  :: USAGE_NONE+7
+SYSTEM_MEM_VALUE :: USAGE_NONE+8
+USAGE_BACK :: USAGE_NONE+9
 Usage_Masks :: [3]u32
 
 // General page row of three buttons. These ids share the usage pointer and
@@ -39,6 +45,18 @@ LOGIN_OFF :: 0
 LOGIN_ON :: 1
 LOGIN_APPROVAL :: 2
 LOGIN_UNAVAILABLE :: 3
+
+is_system_setting :: proc(id: u8) -> bool {return id >= SYSTEM_CPU_MENU && id <= SYSTEM_MEM_VALUE}
+system_cell :: proc(id: u8) -> (row, col: int, ok: bool) {
+ if !is_system_setting(id) {return 0, 0, false}
+ n := int(id - SYSTEM_CPU_MENU)
+ return n / 3, n % 3, true
+}
+system_bit :: proc(id: u8) -> u8 {
+ row, col, ok := system_cell(id)
+ if !ok {return 0}
+ return u8(1) << u32(row * 3 + col)
+}
 
 is_general :: proc(id: u8) -> bool {return id >= GENERAL_COST && id <= GENERAL_LOGIN}
 is_fetch_source :: proc(id: u8) -> bool {return id == FETCH_KIRO || id == FETCH_MUSE}
@@ -169,6 +187,7 @@ usage_cell :: proc(id: u8) -> (column: int, bit: u32, ok: bool) {
 
 usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	if w < SETTINGS_MIN_WIDTH || h < SETTINGS_MIN_HEIGHT {return {}}
+	if is_system_setting(id) {return {}}
 	if id == USAGE_TAB {return settings_tab(w,h,true)}
 	if id == USAGE_BACK {return panel_bounds(.Back,w,h)}
 	if is_general(id) || id == SOURCES_CHANGE || is_fetch_source(id) || is_extra_setting(id) {return general_bounds(id,w,h)}

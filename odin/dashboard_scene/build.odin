@@ -524,6 +524,7 @@ build_frame :: proc(s: ^Scene, st: dst.State, src: ^Source_Data, reason: string)
 				compose_detail(&b)
 				compose_breakdown(&b)
 			}
+			if b.resident { compose_system_panel(&b) }
 			compose_collapse_buttons(&b)
 			if b.resident && !b_collapsed(&b, .Charts) {
 				compose_hover_tooltip(&b)
