@@ -42,9 +42,7 @@ bools. The following are proposed signatures and values for implementation.
 | straight(plan Plan) → [4]f32 | accepted plans only, RGB below and alpha_pct / 100 in f32 |
 
 In resident_app define a private dashboard_request() returning win.Backdrop_Request
-with .Blurred and transparent_titlebar false in the actual Open config. The resident
-window hides the title bar and its buttons, extends the Metal content to the
-window edges, and uses the top margin or left gutter for dragging.
+with .Blurred and transparent_titlebar false. Keep the standard AppKit title bar above the Metal content area. Put it in the actual Open config.
 Map win.Appearance to Sample by named fields, never numeric enum casts.
 Require valid and exactly one row below. All other tuples including unverified
 zero, unexpected transparent, wrong titlebar or fallback mismatch give Invalid.
@@ -189,7 +187,7 @@ oracle. Require all of the following before success.
 
 * Wait for settled drawing and verify the generated query total, visible
   labels, controls, opaque ink and contrast on the live scene. Require a
-  verified blurred frame with hidden window chrome and fresh drawing on reopen.
+  verified blurred frame with standard native titlebar and fresh drawing on reopen.
   Record a genuine OS fallback separately and fail a missing blur witness.
 * Use ds.find_target_point and ds.pick, then win.send_synthetic_mouse down/up
   at logical coordinates for another range and a nonzero bar. Check selection,
@@ -256,9 +254,9 @@ cases.tsv, including header line 1. Fixture IDs above are planned.
 The supplied extraction contains 317 of 347 indexed source paths and files
 for 1804 of 1976 case rows. Missing frontend/tests, frontend build files and
 top-level src files are inventory evidence only. Actual desktop composition
-over controlled light and dark windows, physical window dragging and display
-migration, sleep/wake and accessibility preference changes on device remain
-manual evidence under docs/migration/README.md. No stage approval,
+over controlled light and dark windows, native titlebar interactions, physical
+display migration, sleep/wake and accessibility preference changes on device
+remain manual evidence under docs/migration/README.md. No stage approval,
 implementation result or wider migration closure follows from this design.
 
 ## Design check log

@@ -240,65 +240,48 @@ h_init :: proc(host: ^gp.Host, w: ^win.Window) -> bool {
 	if !seed_surface(a, win.current_appearance(w)) {
 		return false
 	}
-	window := win.native_window(w)
-	if window == nil { return false }
-	// Keep AppKit's key-window behavior and extend the content into the
-	// space occupied by the hidden title bar.
-	window->setStyleMask(window->styleMask() + {.FullSizeContentView})
-	window->setTitleVisibility(.Hidden)
-	if chrome := window_chrome(w); chrome != nil {
-		intrinsics.objc_send(nil, chrome, "setHidden:", bool(true))
-	}
 	if !ax.attach(&a.ax_bridge, w) { return false }
  a.ax_attached = true
 	a.win = w
+	apply_titlebar_background(w)
 	a.mb.init_accepted += 1
 	return true
 }
 
-// Find the outermost full-width title-bar view above the native close button.
+// AppKit can still composite the title bar over a clear window backing
+// with titlebarAppearsTransparent disabled. Only color the full-width
+// title strip, never the frame containing the translucent content.
 @(private = "package")
-window_chrome :: proc(w: ^win.Window) -> ^NS.Object {
+titlebar_view :: proc(w: ^win.Window) -> ^NS.Object {
+	if w == nil { return nil }
 	window := win.native_window(w)
 	if window == nil { return nil }
-	frame := window->frame()
+	frame := intrinsics.objc_send(NS.Rect, window, "frame")
 	button := intrinsics.objc_send(^NS.Object, window, "standardWindowButton:", uint(0))
-	chrome: ^NS.Object
 	for view := button; view != nil; {
 		view = intrinsics.objc_send(^NS.Object, view, "superview")
 		if view == nil { break }
 		size := intrinsics.objc_send(NS.Rect, view, "bounds").size
 		if size.width >= frame.size.width - 2 && size.height > 0 && size.height <= 80 {
-			chrome = view
+			return view
 		}
 	}
-	return chrome
+	return nil
 }
 
-// The top margin is clear on Settings and at the top of the dashboard.
-// Once the dashboard scrolls, use the left gutter so scrolled controls keep
-// their pointer gestures.
 @(private = "file")
-window_grab_at :: proc(a: ^Attempt, x, y: f64) -> bool {
-	if x < 0 || y < 0 { return false }
-	return x < 12 || (y < 12 && (panel_active_now(a) || a.sc.st.sy == 0))
+apply_titlebar_background :: proc(w: ^win.Window) {
+	view := titlebar_view(w)
+	if view == nil { return }
+	color := intrinsics.objc_send(^NS.Object, (^NS.Object)(intrinsics.objc_find_class("NSColor")), "windowBackgroundColor")
+	solid := intrinsics.objc_send(^NS.Object, color, "colorWithAlphaComponent:", f64(1))
+	intrinsics.objc_send(nil, view, "setWantsLayer:", bool(true))
+	layer := intrinsics.objc_send(^NS.Object, view, "layer")
+	intrinsics.objc_send(nil, layer, "setBackgroundColor:", intrinsics.objc_send(rawptr, solid, "CGColor"))
 }
 
 @(private = "file", objc_class = "NSApplication")
 NSApp_Ref :: struct { using _: intrinsics.objc_object }
-
-@(private = "file")
-begin_window_drag :: proc(w: ^win.Window) -> bool {
-	window := win.native_window(w)
-	if window == nil { return false }
-	app := intrinsics.objc_send(^NSApp_Ref, NSApp_Ref, "sharedApplication")
-	event := intrinsics.objc_send(^NS.Object, app, "currentEvent")
-	left_mouse_down :: uint(1) // NSEventTypeLeftMouseDown.
-	if event == nil || intrinsics.objc_send(uint, event, "type") != left_mouse_down ||
-	   intrinsics.objc_send(rawptr, event, "window") != rawptr(window) { return false }
-	intrinsics.objc_send(nil, window, "performWindowDragWithEvent:", event)
-	return true
-}
 
 // Bring an accessory app's newly opened or re-focused window in front of other
 // apps on macOS 14+ (where cooperative NSApplication.activate() alone is
@@ -554,7 +537,6 @@ settings_submitted :: proc(a: ^Attempt) -> bool {
 h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 	a := attempt_of(user,w)
 	if a == nil || a.mb.fault {return false}
-	if window_grab_at(a, x, y) { return true }
 	if panel_active_now(a) {
 		// A click on a submitted Settings control acts on the first press even
 		// when this window is not key; a click elsewhere is still swallowed.
@@ -569,7 +551,6 @@ h_first_mouse :: proc(w: ^win.Window, user: rawptr, x,y: f64) -> bool {
 h_pointer :: proc(w: ^win.Window, user: rawptr, e: win.Pointer) {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault { return }
-	if e.kind == .Down && window_grab_at(a, e.x, e.y) && begin_window_drag(w) { return }
 	if panel_active_now(a) {
 		if !settings_submitted(a) || a.settings_submitted_w < SETTINGS_MIN_WIDTH || a.settings_submitted_h < SETTINGS_MIN_HEIGHT {
 			a.usage_pressed = 0
@@ -696,11 +677,6 @@ h_key :: proc(w: ^win.Window, user: rawptr, e: win.Key) -> bool {
 	a := attempt_of(user, w)
 	if a == nil || a.mb.fault || e.kind != .Down {
 		return false
-	}
-	VK_W :: u16(13) // macOS virtual key code for W.
-	if e.key_code == VK_W && e.modifiers - {.Caps_Lock} == {.Command} {
-		if !e.is_repeat { win.request_close(w) }
-		return true
 	}
 	if panel_active_now(a) {
 		// Finding 3: decode from key_code/modifiers only; never e.event.

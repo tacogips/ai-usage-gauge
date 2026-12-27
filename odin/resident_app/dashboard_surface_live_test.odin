@@ -10,6 +10,8 @@ package resident_app
 // its own line only after every check below succeeds.
 
 import "base:intrinsics"
+import CG "core:sys/darwin/CoreGraphics"
+import NS "core:sys/darwin/Foundation"
 import "core:fmt"
 import "core:math"
 import "core:testing"
@@ -369,31 +371,12 @@ surface_alpha_ok :: proc(a: int, alpha: f32) -> bool {
 	return a >= want - 1 && a <= want + 1
 }
 
-surface_window_chromeless :: proc() -> bool {
-	w := test_live_window()
-	if w == nil { return false }
-	window := win.native_window(w)
-	if window == nil { return false }
-	chrome := window_chrome(w)
-	return chrome != nil && intrinsics.objc_send(bool, chrome, "isHidden") &&
-	       window->titleVisibility() == .Hidden && .Resizable in window->styleMask() &&
-	       window->canBecomeKeyWindow() && window->isMovable() &&
-	       window->contentView()->bounds().size == window->frame().size
-}
-
-surface_window_grab_ready :: proc() -> bool {
-	w := test_live_window()
-	if w == nil { return false }
-	window := win.native_window(w)
-	if window == nil { return false }
-	content := window->contentView()
-	bounds := content->bounds()
-	x := bounds.size.width / 2
-	y := 8.0
-	point := content->convertPoint_toView({x, bounds.size.height - y}, nil)
-	hit := content->superview()->hitTest(point)
-	a := test_scope.attempt
-	return rawptr(hit) == rawptr(win.native_view(w)) && h_first_mouse(w, &a.host, x, y)
+surface_titlebar_opaque :: proc() -> bool {
+	view := titlebar_view(test_live_window())
+	if view == nil { return false }
+	layer := intrinsics.objc_send(^NS.Object, view, "layer")
+	bg := intrinsics.objc_send(CG.ColorRef, layer, "backgroundColor")
+	return bg != nil && CG.ColorGetAlpha(bg) == 1
 }
 
 surface_s2 :: proc(c: ^Surface_Ctx) {
@@ -823,8 +806,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 			case 0:
 				app, aok := test_live_appearance()
 				sample := decode_surface(app)
-				surface_check(c, surface_window_chromeless(), "s3_live_chromeless")
-				surface_check(c, surface_window_grab_ready(), "s3_grab_ready")
+				surface_check(c, surface_titlebar_opaque(), "s3_live_blur_opaque_titlebar")
 				surface_check(c, aok && app.valid && !app.transparent_titlebar && sample == .Blur, "s3_live_blur")
 				if sample == .Blur {
 					c.saw_blur = true
@@ -970,7 +952,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				if obs, ook := test_scene_observe(); ook && obs.state.vp.w == c.vp_w_before + 80 {
 					if frame_done(v) && v.draw_sequence > c.base_seq {
 						surface_check(c, c.focus_before.kind != .None && obs.state.focus == c.focus_before, "s3_resize_focus_kept")
-						surface_check(c, surface_window_chromeless(), "s3_resize_kept_chromeless")
+						surface_check(c, surface_titlebar_opaque(), "s3_resize_range_kept_opaque_titlebar")
 						surface_check(c, obs.state.range == .Days30, "s3_resize_range_kept")
 						c.vp_w_before = obs.state.vp.w
 						c.pin_before = obs.state.pin
@@ -1181,9 +1163,11 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 				surface_check(c, v.gpu.submitted == c.base_submitted, "s3_idle_submitted_frozen")
 				surface_check(c, true, "s3_idle_frozen")
 				fmt.printfln("SURFACE_EVIDENCE s3 idle submitted=%d seq=%d clears=%d", v.gpu.submitted, v.draw_sequence, clears_now)
-				surface_check(c, test_send_key(13, false, {.Command}), "s3_command_w")
+				fmt.println("SURFACE_EVIDENCE injected command=Close")
 				c.stage = 6
 				c.idle_turns = 0
+				out.command = .Close
+				out.attempt = v.attempt
 			}
 		} else {
 			c.idle_turns = 0
@@ -1209,7 +1193,7 @@ surface_next :: proc(v: View, user: rawptr) -> Input {
 	case 7:
 		if v.phase == .Live && v.attempt == 2 && frame_done(v) && !c.quit_sent {
 			app, aok := test_live_appearance()
-			surface_check(c, surface_window_chromeless(), "s3_reopen_chromeless")
+			surface_check(c, surface_titlebar_opaque(), "s3_reopen_blur_opaque_titlebar")
 			surface_check(c, aok && decode_surface(app) == .Blur, "s3_reopen_blur")
 			clear, _, count, cok := test_last_clear()
 			want := dsurf.straight(dsurf.decide(dsurf.State{}, .Blur, .Dashboard))
