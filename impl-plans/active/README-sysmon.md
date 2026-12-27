@@ -9,6 +9,10 @@ Issue: the effective `workflowInput` of `opus-terra-design-and-implement-review-
 - The plan's "Amendment 2026-12-27 (session 7)" section and the dispatch JSON `reconcile.afterGaugeApp` are the only executable gates. The topology table, rule 9, rule 10, the "Reconcile stage" steps 0a/0b/0c and R1–R4/R6, the "Session-5 Reconcile order", the session-5 manifest checks and the session-5 Step 8 below are history.
 - Rules still in force: 1 (protected files), 2, 3 (output roots `G`/`L`, `-o:none`, no worker `mise run`), 3a (AppKit defines for `odin/gauge_app/app`), 4 (fresh reads, hashes, drift), 5, 6 (progress in `L/progress.md`; no Attribution block needed), 7 (per-plan safety check), 8. R5 recovery and the native-stage classification apply to `afterGaugeApp` step 5, and R7 applies to the Step 8 commit.
 - Step 8 archives 17 files: the 15 plan files, this README and `sysmon-cpu-mem-20261227-dispatch.json`.
+- Round-1 checkpoint amendment (2026-12-27, integration-paths-outside-writePaths, after b5638dd), following the plan's "Amendment 2026-12-27 (integration-paths-outside-writePaths, round 1)" section:
+  - INT-S7-01: the `mise.toml` `odin test` lines become package-first.
+  - INT-S7-02: the gauge-app writePaths gain six `odin/gauge_app` files, for safety findings only.
+  - `odin/tray_host/consumer/main.odin` is scope amendment A-S7-1 (`approved:false`). `afterGaugeApp` step 1 and Step 8 stay blocked until user-QA Q7 in `design-docs/user-qa/system-monitor-defaults.md` is answered.
 
 **Session 5 overrides.** Where this README's session-3/4 text conflicts with the "Session 5" sections below (topology, rules 6 and 9, Reconcile order, manifest checks), the session-5 text wins.
 

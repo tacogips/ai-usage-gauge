@@ -13,12 +13,20 @@
   - `odin/gauge_app/design.md`
   - `odin/gauge_app/tests.md`
   - `mise.toml`
-  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (log root `L`; the only artifact root; it also holds the progress record `L/progress.md`. Session 5 removed `impl-plans/progress/plan-sysmon-gauge-app.md`, see the session-5 amendment)
+  - `odin/gauge_app/app/dir_cache_parallel.odin`
+  - `odin/gauge_app/app/limits.odin`
+  - `odin/gauge_app/app/limits_fetch.odin`
+  - `odin/gauge_app/app/limits_proc.odin`
+  - `odin/gauge_app/app/remote_ssh.odin`
+  - `odin/gauge_app/worker.odin`
+  - `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app` (log root `L`; the only artifact root; it also holds the progress record `L/progress.md`. Session 5 removed `impl-plans/progress/plan-sysmon-gauge-app.md`; see the session-5 amendment)
 - **External generated root (not a repository path, so not in `writePaths`)**: `G = .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app`. `.raven` is a symlink that resolves outside the working directory (plan-contract-validate round 1). README rule 3 and AGENTS.md authorize writing binaries and closure exports inside your own `G`.
 - **sharedPaths**: `[]`
 - **artifactRoots**: `["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"]`
 - **sharedPathNotes**:
   - `mise.toml`: Reconcile step 0b also edits it, serially, in the first post-wave Reconcile stage (possibly before or after this plan). This plan reads it fresh, keeps any step-0b define and `-o:` addition that is present without adding or removing any, adds the `verify:sys-metrics` task and adds it to `[tasks.test].run`. Leave the `verify:dashboard-panels` edit from `plan-sysmon-panel-order` untouched.
+  - `odin/gauge_app/app/dir_cache_parallel.odin`, `odin/gauge_app/app/limits.odin`, `odin/gauge_app/app/limits_fetch.odin`, `odin/gauge_app/app/limits_proc.odin`, `odin/gauge_app/app/remote_ssh.odin` and `odin/gauge_app/worker.odin`: added by the round-1 checkpoint amendment (2026-12-27) for INT-S7-02, safety findings only. See Amendment A3.
+- **Not authorized (A-S7-1, user-QA Q7)**: `odin/tray_host/consumer/main.odin` is scope amendment A-S7-1 (`approved:false`). Do not edit it until Q7 approves it.
 - Shared rules: `impl-plans/active/README-sysmon.md`
 
 ## 1. Intent and context
@@ -432,3 +440,83 @@ There is no standalone `mise run verify:sys-metrics`, `verify:resident-app` or `
 - Nothing outside `writePaths` changed (`git status --porcelain` lists only `writePaths` and `tmp/`). Nothing is staged.
 - `L/progress.md` is complete.
 - Step 8 (workflow, after `afterGaugeApp` passes): `git mv` 17 files to `impl-plans/completed/` (15 plan files including the superseded `plan-sysmon-resident-app`, `README-sysmon.md`, the dispatch JSON). Then one local commit on `main` with `gitPush=false`, staging only this plan's source `writePaths` (not `tmp/`) and the renames.
+
+## Amendment 2026-12-27 (integration-paths-outside-writePaths, round 1)
+
+Checkpoint amendment round 0 → 1 of 2. Reason: `integration-paths-outside-writePaths` (dispatch-plans comm-000329, previous checkpoint `b5638dd9d5d83fbcdfd08532dc7a8a4aa38b3115`). Source: integration review of reconcile comm-000327, findings INT-S7-01 (high) and INT-S7-02 (mid). Plan ID, `dependsOn: []`, wave 1, design rev 12, the S7.2 contract and every existing gate stay. This section adds work. Where earlier text conflicts with it, this section wins.
+
+### A1. Work already done (do not redo)
+
+The gauge-app wiring is implemented and verified at the current tree: `system.odin` `ddfad20a…`, `system_test.odin` `809bb959…`, `app_loop.odin` `416a4ead…`, `main.odin` `6a50c652…`, `usage.odin` `e5da832c…`, `design.md` `23a93181…`, `tests.md` `4276fc9f…`, and `mise.toml` `80232747…` after reconcile repair RECON-S7-R1. The gauge_app test run gave 153/153 and the design check gave 14 `exit=0` lines. Re-read each file, then compare its hash with this list and record any drift. Do not change these files except as A2 says.
+
+### A2. INT-S7-01: put every `odin test` line in mise.toml in package-first order
+
+- **Why.** The installed `odin dev-2026-12-nightly:709b1cf` rejects `odin test -o:none <pkg>` with "takes a package/directory as its first argument". There are 15 such lines in mise.toml, all inherited from HEAD `20e3d72` step 0b (`tmp/sysmon-cpu-mem-20261227/reconcile/head-flag-first-odin-test-lines.log`). As a result, `mise run test` fails at `test:usage-boundaries`, `verify:resident-app`, `verify:usage-scalar` and `verify:codex-quota`, and the run entries after them never start (`reconcile/test-continue-diagnostic.log`). The package-first form passes (`reconcile/usage-boundaries-argorder-diagnostic.log`).
+- **Authority.** mise.toml is in `writePaths`. The session-7 amendment replaces the session-3 rule "never reorder a flag; 0b is Reconcile's" (a step-0b reference). The rule still in force is: keep every existing define and `-o:` flag. Four of the targets are the `verify:dashboard-panels` lines (HEAD lines 266, 267, 269 and 270). Argument reordering is the only change allowed there. For those four lines it replaces the earlier rule to leave `verify:dashboard-panels` untouched; every other line of that task stays byte-identical. No target is in `verify:safety`.
+- **Change.**
+  1. Find the targets with `grep -nE 'odin test +-' mise.toml`. They must be the 15 HEAD lines listed in the log above: HEAD lines 64, 131, 137, 138, 266, 267, 269, 270, 426, 446, 483, 507, 550, 565 and 627. In the current file, lines after HEAD 238 are shifted by +16 and lines after HEAD 303 by +17.
+  2. On each line, move the package or directory token so it comes directly after `odin test`. Examples: `tests/usage_boundaries`, `odin/tray_model/replay`, `"$p/app"`, `"$p"`, `odin/usage_windows`, `odin/dashboard_scene`, `odin/dashboard_paint`, `odin/gauge_app/app`, `odin/resident_app`.
+  3. Keep every other token, in its original relative order. Leave env prefixes (`FIRST_RUN_ITF=…`, `GAUGE_G2=baseline`) and wrappers (`python3 -B -c '…' odin test …`) as they are.
+  4. For the helper at HEAD line 550, `odin test -o:none "$@" …`, first use grep to confirm that every caller passes the package as its first argument. Then write it as `odin test "$@" -o:none …`. If any caller does not pass the package first, record `blocked` instead of guessing.
+- **Do not** add, remove or edit any flag, define, `-out:` path, test name or the `verify:sys-metrics` task, which already passes. Do not edit `odin/gauge_app/check.py`, `odin/resident_app/check.py` or `tests/settings_gesture.py`. If a remaining argument-order failure comes from one of those files, `afterGaugeApp` records it as a new blocker.
+
+### A3. INT-S7-02: the seven verify:safety findings in odin/gauge_app
+
+New `writePaths`, exact files only:
+- `odin/gauge_app/app/dir_cache_parallel.odin`
+- `odin/gauge_app/app/limits.odin`
+- `odin/gauge_app/app/limits_fetch.odin`
+- `odin/gauge_app/app/limits_proc.odin`
+- `odin/gauge_app/app/remote_ssh.odin`
+- `odin/gauge_app/worker.odin`
+
+`.agents/odin-safety/check.py` (template commit `9e1c38a`) reports these at HEAD, before any session-7 edit:
+
+| Site | Rule | Required change |
+|---|---|---|
+| `dir_cache_parallel.odin:129` (`vendor_walk_run`), `:302` (`parse_pool_worker`) | THREAD-RAW | see "THREAD-RAW pattern" |
+| `limits.odin:280` (`limits_worker_loop`) | THREAD-RAW | same |
+| `limits_fetch.odin:578` (`fetch_task_proc`) | THREAD-RAW | same |
+| `remote_ssh.odin:320` (`remote_worker_loop`) | THREAD-RAW | same |
+| `odin/gauge_app/worker.odin:276` (`worker_loop`) | THREAD-RAW | same |
+| `limits_proc.odin:275` (`run_cmd_exit`, `return buf[:]`) | SHORT-SLICE | see "SHORT-SLICE" |
+
+- **THREAD-RAW pattern** (copy `.agents/odin-safety/GUIDE.md` lines 37–40):
+  - Change `thread.create_and_start_with_data(x, fn, …)` to `thread.create_and_start_with_poly_data(x, fn, …)`.
+  - Change the thread proc's parameter from `rawptr` to the concrete pointer type it already casts to inside its body, and remove that cast.
+  - Read `core:thread` in the installed toolchain for the exact `create_and_start_with_poly_data` parameter list (init_context, priority, self_cleanup, name). Keep the existing priority, self_cleanup and thread name arguments where the API supports them. If the name argument has no poly equivalent, record that in `L/progress.md` and drop only the name.
+  - The direct calls `vendor_walk_run(&tasks[i])` and `vendor_walk_run(&tasks[last_active])` (`dir_cache_parallel.odin:131,136`), `parse_pool_worker(&pool)` (`:304`) and `fetch_task_proc(&tasks[i])` (`limits_fetch.odin:576,582`) must still compile unchanged.
+  - Where the data argument contains `&` (`&tasks[i]`, `&pool`), check.py then raises THREAD-PTR. On the same line, or up to three lines above, add a true `// lifetime: <owner> outlives the thread: <where it is joined>` comment. Name the actual join site, for example "tasks lives in this proc's frame until the join loop below".
+  - Do not change thread counts, join order, locking, allocation, the inline fallback or the error handling. Do not use `// safety:` to silence THREAD-RAW.
+- **SHORT-SLICE** (`run_cmd_exit` success path): return an exact-size copy of `buf[:]`, allocated with the same allocator `a`, and `delete(buf)` before returning. If the copy fails to allocate, delete `buf` and return `nil` with `Sync_Exit{end = .Not_Started, code = -1}`. Leave the signature and every caller unchanged. `run_cmd_bounded` keeps calling `delete(out, a)`.
+- **Not authorized:** `odin/tray_host/consumer/main.odin:63` (DEFER-RESULT). The session-7 intake declares `odin/tray_host` read-only. This file is scope amendment **A-S7-1** (`approved: false`, user-QA Q7 in `design-docs/user-qa/system-monitor-defaults.md`). Never edit it while `scopeAmendment.approved != true`. If it is approved later, a checkpoint amendment adds the file to `writePaths`. The fix is then to make a failed `th.invalidate` set the returned exit code without assigning `code` inside a defer.
+
+### A4. Tests and verification added (foreground; full logs under L; binaries under G)
+
+Keep S0, S1 and commands 1–13. Re-run commands 1, 2, 3, 4, 7 and 9–13 after the edits. Re-run command 6 only if `.riela/design-check` changed, which it must not. Add:
+
+- 14. `grep -cE 'odin test +-' mise.toml` → `0` (`L/argorder-audit.log`). The N0 command still prints `N0`. `grep -c -- "-define:ODIN_TEST_INLINE=true" mise.toml` equals `I0`. `git diff -U0 HEAD -- mise.toml` shows only argument reordering on the A2 lines, plus the existing `verify:sys-metrics` additions.
+- 15. `env -u ODIN_CHECK_RELEASE odin test tests/usage_boundaries -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/usage-boundaries` → exit 0 (`L/usage-boundaries.log`).
+- 16. `odin check odin/gauge_app -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap` → exit 0 (`L/odin_check_gauge.log`).
+- 17. `env -u ODIN_CHECK_RELEASE odin test odin/gauge_app -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_THREADS=1 -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_pkg_test` → exit 0, all tests passing (`L/gauge_pkg_test.log`). This covers `worker.odin`.
+- 18. Command 2, the `odin/gauge_app/app` run with INLINE and THREADS, → exit 0 with at least 153 tests passing, which covers the dir_cache, limits, limits_fetch and remote_ssh tests (`L/gauge_app_test-a1.log`).
+- 19. `python3 -B .agents/odin-safety/check.py odin/gauge_app/app/dir_cache_parallel.odin odin/gauge_app/app/limits.odin odin/gauge_app/app/limits_fetch.odin odin/gauge_app/app/limits_proc.odin odin/gauge_app/app/remote_ssh.odin odin/gauge_app/worker.odin odin/gauge_app/app/system.odin odin/gauge_app/app/system_test.odin odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/usage.odin` → exit 0 with no findings (`L/safety-a1.log`).
+- 20. `python3 -B .agents/odin-safety/check.py` (repo-wide, read-only) → exactly one finding, `odin/tray_host/consumer/main.odin:63: DEFER-RESULT`, while A-S7-1 is unapproved (`L/safety-repo-a1.log`). Any other finding is yours to fix if it is in `writePaths`; otherwise record it as a blocker.
+- 21. `wc -l` on every edited `.odin` file → each < 1000.
+
+Record the before and after `shasum -a 256` of every edited file in `L/progress.md`.
+
+### A5. Post-plan gate and Step 8 (workflow, not the worker)
+
+`afterGaugeApp` keeps its order.
+- Step 1 (`mise run verify:safety`) passes only with exit 0. That requires Q7 option (a) to be approved and applied. Under option (b), step 1 passes only when the `check.py` findings are exactly the waived line, and `python3 -B .agents/odin-safety/test_check.py`, `odin check src -vet-nil-deref -vet-uninitialized -vet-atomic-access` and the safety examples command from mise.toml each exit 0 when run separately.
+- Step 5 (`mise run test`) must exit 0 after A2.
+- Until Q7 is answered, Step 8 does not start.
+
+### A6. Done criteria (added)
+
+- A2: command 14 prints 0, command 15 exits 0, and N0 and the INLINE count are unchanged.
+- A3: commands 16–19 exit 0, and command 20 shows only the tray_host line.
+- `odin/tray_host/**` is unchanged (`git diff --quiet HEAD -- odin/tray_host`).
+- Nothing outside the amended `writePaths` changed and nothing is staged.
+- `L/progress.md` records hashes and every command with its exit status and log path.

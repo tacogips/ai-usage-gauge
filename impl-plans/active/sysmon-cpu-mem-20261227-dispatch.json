@@ -48,8 +48,20 @@
         "odin/gauge_app/design.md",
         "odin/gauge_app/tests.md",
         "mise.toml",
+        "odin/gauge_app/app/dir_cache_parallel.odin",
+        "odin/gauge_app/app/limits.odin",
+        "odin/gauge_app/app/limits_fetch.odin",
+        "odin/gauge_app/app/limits_proc.odin",
+        "odin/gauge_app/app/remote_ssh.odin",
+        "odin/gauge_app/worker.odin",
         "tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"
       ],
+      "scopeAmendment": {
+        "id": "A-S7-1",
+        "paths": ["odin/tray_host/consumer/main.odin"],
+        "approved": false,
+        "userQa": "design-docs/user-qa/system-monitor-defaults.md Q7"
+      },
       "sharedPaths": [],
       "artifactRoots": [
         "tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"
@@ -58,7 +70,12 @@
       "sharedPathNotes": [
         {
           "path": "mise.toml",
-          "intendedEdit": "Read fresh. Keep every existing define and -o: flag (step 0b is committed at 20e3d72). Add only [tasks.\"verify:sys-metrics\"] in the plan §4/session-3 shape (modes from scripts/check_modes.py, deps.py lines with --forbid-tests-under odin) and 'mise run verify:sys-metrics' in [tasks.test].run. Leave verify:dashboard-panels untouched."
+          "intendedEdit": "Read fresh. Keep every existing define and -o: flag (step 0b is committed at 20e3d72). Add only [tasks.\"verify:sys-metrics\"] in the plan §4/session-3 shape (modes from scripts/check_modes.py, deps.py lines with --forbid-tests-under odin) and 'mise run verify:sys-metrics' in [tasks.test].run. Leave verify:dashboard-panels untouched. Round-1 amendment A2 (INT-S7-01): move the package argument to first position on the 15 flag-first odin test lines (plan Amendment A2 line list; the shared helper becomes odin test \"$@\" -o:none ... after its callers are checked). No flag is added, removed or changed, and the check scripts are not edited. The four verify:dashboard-panels targets (HEAD 266, 267, 269, 270) receive only this reordering; the rest of that task and all of verify:safety stay byte-identical."
+        },
+        {
+          "path": "odin/gauge_app/app/dir_cache_parallel.odin",
+          "alsoAppliesTo": ["odin/gauge_app/app/limits.odin", "odin/gauge_app/app/limits_fetch.odin", "odin/gauge_app/app/limits_proc.odin", "odin/gauge_app/app/remote_ssh.odin", "odin/gauge_app/worker.odin"],
+          "intendedEdit": "Round-1 amendment A3 (INT-S7-02), safety findings only, no behavior change: replace THREAD-RAW thread.create/start with thread.create_and_start_with_poly_data, change the thread proc parameter from rawptr to the concrete pointer type, and add // lifetime: comments where the data argument takes an address. Thread procs: vendor_walk_run, parse_pool_worker, fetch_task_proc, limits_worker_loop, remote_worker_loop, worker_loop. Direct calls (dir_cache_parallel.odin:131,136,304; limits_fetch.odin:576,582) must still compile. limits_proc.odin run_cmd_exit returns an exact-size copy made with allocator a and deletes buf; on copy failure it returns nil with {end=.Not_Started, code=-1}. odin/tray_host/consumer/main.odin is scopeAmendment A-S7-1 (approved:false) and is never edited until user-QA Q7 approves it."
         },
         {
           "path": "odin/gauge_app/app/app_loop.odin",
@@ -84,7 +101,16 @@
         "10: grep -c -- \"-define:ODIN_TEST_INLINE=true\" mise.toml -> >= I0 (L/mode-audit.log)",
         "11: grep -nE \"return\" odin/gauge_app/app/system.odin -> the only return inside system_turn is the final return sampled (quoted in L/progress.md)",
         "12: grep -nE 'system_host_turn\\(|system_idle_bound\\(' odin/gauge_app/app/app_loop.odin -> one of each; system_idle_bound receives the bound_demand returned by system_host_turn on the same turn (L/wiring.log)",
-        "13: grep -nE 'system_app_next_sampler_failure_no_busy_wake|system_host_turn_clock_fail_rebaselines' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test.log -> both passing"
+        "13: grep -nE 'system_app_next_sampler_failure_no_busy_wake|system_host_turn_clock_fail_rebaselines' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test.log -> both passing",
+        "Round-1 amendment (INT-S7-01/02): after the A2/A3 edits re-run 1, 2, 3, 4, 7 and 9-13; re-run 6 only if .riela/design-check changed (it must not)",
+        "14: grep -cE 'odin test +-' mise.toml -> 0 (L/argorder-audit.log); the S1 N0 command still prints N0; the INLINE count equals I0; git diff -U0 HEAD -- mise.toml shows only argument reordering on the A2 lines plus the verify:sys-metrics additions",
+        "15: env -u ODIN_CHECK_RELEASE odin test tests/usage_boundaries -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/usage-boundaries -> exit 0 (L/usage-boundaries.log)",
+        "16: odin check odin/gauge_app -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap -> exit 0 (L/odin_check_gauge.log)",
+        "17: env -u ODIN_CHECK_RELEASE odin test odin/gauge_app -o:none -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:ODIN_TEST_THREADS=1 -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_pkg_test -> exit 0, all passing (L/gauge_pkg_test.log)",
+        "18: command 2 -> exit 0 with >= 153 tests passing (L/gauge_app_test-a1.log)",
+        "19: python3 -B .agents/odin-safety/check.py odin/gauge_app/app/dir_cache_parallel.odin odin/gauge_app/app/limits.odin odin/gauge_app/app/limits_fetch.odin odin/gauge_app/app/limits_proc.odin odin/gauge_app/app/remote_ssh.odin odin/gauge_app/worker.odin odin/gauge_app/app/system.odin odin/gauge_app/app/system_test.odin odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/usage.odin -> exit 0, no findings (L/safety-a1.log)",
+        "20: python3 -B .agents/odin-safety/check.py (repo-wide, read-only) -> exactly one finding, odin/tray_host/consumer/main.odin:63: DEFER-RESULT, while A-S7-1 is unapproved (L/safety-repo-a1.log)",
+        "21: wc -l on every edited .odin file -> each < 1000 (L/wc-a1.log)"
       ],
       "acceptanceCriteria": [
         "odin/gauge_app/app/system.odin defines the plan §3 names exactly, plus system_host_turn(st, demand, clock_ok, now_ns, sample, user) -> (sampled, bound_demand) per session-7 amendment S7.2",
@@ -92,10 +118,12 @@
         "app_next evaluates demand after all intents, keys, Settings toggles and both stopping_turn returns, immediately before output assembly. A failed clock read records demand and applies the rising-edge reset, but never samples, advances the deadline or bounds the idle",
         "system_idle_bound receives bound_demand = demand && c.system.sampler_ok && clock_ok. system_app_next_sampler_failure_no_busy_wake and system_host_turn_clock_fail_rebaselines pass, along with every earlier cadence, partial-error, prefs, apply_system and system_demand case",
         "system-monitor-v1 is never written on read and is saved only when c.has_lock. A failed or skipped save keeps the live mask. toggle_usage routes ra.is_system_setting ids to apply_system without setting publish_pending",
-        "mise.toml gains [tasks.\"verify:sys-metrics\"] and 'mise run verify:sys-metrics' in [tasks.test].run. N0 is unchanged, the INLINE count does not drop, and verify:dashboard-panels is untouched",
+        "mise.toml gains [tasks.\"verify:sys-metrics\"] and 'mise run verify:sys-metrics' in [tasks.test].run. N0 is unchanged, the INLINE count does not drop, and verify:dashboard-panels is untouched except the A2 argument reordering of its four odin test lines",
         "S0, S1 and verification 1-13 meet their expectations, with full logs under tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/ and binaries only under .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/",
         "odin/gauge_app/design.md and tests.md document system-monitor-v1, the cadence, demand, the idle bound, the clock-failure rule and the test list",
-        "Nothing outside writePaths changed and nothing is staged. L/progress.md records hashes, N0, I0, and every command with its exit status and log path"
+        "Nothing outside writePaths changed and nothing is staged. L/progress.md records hashes, N0, I0, and every command with its exit status and log path",
+        "A2 (INT-S7-01): verification 14 prints 0 and 15 exits 0; every odin test line in mise.toml is package-first; N0 and the INLINE count are unchanged; no flag is added or removed",
+        "A3 (INT-S7-02): verification 16-19 exit 0 and 20 reports only the tray_host line; the six round-1 files change only at the safety findings; git diff --quiet HEAD -- odin/tray_host -> exit 0"
       ]
     }
   ],
@@ -120,7 +148,7 @@
   "reconcile": {
     "owner": "Workflow serial stage after the plan-sysmon-gauge-app worker passes and before Step 8 (session 7). Never concurrent with a wave.",
     "afterGaugeApp": [
-      "1: env -u ODIN_CHECK_RELEASE mise run verify:safety -> exit 0 (tmp/sysmon-cpu-mem-20261227/reconcile/verify-safety.log)",
+      "1: env -u ODIN_CHECK_RELEASE mise run verify:safety -> exit 0 (tmp/sysmon-cpu-mem-20261227/reconcile/verify-safety.log). Gated by user-QA Q7 (A-S7-1): option (a) requires approval and the tray_host fix first; under option (b) it passes only if the check.py findings are exactly odin/tray_host/consumer/main.odin:63 DEFER-RESULT and python3 -B .agents/odin-safety/test_check.py, odin check src -vet-nil-deref -vet-uninitialized -vet-atomic-access and the mise.toml safety examples command each exit 0 when run separately. While Q7 is unanswered this step is blocked and Step 8 does not start",
       "2: env -u ODIN_CHECK_RELEASE mise run verify:check-modes -> exit 0 (tmp/sysmon-cpu-mem-20261227/reconcile/verify-check-modes.log)",
       "3: env -u ODIN_CHECK_RELEASE mise run build:port-raven, then .raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/gauge_app/app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --require odin/sys_metrics/darwin -> exit 0 (tmp/sysmon-cpu-mem-20261227/reconcile/deps-gauge-app.log)",
       "4: git diff --quiet HEAD -- odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py -> exit 0 (tmp/sysmon-cpu-mem-20261227/reconcile/protected.log)",
@@ -171,6 +199,10 @@
       {
         "decision": "Session 7 amendment 2026-12-27 (opus-terra-design-and-implement-review-loop-session-7; Step 3 comm-000311 accepted Step 2 S7-D1..S7-D10; design rev 12 unchanged). Single-plan manifest: plans[] = [plan-sysmon-gauge-app] (wave 1, dependsOn []), 13 committed acceptedDependencies with empty recheck lists, originalHead 20e3d72. Retired: readiness command R, steps 0b/0c, the joined-tree check and the earlier Reconcile stages. reconcile = afterGaugeApp + archive (17 files). The contract adds system_host_turn. Demand is evaluated late in app_next and recorded across failed clock reads. The idle bound receives demand && sampler_ok && clock_ok. New regression: system_host_turn_clock_fail_rebaselines. The worker no longer runs standalone sys_metrics or darwin package tests; verify:sys-metrics runs only inside mise run test.",
         "rationale": "workflowInput: all prior plans are committed on HEAD, must not be re-dispatched or re-verified, and plans[] has length 1 with dependsOn []. tmp/sysmon-cpu-mem-20261227 is absent at HEAD, so the readiness logs cannot exist. Resolves SYS-DES-S7-01 (a clock-failed off/on reused a stale CPU baseline; early placement could sample with a different mask than the one delivered) and SYS-DES-S7-02 (duplicate prior-plan rechecks and stale active gates)."
+      },
+      {
+        "decision": "Round-1 checkpoint amendment 2026-12-27 (integration-paths-outside-writePaths; previous checkpoint b5638dd; unmatchedPaths odin/gauge_app/app/dir_cache_parallel.odin). plan-sysmon-gauge-app writePaths gain dir_cache_parallel.odin, limits.odin, limits_fetch.odin, limits_proc.odin, remote_ssh.odin and odin/gauge_app/worker.odin, for safety findings only (INT-S7-02). mise.toml odin test lines become package-first under existing ownership (INT-S7-01). odin/tray_host/consumer/main.odin is scopeAmendment A-S7-1 (approved:false), gated by user-QA Q7. Plan IDs, wave, dependsOn and the 13 acceptedDependencies are unchanged; design rev 12 is unchanged.",
+        "rationale": "Integration review: mise run test exits 1 because the installed toolchain rejects flag-first odin test (tmp/sysmon-cpu-mem-20261227/reconcile/test.log), and mise run verify:safety exits 1 with 8 findings already present at HEAD under checker rules from 9e1c38a. One serial gauge_app worker owns every gauge_app file, which avoids same-package interference. tray_host is read-only by intake, so its single finding needs a user decision."
       }
     ],
     "intentionalTradeoffs": [
