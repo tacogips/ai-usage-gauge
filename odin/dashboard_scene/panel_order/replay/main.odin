@@ -10,9 +10,9 @@ import "core:os"
 State :: struct { order: po.Order, gesture: po.Gesture, hidden: po.Panel }
 act :: proc(s: ^State, row: q.Row) -> bool {
 	n, valid := q.integer(row["hit"])
-	if !valid || n < 0 || n > 4 {return false}
+	if !valid || n < 0 || n > 5 {return false}
 	hid, hok := q.integer(row["hidden"])
-	if !hok || hid < 0 || hid > 4 {return false}
+	if !hok || hid < 0 || hid > 5 {return false}
 	op, _ := row["op"].(string)
 	a: po.Action
 	switch op {
@@ -48,7 +48,7 @@ matches :: proc(s: ^State, row: q.Row) -> bool {
 	moved, m := row["moved"].(bool)
 	hidden, hk := q.integer(row["hidden"])
 	rows, ok := row["rows"].(json.Array)
-	if !ok || len(rows) < 2 || len(rows) > 4 || !hk || !h || !o || !m || held != i64(s.gesture.source) || hidden != i64(s.hidden) ||
+	if !ok || len(rows) < 2 || len(rows) > 5 || !hk || !h || !o || !m || held != i64(s.gesture.source) || hidden != i64(s.hidden) ||
 	   over != i64(s.gesture.over) || moved != s.gesture.dragged {return false}
 	if s.order != {} && !po.valid(s.order) {return false}
 	order := po.resolve(s.order)
@@ -58,12 +58,12 @@ matches :: proc(s: ^State, row: q.Row) -> bool {
 		if !found || len(items) < 1 || len(items) > 2 {return false}
 		for item,j in items {
 			v, got := q.integer(item)
-			if !got || i >= 4 || v != i64(order.items[i]) ||
+			if !got || i >= len(order.items) || v != i64(order.items[i]) ||
 			   (order.items[i] in order.left) != (j+1 < len(items)) {return false}
 			i += 1
 		}
 	}
-	if i != 4 {return false}
+	if i != len(order.items) {return false}
 	// Replay every model state against the layout and the real header picker.
 	subs := 0 if s.hidden == .Subscription else 5
 	for w in ([11]i64{320,575,576,619,620,739,740,825,826,870,960}) {

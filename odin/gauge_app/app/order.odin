@@ -21,11 +21,11 @@ read_order :: proc(dir: p.FD) -> po.Order {
 	defer p.close(fd)
 	st: p.stat_t
 	if p.fstat(fd,&st) != .OK || !p.S_ISREG(st.st_mode) ||
-	   st.st_size != size_of(po.Record) || st.st_uid != p.geteuid() || st.st_nlink != 1 {return {}}
+	   (st.st_size != size_of(po.Record) && st.st_size != po.LEGACY_RECORD_LEN) || st.st_uid != p.geteuid() || st.st_nlink != 1 {return {}}
 	if st.st_mode & GROUP_OTHER_BITS != {} {return {}}
 	buf: po.Record
-	if !read_full(fd,buf[:]) {return {}}
-	o,_ := po.decode(buf[:])
+	if !read_full(fd,buf[:int(st.st_size)]) {return {}}
+	o,_ := po.decode(buf[:int(st.st_size)])
 	return o
 }
 
@@ -173,6 +173,7 @@ panel_bit :: proc(panel: po.Panel) -> u8 {
 	case .Subscription: return 1 << 1
 	case .Charts: return 1 << 2
 	case .Detail: return 1 << 3
+	case .System: return 1 << 4
 	case .None:
 	}
 	return 0
@@ -200,13 +201,13 @@ encode_view :: proc(v: ra.View_State) -> (rec: View_Record, n: int, ok: bool) {
 }
 
 decode_view :: proc(buf: []u8) -> (v: ra.View_State, ok: bool) {
-	if len(buf) < VIEW_HEADER || buf[0] != VIEW_VERSION || buf[1] >= 5 || buf[2] >= 16 { return {}, false }
+	if len(buf) < VIEW_HEADER || buf[0] != VIEW_VERSION || buf[1] >= 5 || buf[2] >= 32 { return {}, false }
 	n := int(buf[3]) | int(buf[4]) << 8
 	if n > ra.MAX_FIELD_BYTES || len(buf) != VIEW_HEADER + n { return {}, false }
 	key := string(buf[VIEW_HEADER:])
 	if !ds.single_line_ok(key, true) { return {}, false }
 	ra.set_view_key(&v, ds.Grouping(buf[1]), key)
-	for panel in ([4]po.Panel{.Overview, .Subscription, .Charts, .Detail}) {
+	for panel in po.DEFAULT {
 		if buf[2] & panel_bit(panel) != 0 { v.collapsed += {panel} }
 	}
 	return v, true

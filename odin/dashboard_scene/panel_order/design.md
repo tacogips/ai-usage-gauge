@@ -75,3 +75,6 @@ The original reducer lost capture at the repeated activation in step 2.
 A focus loss or a real resize still cancels the gesture. Lean checks the
 fixture's hit regions and six distinct in-bounds centers. These checks do
 not establish foreground event delivery or correctness of live quotas.
+
+
+Orders contain five panels, with System last by default. The five-byte record uses `5` for System and `E` when it leads a pair. Legacy four-byte records append unpaired System; older binaries fall back to their default when reading a five-byte record.

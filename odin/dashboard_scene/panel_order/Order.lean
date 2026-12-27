@@ -3,7 +3,7 @@ import Std
 namespace DashboardPanels
 
 inductive Panel where
-  | overview | subscription | charts | detail
+  | overview | subscription | charts | detail | system
   deriving DecidableEq
 
 inductive Gesture where
@@ -56,12 +56,14 @@ def code : Panel → Nat
   | .subscription => 50
   | .charts => 51
   | .detail => 52
+  | .system => 53
 
 def parseCode : Nat → Option Panel
   | 49 => some .overview
   | 50 => some .subscription
   | 51 => some .charts
   | 52 => some .detail
+  | 53 => some .system
   | _ => none
 
 theorem code_roundtrip (p : Panel) : parseCode (code p) = some p := by
@@ -272,11 +274,11 @@ def anchor1 (o : Ord) (src target : Panel) : Nat :=
 
 def anchor2 (o : Ord) (vis : Vis) (src target : Panel) : Nat :=
   if 0 < anchor1 o src target &&
-     paired (o.items.erase src) (detachLeft o src) vis 3 (anchor1 o src target - 1)
+     paired (o.items.erase src) (detachLeft o src) vis 4 (anchor1 o src target - 1)
   then anchor1 o src target - 1 else anchor1 o src target
 
 def isFull (o : Ord) (vis : Vis) (src target : Panel) : Bool :=
-  paired (o.items.erase src) (detachLeft o src) vis 3 (anchor2 o vis src target)
+  paired (o.items.erase src) (detachLeft o src) vis 4 (anchor2 o vis src target)
 
 def anchor3 (o : Ord) (vis : Vis) (src target : Panel) (side : Side) : Nat :=
   if side == .after || side == .right
@@ -315,8 +317,8 @@ theorem idx_ne (xs : List Panel) (a b : Panel) (ha : a ∈ xs) (hb : b ∈ xs) (
   exact h this
 
 theorem anchor1_le (o : Ord) (src target : Panel)
-    (len : o.items.length = 4) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
-    anchor1 o src target ≤ 2 := by
+    (len : o.items.length = 5) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
+    anchor1 o src target ≤ 3 := by
   have hsl := List.idxOf_lt_length_iff.mpr hs
   have htl := List.idxOf_lt_length_iff.mpr ht
   have hne := idx_ne o.items src target hs ht ne
@@ -324,17 +326,17 @@ theorem anchor1_le (o : Ord) (src target : Panel)
   split <;> omega
 
 theorem anchor2_le (o : Ord) (vis : Vis) (src target : Panel)
-    (len : o.items.length = 4) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
-    anchor2 o vis src target ≤ 2 := by
+    (len : o.items.length = 5) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
+    anchor2 o vis src target ≤ 3 := by
   have := anchor1_le o src target len hs ht ne
   unfold anchor2
   split <;> omega
 
 theorem anchor3_le (o : Ord) (vis : Vis) (src target : Panel) (side : Side)
-    (len : o.items.length = 4) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
-    anchor3 o vis src target side ≤ 3 := by
+    (len : o.items.length = 5) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
+    anchor3 o vis src target side ≤ 4 := by
   have h2 := anchor2_le o vis src target len hs ht ne
-  have hf : isFull o vis src target = true → anchor2 o vis src target + 1 < 3 :=
+  have hf : isFull o vis src target = true → anchor2 o vis src target + 1 < 4 :=
     fun h => paired_lt h
   unfold anchor3
   cases hfull : isFull o vis src target
@@ -343,22 +345,22 @@ theorem anchor3_le (o : Ord) (vis : Vis) (src target : Panel) (side : Side)
     split <;> simp <;> omega
 
 theorem drop_items_perm (o : Ord) (vis : Vis) (src target : Panel) (side : Side)
-    (len : o.items.length = 4) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
+    (len : o.items.length = 5) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
     (drop o vis src target side).items.Perm o.items := by
-  have h0 : (o.items.erase src).length = 3 := by rw [List.length_erase_of_mem hs]; omega
+  have h0 : (o.items.erase src).length = 4 := by rw [List.length_erase_of_mem hs]; omega
   have hb := anchor3_le o vis src target side len hs ht ne
   unfold drop
   simp only
   exact (List.perm_insertIdx src _ (by omega)).trans (List.perm_cons_erase hs).symm
 
 theorem drop_nodup (o : Ord) (vis : Vis) (src target : Panel) (side : Side)
-    (len : o.items.length = 4) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target)
+    (len : o.items.length = 5) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target)
     (nd : o.items.Nodup) : (drop o vis src target side).items.Nodup :=
   (drop_items_perm o vis src target side len hs ht ne).nodup_iff.mpr nd
 
 theorem drop_length (o : Ord) (vis : Vis) (src target : Panel) (side : Side)
-    (len : o.items.length = 4) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
-    (drop o vis src target side).items.length = 4 := by
+    (len : o.items.length = 5) (hs : src ∈ o.items) (ht : target ∈ o.items) (ne : src ≠ target) :
+    (drop o vis src target side).items.length = 5 := by
   rw [(drop_items_perm o vis src target side len hs ht ne).length_eq, len]
 
 -- A pair bit appears only on the moved panel or the target; every other
@@ -407,20 +409,20 @@ open Panel in
 def hideSub : Vis := fun p => p != subscription
 
 open Panel in
-def pairedOS : Ord := ⟨[overview, subscription, charts, detail], [overview]⟩
+def pairedOS : Ord := ⟨[overview, subscription, charts, detail, system], [overview]⟩
 
 open Panel in
 -- B-08: with the Subscription panel hidden, dropping Charts on Overview's
 -- left must not inherit the stale (Overview, Subscription) pair.
 theorem hidden_pair_ignored :
     drop pairedOS hideSub charts overview .left =
-      ⟨[charts, overview, subscription, detail], [charts]⟩ := by decide
+      ⟨[charts, overview, subscription, detail, system], [charts]⟩ := by decide
 
 open Panel in
 -- The same gesture with every panel visible sees a full row and inserts before it.
 theorem visible_pair_is_full :
     drop pairedOS allVisible charts overview .left =
-      ⟨[charts, overview, subscription, detail], [overview]⟩ := by decide
+      ⟨[charts, overview, subscription, detail, system], [overview]⟩ := by decide
 
 open Panel in
 theorem visibility_matters :
@@ -432,17 +434,17 @@ open Panel in
 -- in a way the layout would show: the visible row is just Overview.
 theorem hidden_pair_after :
     drop pairedOS hideSub charts overview .after =
-      ⟨[overview, charts, subscription, detail], []⟩ := by decide
+      ⟨[overview, charts, subscription, detail, system], []⟩ := by decide
 
 open Panel in
 -- An unrelated pair (Charts, Detail) survives a move of Subscription.
 theorem unrelated_pair_kept :
-    (drop ⟨[overview, subscription, charts, detail], [charts]⟩ allVisible subscription overview .before).left
+    (drop ⟨[overview, subscription, charts, detail, system], [charts]⟩ allVisible subscription overview .before).left
       = [charts] := by decide
 
 open Panel in
 theorem hidden_unrelated_pair_kept :
-    (drop ⟨[overview, subscription, charts, detail], [charts]⟩ hideSub overview detail .after).left
+    (drop ⟨[overview, subscription, charts, detail, system], [charts]⟩ hideSub overview detail .after).left
       = [charts] := by
   decide
 
@@ -574,3 +576,10 @@ theorem gutter_witness :
     dragGutter (docTop 320 0) (docTop 320 0 - 1) true = .before := by decide
 
 end PanelLayout
+
+namespace DashboardPanels
+-- Four historical wire IDs decode and append the new unpaired panel.
+def decodeLegacy (xs : List Nat) : List (Option Panel) := xs.map parseCode ++ [some .system]
+theorem legacy4_decodes_with_system :
+    decodeLegacy [49, 50, 51, 52] = [some .overview, some .subscription, some .charts, some .detail, some .system] := by rfl
+end DashboardPanels

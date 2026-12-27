@@ -428,6 +428,15 @@ step :: proc(s: State, i: Input) -> (n: State, e: Effects) {
 	return
 }
 
+// System correction is safe only while the policy is ready (design §8.3).
+system_correct_allowed :: proc(s: State) -> bool {
+	return s.initialized && s.attached &&
+		s.accepted > 0 && s.candidate == 0 &&
+		!s.quitting && !s.tray_model_closed &&
+		!s.host_behind && !s.model_prefs_dirty &&
+		s.terminal == .None && s.phase != .Done
+}
+
 // ---- helpers ------------------------------------------------------------------
 
 @(private)

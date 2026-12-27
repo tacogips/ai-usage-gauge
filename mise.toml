@@ -271,7 +271,7 @@ GAUGE_G2=baseline odin test odin/gauge_app/app -vet -collection:gekko=vendor/gek
 GAUGE_G2=restore "$d/restart"
 printf '2214' >"$d/state/dashboard-panels-v1"
 GAUGE_G2=corrupt "$d/restart"
-test "$(cat "$d/state/dashboard-panels-v1")" = A234
+test "$(cat "$d/state/dashboard-panels-v1")" = A2345
 GAUGE_G2=paired "$d/restart"
 '''
 

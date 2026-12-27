@@ -24,6 +24,8 @@ CHART_TITLE_H :: 22
 CHART_TICK_H :: 22
 CHART_H :: CHART_TITLE_H + PLOT_H + CHART_TICK_H
 DETAIL_H :: 84
+SYSTEM_H_WIDE :: 266
+SYSTEM_H_NARROW :: 474
 GUTTER :: 56
 BREAK_HEAD_H :: 28
 ROW_H_WIDE :: 36
@@ -59,6 +61,7 @@ Layout :: struct {
 	chart_top:      [2]i64, // title top of the cost and token charts
 	plot:           [2]Rect_I, // plot viewports (document coordinates)
 	detail:         Rect_I,
+	system:         Rect_I,
 	break_top:      i64,
 	rows_top:       i64,
 	content_h:      i64,
@@ -195,6 +198,9 @@ place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int, co
 		l.rows_top = l.break_top+BREAK_HEAD_H
 		if cw < WIDE_W {l.row_h = ROW_H_NARROW}
 		height = 124+BREAK_HEAD_H+l.providers*l.row_h+40
+	case .System:
+		height = SYSTEM_H_WIDE if cw >= WIDE_W else SYSTEM_H_NARROW
+		l.system = {left, top+42, cw, height-58}
 	case .None: return 0
 	}
 	if id in collapsed {
@@ -208,6 +214,7 @@ place :: proc(l: ^Layout, id: po.Panel, x,top,width: i64, subscriptions: int, co
 				l.plot[i].h = 0
 			}
 		case .Detail: l.detail.h = 0
+		case .System: l.system.h = 0
 		}
 	}
 	l.sections[id] = {x,top,width,height-16}

@@ -126,13 +126,13 @@ empty_usage_still_shows_quota :: proc(t: ^testing.T) {
 @(test)
 panel_record_domain :: proc(t: ^testing.T) {
 	accepted := 0
-	symbols := "1234ABCD"
-	for n in 0..<4096 {
+	symbols := "12345ABCDE"
+	for n in 0..<100000 {
 		v := n
 		data: po.Record
 		for &b in data {
-			b = symbols[v%8]
-			v /= 8
+			b = symbols[v%10]
+			v /= 10
 		}
 		o,ok := po.decode(data[:])
 		if !ok {continue}
@@ -140,8 +140,8 @@ panel_record_domain :: proc(t: ^testing.T) {
 		out,encoded := po.encode(o)
 		testing.expect(t,encoded && out == data && po.valid(o))
 	}
-	testing.expect_value(t,accepted,120)
-	for text in ([4]string{"","123","12341","123x"}) {
+	testing.expect_value(t,accepted,960)
+	for text in ([4]string{"","123","123456","123x"}) {
 		_,ok := po.decode(transmute([]u8)text)
 		testing.expect(t,!ok)
 	}
@@ -299,4 +299,32 @@ resident_scroll_drag :: proc(t: ^testing.T) {
 		if l.cell.h == 24 && l.text == "47%" {rings += 1}
 	}
 	testing.expect_value(t,rings,5)
+}
+
+@(test)
+system_order_contract :: proc(t: ^testing.T) {
+ o := po.Order{items=po.DEFAULT}
+ testing.expect(t, po.valid(o))
+ data, ok := po.encode(o)
+ testing.expect(t, ok && string(data[:]) == "12345")
+ for text in ([2]string{"1234", "A234"}) {
+  legacy, valid := po.decode(transmute([]u8)text)
+  testing.expect(t, valid && legacy.items == po.DEFAULT && .System not_in legacy.left)
+ }
+ duplicate := o
+ duplicate.items[0] = .System
+ testing.expect(t, !po.valid(duplicate))
+ invalid := o
+ invalid.left += {.System}
+ testing.expect(t, !po.valid(invalid))
+ _, valid := po.decode([]u8{'1','2','2','4','5'})
+ testing.expect(t, !valid)
+ g := po.Gesture{source=.System,dragged=true}
+ testing.expect(t, po.step(&o,&g,.Up,.Overview,.Before))
+ testing.expect_value(t, o.items, [5]po.Panel{.System,.Overview,.Subscription,.Charts,.Detail})
+ o = {items=po.DEFAULT}
+ g = {source=.System,dragged=true}
+ testing.expect(t, po.step(&o,&g,.Up,.Detail,.Right))
+ data,ok = po.encode(o)
+ testing.expect(t, ok && string(data[:]) == "123D5")
 }

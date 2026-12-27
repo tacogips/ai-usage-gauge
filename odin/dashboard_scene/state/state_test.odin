@@ -489,7 +489,7 @@ test_hidden_subscription_drop_matches_layout :: proc(t: ^testing.T) {
 	visible := visible_panels(0, false)
 	testing.expect(t, .Subscription not_in visible)
 	testing.expect(t, po.step(&order, &g, .Up, .Overview, .Left, visible))
-	testing.expect_value(t, order.items, [4]po.Panel{.Charts, .Overview, .Subscription, .Detail})
+	testing.expect_value(t, order.items, [5]po.Panel{.Charts, .Overview, .Subscription, .Detail, .System})
 	// Only Charts pairs with Overview; Subscription is not dragged along.
 	testing.expect_value(t, order.left, bit_set[po.Panel]{.Charts})
 	l, laid := layout_compute(960, 720, 2, true, 0, order)
