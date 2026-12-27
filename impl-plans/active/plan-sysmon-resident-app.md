@@ -244,3 +244,37 @@ Source: design revision 8 §1, §8.3, §9.4, §10 (`resident_app` test policy, `
 - **Fallback (only if `mkdir -p G` exits nonzero):** `G' = tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/bin`. Substitute it in every `-out:`, `deps-resident` and closure-checker path. Record `generated-root-fallback: <exit status>` in the progress log and continue. Reconcile reruns the gates with the real `G`.
 - **Step 0b independence (Step 5 SYS-PLAN-AMD-01, comm-000130).** Step 0b has not run at `e3823fd`, so `odin/resident_app/check.py` `TEST_FLAGS` lacks `-define:ODIN_TEST_THREADS=1`. The Baseline and command 4 no longer assume it. If the define is present, keep it; never add or remove it (0b owns it and runs serially in Reconcile before the wave-3 aggregates). Your focused command 2 passes both AppKit defines on the command line and does not depend on 0b.
 - **Unchanged:** ownership, `dependsOn`, the focused 27-name list, tests and done criteria.
+
+## Amendment 2026-12-27 (session 4, design revisions 10–11)
+
+Source: design revision 11 (§8.3 "Visibility", §20, §20.1), accepted by Step 3 comm-000173. This section overrides every earlier statement it contradicts, including line 5, the "Commands 1 and 2 compile packages that wave-3 sibling…" paragraph in §8, the session-3 amendment's "Wave-3 sibling" line and README rule 9.
+
+- **Intent (unchanged).** Wire realtime system frames through `resident_app`: Settings CPU/Memory rows, the guarded tray correction, the dashboard `set_system` push and collapse persistence (§1, §3, §4). This is the last resident-side work for the system monitor.
+- **Wave and dependencies.** Session-4 **wave 1**, `dependsOn: []`. All prerequisites are committed and are `acceptedDependencies`: dashboard-panel, tray-host, menubar-remaining-rate and tray-model at HEAD `820c9c0`; policy-guard and resident-contract earlier. There is **no sibling**. `plan-sysmon-gauge-app` is wave 2 and starts only after this plan has passed commands 0–7. A gauge-app diagnostic that points into this plan's files comes back here for serial repair.
+- **Baseline at HEAD `820c9c0` (read fresh before editing).**
+  - `odin/resident_app/system.odin`, `system_test.odin` and `system_settings_test.odin` do not exist.
+  - `usage.odin:190` still has the temporary `if is_system_setting(id) {return {}}`.
+  - `tray.odin:21` is `tray_input :: proc(s: ^Snapshot, open: bool) -> tm.Input` (`@(private = "package")`), and its only callers are `app.odin:253` (`do_update`) and `app.odin:291` (`do_correct`).
+  - `app.odin` has 964 lines. `view_of` (`app.odin:119–120`) and `sync_dashboard_spinner` (`:687–688`) are `@(private = "file")`. `ordinary_turn` (`:707–708`) is `@(private = "package")`.
+  - `panel_active_now` (`settings.odin:75`) and `toggle_collapsed` (`dashboard_content.odin:130`) are package-visible.
+- **SYS-DES-S4-04: `do_correct` visibility (required).**
+  - Inside the existing `app.odin` edit, change the attribute line directly above `do_correct :: proc(sc: ^Scope, toggle: bool, depth: int)` (`app.odin:289`) from `@(private = "file")` to `@(private = "package")`. Change nothing else in `do_correct`.
+  - Do **not**: remove the attribute, which would export it from the package; copy its body into `system.odin`; call `tm`/`si` update functions directly from `system.odin`; or call it without `pol.system_correct_allowed(sc.s)` and the `tray != submitted` test.
+  - `sync_system` may need other logic that is file-private in `app.odin`, such as the scene-ready and attempt guards of `sync_dashboard_spinner`. Recompute it in `system.odin` from package-visible `Scope`/`Attempt` fields, or raise exactly that one helper to `@(private = "package")` in the same way. Either way, stay within the ≤ 20 added `app.odin` lines and record each such choice in the progress log.
+  - Never edit `dashboard.odin`, `dashboard_surface_live_test.odin` or `dashboard_test_hooks.odin`.
+- **Pitfalls a careless implementation would hit.**
+  - `system.submitted` changes only after the model **accepts** an update or correction, never on submission. Otherwise a rejected correction never retries.
+  - The tray poll in `ordinary_turn` stays before `do_next` and `sync_system`. Do not reorder it.
+  - `Input.system` is borrowed: copy the frame in `system_take_input`, and never store the pointer.
+  - Changing the `tray_input` signature to `(sc, s, open)` touches only `tray.odin` and the two `app.odin` call sites. No test calls `tray_input` at HEAD (`grep -rn "tray_input(" odin/resident_app`).
+- **Additional verification (after command 7; full output to `L/<step>.log` with exit status):**
+  - 8. `grep -n -B1 '^do_correct ::' odin/resident_app/app.odin` → the line above `do_correct ::` is `@(private = "package")`.
+  - 9. `grep -n "do_correct(" odin/resident_app/system.odin` → every call lies inside a branch guarded by `pol.system_correct_allowed`. Quote the lines in the progress log.
+- **Reconcile (not run by the worker).** `afterWave1` checks the recorded exit statuses of commands 0–9 and the protected hashes before gauge-app is dispatched. The final `afterWave2` stage runs `mise run verify:resident-app`, the `deps.py` gate `resident_app` and the resident-contract recheck (README R2/R3/0c).
+- **Done criteria (mechanical):**
+  - commands 0–9 meet their expectations;
+  - `Finished 27 tests`;
+  - `do_correct` is package-private;
+  - the six protected SHA-256 values are unchanged;
+  - nothing outside `writePaths` changed and nothing is staged;
+  - the progress log holds the bounds table, hashes, every command with its exit status and log path, and any helper-visibility decision.

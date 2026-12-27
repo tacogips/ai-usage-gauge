@@ -233,3 +233,40 @@ Source: design revision 8 §1, §5, §6, §10 and §11, accepted by Step 3 comm-
   - command 9 is relative: the count `N0` recorded before your edit equals the count after it, and every `verify:sys-metrics` `odin test` line has `-o:"$mode"`. The absolute "only the `run_odin` body" check is Reconcile's, after 0b;
   - command 10 is unchanged (already relative).
 - **Unchanged:** ownership, `dependsOn`, tests and the remaining done criteria. Done criterion for commands 9–10 is the relative form above.
+
+## Amendment 2026-12-27 (session 4, design revisions 10–11)
+
+Source: design revision 11 (§5 "Every path records demand" and "Partial sampler errors", §20, §20.1), accepted by Step 3 comm-000173. This section overrides every earlier statement it contradicts. That includes line 5, §3 steps 2–3 and the sentence "A sampler failure still records a point; it marks CPU and memory absent through the `*_ok` flags", the "Commands 1 and 2 compile `odin/resident_app`… README rule 9" paragraph in §8, the session-3 amendment's "Wave-3 sibling" and "Commands 1 and 2 compile `odin/resident_app`" lines, and the §8 command 6 test count.
+
+- **Intent (unchanged).** The host owns the Darwin sampler. Each turn runs the demand-gated, deadline-preserving 1 s cadence, persists `system-monitor-v1`, routes the Settings toggles and hands a borrowed frame to `resident_app` (§1, §3, §4).
+- **Wave and dependencies.** Session-4 **wave 2**, `dependsOn: ["plan-sysmon-resident-app"]`. This plan starts only after resident-app has completed and passed its gates. All other prerequisites are committed `acceptedDependencies`. There is **no sibling**. If an `odin check`/`odin test` diagnostic points only into resident-app's `writePaths`, record it with the log path and stop for serial repair by resident-app. Never edit `odin/resident_app/**`.
+- **SYS-DES-S4-02: `system_turn` order (replaces §3 steps 1–3).** The signature stays `system_turn :: proc(st: ^System_State, demand: bool, now_ns: i64, sample: Sample_Proc, user: rawptr) -> (sampled: bool)`.
+  1. `rising := demand && !st.demand_prev`, read from the **prior** value. If `rising`, call `sm.cpu_reset(&st.delta)`. `next_due_ns` is unchanged.
+  2. If `demand && now_ns >= st.next_due_ns`, run the due branch: sample into a zeroed `raw`, stamp `raw.now_ns = now_ns`, then `cpu_step`, `mem_build`, `history_record(point_of(...))`, `seq += 1`, `frame_build`, `next_due_ns = now_ns + sm.INTERVAL_NS`, and set the local `sampled = true`.
+  3. `st.demand_prev = demand` on **every** path.
+  4. `return sampled`.
+
+  There must be **no `return` before step 3**; the old "Return true" inside step 2 is the S4-02 bug. Otherwise every later due turn counts as a rising edge, `cpu_reset` runs each time and CPU never shows.
+- **SYS-DES-S4-03: partial sampler errors.**
+  - `real_sample :: proc(user: rawptr, raw: ^sm.Raw) -> bool` calls `smd.sample(&st.sampler, raw)` and returns `true` for every result, including a partial `Sample_Error` (`.Cpu`, `.Vm`, `.Memsize`, `.Swap`) and `.Clock`.
+  - `system_turn` does **not** branch on the `Sample_Proc` result or on `Sample_Error`. It never clears `raw.cpu_ok`, `vm_ok`, `mem_ok` or `swap_ok`, and it records exactly one point per due turn. `cpu_step` and `mem_build` alone decide presence. In the committed sampler (`odin/sys_metrics/darwin/sampler.odin:98–120`), a swap failure returns `.Swap` while the other flags stay true; `.Clock` and `.Not_Initialized` leave `Raw` zeroed, which gives a gap point.
+  - `.Not_Initialized` cannot reach `real_sample`, because `app_next` passes `demand && c.system.sampler_ok`.
+- **`apply_system` save rule.** Save with `save_system_mask(c.state_fd, mask)` only when `c.has_lock`, following `usage.odin:66` (`if c.has_lock { _ = save_custom_cycle_hours(c.state_fd, next_h) }`). The live `c.system.mask` keeps the flipped value whether the save fails or is skipped.
+- **New §7 tests (`system_test.odin`, fake `Sample_Proc` with monotonically increasing per-core ticks; each case → expected):**
+  - `system_turn_consecutive_due`: demand true, turns at exactly 0, 1e9 and 2e9 ns with no turn in between → `sampled` true each time; `frame.cpu.present` false, true, true; `st.demand_prev == true` after every turn; history count 3.
+  - `system_turn_swap_only_error`: a baseline at 0; at 1e9 the fake sets `swap_ok = false` (all else ok) and returns `true`, as `real_sample` does for `.Swap` → CPU present, `mem.present` true, `mem.swap_present` false, history count 2.
+  - `system_turn_cpu_only_error`: a baseline at 0; at 1e9 the fake sets `cpu_ok = false` → CPU absent, memory and swap present. At 2e9, all ok → CPU absent (rebaseline). At 3e9 → CPU present. One point per turn.
+  - The existing §7 cases stay: quick-toggle, elapsed-resume, stall, edge-count, idle-bound, pref record, `apply_system`, `system_demand`. In the edge-count case, also assert that a sampled steady-demand turn leaves `demand_prev == true`.
+- **Command 6 (design check, replaces the earlier test count).**
+  - `L/design-check.sh` is the design §12 script with exactly one changed line, `out=tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check`. The four §20.1 `turn-*` lines go before `cat`, verbatim: `turn-typecheck`, `turn-test`, and `turn-run` with `--invariant=turnSafe --max-samples 500 --max-steps 30 --seed=0x5354`, then `turn-lean` on `SystemTurn.lean`.
+  - Expect: `sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh` → exit 0; `grep -c 'exit=0' L/design-check/sysmon-status.txt` → 10; `L/design-check/sysmon-test.log` → 10 passing; `L/design-check/sysmon-turn-test.log` → 5 passing; `L/design-check/sysmon-turn-run.log` → no violation.
+  - Do not edit `.riela/design-check/*`. A failure there is a design blocker, not this plan's code.
+- **Command 2 (unchanged gate, explicit env):** `env -u GAUGE_G2 -u ODIN_CHECK_RELEASE odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test`, logged to `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test.log`. Expect exit 0, with the three new cases among the passing tests.
+- **Additional verification:** 11. `grep -nE "return" odin/gauge_app/app/system.odin` → inside `system_turn`, the only `return` is the final `return sampled`. Quote the proc lines in the progress log.
+- **Reconcile (not run by the worker).** The final `afterWave2` stage runs, in README R2 order, `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-panels`, `verify:sys-metrics`, `verify:safety` and `verify:check-modes`. Then come `deps.py` tags `resident_app`/`gauge_app`, 0c (nine rechecks), R4 (including `turn-*`), R5 (`mise run test` with recovery) and R6. After that, Step 8 archives the 13 files.
+- **Done criteria (mechanical):**
+  - commands 1–11 meet their expectations (9–10 in the relative form);
+  - the three new test cases pass;
+  - `system_turn` has a single final `return`;
+  - nothing outside `writePaths` changed, nothing is staged, and `odin/resident_app/**` and `.riela/**` are untouched;
+  - the progress log has hashes, `N0`, the INLINE count, and every command with its exit status and log path.

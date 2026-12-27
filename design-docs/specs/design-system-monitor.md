@@ -1,6 +1,6 @@
 # Design: Realtime CPU and Memory Monitor (menu bar, popover, dashboard)
 
-Revision 4. Revision 3 (accepted by Step 3 review comm-000008) addressed SYS-DES-01 … SYS-DES-06; see §14. Revision 4 adds the AI-usage menu bar remaining-rate change (§8.4), raises the system label limit to 128 bytes (§8.2), and fixes the evidence root and AppKit test flags in the verification policy (§10); see §15. Revision 5 (session 3) keeps every revision-4 decision. It adds the per-chart remaining-rate rule including chart 5 / observed index 4 (Gemini 5h) (§8.4.1, §12.2), fixes the `resident_app` test invocation (§10), and records the session-3 plan topology and archive step (§11); see §16. Revision 7 resolves the open parts of SYS-DES-11 … SYS-DES-13 from review comm-000108: mode alignment and recovery for `depends` failures, full `deps.py` commands, and archive-only root preparation; see §18. Revision 8 completes SYS-DES-11 from review comm-000110: unoptimized-mode alignment for every `odin test` reached by a required Reconcile gate, including `dashboard_scene` and `tray_model/replay`, with no new AppKit defines; see §19. Revision 6 resolves Step 3 findings SYS-DES-11 … SYS-DES-14: aggregate AppKit flags and native stages, explicit `deps.py` production gates, split `.raven`/`tmp` output roots, and bounded memory-bar segments (§9.2.1, §10, §11, §12.3); see §17.
+Revision 4. Revision 3 (accepted by Step 3 review comm-000008) addressed SYS-DES-01 … SYS-DES-06; see §14. Revision 4 adds the AI-usage menu bar remaining-rate change (§8.4), raises the system label limit to 128 bytes (§8.2), and fixes the evidence root and AppKit test flags in the verification policy (§10); see §15. Revision 5 (session 3) keeps every revision-4 decision. It adds the per-chart remaining-rate rule including chart 5 / observed index 4 (Gemini 5h) (§8.4.1, §12.2), fixes the `resident_app` test invocation (§10), and records the session-3 plan topology and archive step (§11); see §16. Revision 7 resolves the open parts of SYS-DES-11 … SYS-DES-13 from review comm-000108: mode alignment and recovery for `depends` failures, full `deps.py` commands, and archive-only root preparation; see §18. Revision 8 completes SYS-DES-11 from review comm-000110: unoptimized-mode alignment for every `odin test` reached by a required Reconcile gate, including `dashboard_scene` and `tray_model/replay`, with no new AppKit defines; see §19. Revision 6 resolves Step 3 findings SYS-DES-11 … SYS-DES-14: aggregate AppKit flags and native stages, explicit `deps.py` production gates, split `.raven`/`tmp` output roots, and bounded memory-bar segments (§9.2.1, §10, §11, §12.3); see §17. Revision 9 (session 4) keeps every revision-8 decision. It records the HEAD `820c9c0` baseline, which has 9 committed plans and 2 remaining. It runs `plan-sysmon-resident-app` before `plan-sysmon-gauge-app` because `gauge_app/app` imports `resident_app`, lists the rechecks for the four newly committed plans, and fixes the archive set; see §20. Revision 10 resolves Step 3 findings SYS-DES-S4-01 … S4-04 from comm-000169. It assigns the session-4 topology handoff to Step 4, requires `demand_prev` to be recorded on every turn path, keeps per-source readings after a partial sampler error, and gives `do_correct` package visibility. It also adds the turn-level design check §20.1 (§5, §8.3, §20). Revision 11 resolves SYS-DES-S4-01 and S4-05 from comm-000171. The Step 4 handoff now binds the manifest's final Reconcile and Step 8 archive to gauge-app wave 2 and checks this with `jq`, and the Quint turn-model assignments are grouped (§20.1).
 
 ## 1. Context and baseline
 
@@ -130,6 +130,8 @@ resident_app do_next → Scope.system_frame (copy), Scope.system_tray := derive(
   1. **Rising edge** (`demand && !demand_prev`): call `sm.cpu_reset(&st.delta)`. `next_due_ns` is **not** changed.
   2. **Sample** only when `demand && now ≥ next_due_ns`. Afterwards set `next_due_ns = now + INTERVAL_NS`. Consecutive samples are therefore always ≥ 1 s apart, and nothing bursts to catch up.
   3. Set `demand_prev = demand`. When demand is off, nothing is sampled and `next_due_ns` is kept.
+  - **Every path records demand (revision 10, SYS-DES-S4-02).** Step 1 reads the *prior* `demand_prev`, and step 3 runs on every path, including a sampled turn. There is no return between the sample and step 3: `sampled` is computed and returned only after step 3. Otherwise a sampled turn would leave `demand_prev = false`, every later due turn would count as a rising edge and call `cpu_reset`, and CPU would stay absent.
+  - **Partial sampler errors (revision 10, SYS-DES-S4-03).** `smd.sample` returns the first failing source as `Sample_Error` (`sampler.odin:98–120`). The per-source flags in `Raw` (`cpu_ok`, `vm_ok`, `mem_ok`, `swap_ok`) stay valid whatever error it returns. The host keeps `Raw` as filled and ignores the error value when deciding what is present. Only `cpu_step` and `mem_build` decide presence from the flags (§3, §4). Each due turn records exactly one point. For example, a swap-only error keeps CPU and memory, and a CPU-only error keeps memory and swap. On `.Clock` or `.Not_Initialized` the sampler leaves `Raw` zeroed, so every flag is false and the point is a gap for both series. The host's own `now_ns` stamp keeps the cadence.
 - **Resumption**: the deadline survives demand changes. A quick toggle does not sample early. Example: last sample at 59.0 s, demand off at 59.1 s and back on at 59.2 s. Nothing is sampled at 59.2 s. The next sample waits for the existing deadline at 60.0 s, so it is 1 s after the previous point and the 60-point capacity bound still holds. If the deadline has already passed when demand returns (an off period ≥ 1 s), the sample runs in that same turn. In both cases the first sample after resumption is a CPU baseline, because of `cpu_reset`. CPU is absent for that one frame, while memory is present. Expiry drops stale points without any history reset.
 - **Idle**: under demand, `idle_timeout_ms = min(existing, clamp(next_due - now, 16, 1000))`. Without demand it is unchanged.
 - `ra.Input` gains `system: ^sm.Frame` (nil when there is no new sample this turn; borrowed until `next` returns) and `system_mask: u8` (sent every turn).
@@ -208,6 +210,7 @@ System_Input :: struct {
   - `!s.quitting` and `!s.tray_model_closed`
   - `!s.host_behind` and `!s.model_prefs_dirty`
   - `s.terminal == .None` and phase `!= .Done`
+- **Visibility (revision 10, SYS-DES-S4-04).** `do_correct` is declared `@(private = "file")` at `odin/resident_app/app.odin:289–290`, so `system.odin` cannot call it. Resident-app's existing `app.odin` edit changes that one attribute line to `@(private = "package")`, matching `ordinary_turn` at `app.odin:707–708`. `do_correct` is not exported, its body does not change and it is not duplicated. Any other `app.odin` helper that `system.odin` needs is either recomputed in `system.odin` from package-visible state or raised to package visibility the same way, within the ≤ 20-line `app.odin` budget. The protected files are never edited.
 - **`sync_system(sc)`** runs in `ordinary_turn` after the `.Decide` effects. If `system_tray != system_submitted` and the guard holds, it calls `do_correct(sc, sc.s.model_toggle, 0)`. The existing `.Correct` feed records the outcome. A replacement failure leaves the host behind, followed by a resync, as today.
 - **What it leaves alone**: the accepted revision, `model_toggle` and optimistic deferred preferences are never disturbed. While `model_prefs_dirty` is set it waits for the authoritative update, which then carries the system view.
 - **Click ordering**: the turn's tray poll runs before `do_next` and `sync_system`. A stale queued click is still rejected and never retargeted.
@@ -868,6 +871,8 @@ Acceptance: every `seg-*` line in `sysmon-status.txt` reads `exit=0`. `sysmon-se
 - **D18** Production closures are checked by explicit `deps.py --forbid-tests-under odin` commands per §2 boundary. The four untagged test files get `#+test` from their owners (§10, SYS-DES-12).
 - **D19** Existing aggregate AppKit invocations get only the missing defines and an unoptimized mode from the repository convention (`-o:"$mode"` in loops, `check_modes.modes()[0]` in helper-importing drivers, otherwise `-o:none`), in serial Reconcile step 0b. From revision 8, every other `odin test` reached by a required Reconcile gate gets only the unoptimized mode (`mise.toml:64, 137, 138, 266, 267, 426, 446, 483`; `odin/gauge_app/check.py:687, 701`) and no AppKit define. Valid mode loops and explicit `-debug` modes are kept. Full-suite recovery covers failures in `[tasks.test].depends` (including `verify:gauge-app` `g2-live`) and in `[tasks.test].run`, and the original suite result is kept. Native WindowServer stages, including `dashboard_surface_live` through `verify:dashboard-surface`, are kept and recorded separately as `native-blocked` or pass. A blocked native stage is never a suite pass (§10, SYS-DES-11).
 - **D20** The memory bar uses prefix-clamped used segments, Cached bounded by available and Free as the remainder. One edge helper serves drawing and hover, and the legend keeps raw values (§9.2.1, SYS-DES-14).
+- **D21** (revision 9) In session 4, `plan-sysmon-resident-app` runs before `plan-sysmon-gauge-app`. `odin/gauge_app/app/main.odin:22` imports `ra "../../resident_app"`, and the intake requires this order whenever such an import exists. The two plans' `writePaths` do not overlap, so the order only keeps the gauge-app gates from compiling a `resident_app` that is still being edited (§20).
+- **D22** (revision 9) The `system-monitor-v1` read and save code stays in the new `odin/gauge_app/app/system.odin`, as `plan-sysmon-gauge-app` §3 says. The intake names `prefs.odin`, but `prefs.odin` (`settings-v1`) is not changed (D4). Archive: all 11 plan files, `README-sysmon.md` and `sysmon-cpu-mem-20261227-dispatch.json` move to `impl-plans/completed/`, following the existing `odin-audit-resolution-20261222-dispatch.json` example there (§20).
 - **Divergence from btm**: memory "used" follows Activity Monitor (app + wired + compressed); every component is still shown (Q3).
 - User decisions with defaults are recorded in `design-docs/user-qa/system-monitor-defaults.md` (Q1–Q4).
 
@@ -949,3 +954,173 @@ Acceptance: every `seg-*` line in `sysmon-status.txt` reads `exit=0`. `sysmon-se
 |---|---|
 | SYS-DES-11 (mid, open part) | §10 replaces the "Out of scope" paragraph with a mode-only table that covers every modeless `odin test` reached by a required Reconcile gate: `mise.toml:64` (tray_model/replay), `137`, `138`, `266`, `267` (dashboard_scene), `426`, `446` and `483` (dashboard_scene) get the literal `-o:none`, and `odin/gauge_app/check.py:687, 701` get `"-o:" + check_modes.modes()[0]`. AppKit defines stay limited to `odin/gauge_app/app` and `odin/resident_app`. Valid mode loops and explicit `-debug` modes are listed as unchanged. Out-of-gate drivers are listed with the reason. The completion check adds `grep -nE "odin test" mise.toml \| grep -vE -- "-o:\|-debug"`, which must print only line 592 (a `run_odin` body whose callers pass `-o:"$mode"`). Step 0b ownership and the §11 handoff name the exact lines in the same four files. Test names, counts, native stages and the full-suite recovery are unchanged. D19 updated |
 | SYS-DES-12, SYS-DES-13, SYS-DES-14 | Resolved in comm-000110. Unchanged |
+
+## 20. Revision 9 (session-4 intake)
+
+**Issue reference.** The effective `workflowInput` of execution `opus-terra-design-and-implement-review-loop-session-4` (`workflowMode: issue-resolution`, `gitPush=false`). No GitHub issue URL or number was supplied. Title: "Complete final 2 sysmon plans (plan-sysmon-resident-app and plan-sysmon-gauge-app) and archive all completed sysmon plans". No Codex-reference input applies.
+
+**Baseline at HEAD `820c9c0`.** Checked with `grep` and `ls` before this revision.
+- Nine plans are committed and become archive-only: policy-guard and panel-order (`350bb50`); core, darwin-sampler and resident-contract (`2406274`); tray-model, menubar-remaining-rate, dashboard-panel and tray-host (`820c9c0`). They are never re-dispatched.
+- Every contract the two remaining plans consume already exists:
+  - `ra.Input.system`/`system_mask` (`resident_app/types.odin:253–254`), `View.system_panel_wanted` (`:192`) and `Settings_Panel.system_mask` (`:142`);
+  - the six system IDs with `USAGE_BACK = USAGE_NONE+9`, `is_system_setting`, `system_cell` and `system_bit` (`usage.odin:15–56`), plus the temporary `usage_bounds` early return (`usage.odin:190`), which resident-app replaces;
+  - `pol.system_correct_allowed` (`policy/transition.odin:432`);
+  - `ds.set_system`, `ds.system_toggle_count` and `Sys_Hover_Kind` (`dashboard_scene/system_panel.odin:6–13`);
+  - `sm.cpu_reset`, `cpu_step`, `mem_build`, `history_record`, `point_of` and `frame_build`; `smd.sampler_init`, `sample`, `sampler_destroy` and `monotonic_ns -> (ns, ok)`;
+  - `tm.System_Input`, `tm.Input.system` and `tm.system_input_valid`.
+- Not started: `odin/resident_app/system.odin`, `system_test.odin`, `system_settings_test.odin`, `odin/gauge_app/app/system.odin` and `system_test.odin`. `view_of` does not yet set `system_panel_wanted`.
+- Line counts: `resident_app/app.odin` 964, `usage.odin` 240, `settings.odin` 325, `tray.odin` 207; `gauge_app/app/main.odin` 820, `app_loop.odin` 509, `usage.odin` 195. The plan anchors (`toggle_usage` at `usage.odin:92`, `ra.run` at `main.odin:784`, `out.panel` at `app_loop.odin:421–430`) are unchanged.
+- Step 0b has **not** run: `grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug" | wc -l` prints 16, and `odin/resident_app/check.py` `TEST_FLAGS` (lines 53–58) has no `ODIN_TEST_THREADS` define. README step 0b and the R2 precondition (§10) apply unchanged: 0b runs in serial Reconcile before the wave-3 aggregates.
+- The six preserved files still carry their pre-existing edits (`git status`), and `tmp/` is untracked.
+
+**Session-4 topology (D21).** The two plans run in sequence. Their `writePaths` do not overlap: resident-app writes only `odin/resident_app/**`, and gauge-app writes `odin/gauge_app/**` and `mise.toml`.
+
+| Order | Plan | dependsOn (effective) |
+|---|---|---|
+| committed | the nine plans above | – |
+| 1 | `plan-sysmon-resident-app` | committed plans only |
+| 2 | `plan-sysmon-gauge-app` | committed plans, `plan-sysmon-resident-app` |
+| archive | all 11 plan files, `README-sysmon.md`, `sysmon-cpu-mem-20261227-dispatch.json` → `impl-plans/completed/` | after the Reconcile stage below |
+
+- README rule 9's wave-3 row (resident-app ↔ gauge-app) no longer applies. The gauge-app gates compile the resident-app tree after it has passed its own gates. A resident-app diagnostic found during gauge-app goes back to resident-app for serial repair, and gauge-app never edits it.
+- Each plan's contract, tests, gates and end-of-file session-3 amendments stay as written: resident-app has 27 focused names and `Finished 27 tests`; gauge-app has commands 1–10, with command 9 relative. No new plan, file or abstraction is added.
+
+**Reconcile after order 2 (serial, foreground; logs `tmp/sysmon-cpu-mem-20261227/reconcile/<step>.log`, each with its exit status).**
+1. Step 0a also creates `G` and `L` for the four plans committed at `820c9c0`, with every path written out: `mkdir -p .raven/sysmon-cpu-mem-20261227/<planId> tmp/sysmon-cpu-mem-20261227/<planId>` for `plan-sysmon-tray-model`, `plan-menubar-remaining-rate`, `plan-sysmon-dashboard-panel` and `plan-sysmon-tray-host`, then `test -d` on each.
+2. Step 0b runs as specified in §10, if it has not run yet.
+3. Committed-plan rechecks. The five README 0c rechecks run unchanged. The four newly committed plans are rechecked with their own §10 per-plan command lines, each with its existing `-out:` under its `G` and a log under its `L`:
+   - `odin test odin/tray_model …` (tray-model and remaining-rate lines) → 94/94;
+   - `odin test odin/tray_host …` → 14/14 portable and 16/16 host;
+   - `odin test odin/dashboard_scene …` → 73/73, the count the dashboard-panel plan recorded;
+   - `odin test odin/dashboard_scene/state …`, with the count unchanged from its baseline;
+   - the remaining-rate `odin test odin/gauge_app/app …` line, with both AppKit defines.
+
+   The panel-order `gauge_app/app` recheck counts at least 146 tests, plus the gauge-app plan's new tests after order 2.
+4. R2 after the last order: `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-panels`, `verify:sys-metrics`, `verify:safety`, `verify:check-modes`. Then R3 `deps.py` tags `resident_app` and `gauge_app`, then R4 (the §12 script with the `rem`, `cov` and `seg` lines appended), then R5 (full suite and recovery), then R6 (protected hashes).
+5. Classification and recovery follow §10 unchanged: `native-blocked` is never a pass, and only an original `mise run test` exit 0 counts as a suite pass.
+
+**Archive and commit.**
+- `impl-plans/active/` holds exactly 13 sysmon files at HEAD and nothing else. All 13 move with `git mv` to `impl-plans/completed/`, and `impl-plans/active/` ends up with no sysmon file. Completion check: `ls impl-plans/active` prints nothing sysmon-related, and `ls impl-plans/completed | grep -cE '^(plan-sysmon-|plan-menubar-remaining-rate|README-sysmon|sysmon-cpu-mem-20261227-dispatch)'` prints 13.
+- One local commit on `main`, with no push, merge or base integration. It stages, explicitly, only these files:
+  - the two plans' `writePaths` source, test and doc files;
+  - their progress logs;
+  - the step-0b flag edits;
+  - the 13 renames;
+  - this design revision.
+
+  It never stages the six preserved files, `tmp/` or `.raven/`. Completion check: `git diff --cached --name-only` lists none of them, and their SHA-256 values equal `reconcile/protected-before.log`.
+
+**Acceptance invariant for this session.** The behavior that is still unimplemented is exactly what the reviewed model `safe` (`.riela/design-check/system_monitor_design.qnt`, §12) covers. No new model is needed.
+- gauge-app `system_turn` must refine the model's cadence:
+  - initial state: `lastAt` unset, `demand=false`, `resetPending=false`, history empty;
+  - transitions: `sampleWith` is enabled only when `demand ∧ t − lastAt ≥ INTERVAL`; `tickWith`; `demandWith`, where a rising edge sets `resetPending` and leaves `lastAt` unchanged;
+  - failure cases: a quick toggle before the deadline, an elapsed resume, a 120 s stall, a core-count change and a counter reset.
+
+  The invariants are `deadlineHonoured`, `noLiveEviction`, `histBounded` and `noValueWithoutDelta`, with directed tests `quickToggleTest` and `resumeElapsedTest`.
+- resident-app `sync_system` must refine `correctionSafe`: a correction happens only under the guard, it keeps `accepted`, `modelToggle` and `prefsDirty = false`, and it sets `modelSys = sysWanted`. The directed test is `gateTest`, and the omitted production conjuncts are covered by the `system_correction_guard_table` unit test.
+- The Lean counterparts in `.riela/design-check/SystemMonitorDesign.lean` are `systemCorrect_preserves`, `systemCorrect_blocked_when_dirty`, `push_length_le`, `push_full_evicts`, `push_not_full_keeps` and `expire_ages_lt_window`. The file has 18 theorems, and `grep -nE "sorry|admit|^axiom"` finds no match.
+- Replay: the §12 script, unchanged (seed `0x5157`, `--max-samples 300 --max-steps 80`, 10 directed tests). gauge-app runs it as its command 6 with `out=` redirected to its `L/design-check`, and Reconcile R4 runs it again with `out=.raven/design-check`.
+
+**Evidence (revision 9, Step 2 author run).**
+- `which quint lean` resolved `quint` 0.35.0 and `lean` 4.36.0 (mise installs). Both are installed.
+- `quint --version` and `lean --version` returned "This command requires approval" in this sandbox, by name and by absolute path, with no exit code and no log. `shasum -a 256` of the two sources returned the same message.
+- So the revision-9 Step 2 replay is **blocked, not passed**. The last passing replay of these unchanged sources is the comm-000106 reviewer run in §12.2: `typecheck` 0, `test` 10 passed, `run --invariant=safe` exit 0 with no violation in 136 s, and `lean` 0.
+- Acceptance still needs the §12 script to exit 0 for the current sources, in gauge-app command 6 and in Reconcile R4.
+
+| Intake item | Resolution |
+|---|---|
+| Implement only resident-app and gauge-app | §20 topology. The nine committed plans are only rechecked and archived |
+| Order resident-app first if `gauge_app/app` imports `resident_app` | It does (`main.odin:22`). D21, ordered 1 → 2 |
+| Settings toggles, `set_system` redraw and preserved chromeless edits | §7, §8.3, §9.4 unchanged; §11 protected files; the commit excludes them |
+| 1 s realtime tick, prefs and feeds into tray and dashboard | §5 and §6 unchanged. The code lives in `gauge_app/app/system.odin`, and `prefs.odin` is unchanged (D22) |
+| `odin check`, focused `-o:none` tests and AppKit defines | §10 unchanged. Plan commands are authoritative |
+| Earlier suites still pass | Reconcile step 3 above |
+| Archive 11 plans, README and dispatch JSON | §20 archive (D22) |
+| One local commit, no push | §20 commit |
+
+**Step 3 reviewer evidence (comm-000169) for the reused §12 sources.** `quint --version` and `lean --version` exited 0 (Quint 0.35.0, Lean 4.36.0). `quint typecheck` exited 0. `quint test --backend rust --match 'Test$'` exited 0 with 10 passing tests. `quint run --backend rust --invariant=safe --max-samples 300 --max-steps 80 --seed=0x5157` exited 0 with no violation. `lean SystemMonitorDesign.lean` exited 0, with axioms `propext` and `Quot.sound`. `python3 -B tests/check_modes/check.py` exited 0. The revision-9 blocked Step 2 status is therefore superseded for `safe`.
+
+### 20.1 Revision 10 (Step 3 review comm-000169)
+
+**Step 4 handoff before any dispatch (SYS-DES-S4-01).** Step 4 updates these four files together, and no worker is dispatched until the completion check passes. Source ownership, behavioral gates, the six protected files, the 13-file archive and `gitPush=false` stay unchanged.
+- `impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json`:
+  - `session` becomes `opus-terra-design-and-implement-review-loop-session-4`; `originalHead` becomes `820c9c04354f84fa4b51d46212733e6964de74b1`; `designRevision` becomes `11`.
+  - `waves` becomes `[{"wave": 1, "plans": ["plan-sysmon-resident-app"]}, {"wave": 2, "plans": ["plan-sysmon-gauge-app"]}]`.
+  - `plans[]` holds exactly these two entries, with their `writePaths`, gates and artifact roots unchanged. resident-app has `wave: 1` and `dependsOn: []`. gauge-app has `wave: 2` and `dependsOn: ["plan-sysmon-resident-app"]`, meaning resident-app has completed and passed its gates.
+  - The four plans committed at `820c9c0` (`plan-sysmon-tray-model`, `plan-menubar-remaining-rate`, `plan-sysmon-dashboard-panel`, `plan-sysmon-tray-host`) move from `plans[]` to `acceptedDependencies[]`. Their `recheck` is their §10 per-plan command lines (§20 Reconcile step 3), with their `G`/`L` roots kept.
+  - `acceptedDependencies[]` therefore lists exactly nine planIds, and the archive list holds the 13 files.
+  - **`reconcile` fields (revision 11, SYS-DES-S4-01).** These are rewritten with the topology, so that final integration and the archive follow gauge-app wave 2:
+    - `step0a`: the 0a commands for the roots of all nine archive-only plans (the five existing ones plus `plan-sysmon-tray-model`, `plan-menubar-remaining-rate`, `plan-sysmon-dashboard-panel`, `plan-sysmon-tray-host`) and `tmp/sysmon-cpu-mem-20261227/reconcile`, with protected-file SHA-256 recording.
+    - `step0c`: "Run `acceptedDependencies[].recheck` (all nine) in the first serial Reconcile stage that executes, after 0a/0b, and again in `afterWave2`."
+    - `step0Timing`: 0b has not run at HEAD `820c9c0` (16 modeless `odin test` lines; `TEST_FLAGS` has no `ODIN_TEST_THREADS`). It runs at the latest before the `afterWave2` aggregates, and `reconcile/check-modes-alignment.log` passing is a precondition of `afterWave2`.
+    - `afterWave1` (after resident-app): `["odin/resident_app gates recorded by the worker (commands 0–7); no Raven-home writer"]`. The serial stage only checks the worker's recorded exit statuses and the protected hashes before gauge-app is dispatched.
+    - `afterWave2` (after gauge-app; the final Reconcile), in this order:
+      1. the 0b precondition;
+      2. `mise run verify:gauge-app`, `mise run verify:resident-app`, `mise run verify:dashboard-panels`, `mise run verify:sys-metrics`, `mise run verify:safety`, `mise run verify:check-modes`;
+      3. `deps.py: resident_app, gauge_app` (the §10 lines);
+      4. `step0c again` (all nine rechecks);
+      5. the design-check replay: §12 plus `rem-*`, `cov-*`, `seg-*` and `turn-*` (§20.1);
+      6. `mise run test` with full-suite recovery (README R5);
+      7. protected SHA-256 unchanged (R6).
+    - `afterWave3` is deleted. The session-3 `afterWave1`/`afterWave2` tray and dashboard entries are replaced; their checks survive as the four plans' rechecks in `step0c`.
+    - `aggregateForm` keeps `<task>-w<N>.log`, so the final aggregates log as `-w2`.
+    - `archive`: "After the `afterWave2` Reconcile stage passes and its results are recorded, the workflow plan-archive node (Step 8) moves the 11 plan files, `README-sysmon.md` and this file to `impl-plans/completed/`."
+    - `step0b`, `depsCommands`, `nativeStages`, `nativeRule` and `fullSuiteRecovery` are unchanged.
+- `impl-plans/active/README-sysmon.md`:
+  - the plan table shows the nine committed plans as archive-only, then order 1 resident-app and order 2 gauge-app;
+  - rule 9's wave-3 row is replaced by "none (serial session-4 order)";
+  - the R2 list "after wave 3" reads "after order 2 (wave 2)", and the R2 "after wave 1/2" tray and dashboard lists are replaced by the `afterWave1`/`afterWave2` entries above. R4 after wave 2 appends `turn-*`. The plan table's archive row reads "after the wave-2 Reconcile stage";
+  - step 0a adds the four plans' roots (§20 Reconcile step 1);
+  - the serial Reconcile stage, R1–R7 and the Step 8 archive are otherwise unchanged.
+- `impl-plans/active/plan-sysmon-resident-app.md` and `plan-sysmon-gauge-app.md`: each gains an end-of-file "Amendment (session 4, design revision 10)" that overrides every earlier "Wave-3 sibling" and rule-9 sibling instruction: resident-app line 166 and its session-3 amendment's "Wave-3 sibling" line; gauge-app line 152 and its session-3 amendment's "Commands 1 and 2 compile `odin/resident_app`" sibling line. resident-app is order 1 with no sibling. gauge-app is order 2 and starts only after resident-app has passed commands 0–7. A resident-app diagnostic seen by gauge-app goes back to resident-app for serial repair, never `blocked-by-sibling`. The amendments also carry the S4-02/03/04 plan text below.
+- Completion check (Step 4 records the exit status of each):
+  - `python3 -B -m json.tool impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` → exit 0;
+  - `jq -e '([.plans[].planId] == ["plan-sysmon-resident-app","plan-sysmon-gauge-app"]) and ((.acceptedDependencies | length) == 9) and ((.plans[] | select(.planId=="plan-sysmon-gauge-app") | .dependsOn) == ["plan-sysmon-resident-app"]) and ((.waves | length) == 2)' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` → `true`;
+  - `rg -n '"waves"|"dependsOn"|"acceptedDependencies"|Wave-3 sibling' impl-plans/active` → every `Wave-3 sibling` hit lies above a session-4 amendment that overrides it;
+  - (revision 11) final gates and the archive trigger:
+    ```sh
+    jq -e '(.waves == [{wave:1,plans:["plan-sysmon-resident-app"]},{wave:2,plans:["plan-sysmon-gauge-app"]}]) and (.reconcile | has("afterWave3") | not) and (.reconcile.afterWave2 | join(" ") | (contains("mise run verify:gauge-app") and contains("mise run verify:resident-app") and contains("mise run verify:sys-metrics") and contains("mise run verify:safety") and contains("mise run verify:check-modes") and contains("deps.py: resident_app, gauge_app") and contains("step0c again") and contains("turn-*") and contains("mise run test") and contains("protected SHA-256") and (contains("verify:tray-host") | not))) and (.reconcile.archive | contains("afterWave2")) and (.reconcile.step0c | contains("afterWave2")) and (.reconcile.step0Timing | contains("afterWave2"))' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json
+    ```
+    → `true`. It fails while any final gate, the archive trigger or 0c/0b timing still names wave 3, or while the old wave-2 tray-host entry remains;
+  - `jq -r '.reconcile | .step0a, .step0c, .step0Timing, (.afterWave2[]), .archive' impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json` → output recorded in Step 4's handoff. `step0a` names all nine archive-only plans.
+
+**gauge-app plan text (SYS-DES-S4-02, S4-03), applied by Step 4 in the amendment.**
+- `system_turn` follows §5 exactly: compute `rising := demand && !st.demand_prev` first; reset on `rising`; run the due branch (sample, stamp, `cpu_step`, `mem_build`, `history_record`, `frame_build`, `next_due_ns`); then set `st.demand_prev = demand` on every path; then return `sampled`. The plan §3 line "Return true" inside step 2 is superseded.
+- `real_sample` returns `true` whenever the sampler filled `Raw`, including a partial `Sample_Error`. The host never clears the `*_ok` flags because of the error value. Plan §3 line 72 ("marks CPU and memory absent") is superseded by §5 "Partial sampler errors".
+- New §7 cases in `system_test.odin`, using the fake `Sample_Proc` and placed in the existing test procs or new ones (new names are added to the progress log):
+  - consecutive due turns at exactly 0, 1 and 2 s with no turn in between: CPU absent, present, present, and the `delta.has_prev` reset count is 1;
+  - swap-only error (`swap_ok=false`, `Sample_Error.Swap`) after a baseline: CPU and memory present, `swap_present=false`, one point;
+  - CPU-only error (`cpu_ok=false`, `.Cpu`) after a baseline: memory and swap present, CPU absent. The next good turn is a baseline (CPU absent), and the one after it shows CPU.
+- Gate: unchanged command 2, `env -u GAUGE_G2 -u ODIN_CHECK_RELEASE odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test`, logged to `tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test.log` with its exit status → exit 0.
+
+**resident-app plan text (SYS-DES-S4-04), applied by Step 4 in the amendment.** §4 `app.odin` adds one change: the attribute above `do_correct` (`app.odin:289`) goes from `@(private = "file")` to `@(private = "package")` (§8.3 "Visibility"). `sync_system` stays behind `pol.system_correct_allowed` and reuses the existing correction, outcome and resync paths. Gates: unchanged command 1 (`odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap`), command 2 (the 27-name focused run, `rg -n 'Finished 27 tests' tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app/resident_app_test.log`) and command 7 (protected hashes).
+
+**Turn-level design check (new, gitignored scratch, same §12 conventions).** The §12 model handles demand in its own transition and never runs the Odin turn control flow, which is how S4-02 escaped it. This check models one `system_turn` call per action.
+- `.riela/design-check/system_turn.qnt`, invariant `turnSafe` = `cpuRecovers ∧ cpuNeedsOk ∧ partialIndependent ∧ demandRecorded ∧ spacing`:
+  - *Initial state*: `now=0`, `demandPrev=false`, `hasPrev=false`, `nextDue=0`, no output.
+  - *Transition* `turnWith(dt, dem, cpuOk, memOk, swapOk, recordOnSample)` with `dt ∈ {0,1,5,10,15,30}` ds and every flag nondeterministic (`step` always passes `recordOnSample=true`). The rising edge uses the prior `demandPrev`. Sampling happens only when `dem ∧ t ≥ nextDue`. `cpuOut = cpuOk ∧ held ∧ gap ≤ 25`, `memOut = memOk`, `swapOut = memOk ∧ swapOk`, and demand is recorded on both branches.
+  - *Failure cases*: CPU-only, memory-only and swap-only errors; a demand toggle before the deadline; long gaps; and the rejected early-return variant (`recordOnSample=false`).
+  - `cpuRecovers`: a due sample under steady demand after a good CPU read, with a good read and gap ≤ 2.5 s, shows CPU.
+  - Directed tests (5): `consecutiveDueTest`, `earlyReturnBugTest` (non-vacuity: the early return violates `cpuRecovers` and `demandRecorded`), `swapOnlyErrorTest`, `cpuOnlyErrorTest`, `toggleResetTest`.
+- `.riela/design-check/SystemTurn.lean` (core Lean 4, no imports, `sorry`, `admit` or axioms): `turn_records_demand`, `sampled_mem`, `sampled_swap` (general), and `consecutive_due`, `early_return_loses_cpu`, `swap_only_error`, `cpu_only_error`, `toggle_reset` (by `decide` on the same traces), plus `#print axioms`.
+- Replay (append to the §12 script before `cat`, same `check` helper; gauge-app command 6 and Reconcile R4 run it):
+  ```sh
+  check turn-typecheck quint typecheck "$dir/system_turn.qnt"
+  check turn-test      quint test --backend rust --match 'Test$' "$dir/system_turn.qnt"
+  check turn-run       quint run --backend rust --invariant=turnSafe --max-samples 500 --max-steps 30 --seed=0x5354 --verbosity 1 "$dir/system_turn.qnt"
+  check turn-lean      lean "$dir/SystemTurn.lean"
+  ```
+  Acceptance: every `turn-*` line reads `exit=0`; `sysmon-turn-test.log` lists 5 passing tests; `sysmon-turn-run.log` reports no violation at seed `0x5354`, 500 samples and 30 steps; `sysmon-turn-lean.log` has no errors and axioms limited to `propext`, `Quot.sound` (and `Classical.choice` if it appears). gauge-app command 6 therefore expects 10 + 5 directed tests.
+- **Evidence (revision 10, Step 2 author run).** `quint typecheck` and `lean` on the new sources returned "This command requires approval" in this sandbox, with no exit code and no log. They are **unverified (blocked), not passed**. A hand trace of every directed test against the transition (recorded in the Step 2 handoff) matches each `.expect`. Acceptance needs the replay above to exit 0 in Step 3, gauge-app command 6 or Reconcile R4.
+- **Evidence (revision 10, Step 3 reviewer run, comm-000171), the failing baseline.** `quint typecheck`, `quint test --backend rust --match 'Test$'` and `quint run --backend rust --invariant=turnSafe --max-samples 500 --max-steps 30 --seed=0x5354` each exited **1** with **QNT000** at `turnWith` (line 43). The ungrouped `cpuOut' = cpuOk and held and …` (line 50), `swapOut' = memOk and swapOk` (line 52) and `steady' = steady and dem` (line 74) parse as `(x' = a) and b`, so the two branches assign different variable sets. `lean SystemTurn.lean` exited 0: 8 theorems, axioms limited to `propext`.
+- **Revision 11 change (SYS-DES-S4-05).** Each of those three right-hand sides is parenthesized, following `liveEvicted' = (liveEvicted or evictsLive(kept))` in `system_monitor_design.qnt`. The `demandPrev' = (if (recordOnSample) dem else demandPrev)` right-hand side is grouped too. `grep -nE "' = .* (and|or) |' = if "` over the file now matches only lines 50, 52 and 74, and each of them has a parenthesized right-hand side. `turnSafe`, the five directed tests, the early-return counterexample, per-source validity and `SystemTurn.lean` are unchanged.
+- **Revision 11 Step 2 status.** `quint typecheck .riela/design-check/system_turn.qnt` again returned "This command requires approval" in this sandbox, with no exit code. The corrected Quint source is therefore **unverified (blocked), not passed**. Acceptance requires all four commands to exit 0 on the corrected source (Step 3 rerun, gauge-app command 6 via `sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh`, and Reconcile `afterWave2`): `quint typecheck`, `quint test` with 5 passing, `quint run --invariant=turnSafe` with seed `0x5354`, 500 samples, 30 steps and no violation, and `lean` exit 0.
+
+| Finding | Resolution |
+|---|---|
+| SYS-DES-S4-01 (mid) | §20.1 Step 4 handoff: dispatch `waves`/`plans`/`dependsOn`/`acceptedDependencies` (2 ordered workers, gauge-app depends on resident-app, 9 archive-only plans), README rows, and session-4 amendments in both plans that override the sibling text, with a `json.tool` + `jq` + `rg` completion check. Serial Reconcile and the 13-file Step 8 archive are unchanged |
+| SYS-DES-S4-02 (mid) | §5 "Every path records demand"; gauge-app plan text supersedes the early `Return true`; consecutive-due test; turn model `cpuRecovers`/`demandRecorded` with the early-return non-vacuity test |
+| SYS-DES-S4-03 (mid) | §5 "Partial sampler errors"; `real_sample` keeps `Raw` flags; swap-only and CPU-only tests; turn model `partialIndependent` |
+| SYS-DES-S4-04 (mid) | §8.3 "Visibility": `do_correct` becomes `@(private = "package")` in resident-app's existing `app.odin` edit; no export, duplication, guard bypass or protected-file edit |
+| SYS-DES-S4-01 (mid, revision 11) | The handoff also rewrites `reconcile.step0a`/`step0c`/`step0Timing`/`afterWave1`/`afterWave2`, deletes `afterWave3`, and makes `archive` follow `afterWave2`. Final R2–R6, the nine rechecks and the `turn-*` replay are bound to gauge-app wave 2. The extended `jq -e` predicate fails while any final gate or the archive still refers to wave 3 |
+| SYS-DES-S4-05 (mid, revision 11) | `system_turn.qnt` assignments are grouped. The QNT000 baseline is kept above. The four-command replay is pending, because the Step 2 sandbox needs approval |

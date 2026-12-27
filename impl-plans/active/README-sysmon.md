@@ -1,34 +1,33 @@
 # System monitor implementation plans (shared rules)
 
-Source of truth: `design-docs/specs/design-system-monitor.md` revision 8, accepted by Step 3 review comm-000112. Revisions 3 and 4 were accepted earlier, in comm-000008 and comm-000063. The user QA defaults (Q1–Q5) are in `design-docs/user-qa/system-monitor-defaults.md`.
+Source of truth: `design-docs/specs/design-system-monitor.md` revision 11, accepted by Step 3 review comm-000173 (session-4 delta: §5 revision-10 rules, §8.3 Visibility, §20 and §20.1). Revisions 3, 4 and 8 were accepted earlier, in comm-000008, comm-000063 and comm-000112. The user QA defaults (Q1–Q5) are in `design-docs/user-qa/system-monitor-defaults.md`.
 
-Issue: the effective `workflowInput` of `opus-terra-design-and-implement-review-loop-session-3`, "Finish remaining sysmon plans (tray-model, dashboard-panel, tray-host, resident-app, gauge-app) and menu bar remaining-rate fix". `workflowMode: issue-resolution`, `gitPush=false`. No GitHub issue or Codex reference applies.
+Issue: the effective `workflowInput` of `opus-terra-design-and-implement-review-loop-session-4`, "Complete final 2 sysmon plans (plan-sysmon-resident-app and plan-sysmon-gauge-app) and archive all completed sysmon plans". `workflowMode: issue-resolution`, `gitPush=false`. No GitHub issue or Codex reference applies.
 
-## Plans and waves (design §11, revision 5 topology)
+## Plans and waves (design §20, session-4 topology, D21)
 
-Five plans are committed. They are **archive-only accepted dependencies**: never dispatched, only rechecked in Reconcile (step 0c and after wave 3), then archived at Step 8.
+Nine plans are committed. They are **archive-only accepted dependencies**: never dispatched, only rechecked in Reconcile (step 0c and again in the final `afterWave2` stage), then archived at Step 8. Session 4 is serial because `odin/gauge_app/app/main.odin:22` imports `resident_app`.
 
 | Wave | planId | dependsOn | State |
 |---|---|---|---|
 | committed | `plan-sysmon-policy-guard` | – | commit `350bb50` |
 | committed | `plan-sysmon-panel-order` | – | commit `350bb50` |
-| committed | `plan-sysmon-core` | – | HEAD `2406274` |
-| committed | `plan-sysmon-darwin-sampler` | – | HEAD `2406274` |
-| committed | `plan-sysmon-resident-contract` | – | HEAD `2406274` |
-| 1 | `plan-sysmon-tray-model` | – (committed plans only) | finishes the `2406274` scaffolding |
-| 1 | `plan-sysmon-dashboard-panel` | – (committed plans only) | finishes the `2406274` scaffolding |
-| 2 | `plan-menubar-remaining-rate` | `plan-sysmon-tray-model` | new |
-| 2 | `plan-sysmon-tray-host` | `plan-sysmon-tray-model` | new |
-| 3 | `plan-sysmon-resident-app` | `plan-sysmon-dashboard-panel`, `plan-sysmon-tray-host`, `plan-menubar-remaining-rate` | new |
-| 3 | `plan-sysmon-gauge-app` | `plan-sysmon-dashboard-panel`, `plan-sysmon-tray-host`, `plan-menubar-remaining-rate` | new |
-| archive | all 11 plan files, this README and `sysmon-cpu-mem-20261227-dispatch.json` move to `impl-plans/completed/` | after the wave-3 integration review | workflow `plan-archive` node |
+| committed | `plan-sysmon-core` | – | commit `2406274` |
+| committed | `plan-sysmon-darwin-sampler` | – | commit `2406274` |
+| committed | `plan-sysmon-resident-contract` | – | commit `2406274` |
+| committed | `plan-sysmon-tray-model` | – | HEAD `820c9c0` |
+| committed | `plan-menubar-remaining-rate` | – | HEAD `820c9c0` |
+| committed | `plan-sysmon-dashboard-panel` | – | HEAD `820c9c0` |
+| committed | `plan-sysmon-tray-host` | – | HEAD `820c9c0` |
+| 1 | `plan-sysmon-resident-app` | – (committed plans only) | new |
+| 2 | `plan-sysmon-gauge-app` | `plan-sysmon-resident-app` (completed and passed its gates) | new |
+| archive | all 11 plan files, this README and `sysmon-cpu-mem-20261227-dispatch.json` move to `impl-plans/completed/` | after the wave-2 (`afterWave2`) Reconcile stage | workflow `plan-archive` node (Step 8) |
 
 Before editing, each active plan reads the current file and keeps the committed names and contracts. It never recreates scaffolding that is already there.
 
 A file has two owners only when one owner runs strictly after the other:
-- `odin/tray_model/project.odin`, `model_more_test.odin`, `design.md`, `tests.md`: first `plan-sysmon-tray-model` (wave 1), then `plan-menubar-remaining-rate` (wave 2).
-- `odin/resident_app/usage.odin`, `system_ids_test.odin`, `check.py`: first committed `plan-sysmon-resident-contract`, then `plan-sysmon-resident-app` (wave 3). Reconcile step 0b also edits `odin/resident_app/check.py` (`TEST_FLAGS` define only), serially in the first post-wave Reconcile stage; see below.
-- `mise.toml`: Reconcile step 0b (serial, first post-wave Reconcile stage) and `plan-sysmon-gauge-app` (wave 3) in whichever order they run. Each reads it fresh and keeps the other's additions; gauge-app adds only `verify:sys-metrics`.
+- `odin/resident_app/usage.odin`, `system_ids_test.odin`, `check.py`: first committed `plan-sysmon-resident-contract`, then `plan-sysmon-resident-app` (wave 1). Reconcile step 0b also edits `odin/resident_app/check.py` (`TEST_FLAGS` define only), serially in the first post-wave Reconcile stage; see below.
+- `mise.toml`: Reconcile step 0b (serial, first post-wave Reconcile stage) and `plan-sysmon-gauge-app` (wave 2) in whichever order they run. Each reads it fresh and keeps the other's additions; gauge-app adds only `verify:sys-metrics`.
 - `tests/settings_gesture.py` and `odin/gauge_app/check.py`: Reconcile step 0b only. No plan edits them.
 
 ## Rules for every plan
@@ -74,12 +73,9 @@ A file has two owners only when one owner runs strictly after the other:
 
     | Wave | Plan | Gate | Sibling |
     |---|---|---|---|
-    | 1 | dashboard-panel | `odin check odin/resident_app` (compiles `odin/tray_model`) | tray-model |
-    | 2 | tray-host | `odin test odin/tray_host` (compiles `odin/tray_model`) | menubar-remaining-rate |
-    | 2 | menubar-remaining-rate | `odin/gauge_app/app` runs (compile `odin/tray_host`) | tray-host |
-    | 3 | resident-app, gauge-app | each other's package tests and `odin check` | each other |
+    | 1, 2 | none (serial session-4 order, D21) | – | – |
 
-    - If every diagnostic points into a same-wave sibling's `writePaths`, record `blocked-by-sibling <planId>` with the log path, do not edit the sibling's files, and rerun after the join.
+    - Session 4 has one plan per wave, so there is no same-wave sibling. gauge-app (wave 2) compiles `odin/resident_app` only after resident-app (wave 1) has passed its gates. A gauge-app gate diagnostic that points only into resident-app's `writePaths` is recorded with its log path and sent back to resident-app for serial repair; gauge-app never edits those files and never records `blocked-by-sibling`.
     - A diagnostic in your own files is yours to fix.
     - A plan is complete only when all its gates pass on the joined tree. A gate still blocked after the join is reported as blocked, never as passed.
 10. **Plan-local dependency closure.** This replaces `deps.py` inside a plan. `<tag>` is a short name:
@@ -102,13 +98,17 @@ mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order tmp/sysmon-cpu-m
 mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-core tmp/sysmon-cpu-mem-20261227/plan-sysmon-core
 mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler
 mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel
+mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host
 mkdir -p tmp/sysmon-cpu-mem-20261227/reconcile
 ```
-Then `test -d` each of the 11 directories and require exit 0. Before each wave, Reconcile may run `mkdir -p` and `test -d` for `G` and `L` of every plan in that wave. This is optional (blocked-wave round 1), because each worker also creates its own `G` and `L` (rule 3).
+Then `test -d` each of the 19 directories and require exit 0. Before each wave, Reconcile may run `mkdir -p` and `test -d` for `G` and `L` of every plan in that wave. This is optional (blocked-wave round 1), because each worker also creates its own `G` and `L` (rule 3).
 
 Record the SHA-256 of the six protected files in `reconcile/protected-before.log` (`shasum -a 256 <six files>`).
 
-**0b. Flag and mode alignment (first serial Reconcile stage that actually executes; at the latest before the wave-3 R2 aggregates and R5).** Timing decision (session-3 blocked-wave round 1, comm-000128, corrected by Step 5 SYS-PLAN-AMD-01): the orchestrator runs no pre-wave Reconcile, and at checkpoint `e3823fd` no 0b edit exists (`grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` prints 16 lines, and `odin/resident_app/check.py` `TEST_FLAGS` has no `ODIN_TEST_THREADS` define). 0b therefore runs once, serially, in the first post-wave Reconcile/integration stage that executes (normally after wave 1). It must run before `verify:check-modes` and `mise run test` in R2/R5 after wave 3. No worker depends on 0b: worker commands pass the AppKit defines and `-o:none` on their own command lines, and the gauge-app and resident-app checks are relative. The site tables below are anchored by task and package path, so line shifts from gauge-app's `mise.toml` edit do not change them. Design §10 "Aggregate gates and native stages" (revisions 6–8) is authoritative. For this step only, Reconcile owns the listed lines of exactly four files: `mise.toml`, `tests/settings_gesture.py`, `odin/gauge_app/check.py` and `odin/resident_app/check.py`. Each edit adds flags and changes nothing else: test names, counts, `grep` assertions and other flags stay the same. Record SHA-256 before and after each file. Line numbers are the HEAD `2406274` positions. Match each row by its package path and task too.
+**0b. Flag and mode alignment (first serial Reconcile stage that actually executes; at the latest before the final wave-2 R2 aggregates and R5).** Session 4: 0b still has not run at HEAD `820c9c0` (16 non-mode lines; no `ODIN_TEST_THREADS` in `TEST_FLAGS`). In the text below, "wave 3" and "after wave 3" mean the final session-4 stage, after wave 2 (`afterWave2`). Timing decision (session-3 blocked-wave round 1, comm-000128, corrected by Step 5 SYS-PLAN-AMD-01): the orchestrator runs no pre-wave Reconcile, and at checkpoint `e3823fd` no 0b edit exists (`grep -nE "odin test" mise.toml | grep -vE -- "-o:|-debug"` prints 16 lines, and `odin/resident_app/check.py` `TEST_FLAGS` has no `ODIN_TEST_THREADS` define). 0b therefore runs once, serially, in the first post-wave Reconcile/integration stage that executes (normally after wave 1). It must run before `verify:check-modes` and `mise run test` in R2/R5 after wave 3. No worker depends on 0b: worker commands pass the AppKit defines and `-o:none` on their own command lines, and the gauge-app and resident-app checks are relative. The site tables below are anchored by task and package path, so line shifts from gauge-app's `mise.toml` edit do not change them. Design §10 "Aggregate gates and native stages" (revisions 6–8) is authoritative. For this step only, Reconcile owns the listed lines of exactly four files: `mise.toml`, `tests/settings_gesture.py`, `odin/gauge_app/check.py` and `odin/resident_app/check.py`. Each edit adds flags and changes nothing else: test names, counts, `grep` assertions and other flags stay the same. Record SHA-256 before and after each file. Line numbers are the HEAD `2406274` positions. Match each row by its package path and task too.
 
 AppKit sites. These get both defines and an unoptimized mode:
 
@@ -149,23 +149,26 @@ Completion check (log `reconcile/check-modes-alignment.log`):
 - The Python sites show the added flags (`grep -n` each).
 - `env -u ODIN_CHECK_RELEASE mise run verify:check-modes` exits 0.
 
-`mise.toml` is edited by whichever of 0b and `plan-sysmon-gauge-app` (wave 3) runs first, and each keeps the other's additions. The completion check above runs after both, so the `run_odin` body line may be shifted from 592. The drivers stay with their existing owners. Step 0b edits are made by the serial Reconcile stage and committed with that stage's integration commit. They are not part of any pre-fanout checkpoint.
+`mise.toml` is edited by whichever of 0b and `plan-sysmon-gauge-app` (wave 2) runs first, and each keeps the other's additions. The completion check above runs after both, so the `run_odin` body line may be shifted from 592. The drivers stay with their existing owners. Step 0b edits are made by the serial Reconcile stage and committed with that stage's integration commit. They are not part of any pre-fanout checkpoint.
 
-**0c. Committed-plan rechecks (in the first serial Reconcile stage that executes, after 0a/0b, and again after wave 3).** No worker depends on 0c. Binaries go to each plan's `G`, and logs to its `L` as `<name>.log`. The exact commands are in `sysmon-cpu-mem-20261227-dispatch.json` `acceptedDependencies[].recheck`:
+**0c. Committed-plan rechecks (in the first serial Reconcile stage that executes, after 0a/0b, and again in the final wave-2 stage).** No worker depends on 0c. Binaries go to each plan's `G`, and logs to its `L` as `<name>.log`. The exact commands are in `sysmon-cpu-mem-20261227-dispatch.json` `acceptedDependencies[].recheck` (nine entries):
 - policy-guard: policy 22/22, `odin check odin/resident_app/policy`, path-scoped safety.
 - panel-order: the `dashboard_scene` 21, state 62 and `gauge_app/app` 146+ suites (both AppKit defines), `odin check odin/resident_app`, Lean and Quint checks, with ITF under `G/itf`.
 - core and darwin: `odin check` and `odin test` of `odin/sys_metrics` (4/4) and `odin/sys_metrics/darwin` (2/2).
 - resident-contract: the focused `resident_app` run of `resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract` with both AppKit defines, which must report `Finished 2 tests`.
+- tray-model: `odin check` and `odin test odin/tray_model` (94/94).
+- menubar-remaining-rate: `odin test odin/tray_model`, `odin/tray_model/replay` and `odin/gauge_app/app` (both AppKit defines; 146+ plus gauge-app's new tests after wave 2).
+- dashboard-panel: `odin check` and `odin test odin/dashboard_scene` (73/73) and `odin test odin/dashboard_scene/state` (baseline count).
+- tray-host: `odin check` and `odin test odin/tray_host` (16/16 host) and `odin test odin/tray_host/portable` (14/14).
 
-A failure after wave 3 is attributed to the plan whose diff caused it.
+A failure in the final stage is attributed to the plan whose diff caused it.
 
 **R1. After each wave joins.** Rerun every gate a plan recorded as `blocked-by-sibling`.
 
 **R2. Aggregates.** Each runs as `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run <task> > tmp/sysmon-cpu-mem-20261227/reconcile/<task>-w<N>.log 2>&1`:
-- after wave 1: `build:port-raven`, `verify:tray-model`, `verify:dashboard-panels`;
-- after wave 2: `verify:tray-model`, `verify:tray-host`, `verify:dashboard-panels`;
-- after wave 3: `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-panels`, `verify:sys-metrics` (added by gauge-app), `verify:safety`, `verify:check-modes`, then the full suite (R5).
-- Precondition for the wave-3 list: step 0b has run and `reconcile/check-modes-alignment.log` shows every completion check passing. If 0b has not run yet, run it now, before `verify:gauge-app`.
+- after wave 1 (resident-app; `afterWave1`): no Raven-home writer. Check the worker's recorded exit statuses for commands 0–7 and the protected SHA-256 values before gauge-app is dispatched.
+- after wave 2 (gauge-app; `afterWave2`, the final stage), in order: `build:port-raven` (if not yet built), `verify:gauge-app`, `verify:resident-app`, `verify:dashboard-panels`, `verify:sys-metrics` (added by gauge-app), `verify:safety`, `verify:check-modes`; then R3 `deps.py` tags `resident_app` and `gauge_app`; then 0c again (all nine rechecks); then R4; then the full suite (R5); then R6.
+- Precondition for the wave-2 list: step 0b has run and `reconcile/check-modes-alignment.log` shows every completion check passing. If 0b has not run yet, run it now, before `verify:gauge-app`.
 
 **R3. Production dependency gates (design §10, SYS-DES-12).** Run after `mise run build:port-raven`. Each line is a full command: no shell variable, function, eval or shell-option change. Output goes to `reconcile/deps-<tag>.log`, and each must exit 0:
 ```
@@ -181,17 +184,13 @@ A failure after wave 3 is attributed to the plan whose diff caused it.
 .raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/tray_host --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics
 # tag dashboard_scene; after wave 1
 .raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/dashboard_scene --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics/darwin
-# tag resident_app; after wave 3
+# tag resident_app; final stage after wave 2
 .raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/resident_app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid odin/sys_metrics/darwin
-# tag gauge_app; after wave 3
+# tag gauge_app; final stage after wave 2
 .raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/gauge_app/app --collection gekko=vendor/gekko --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --require odin/sys_metrics/darwin
 ```
 
-**R4. Design-check replay.** Run the design §12 script with `out=.raven/design-check`:
-- after wave 1, with the §12.3 `seg-*` lines appended;
-- after wave 2, with the §12.1 `rem-*`, §12.2 `cov-*` and §12.3 `seg-*` lines appended.
-
-It must exit 0, and every `sysmon-status.txt` line must read `exit=0`. The test logs must show 10 (§12), 6 (`rem`), 5 (`cov`) and 3 (`seg`) passing tests. Copy `sysmon-status.txt` into `reconcile/design-check-w<N>.log`.
+**R4. Design-check replay (final wave-2 stage).** Run the design §12 script with `out=.raven/design-check`, with the §12.1 `rem-*`, §12.2 `cov-*`, §12.3 `seg-*` and §20.1 `turn-*` lines appended. It must exit 0, and every `sysmon-status.txt` line must read `exit=0`. The test logs must show 10 (§12), 6 (`rem`), 5 (`cov`), 3 (`seg`) and 5 (`turn`) passing tests, and `sysmon-turn-run.log` must report no `turnSafe` violation at seed `0x5354`, 500 samples, 30 steps. Copy `sysmon-status.txt` into `reconcile/design-check-w2.log`.
 
 **Native stages and classification.** These stages need a WindowServer session. They are kept unchanged and run only inside their aggregate:
 - `verify:dashboard-surface`, which runs `resident_app.dashboard_surface_live` through the protected `surface_live.py`;
@@ -202,7 +201,7 @@ It must exit 0, and every `sysmon-status.txt` line must read `exit=0`. The test 
 
 A failure is `native-blocked` only when the first failing command is one of these stages and the log shows the WindowServer or AppKit session is unavailable. `native-blocked` is never a pass. Any other failure goes back to the plan whose diff caused it for serial repair, before the next wave.
 
-**R5. Full suite and recovery (after wave 3).**
+**R5. Full suite and recovery (final wave-2 stage).**
 1. Run `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run test > tmp/sysmon-cpu-mem-20261227/reconcile/test.log 2>&1` and record its exit status. The log and status are never overwritten.
 2. On a non-zero exit, find the first failing task. `[tasks.test].depends` (`build:port-raven`, `verify:gauge-app`, `verify:usage-sources`, `verify:usage-snapshot`, `verify:resident-app`, `verify:ui-boundary`, `build:cli`, `verify:usage-scalar`, `test:usage-boundaries`, `verify:check-modes`) runs before any `run` entry.
 3. **Failure in `depends`:** run every dependency individually, in order, as `env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run <dep> > tmp/sysmon-cpu-mem-20261227/reconcile/test-dep-<dep>.log 2>&1`. Then run every `[tasks.test].run` entry individually from the first, each to `reconcile/test-run-<NN>.log`.
@@ -223,4 +222,5 @@ A failure is `native-blocked` only when the first failing command is one of thes
 - 2026-12-27, session 3 (design revisions 5–8, comm-000112): the revision-5 topology, the `G`/`L` output roots, the `resident_app` focused-name policy, explicit `deps.py --forbid-tests-under odin` gates with `#+test` tag owners, Reconcile steps 0a/0b/0c, mode alignment for every `odin test` reached by a required Reconcile gate, native-stage classification and full-suite recovery.
 - 2026-12-27, session 3, plan-contract-validate round 1 (comm-000116): `writePaths[]` escaped the working directory in all six active plans. `G` was removed from every plan's `writePaths` and `artifactRoots`, including the five archive-only entries, and is now declared as `externalGeneratedRoot`. `L` is each plan's only artifact root (rule 3). Commands, `-out:` targets and the `G`/`L` split are unchanged.
 - 2026-12-27, session 3, blocked-wave-scope-or-contract round 1 (implementation-wave-outcome comm-000128, checkpoint `e3823fd`): wave 1 stopped because `test -d G` failed for plan-sysmon-tray-model and plan-sysmon-dashboard-panel. The orchestrator ran no pre-wave Reconcile, so neither `G` existed. Decision: each worker creates its own `G` with `mkdir -p` before `test -d` (rule 3), with the declared fallback `G' = L/bin` if that `mkdir` fails. The Reconcile pre-wave preparation is optional. No path, ownership or design change.
+- 2026-12-27, session 4 (design revisions 9–11, comm-000173): the nine committed plans are archive-only (`acceptedDependencies`, nine rechecks in 0c). Topology is serial: `plan-sysmon-resident-app` wave 1, `plan-sysmon-gauge-app` wave 2 with `dependsOn: [plan-sysmon-resident-app]` (D21). Rule 9's sibling rows are retired. 0a adds the four session-3 plans' roots. R2/R4/R5 become one final `afterWave2` stage with the `turn-*` replay. The Step 8 archive follows `afterWave2`. Both plans carry a session-4 amendment (S4-02/03 cadence and partial errors; S4-04 `do_correct` visibility). Planned outputs, ownership and the protected-file rules are unchanged.
 - 2026-12-27, same round-1 decision, corrected per Step 5 SYS-PLAN-AMD-01 (comm-000130): with no pre-wave Reconcile, step 0b never ran (no 0b edit at `e3823fd`). 0b now runs in the first serial Reconcile stage that executes, at the latest before the wave-3 R2/R5 gates, and its completion log is a precondition for wave-3 R2. gauge-app command 9 is relative (the non-mode line count is unchanged by its edit). resident-app keeps the `TEST_FLAGS` define if present and never adds it. Site tables, ownership, DAG and planIds are unchanged.

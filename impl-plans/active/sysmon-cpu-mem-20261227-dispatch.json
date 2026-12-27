@@ -1,19 +1,19 @@
 {
   "taskId": "sysmon-cpu-mem-20261227",
-  "session": "opus-terra-design-and-implement-review-loop-session-3",
+  "session": "opus-terra-design-and-implement-review-loop-session-4",
   "workflowMode": "issue-resolution",
   "implementationBranch": "main",
   "baseBranch": "main",
   "remote": "origin",
   "gitPush": false,
-  "originalHead": "24062741f320a46424c505ccb34f5a3ab724029a",
+  "originalHead": "820c9c04354f84fa4b51d46212733e6964de74b1",
   "evidenceRoot": "tmp/sysmon-cpu-mem-20261227",
   "designDocPaths": [
     "design-docs/specs/design-system-monitor.md",
     "design-docs/user-qa/system-monitor-defaults.md",
     "impl-plans/active/README-sysmon.md"
   ],
-  "designRevision": "8 (accepted by Step 3 comm-000112)",
+  "designRevision": "11 (accepted by Step 3 comm-000173)",
   "outputRoots": {
     "generated": ".raven/sysmon-cpu-mem-20261227/<planId>",
     "logs": "tmp/sysmon-cpu-mem-20261227/<planId>",
@@ -22,59 +22,58 @@
     "generatedRootFallback": "tmp/sysmon-cpu-mem-20261227/<planId>/bin. Used only if mkdir -p G exits nonzero. The worker substitutes it for G in every -out:, deps-* and fixture path of its plan, records 'generated-root-fallback: <exit status>' in its progress log, and continues. It lies inside the plan's declared artifact root L. Reconcile reruns that plan's gates with the real G.",
     "resolveCommand": "python3 -B -c 'import os,sys; print(os.path.realpath(sys.argv[1]))' \".raven/sysmon-cpu-mem-20261227/<planId>\"",
     "resolvedRavenAtAuthoring": "/Users/taco/.builds/raven/ai-usage-gauge-dc18e8fd4da8c987",
-    "note": "Binaries, closure exports, ITF traces and generated fixtures go only to the generated root (external, through the .raven symlink; declared as externalGeneratedRoot, never in writePaths/artifactRoots); logs go only to the log root (the only artifactRoot). Reconcile step 0a creates the archive-only roots, and the per-wave preparation creates the active plans' roots. No target/ directory exists or is used."
+    "note": "Binaries, closure exports, ITF traces and generated fixtures go only to the generated root (external, through the .raven symlink; declared as externalGeneratedRoot, never in writePaths/artifactRoots); logs go only to the log root (the only artifactRoot). Reconcile step 0a creates the archive-only roots; each worker creates its own roots. No target/ directory exists or is used."
   },
   "reviewContext": {
-    "issueReference": "workflowInput of opus-terra-design-and-implement-review-loop-session-3: 'Finish remaining sysmon plans (tray-model, dashboard-panel, tray-host, resident-app, gauge-app) and menu bar remaining-rate fix'. No GitHub issue was supplied; gitPush=false.",
-    "userProblem": "Finish the realtime CPU and memory monitor (menu bar strip, popover rows, dashboard System panel, Settings toggles), and make the AI-usage menu bar icon percentage show the REMAINING rate for every chart, including observed index 4 / chart 5 (Gemini 5h).",
+    "issueReference": "workflowInput of opus-terra-design-and-implement-review-loop-session-4: 'Complete final 2 sysmon plans (plan-sysmon-resident-app and plan-sysmon-gauge-app) and archive all completed sysmon plans'. No GitHub issue was supplied; gitPush=false.",
+    "userProblem": "Finish the realtime CPU and memory monitor by wiring resident_app (Settings CPU/Memory rows, guarded tray correction, dashboard set_system push, collapse persistence) and gauge_app/app (Darwin sampler on a 1 s demand-gated cadence, system-monitor-v1 preference, toggle routing, verify:sys-metrics), then archive all 11 sysmon plans plus README-sysmon.md and this file, and commit locally.",
     "requiredOutcomes": [
-      "tray_model: system strip items (procedural CPU/Memory masks, system_key, StripKey.system), STRIP_MAX_W 3890, Lean 3890, consumer forbid odin/sys_metrics, and model_more_test 3682 legacy + 3890 case (design §8.2).",
-      "dashboard_scene: per-core bars, the memory breakdown under the §9.2.1 bounded partition with one shared edge helper, hover hit-testing and tooltips, and #+test tags on three test files (design §9, §10).",
-      "tray_model strip shows remaining for every chart 1-11 (chart 5 Gemini 5h included) from chart_remaining; Budget shows 1 - budget_fraction; the observed set is {0,1,2,3,4,5,7,8} with credits {6,9,10}; gemini_5h_strip_shows_remaining (design §8.4, §8.4.1).",
-      "tray_host: MAX_ROWS 67, STRIP_MAX_W 1945, published system_cpu/system_mem, Lean bounds (design §8.2).",
-      "resident_app: System_Scope, guarded sync_system, the scene push, collapse persistence, Settings CPU/Memory rows and IDs, #+test on system_ids_test.odin, and a focused AppKit-flagged test run (design §7, §8.3, §9.4, §10).",
-      "gauge_app/app: sampler ownership, the system_turn cadence, system-monitor-v1, apply_system routing, the idle bound, and the verify:sys-metrics task (design §5, §6, §7).",
-      "Reconcile: steps 0a/0b/0c, aggregates per wave, eight deps.py --forbid-tests-under odin gates, the design-check replay, verify:safety, verify:check-modes, mise run test with full-suite recovery, and unchanged protected hashes. Then all 11 plans plus this README and dispatch JSON are archived."
+      "resident_app (wave 1): System_Scope, system_tray_of, system_take_input, system_panel_wanted, guarded sync_system (do_correct raised to @(private = \"package\")), scene push, collapse persistence, Settings CPU/Memory rows and geometry, #+test on system_ids_test.odin, focused AppKit-flagged run 'Finished 27 tests' (design §7, §8.3, §9.4, §10, §20.1).",
+      "gauge_app/app (wave 2, after resident-app): sampler ownership, system_turn recording demand_prev on every path, partial sampler errors keep Raw per-source flags, system-monitor-v1, apply_system routing, the idle bound, and the verify:sys-metrics task (design §5, §6, §7, §20.1).",
+      "Final Reconcile (afterWave2): step 0b precondition, aggregates, deps.py resident_app/gauge_app, all nine acceptedDependencies rechecks, the design-check replay (§12 + rem/cov/seg/turn), mise run test with full-suite recovery, unchanged protected hashes. Then Step 8 archives the 11 plans, README-sysmon.md and this file."
     ],
     "nonGoals": [
       "Per-process lists, network, disk, GPU, temperature, non-darwin samplers, persisted history.",
       "Any vendor/gekko or vendor/raven change.",
       "Edits to the six preserved chromeless-window files.",
-      "Re-dispatching or reimplementing the five committed plans.",
+      "Re-dispatching or reimplementing the nine committed plans listed in acceptedDependencies.",
+      "Editing odin/gauge_app/app/prefs.odin (settings-v1); system-monitor-v1 lives in odin/gauge_app/app/system.odin (D4, D22).",
       "New Lean or Quint repository proofs for thin UI or FFI wrappers."
     ],
     "constraints": [
       "Protected, never modified or staged: odin/dashboard_surface/design.md, odin/dashboard_surface/tests.md, odin/resident_app/dashboard.odin, odin/resident_app/dashboard_surface_live_test.odin, odin/resident_app/dashboard_test_hooks.odin, scripts/migration/surface_live.py. tmp/ is never staged.",
       "Every odin test uses -o:none (never -o:speed) and an -out: under the plan's generated root; ODIN_CHECK_RELEASE and GAUGE_G2 stay unset; modes come from scripts/check_modes.py.",
       "Every odin test odin/gauge_app/app passes -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1. Every odin test odin/resident_app also passes a literal focused -define:ODIN_TEST_NAMES list, never dashboard_surface_live, and never SURFACE_* or GAUGE_*_FIXTURE.",
-      "Prefer odin check over odin build. odin build is only for rule-10 obj closures, oracle/replay binaries named in plans, and shipped binaries.",
+      "Prefer odin check over odin build. odin build is only for rule-10 obj closures and shipped binaries.",
       "Workers never run build:port-raven, .raven/raven, deps.py, mise run verify:*, package check.py drivers or tests/test_resident_mirror.py; Reconcile runs them serially.",
       "Workers record SHA-256 before and after each edit, edit only their writePaths and progress log, and never run git commit/stash/checkout/reset/worktree/branch.",
-      "Sibling failures that point only into a same-wave sibling are recorded as blocked-by-sibling and rerun after the join (README rule 9).",
+      "Session 4 is serial: plan-sysmon-gauge-app (wave 2) starts only after plan-sysmon-resident-app (wave 1) has passed its gates. A resident_app diagnostic seen by gauge-app goes back to resident-app for serial repair; there is no same-wave sibling and no blocked-by-sibling record.",
       "All commands run in the foreground; no detached processes."
     ],
     "designDecisionsAndRationale": [
       {"decision": "D1-D10 unchanged (main-thread sampling, tray input, read-only correction guard, separate pref record, 5-panel order, quads only, VM rev-1 prefix, IDs below USAGE_BACK, monotonic history, deadline-preserving cadence).", "rationale": "Accepted in revision 3 (comm-000008)."},
       {"decision": "D11-D13: chart_remaining is the single remaining source; dedicated plan-menubar-remaining-rate; SYSTEM_LABEL_MAX 128 and AppKit defines.", "rationale": "Accepted in revision 4 (comm-000063)."},
-      {"decision": "D14-D16: per-chart rule including chart 5; resident focused-name policy; session-3 waves (tray-model + dashboard-panel; remaining-rate + tray-host; resident-app + gauge-app), then archive all 11.", "rationale": "Revision 5; the five committed plans are archive-only."},
+      {"decision": "D14-D16: per-chart rule including chart 5; resident focused-name policy; archive all 11 plans.", "rationale": "Revision 5."},
       {"decision": "D17-D18: split G/L output roots; explicit deps.py --forbid-tests-under odin gates with #+test tag owners.", "rationale": "SYS-DES-12/13 (revisions 6-7)."},
-      {"decision": "D19: Reconcile step 0b aligns AppKit defines and the unoptimized mode on every odin test reached by a required Reconcile gate (AppKit table plus mode-only lines mise.toml:64,137,138,266,267,426,446,483 and odin/gauge_app/check.py:687,701), then runs full-suite recovery across depends and run.", "rationale": "SYS-DES-11 (revisions 6-8)."},
+      {"decision": "D19: Reconcile step 0b aligns AppKit defines and the unoptimized mode on every odin test reached by a required Reconcile gate, then runs full-suite recovery across depends and run.", "rationale": "SYS-DES-11 (revisions 6-8)."},
       {"decision": "D20: memory bar prefix-clamped partition with one shared edge helper.", "rationale": "SYS-DES-14 (revision 6)."},
-      {"decision": "Amendment 2026-12-27 round 1: blocked-wave-scope-or-contract (comm-000128, checkpoint e3823fd). Each worker runs mkdir -p for its own L and G before test -d G, with the declared fallback G' = L/bin. The pre-wave Reconcile mkdir is now optional. Steps 0a/0b/0c run in the first serial post-wave Reconcile stage, and 0b plus check-modes-alignment.log is a precondition for afterWave3. gauge-app mode audit command 9 is relative (N0). resident-app and gauge-app keep step-0b additions in odin/resident_app/check.py and mise.toml without depending on them. No change to writePaths, artifactRoots, dependsOn, plan IDs or design.", "rationale": "Blocked plans: plan-sysmon-tray-model and plan-sysmon-dashboard-panel. Both stopped at a missing .raven/sysmon-cpu-mem-20261227/<planId> because test -d exited 1, with no source edits. Resolved gaps: the generated-root prerequisite (workers now create G themselves), Step 5 SYS-PLAN-AMD-01 (comm-000130, 0b timing), and the earlier plan-contract-validate round (comm-000116: G is externalGeneratedRoot only). Reviewed and accepted by Step 5 comm-000132."}
+      {"decision": "Amendment 2026-12-27 round 1 (blocked-wave-scope-or-contract, comm-000128): each worker creates its own L and G (fallback G' = L/bin); steps 0a/0b/0c run in the first serial post-wave Reconcile stage; gauge-app mode audit command 9 is relative.", "rationale": "Accepted by Step 5 comm-000132; unchanged in session 4."},
+      {"decision": "Session 4 (design revisions 9-11, accepted comm-000173): D21 serial order resident-app (wave 1) then gauge-app (wave 2, dependsOn plan-sysmon-resident-app); D22 13-file archive after the afterWave2 Reconcile; §5 demand_prev recorded on every turn path and partial Sample_Error keeps Raw per-source flags; §8.3 do_correct package visibility; turn-level design check system_turn.qnt (turnSafe) + SystemTurn.lean; the four session-3 plans move to acceptedDependencies.", "rationale": "odin/gauge_app/app/main.odin:22 imports resident_app. Step 3 findings SYS-DES-S4-01..S4-05 resolved; reviewer runs: turn typecheck 0, test 5 passed, run seed 0x5354 no violation, lean 0; §12 safe replay passed (comm-000169)."}
     ],
     "intentionalTradeoffs": [
       "The first frame after demand resumes shows CPU absent (baseline) while memory is present (D10).",
       "Enabled popover rows republish on visible label changes even while closed (user-QA Q2).",
       "Memory used is Activity Monitor style (Q3).",
       "Default mask 0b001001 samples once per second while running (Q1).",
-      "The generated root G (.raven/...) is not in any writePaths/artifactRoots: .raven is a symlink that resolves outside the working directory, so plan-contract-validate round 1 (comm-000116) rejected it. G is declared per plan as externalGeneratedRoot (an authorized external output location under AGENTS.md and README rule 3, not repository write ownership); the log root L (tmp/...) is each plan's only artifactRoot. The resolved G is computed by outputRoots.resolveCommand and recorded in Reconcile logs."
+      "The generated root G (.raven/...) is not in any writePaths/artifactRoots: .raven is a symlink that resolves outside the working directory (comm-000116). G is declared per plan as externalGeneratedRoot; the log root L (tmp/...) is each plan's only artifactRoot.",
+      "Serial session-4 waves cost one extra wave of latency but keep gauge-app from compiling a resident_app that is still being edited (D21)."
     ],
     "supportedEdgeCases": [
       "Rising demand edge: cpu_reset runs once and the next sample is a baseline with CPU absent for one frame while memory is present; next_due_ns is never moved earlier (design §3, §5, D10).",
+      "Consecutive due turns with no turn in between: CPU absent, present, present (demand_prev recorded on every path; design §5 revision 10).",
+      "Partial sampler errors: a swap-only error keeps CPU and memory; a CPU-only error keeps memory and swap; .Clock/.Not_Initialized give a gap point (design §5 revision 10).",
       "Quick off/on toggle and elapsed resume both yield a resume baseline, never an average across the off period (§10, §12).",
-      "Memory bar: prefix-clamped used segments, Cached bounded by available, Free as remainder; zero-width segments are neither painted nor hoverable; edge pixels select the right-hand painted segment (§9.2.1, fixtures a-c).",
-      "Remaining-rate strip for every chart 1-11 including chart 5 Gemini 5h (observed index 4); usedPercent-only inputs derive remaining = 100 - used; Budget shows 1 - budget_fraction (§8.4, §8.4.1).",
-      "Strip width bounds: legacy 3682 and new STRIP_MAX_W 3890 in tray_model; portable STRIP_MAX_W 1945 and MAX_ROWS 67 in tray_host (§8.2).",
+      "Settings Memory row hidden at 300x320: zero bounds, not painted, not hit, skipped by Tab (§7).",
       "Enabled popover rows republish on visible label changes even while the popover is closed (user-QA Q2)."
     ],
     "outOfScopeEdgeCases": [
@@ -87,12 +86,12 @@
       "design-docs/specs/design-system-monitor.md",
       "design-docs/user-qa/system-monitor-defaults.md",
       "impl-plans/active/README-sysmon.md",
+      "impl-plans/active/plan-sysmon-resident-app.md",
+      "impl-plans/active/plan-sysmon-gauge-app.md",
       "impl-plans/active/plan-sysmon-tray-model.md",
       "impl-plans/active/plan-sysmon-dashboard-panel.md",
       "impl-plans/active/plan-menubar-remaining-rate.md",
       "impl-plans/active/plan-sysmon-tray-host.md",
-      "impl-plans/active/plan-sysmon-resident-app.md",
-      "impl-plans/active/plan-sysmon-gauge-app.md",
       "impl-plans/active/plan-sysmon-policy-guard.md",
       "impl-plans/active/plan-sysmon-panel-order.md",
       "impl-plans/active/plan-sysmon-core.md",
@@ -107,7 +106,7 @@
       "planPath": "impl-plans/active/plan-sysmon-policy-guard.md",
       "commit": "350bb5076953a07b833a427852ebd248c78ad5ed",
       "provides": "Resident policy system guard (odin/resident_app/policy transition and system_guard_test, 22 cases).",
-      "disposition": "archive-only; Reconcile step 0c before wave 1 and after wave 3; archived at Step 8",
+      "disposition": "archive-only; Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard",
       "recheck": [
@@ -122,7 +121,7 @@
       "planPath": "impl-plans/active/plan-sysmon-panel-order.md",
       "commit": "350bb5076953a07b833a427852ebd248c78ad5ed",
       "provides": "5-panel dashboard order support (odin/dashboard_scene/panel_order and gauge_app/app order wiring).",
-      "disposition": "archive-only; Reconcile step 0c before wave 1 and after wave 3; archived at Step 8",
+      "disposition": "archive-only; Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order",
       "recheck": [
@@ -137,14 +136,14 @@
         "quint test odin/dashboard_scene/panel_order/surface.qnt --backend rust --match 'surfaceTest$'",
         "quint test odin/dashboard_scene/panel_order/order.qnt --backend rust --match 'Test$' --out-itf '.raven/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/itf/{test}.itf.json'"
       ],
-      "expect": "exit 0 each; dashboard_scene 21+ tests, gauge_app/app 146+ tests in tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test.log"
+      "expect": "exit 0 each; dashboard_scene 21+ tests, gauge_app/app 146+ tests (plus gauge-app's new tests after wave 2) in tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order/gauge_app_order_test.log"
     },
     {
       "planId": "plan-sysmon-core",
       "planPath": "impl-plans/active/plan-sysmon-core.md",
       "commit": "24062741f320a46424c505ccb34f5a3ab724029a",
       "provides": "odin/sys_metrics core: CPU delta state with cpu_reset baseline and memory snapshot types.",
-      "disposition": "archive-only; Reconcile step 0c before wave 1 and after wave 3; deps.py gate sys_metrics after wave 1; archived at Step 8",
+      "disposition": "archive-only; Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-core"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-core",
       "recheck": [
@@ -158,7 +157,7 @@
       "planPath": "impl-plans/active/plan-sysmon-darwin-sampler.md",
       "commit": "24062741f320a46424c505ccb34f5a3ab724029a",
       "provides": "odin/sys_metrics/darwin thin FFI sampler for per-core CPU ticks and VM memory statistics.",
-      "disposition": "archive-only; Reconcile step 0c before wave 1 and after wave 3; deps.py gate darwin after wave 1; archived at Step 8",
+      "disposition": "archive-only; Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler",
       "recheck": [
@@ -172,7 +171,7 @@
       "planPath": "impl-plans/active/plan-sysmon-resident-contract.md",
       "commit": "24062741f320a46424c505ccb34f5a3ab724029a",
       "provides": "odin/resident_app system IDs and legacy usage bounds contract (types.odin, usage.odin, check.py, system_ids_test.odin).",
-      "disposition": "archive-only; Reconcile step 0c before wave 1 and after wave 3; archived at Step 8",
+      "disposition": "archive-only; Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract",
       "recheck": [
@@ -181,236 +180,77 @@
         "odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap"
       ],
       "expect": "exit 0 each; resident_contract_test.log contains 'Finished 2 tests'"
-    }
-  ],
-  "waves": [
-    {"wave": 1, "plans": ["plan-sysmon-tray-model", "plan-sysmon-dashboard-panel"]},
-    {"wave": 2, "plans": ["plan-menubar-remaining-rate", "plan-sysmon-tray-host"]},
-    {"wave": 3, "plans": ["plan-sysmon-resident-app", "plan-sysmon-gauge-app"]}
-  ],
-  "plans": [
+    },
     {
       "planId": "plan-sysmon-tray-model",
       "planPath": "impl-plans/active/plan-sysmon-tray-model.md",
-      "wave": 1,
-      "dependsOn": [],
-      "writePaths": [
-        "odin/tray_model/types.odin",
-        "odin/tray_model/model.odin",
-        "odin/tray_model/project.odin",
-        "odin/tray_model/pixels.odin",
-        "odin/tray_model/system.odin",
-        "odin/tray_model/system_test.odin",
-        "odin/tray_model/model_more_test.odin",
-        "odin/tray_model/proofs/TrayModel.lean",
-        "odin/tray_model/check.py",
-        "odin/tray_model/design.md",
-        "odin/tray_model/tests.md",
-        "impl-plans/progress/plan-sysmon-tray-model.md",
-        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model"
-      ],
-      "sharedPaths": [],
+      "commit": "820c9c04354f84fa4b51d46212733e6964de74b1",
+      "provides": "tray_model system strip items, STRIP_MAX_W 3890, System_Input rows (design §8.1-§8.2).",
+      "disposition": "archive-only (committed in session 3); Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model",
-      "acceptanceCriteria": [
-        "STRIP_MAX_W :: 3890, StripKey.system, system_key and the procedural sys_art masks exist; the committed System_Input/system_input_valid/add_system_rows names are unchanged; tray_model does not import sys_metrics.",
-        "A zero System_Input leaves pinned hashes, oracle vectors and replay identical; model_more_test keeps w == 3682 for 12 charts and adds 12 + 2 system items == STRIP_MAX_W == 3890; worst-case labels are 73 and 44 bytes.",
-        "TrayModel.lean contains 3890 with no sorry/admit/axiom; check.py consumer deps-py forbids odin/sys_metrics.",
-        "project.odin <= 994 lines; the handoff SHA-256 of project.odin, model_more_test.odin, design.md, tests.md, pixels.odin and TrayModel.lean is in the progress log.",
-        "Reconcile after wave 1: verify:tray-model and the deps.py gates tray_model and tray_consumer pass."
-      ],
-      "verification": [
-        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model",
-        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model",
+      "recheck": [
         "odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap",
-        "odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/tray_model_test",
-        "lean odin/tray_model/proofs/TrayModel.lean",
-        "! grep -nE \"\\bsorry\\b|\\badmit\\b|^axiom\" odin/tray_model/proofs/TrayModel.lean",
-        "python3 -B -c \"import ast, sys; ast.parse(open(sys.argv[1]).read())\" odin/tray_model/check.py",
-        "grep -n '\"--forbid\", \"odin/sys_metrics\"' odin/tray_model/check.py",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/deps-consumer",
-        "odin build odin/tray_model/consumer -build-mode:obj -no-entry-point -o:none -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/deps-consumer/entry.o -export-dependencies:json -export-dependencies-file:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/deps-consumer/files.json",
-        "<closureChecker> .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/deps-consumer/files.json -odin/sys_metrics -vendor/gekko -vendor/raven",
-        "python3 -B .agents/odin-safety/check.py odin/tray_model/types.odin odin/tray_model/model.odin odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin odin/tray_model/system_test.odin odin/tray_model/model_more_test.odin",
-        "wc -l odin/tray_model/project.odin odin/tray_model/pixels.odin odin/tray_model/system.odin",
-        "grep -n \"STRIP_MAX_W :: 3890\" odin/tray_model/pixels.odin",
-        "shasum -a 256 odin/tray_model/project.odin odin/tray_model/model_more_test.odin odin/tray_model/design.md odin/tray_model/tests.md odin/tray_model/pixels.odin odin/tray_model/proofs/TrayModel.lean"
-      ]
-    },
-    {
-      "planId": "plan-sysmon-dashboard-panel",
-      "planPath": "impl-plans/active/plan-sysmon-dashboard-panel.md",
-      "wave": 1,
-      "dependsOn": [],
-      "writePaths": [
-        "odin/dashboard_scene/system_panel.odin",
-        "odin/dashboard_scene/system_panel_test.odin",
-        "odin/dashboard_scene/scene.odin",
-        "odin/dashboard_scene/scene_input.odin",
-        "odin/dashboard_scene/build.odin",
-        "odin/dashboard_scene/scene_test.odin",
-        "odin/dashboard_scene/state/state_test.odin",
-        "odin/dashboard_scene/state/compact_test.odin",
-        "odin/dashboard_scene/design.md",
-        "odin/dashboard_scene/tests.md",
-        "impl-plans/progress/plan-sysmon-dashboard-panel.md",
-        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel"
+        "odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/tray_model_test"
       ],
-      "sharedPaths": [],
-      "sharedPathNotes": [
-        {"path": "odin/dashboard_scene/scene_test.odin", "intendedEdit": "Add only a #+test first line (design §10, SYS-DES-12)."},
-        {"path": "odin/dashboard_scene/state/state_test.odin", "intendedEdit": "Add only a #+test first line; the state test count stays at its baseline."},
-        {"path": "odin/dashboard_scene/state/compact_test.odin", "intendedEdit": "Add only a #+test first line."}
-      ],
-      "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel"],
-      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
-      "acceptanceCriteria": [
-        "Per-core bars, the memory bar via mem_segment_edges (prefix-clamped used segments, Cached' = min(cached, A), Free' = A - Cached', half-open edges in u128, shared by draw and hit), legend raw values, hover hit-testing and compose_system_tooltip exist; the committed set_system/system_toggle_count/collapse routing are unchanged.",
-        "Fixtures (a) 8.1/2.0/1.1/4.3/16.5, (b) Cached' 2 Free' 0 with zero-width Free not hoverable, (c) 20/10/2/0/0 pass, with painted quads inside the bar and edge pixels selecting the right-hand segment.",
-        "scene_test.odin, state/state_test.odin and state/compact_test.odin start with #+test; the state count equals its baseline and the scene count equals baseline + new tests.",
-        "No reducer, dst.State or Toolbar change; toolbar.odin and state production files have no diff; the dashboard.odin SHA-256 is unchanged.",
-        "Reconcile after wave 1: verify:dashboard-panels, the deps.py gate dashboard_scene and the seg-* design check pass."
-      ],
-      "verification": [
-        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
-        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
-        "shasum -a 256 odin/resident_app/dashboard.odin",
-        "odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_baseline",
-        "odin test odin/dashboard_scene/state -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_state_baseline",
-        "odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_test",
-        "odin test odin/dashboard_scene/state -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_state_test",
-        "odin check odin/resident_app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/deps-scene",
-        "odin build odin/dashboard_scene -build-mode:obj -no-entry-point -o:none -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/deps-scene/entry.o -export-dependencies:json -export-dependencies-file:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/deps-scene/files.json",
-        "<closureChecker> .raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/deps-scene/files.json -odin/sys_metrics/darwin",
-        "python3 -B .agents/odin-safety/check.py odin/dashboard_scene/system_panel.odin odin/dashboard_scene/system_panel_test.odin odin/dashboard_scene/scene.odin odin/dashboard_scene/scene_input.odin odin/dashboard_scene/build.odin",
-        "wc -l odin/dashboard_scene/scene.odin odin/dashboard_scene/system_panel.odin odin/dashboard_scene/build.odin odin/dashboard_scene/scene_input.odin",
-        "git diff --stat -- odin/dashboard_scene/toolbar.odin odin/dashboard_scene/state/reducer.odin odin/dashboard_scene/state/layout.odin odin/dashboard_scene/state/geometry.odin odin/dashboard_scene/state/compact.odin",
-        "head -1 odin/dashboard_scene/scene_test.odin odin/dashboard_scene/state/state_test.odin odin/dashboard_scene/state/compact_test.odin",
-        "grep -c \"mem_segment_edges\" odin/dashboard_scene/system_panel.odin",
-        "shasum -a 256 odin/resident_app/dashboard.odin"
-      ]
+      "expect": "exit 0 each; tray_model 94/94 as recorded at HEAD 820c9c0; logs tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model/<step>.log"
     },
     {
       "planId": "plan-menubar-remaining-rate",
       "planPath": "impl-plans/active/plan-menubar-remaining-rate.md",
-      "wave": 2,
-      "dependsOn": ["plan-sysmon-tray-model"],
-      "writePaths": [
-        "odin/tray_model/remaining.odin",
-        "odin/tray_model/remaining_test.odin",
-        "odin/tray_model/project.odin",
-        "odin/tray_model/model_edge_test.odin",
-        "odin/tray_model/model_more_test.odin",
-        "odin/tray_model/model_test.odin",
-        "odin/tray_model/replay/main.odin",
-        "odin/tray_model/replay/strip_oracle.odin",
-        "odin/tray_model/replay/strip_oracle_test.odin",
-        "odin/tray_model/design.md",
-        "odin/tray_model/tests.md",
-        "odin/gauge_app/app/usage_test.odin",
-        "odin/gauge_app/app/observed_usage_test.odin",
-        "impl-plans/progress/plan-menubar-remaining-rate.md",
-        "tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate"
-      ],
-      "sharedPaths": [],
-      "sharedPathNotes": [
-        {"path": "odin/tray_model/project.odin", "intendedEdit": "Serial after plan-sysmon-tray-model. Remove chart_fraction, route build_key and the dropdown gauge rows through chart_remaining/percent_value, Budget 1.0 - budget_fraction; keep tray-model's system additions; stay < 1000 lines."},
-        {"path": "odin/tray_model/model_more_test.odin", "intendedEdit": "Serial after plan-sysmon-tray-model. Update only used-derived expectations to remaining; keep the 3682 and STRIP_MAX_W assertions."},
-        {"path": "odin/tray_model/design.md", "intendedEdit": "Serial after plan-sysmon-tray-model. Document the single remaining source for every chart 1-11 and Budget remaining."},
-        {"path": "odin/tray_model/tests.md", "intendedEdit": "Serial after plan-sysmon-tray-model. List the remaining_test.odin cases including gemini_5h_strip_shows_remaining."}
-      ],
+      "commit": "820c9c04354f84fa4b51d46212733e6964de74b1",
+      "provides": "AI-usage strip shows remaining for every chart 1-11 (design §8.4, §8.4.1).",
+      "disposition": "archive-only (committed in session 3); Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate",
-      "acceptanceCriteria": [
-        "chart_remaining and percent_value exist in remaining.odin; chart_fraction is gone; for every chart 1-11 (iteration count asserted == 11) strip label digits equal the dropdown percent and has_frac equals rem_present; Budget 75/100/0; CPU/Memory labels keep utilization.",
-        "gemini_5h_strip_shows_remaining: provider 2 five_hour used 30 remaining 70 -> strip '70%', frac 0.70, dropdown 70%; remaining absent -> slash and the dropdown placeholder.",
-        "observed_usage_test.odin mutates remaining for windows {0,1,2,3,4,5,7,8} and used for credits {6,9,10}; the observed fixture run reports '11 of 11 windows' or is recorded as blocked (never passed) with its log.",
-        "Dropdown output is byte-identical; numeric.odin, masks.gen.odin, oracle vectors, the Lean seed, tools, bar_reference_test.odin and model/ have no diff; the pixels.odin and TrayModel.lean hashes equal tray-model's handoff.",
-        "rem-* (6 passing, no remainingSafe violation) and cov-* (5 passing, no chartRemainingSafe violation) design checks exit 0.",
-        "Reconcile after wave 2: verify:tray-model, the deps.py gates tray_model/tray_consumer and the design-check replay pass."
-      ],
-      "verification": [
-        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/design-check",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate",
-        "test -d .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate",
-        "odin check odin/tray_model -no-entry-point -vet -custom-attribute:raven_checked,raven_wrap",
+      "recheck": [
         "odin test odin/tray_model -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_model_test",
         "odin test odin/tray_model/replay -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/tray_replay_test",
-        "odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/gauge_app_test",
-        "quint typecheck .riela/design-check/menubar_remaining.qnt",
-        "quint test --backend rust --match 'Test$' .riela/design-check/menubar_remaining.qnt",
-        "quint run --backend rust --invariant=remainingSafe --max-samples 500 --max-steps 40 --seed=0x5250 --verbosity 1 .riela/design-check/menubar_remaining.qnt",
-        "lean .riela/design-check/MenubarRemaining.lean",
-        "quint typecheck .riela/design-check/menubar_chart_coverage.qnt",
-        "quint test --backend rust --match 'Test$' .riela/design-check/menubar_chart_coverage.qnt",
-        "quint run --backend rust --invariant=chartRemainingSafe --max-samples 500 --max-steps 30 --seed=0x4335 --verbosity 1 .riela/design-check/menubar_chart_coverage.qnt",
-        "lean .riela/design-check/MenubarChartCoverage.lean",
-        "! grep -n \"chart_fraction\" odin/tray_model/project.odin odin/tray_model/remaining.odin odin/tray_model/model_edge_test.odin",
-        "grep -c \"chart_remaining\" odin/tray_model/project.odin",
-        "git diff --stat -- odin/tray_model/numeric.odin odin/tray_model/masks.gen.odin odin/tray_model/oracle_vectors_test.odin odin/tray_model/oracle_lean_test.odin odin/tray_model/oracle_lean_seed.txt odin/tray_model/tools odin/tray_model/bar_reference_test.odin odin/tray_model/model",
-        "shasum -a 256 odin/tray_model/pixels.odin odin/tray_model/proofs/TrayModel.lean",
-        "python3 -B .agents/odin-safety/check.py odin/tray_model/remaining.odin odin/tray_model/remaining_test.odin odin/tray_model/project.odin odin/tray_model/model_edge_test.odin odin/tray_model/model_more_test.odin odin/tray_model/model_test.odin odin/tray_model/replay/main.odin odin/tray_model/replay/strip_oracle.odin odin/tray_model/replay/strip_oracle_test.odin odin/gauge_app/app/usage_test.odin odin/gauge_app/app/observed_usage_test.odin",
-        "wc -l odin/tray_model/project.odin odin/tray_model/remaining.odin",
-        "write .raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/observed-rates.json per design §8.4.1 with observedAt = $(date -u +%Y-%m-%dT%H:%M:%SZ)",
-        "odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:OBSERVED_RATES=\"$PWD/.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/observed-rates.json\" -define:ODIN_TEST_NAMES=main.observed_usage -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/observed_usage_test",
-        "grep -n \"Verified observed usage at 1x and 2x for 11 of 11 windows\" tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/observed_usage_test.log",
-        "grep -n \"gemini_5h_strip_shows_remaining\" odin/tray_model/remaining_test.odin",
-        "grep -c \"five_hour.remaining\\|weekly.remaining\" odin/gauge_app/app/observed_usage_test.odin",
-        "! grep -nE \"index == 4|case 4[,:]\" odin/gauge_app/app/observed_usage_test.odin"
-      ]
+        "odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/gauge_app_test"
+      ],
+      "expect": "exit 0 each; tray_model 94/94; gauge_app/app 146+ tests (plus gauge-app's new tests after wave 2); logs tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate/<step>.log"
+    },
+    {
+      "planId": "plan-sysmon-dashboard-panel",
+      "planPath": "impl-plans/active/plan-sysmon-dashboard-panel.md",
+      "commit": "820c9c04354f84fa4b51d46212733e6964de74b1",
+      "provides": "dashboard_scene System panel: per-core bars, bounded memory bar, hover and tooltips (design §9).",
+      "disposition": "archive-only (committed in session 3); Reconcile step 0c and again in afterWave2; archived at Step 8",
+      "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel"],
+      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
+      "recheck": [
+        "odin check odin/dashboard_scene -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
+        "odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_scene_test",
+        "odin test odin/dashboard_scene/state -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/dashboard_state_test"
+      ],
+      "expect": "exit 0 each; dashboard panel 73/73 as recorded at HEAD 820c9c0; the state count equals its recorded baseline; logs tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel/<step>.log"
     },
     {
       "planId": "plan-sysmon-tray-host",
       "planPath": "impl-plans/active/plan-sysmon-tray-host.md",
-      "wave": 2,
-      "dependsOn": ["plan-sysmon-tray-model"],
-      "writePaths": [
-        "odin/tray_host/portable/map.odin",
-        "odin/tray_host/portable/portable_test.odin",
-        "odin/tray_host/host_test.odin",
-        "odin/tray_host/oracle/main.odin",
-        "odin/tray_host/proofs/TrayHost.lean",
-        "odin/tray_host/proofs/Eval.lean",
-        "odin/tray_host/design.md",
-        "odin/tray_host/tests.md",
-        "impl-plans/progress/plan-sysmon-tray-host.md",
-        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host"
-      ],
-      "sharedPaths": [],
+      "commit": "820c9c04354f84fa4b51d46212733e6964de74b1",
+      "provides": "tray_host MAX_ROWS 67, STRIP_MAX_W 1945, published system rows (design §8.2).",
+      "disposition": "archive-only (committed in session 3); Reconcile step 0c and again in afterWave2; archived at Step 8",
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host",
-      "acceptanceCriteria": [
-        "portable.MAX_ROWS :: 67, portable.STRIP_MAX_W :: 1945, published true for exactly system_cpu and system_mem; sep_system stays kind-routed.",
-        "TrayHost.lean maxRows/nativeRows 67, w1 <= 1945, w2 <= 3890, no sorry/admit/axiom; oracle vectors add 66/67/68 and 1944/1945/1946, keeping the old ones.",
-        "host_test keeps its legacy provider-only 3682 check and adds a system-items 3890 bound; host.odin is unchanged.",
-        "Reconcile after wave 2: verify:tray-host and the deps.py gate tray_host pass."
-      ],
-      "verification": [
-        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host",
-        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host",
-        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host",
-        "grep -n \"STRIP_MAX_W :: 3890\" odin/tray_model/pixels.odin",
+      "recheck": [
         "odin check odin/tray_host -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
         "odin test odin/tray_host -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_test",
-        "odin test odin/tray_host/portable -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_portable_test",
-        "lean odin/tray_host/proofs/TrayHost.lean",
-        "! grep -nE \"\\bsorry\\b|\\badmit\\b|^axiom\" odin/tray_host/proofs/TrayHost.lean odin/tray_host/proofs/Eval.lean",
-        "grep -n \"67\\|1945\\|3890\" odin/tray_host/proofs/Eval.lean",
-        "odin build odin/tray_host/oracle -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/oracle",
-        "grep -n \"MAX_ROWS *:: *67\\|STRIP_MAX_W *:: *1945\" odin/tray_host/portable/map.odin",
-        "grep -n '\"system_cpu\"\\|\"system_mem\"' odin/tray_host/portable/map.odin",
-        "python3 -B .agents/odin-safety/check.py odin/tray_host/portable/map.odin odin/tray_host/portable/portable_test.odin odin/tray_host/host_test.odin odin/tray_host/oracle/main.odin"
-      ]
-    },
+        "odin test odin/tray_host/portable -o:none -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/tray_host_portable_test"
+      ],
+      "expect": "exit 0 each; tray_host 16/16 host and 14/14 portable as recorded at HEAD 820c9c0; logs tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host/<step>.log"
+    }
+  ],
+  "waves": [
+    {"wave": 1, "plans": ["plan-sysmon-resident-app"]},
+    {"wave": 2, "plans": ["plan-sysmon-gauge-app"]}
+  ],
+  "plans": [
     {
       "planId": "plan-sysmon-resident-app",
       "planPath": "impl-plans/active/plan-sysmon-resident-app.md",
-      "wave": 3,
-      "dependsOn": ["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"],
+      "wave": 1,
+      "dependsOn": [],
       "writePaths": [
         "odin/resident_app/system.odin",
         "odin/resident_app/system_test.odin",
@@ -432,8 +272,9 @@
       ],
       "sharedPaths": [],
       "sharedPathNotes": [
+        {"path": "odin/resident_app/app.odin", "intendedEdit": "Plan §4 hooks only (Scope.system, system_take_input in do_next, system_panel_wanted in view_of, sync_system after sync_dashboard_spinner, tray_input(sc, ...) call sites at do_update/do_correct, panel_changed system_mask) plus one attribute change above do_correct (app.odin:289) from @(private = \"file\") to @(private = \"package\") (design §8.3 Visibility, SYS-DES-S4-04). <= 20 added lines; do_correct is not exported, duplicated or modified otherwise."},
         {"path": "odin/resident_app/system_ids_test.odin", "intendedEdit": "Insert #+test as line 2 below #+build darwin; replace the temporary usage_bounds == {} assertion with real geometry assertions, keeping the test names."},
-        {"path": "odin/resident_app/usage.odin", "intendedEdit": "Replace the committed temporary usage_bounds early return with real system-row geometry using the unchanged pitch formula."},
+        {"path": "odin/resident_app/usage.odin", "intendedEdit": "Replace the committed temporary usage_bounds early return (usage.odin:190) with real system-row geometry using the unchanged pitch formula."},
         {"path": "odin/resident_app/check.py", "intendedEdit": "If TEST_FLAGS contains -define:ODIN_TEST_THREADS=1 (step 0b), keep it; never add or remove it (0b owns it). Touch the file only if the mirror or closure checks need system.odin listed."},
         {"path": "odin/resident_app/settings_test.odin", "intendedEdit": "Update only expectations changed by the two new Settings rows."},
         {"path": "odin/resident_app/usage_keyboard_test.odin", "intendedEdit": "Update only Tab-sequence expectations changed by the new system IDs."},
@@ -444,10 +285,11 @@
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-resident-app",
       "acceptanceCriteria": [
         "System_Scope, system_tray_of, system_take_input, system_panel_wanted and sync_system exist; corrections only under pol.system_correct_allowed; submitted changes only on acceptance; the scene push follows design §9.4; collapse persists into view_state.",
+        "do_correct is declared @(private = \"package\") and called from system.odin only behind pol.system_correct_allowed; `grep -n -B1 '^do_correct ::' odin/resident_app/app.odin` shows the package attribute.",
         "Settings CPU/Memory rows: existing controls keep exact bounds (captured table); the Memory row is hidden at 300x320; Tab order CPU Menu..Mem Value..Back.",
         "The focused resident test reports 'Finished 27 tests' with both AppKit defines and never selects dashboard_surface_live; the policy package passes; system_ids_test.odin lines 1-2 are #+build darwin / #+test.",
         "The six protected files' SHA-256 values are unchanged.",
-        "Reconcile after wave 3: verify:resident-app, the deps.py gate resident_app and the resident-contract recheck pass."
+        "Final Reconcile (afterWave2): verify:resident-app, the deps.py gate resident_app and the resident-contract recheck pass."
       ],
       "verification": [
         "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-app",
@@ -465,14 +307,16 @@
         "python3 -B .agents/odin-safety/check.py odin/resident_app/system.odin odin/resident_app/system_test.odin odin/resident_app/system_settings_test.odin odin/resident_app/app.odin odin/resident_app/tray.odin odin/resident_app/usage.odin odin/resident_app/settings.odin odin/resident_app/system_ids_test.odin",
         "wc -l odin/resident_app/app.odin odin/resident_app/system.odin odin/resident_app/usage.odin odin/resident_app/settings.odin",
         "sed -n 1,2p odin/resident_app/system_ids_test.odin",
+        "grep -n -B1 '^do_correct ::' odin/resident_app/app.odin",
+        "grep -n \"do_correct(\" odin/resident_app/system.odin",
         "shasum -a 256 odin/dashboard_surface/design.md odin/dashboard_surface/tests.md odin/resident_app/dashboard.odin odin/resident_app/dashboard_surface_live_test.odin odin/resident_app/dashboard_test_hooks.odin scripts/migration/surface_live.py"
       ]
     },
     {
       "planId": "plan-sysmon-gauge-app",
       "planPath": "impl-plans/active/plan-sysmon-gauge-app.md",
-      "wave": 3,
-      "dependsOn": ["plan-sysmon-dashboard-panel", "plan-sysmon-tray-host", "plan-menubar-remaining-rate"],
+      "wave": 2,
+      "dependsOn": ["plan-sysmon-resident-app"],
       "writePaths": [
         "odin/gauge_app/app/system.odin",
         "odin/gauge_app/app/system_test.odin",
@@ -492,11 +336,12 @@
       "artifactRoots": ["tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app"],
       "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
       "acceptanceCriteria": [
-        "System_State, system_turn (rising-edge cpu_reset only, deadline preserved, raw.now_ns stamped), system_demand, system_idle_bound, read/save_system_mask (default 0b001001), apply_system and toggle_usage routing exist exactly as plan §3.",
-        "Quick-toggle, elapsed-resume, stall, edge-count, idle-bound, pref-record and demand tests pass in the AppKit-flagged gauge_app run.",
-        "mise.toml has verify:sys-metrics in the task list and [tasks.test].run; the relative mode audit holds (the non-mode odin test line count after the edit equals the count N0 recorded before it, and every verify:sys-metrics odin test line has -o:\"$mode\"); step-0b defines that are present are not reduced; tests/check_modes/check.py exits 0.",
-        "The §12 design-check replay into the log root exits 0 with 10 passing tests.",
-        "Reconcile after wave 3: verify:gauge-app, verify:sys-metrics, verify:check-modes, verify:safety, the deps.py gate gauge_app, then mise run test with recovery."
+        "System_State, system_turn, system_demand, system_idle_bound, read/save_system_mask (default 0b001001), apply_system and toggle_usage routing exist as plan §3 with the session-4 amendment: rising := demand && !demand_prev is computed first, cpu_reset only on rising, the due branch samples, stamps raw.now_ns and updates history, frame and next_due_ns, then demand_prev = demand on every path, then return sampled.",
+        "real_sample keeps Raw per-source flags whatever Sample_Error returns; only cpu_step and mem_build decide presence; each due turn records exactly one point.",
+        "Consecutive due turns 0/1/2 s (CPU absent, present, present; one reset), swap-only error (CPU and memory present, swap absent), CPU-only error (memory and swap present; next good turn baseline; then CPU), quick-toggle, elapsed-resume, stall, edge-count, idle-bound, pref-record and demand tests pass in the AppKit-flagged gauge_app run.",
+        "mise.toml has verify:sys-metrics in the task list and [tasks.test].run; the relative mode audit holds; step-0b defines present are not reduced; tests/check_modes/check.py exits 0.",
+        "design-check.sh (the §12 script with out= redirected to the log root, plus the four §20.1 turn-* lines) exits 0; all 10 status lines read exit=0; 10 (§12) + 5 (turn) directed tests pass.",
+        "Final Reconcile (afterWave2): verify:gauge-app, verify:sys-metrics, verify:check-modes, verify:safety, the deps.py gate gauge_app, then mise run test with recovery."
       ],
       "verification": [
         "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
@@ -504,7 +349,7 @@
         "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
         "grep -c -- \"-define:ODIN_TEST_INLINE=true\" mise.toml",
         "odin check odin/gauge_app/app -no-entry-point -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap",
-        "odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test",
+        "env -u GAUGE_G2 -u ODIN_CHECK_RELEASE odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/gauge_app_test",
         "python3 -B scripts/check_modes.py modes",
         "for M in $(python3 -B scripts/check_modes.py modes); do odin test odin/sys_metrics -o:$M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/sys-metrics-$M || exit 1; done",
         "for M in $(python3 -B scripts/check_modes.py modes); do odin test odin/sys_metrics/darwin -o:$M -vet -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/sys-metrics-darwin-$M || exit 1; done",
@@ -518,17 +363,19 @@
         "python3 -B tests/check_modes/check.py",
         "python3 -B .agents/odin-safety/check.py odin/gauge_app/app/system.odin odin/gauge_app/app/system_test.odin odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/usage.odin",
         "sh tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check.sh",
+        "grep -c 'exit=0' tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/design-check/sysmon-status.txt",
         "grep -n 'verify:sys-metrics' mise.toml",
         "grep -nE \"odin test\" mise.toml | grep -vE -- \"-o:|-debug\" | wc -l",
         "sed -n '/^\\[tasks.\"verify:sys-metrics\"\\]/,/^\\[/p' mise.toml | grep -n \"odin test\"",
         "grep -c -- \"-define:ODIN_TEST_INLINE=true\" mise.toml",
-        "wc -l odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/system.odin"
+        "wc -l odin/gauge_app/app/main.odin odin/gauge_app/app/app_loop.odin odin/gauge_app/app/system.odin",
+        "grep -nE \"return\" odin/gauge_app/app/system.odin"
       ]
     }
   ],
   "reconcile": {
     "owner": "serial Reconcile stage (README-sysmon.md 'Reconcile stage'); never concurrent with a wave",
-    "step0a": "mise run builds:prepare; mkdir -p and test -d the .raven and tmp roots of the five archive-only plans plus tmp/sysmon-cpu-mem-20261227/reconcile (explicit paths, no brace expansion); record the protected-file SHA-256 values.",
+    "step0a": "mise run builds:prepare; then, with every path written out (no brace expansion), mkdir -p and test -d the .raven and tmp roots of all nine archive-only plans (plan-sysmon-policy-guard, plan-sysmon-panel-order, plan-sysmon-core, plan-sysmon-darwin-sampler, plan-sysmon-resident-contract, plan-sysmon-tray-model, plan-menubar-remaining-rate, plan-sysmon-dashboard-panel, plan-sysmon-tray-host) plus tmp/sysmon-cpu-mem-20261227/reconcile; record the six protected-file SHA-256 values in reconcile/protected-before.log.",
     "step0b": {
       "ownedFiles": ["mise.toml", "tests/settings_gesture.py", "odin/gauge_app/check.py", "odin/resident_app/check.py"],
       "appkitSites": ["mise.toml:131 -o:none +THREADS", "mise.toml:184 +INLINE", "mise.toml:187 +INLINE +THREADS", "mise.toml:269 -o:none +THREADS", "mise.toml:270 -o:none", "mise.toml:507 -o:none +THREADS", "mise.toml:550 -o:none", "mise.toml:565 -o:none", "mise.toml:627 -o:none +INLINE +THREADS", "tests/settings_gesture.py:59-62 \"-o:none\" \"-define:ODIN_TEST_THREADS=1\"", "odin/gauge_app/check.py:641-652 \"-o:\" + check_modes.modes()[0]", "odin/resident_app/check.py:53-58 \"-define:ODIN_TEST_THREADS=1\""],
@@ -540,12 +387,24 @@
       ],
       "expect": "every AppKit line has both defines and -o:; the second grep prints only the settings-persistence run_odin body (line 592, or its shifted position after gauge-app's verify:sys-metrics edit); verify:check-modes exits 0; log tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log"
     },
-    "step0c": "Run acceptedDependencies[].recheck in the first serial Reconcile stage that executes (after 0a/0b), and again after wave 3. No worker depends on it.",
-    "step0Timing": "Blocked-wave round 1 (comm-000128), corrected per Step 5 SYS-PLAN-AMD-01 (comm-000130): the orchestrator runs no pre-wave Reconcile, and at checkpoint e3823fd no step-0b edit exists (the non-mode odin test grep prints 16 lines; odin/resident_app/check.py TEST_FLAGS lacks ODIN_TEST_THREADS). Steps 0a/0b/0c run once in the first serial post-wave Reconcile/integration stage that actually executes. Step 0b runs at the latest before the wave-3 afterWave3 aggregates (verify:check-modes, mise run test); reconcile/check-modes-alignment.log passing is a precondition for afterWave3. Site lists are anchored by task and package path, so line shifts do not change them. No worker depends on 0a/0b/0c.",
-    "beforeEachWave": "Optional (blocked-wave round 1): mkdir -p and test -d the .raven and tmp roots of each plan in the wave. Workers create their own G and L as their first commands, so a skipped pre-wave step never blocks a wave.",
-    "afterWave1": ["mise run build:port-raven", "mise run verify:tray-model", "mise run verify:dashboard-panels", "deps.py: sys_metrics, darwin, tray_model, tray_consumer, dashboard_scene", "design-check replay §12 + seg-*"],
-    "afterWave2": ["mise run verify:tray-model", "mise run verify:tray-host", "mise run verify:dashboard-panels", "deps.py: tray_model, tray_consumer, tray_host", "design-check replay §12 + rem-* + cov-* + seg-*"],
-    "afterWave3": ["precondition: step0b has run and tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log shows every completionChecks entry passing; if 0b has not run, run it first", "mise run verify:gauge-app", "mise run verify:resident-app", "mise run verify:dashboard-panels", "mise run verify:sys-metrics", "mise run verify:safety", "mise run verify:check-modes", "deps.py: resident_app, gauge_app", "step0c again", "mise run test with full-suite recovery (README R5)", "protected SHA-256 unchanged"],
+    "step0c": "Run acceptedDependencies[].recheck (all nine) in the first serial Reconcile stage that executes, after 0a/0b, and again in afterWave2. No worker depends on it.",
+    "step0Timing": "Step 0b has not run at HEAD 820c9c0: the non-mode odin test grep prints 16 lines and odin/resident_app/check.py TEST_FLAGS lacks ODIN_TEST_THREADS. Steps 0a/0b/0c run once in the first serial post-wave Reconcile stage that executes; 0b runs at the latest before the afterWave2 aggregates, and reconcile/check-modes-alignment.log passing is a precondition of afterWave2. Site lists are anchored by task and package path, so line shifts do not change them. No worker depends on 0a/0b/0c.",
+    "beforeEachWave": "Optional (blocked-wave round 1): mkdir -p and test -d the .raven and tmp roots of the plan in the wave. Workers create their own G and L as their first commands, so a skipped pre-wave step never blocks a wave.",
+    "afterWave1": ["odin/resident_app gates recorded by the worker (commands 0-7); no Raven-home writer. The serial stage checks the recorded exit statuses and the protected SHA-256 values before plan-sysmon-gauge-app (wave 2) is dispatched."],
+    "afterWave2": [
+      "precondition: step0b has run and tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log shows every completionChecks entry passing; if 0b has not run, run it first",
+      "mise run verify:gauge-app",
+      "mise run verify:resident-app",
+      "mise run verify:dashboard-panels",
+      "mise run verify:sys-metrics",
+      "mise run verify:safety",
+      "mise run verify:check-modes",
+      "deps.py: resident_app, gauge_app",
+      "step0c again (all nine rechecks)",
+      "design-check replay: §12 + rem-* + cov-* + seg-* + turn-* with out=.raven/design-check",
+      "mise run test with full-suite recovery (README R5)",
+      "protected SHA-256 unchanged (R6)"
+    ],
     "aggregateForm": "env -u ODIN_CHECK_RELEASE -u GAUGE_G2 mise run <task> > tmp/sysmon-cpu-mem-20261227/reconcile/<task>-w<N>.log 2>&1",
     "depsCommands": [
       ".raven/raven builds run -- python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/sys_metrics --attribute raven_checked --attribute raven_wrap --forbid-tests-under odin --forbid vendor/gekko --forbid odin/sys_metrics/darwin",
@@ -560,6 +419,6 @@
     "nativeStages": ["verify:dashboard-surface (resident_app.dashboard_surface_live via protected surface_live.py)", "verify:dashboard-panels GAUGE_G2 (mise.toml:270-275)", "native fixtures mise.toml:520, :565, :612", "odin/resident_app/check.py smoke cases", "verify:gauge-app stage g2-live"],
     "nativeRule": "native-blocked only when the first failing command is a native stage and the log shows WindowServer/AppKit unavailable; never a pass.",
     "fullSuiteRecovery": "The original test.log and exit status are kept. A depends failure triggers reruns of every dependency and then every run entry from the first; a run failure triggers reruns of each entry after it. Native stages are listed. Only the original exit 0 counts as a pass.",
-    "archive": "After the wave-3 integration review, the workflow plan-archive node moves all 11 plan files, README-sysmon.md and this file to impl-plans/completed/."
+    "archive": "After the afterWave2 Reconcile stage passes and its results are recorded, the workflow plan-archive node (Step 8) moves the 11 plan files, README-sysmon.md and this file to impl-plans/completed/."
   }
 }
