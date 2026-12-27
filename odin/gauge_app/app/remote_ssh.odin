@@ -317,7 +317,7 @@ remote_worker_request :: proc(rw: ^Remote_Worker) -> bool {
 	now := time.time_to_unix(time.now())
 	if rw.last_start != 0 && now - rw.last_start < REMOTE_SYNC_INTERVAL_SECS { return false }
 	if !rw.started {
-		rw.thread = thread.create_and_start_with_data(rw, remote_worker_loop, nil, .Normal, false, "gauge-remote")
+		rw.thread = thread.create_and_start_with_poly_data(rw, remote_worker_loop, nil, .Normal, false, "gauge-remote")
 		if rw.thread == nil { return false }
 		rw.started = true
 	}
@@ -449,8 +449,7 @@ remote_sync_all :: proc(rw: ^Remote_Worker) {
 }
 
 @(private = "file")
-remote_worker_loop :: proc(data: rawptr) {
-	rw := (^Remote_Worker)(data)
+remote_worker_loop :: proc(rw: ^Remote_Worker) {
 	for {
 		sync.lock(&rw.mutex)
 		for !rw.pending && !rw.shutdown { sync.cond_wait(&rw.cond, &rw.mutex) }

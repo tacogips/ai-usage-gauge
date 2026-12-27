@@ -164,3 +164,7 @@ and log path recorded there, not hand-copied into this file).
   executable evidence above; it does not re-litigate those
   replacement decisions and `tests.md` claims no coverage for
   storage, limits-provider, remote or ship areas.
+
+## System monitor host
+
+Host tests cover cadence and demand edges, partial sampler errors, preference validation and persistence, settings routing, idle bounds, initialization failure, and clock-failure rebaselining. The first sample after a demand edge has memory but no CPU baseline.

@@ -288,6 +288,7 @@ def make_tree(run: Run, name: str) -> Path:
     shutil.copytree(PKG, base / "odin" / "dashboard_paint", ignore=ign)
     shutil.copytree(SCENE, base / "odin" / "dashboard_scene", ignore=ign)
     (base / "odin" / "usage_windows").symlink_to(ROOT / "odin" / "usage_windows")
+    (base / "odin" / "sys_metrics").symlink_to(ROOT / "odin" / "sys_metrics")
     (base / "odin" / "dashboard_surface").symlink_to(ROOT / "odin" / "dashboard_surface")
     (base / "vendor").symlink_to(ROOT / "vendor")
     return base

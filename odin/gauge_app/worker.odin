@@ -232,8 +232,7 @@ worker_settle :: proc(w: ^Worker, eff: Effects) {
 	worker_release_slot(w, eff.release_slot)
 }
 
-worker_loop :: proc(data: rawptr) {
-	w := (^Worker)(data)
+worker_loop :: proc(w: ^Worker) {
 	for {
 		sync.lock(&w.mutex)
 		for !w.has_req && sync.atomic_load(&w.shutdown_flag) == 0 {
@@ -273,7 +272,7 @@ worker_loop :: proc(data: rawptr) {
 
 start_worker :: proc(w: ^Worker) -> bool {
 	if w == nil || w.started { return false }
-	w.thread = thread.create_and_start_with_data(w, worker_loop, nil, .Normal, false, "gauge-worker")
+	w.thread = thread.create_and_start_with_poly_data(w, worker_loop, nil, .Normal, false, "gauge-worker")
 	if w.thread == nil { return false }
 	w.started = true
 	return true

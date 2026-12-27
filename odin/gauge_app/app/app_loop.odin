@@ -8,6 +8,7 @@ import "core:mem"
 import "core:sync"
 import gauge ".."
 import ob "../onboarding"
+import smd "../../sys_metrics/darwin"
 import ra "../../resident_app"
 import tm "../../tray_model"
 
@@ -413,12 +414,18 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 		c.want_quit = false
 	}
 
+ now, clock_ok := smd.monotonic_ns()
+ sampled, bound_demand := system_host_turn(&c.system, system_demand(c.system.mask, v), clock_ok, now, real_sample, &c.system)
+ if sampled { out.system = &c.system.frame }
+ out.system_mask = c.system.mask
+
 	if c.panel.active && v.phase == .Live && v.attempt != 0 {
 		c.panel_attempt = v.attempt
 	}
 	c.panel.in_flight = c.state.busy
 	out.panel_present = true
 	out.panel = panel_to_resident(&c.panel, c.state.busy, c.configured_mask)
+	out.panel.system_mask = c.system.mask
 	out.panel.interaction_epoch = c.interaction_epoch
 	out.panel.usage_open = c.panel.active && c.usage_open
 	out.panel.usage_focus = c.usage_focus
@@ -431,7 +438,7 @@ app_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 	out.panel.login = u8(c.state.settings.login)
 	out.panel.usage = usage_masks(c.state.settings)
 	if c.state.settings.cost_only {out.panel.usage[2] &~= tm.BUDGET_BIT}
-	out.idle_timeout_ms = idle_timeout_ms(c, v)
+	out.idle_timeout_ms = system_idle_bound(&c.system, bound_demand, now, idle_timeout_ms(c, v))
 	return out
 }
 

@@ -272,7 +272,14 @@ run_cmd_exit :: proc(
 		return nil, {end = .Stopped if stopped else .Timed_Out, code = -1}
 	}
 	code := int((status >> 8) & 0xff) if (status & 0x7f) == 0 else -1
-	return buf[:], {end = .Exited, code = code}
+	out, alloc_err := make([]u8, len(buf), a)
+	if alloc_err != nil {
+		delete(buf)
+		return nil, {end = .Not_Started, code = -1}
+	}
+	copy(out, buf[:])
+	delete(buf)
+	return out, {end = .Exited, code = code}
 }
 
 @(private = "package")

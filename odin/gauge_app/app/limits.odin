@@ -277,7 +277,7 @@ limits_worker_start :: proc(c: ^Ctx) -> bool {
 	lw := &c.limits_worker
 	if lw.started {return false}
 	lw.ctx = c
-	lw.thread = thread.create_and_start_with_data(lw, limits_worker_loop, nil, .Normal, false, "gauge-limits")
+	lw.thread = thread.create_and_start_with_poly_data(lw, limits_worker_loop, nil, .Normal, false, "gauge-limits")
 	if lw.thread == nil {return false}
 	lw.started = true
 	return true
@@ -323,8 +323,7 @@ limits_worker_take :: proc(lw: ^Limits_Worker) -> (res: Limits_Result, got: bool
 	return
 }
 
-limits_worker_loop :: proc(data: rawptr) {
-	lw := (^Limits_Worker)(data)
+limits_worker_loop :: proc(lw: ^Limits_Worker) {
 	for {
 		sync.lock(&lw.mutex)
 		for !lw.pending && !lw.shutdown {sync.cond_wait(&lw.cond, &lw.mutex)}

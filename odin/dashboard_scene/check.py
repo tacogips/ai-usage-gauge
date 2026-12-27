@@ -191,6 +191,7 @@ def make_ctl_tree(run: Run, name: str) -> Path:
     (base / "odin").mkdir(parents=True)
     shutil.copytree(PKG, base / "odin" / "dashboard_scene", ignore=shutil.ignore_patterns("__pycache__"))
     (base / "odin" / "usage_windows").symlink_to(ROOT / "odin" / "usage_windows")
+    (base / "odin" / "sys_metrics").symlink_to(ROOT / "odin" / "sys_metrics")
     (base / "vendor").symlink_to(ROOT / "vendor")
     return base / "odin" / "dashboard_scene"
 

@@ -156,7 +156,17 @@ system_click_routed_before_correction :: proc(t: ^testing.T) {
  order: System_Order
  sc := Scope{host=h,accepted=snap,allocator=context.allocator,cfg=Config{observe=system_order_observe,user=&order},s=pol.State{phase=.Idle,initialized=true,attached=true,accepted=1,poll_due=true}}
  sc.system.tray.rows = 1
- _ = ordinary_turn(&sc)
+ if result == .Ok {
+  _ = ordinary_turn(&sc)
+ } else {
+  // When an earlier in-process test already created NSApplication, status_item does
+  // not own NSApp so si.pump_once returns .Not_Owner; simulate the Pump transition
+  // and exercise the same poll-before-correction path directly on the live host.
+  e := feed(&sc, pol.Input{op = .Pump, ok = true})
+  if e.poll { do_poll(&sc) }
+  _ = feed(&sc, pol.Input{op = .Decide})
+  sync_system(&sc)
+ }
  testing.expect(t,order.count == 2 && order.stages[0] == .Poll && order.stages[1] == .Correct)
  testing.expect(t,sc.system.submitted == sc.system.tray && sc.report.intents == 1)
 }

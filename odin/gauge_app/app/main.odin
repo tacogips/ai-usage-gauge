@@ -19,6 +19,7 @@ import "core:sys/posix"
 import gauge ".."
 import ds "../../dashboard_scene"
 import po "../../dashboard_scene/panel_order"
+import smd "../../sys_metrics/darwin"
 import ra "../../resident_app"
 import tm "../../tray_model"
 import ob "../onboarding"
@@ -54,6 +55,7 @@ bank_free :: proc(b: ^Bank, a: mem.Allocator) {
 }
 
 Ctx :: struct {
+ system: System_State,
 	history_days: i64,
 	cfg:             gauge.Config,
 	configured_mask: u32,
@@ -781,7 +783,9 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 	// Joined before the worker, banks, config, session and lock go away.
 	defer limits_worker_stop(&ctx.limits_worker)
 
-	rep := ra.run(ra.Config{
+	ctx.system.mask = read_system_mask(ctx.state_fd) if ctx.has_lock else SYSTEM_DEFAULT_MASK
+ ctx.system.sampler_ok = smd.sampler_init(&ctx.system.sampler) == .None
+ rep := ra.run(ra.Config{
 		defer_display = true,
 		accessory_begun = accessory,
 		instance = 1,
@@ -796,6 +800,7 @@ run_session :: proc(allocator: mem.Allocator, cfg_in: gauge.Config, session: ^ob
 		allocator = allocator,
 	})
 
+ smd.sampler_destroy(&ctx.system.sampler)
 	// Signal, join once outside run, drain; banks are released by
 	// the free_banks defer and the lock last (N3).
 	remote_worker_signal(&ctx.remote)

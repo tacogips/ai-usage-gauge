@@ -517,8 +517,7 @@ Fetch_Task :: struct {
 }
 
 @(private = "package")
-fetch_task_proc :: proc(data: rawptr) {
-	t := (^Fetch_Task)(data)
+fetch_task_proc :: proc(t: ^Fetch_Task) {
 	switch t.provider {
 	case 0: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_claude_live(t.now, t.shutdown, t.mutex, &t.signed_out, t.allocator)
 	case 1: t.obs, t.rate_limited, t.unauthorized, t.ok = fetch_codex_live(t.now, t.shutdown, t.mutex, &t.signed_out, t.allocator)
@@ -575,7 +574,8 @@ limits_fetch_due :: proc(lw: ^Limits_Worker, manual := false) -> bool {
 			if due_count == 1 {
 				fetch_task_proc(&tasks[i])
 			} else {
-				th := thread.create_and_start_with_data(&tasks[i], fetch_task_proc, nil, .Normal, false, "gauge-fetch")
+				// lifetime: tasks remains in this frame until the thread.destroy join loop below.
+				th := thread.create_and_start_with_poly_data(&tasks[i], fetch_task_proc, nil, .Normal, false, "gauge-fetch")
 				if th != nil {
 					threads[i] = th
 				} else {

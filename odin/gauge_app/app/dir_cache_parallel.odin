@@ -62,8 +62,7 @@ Vendor_Walk_Task :: struct {
 }
 
 @(private = "file")
-vendor_walk_run :: proc(raw: rawptr) {
-	t := (^Vendor_Walk_Task)(raw)
+vendor_walk_run :: proc(t: ^Vendor_Walk_Task) {
 	scratch := mem.dynamic_arena_allocator(&t.arena)
 	t.out.allocator = scratch
 	switch t.vendor {
@@ -126,7 +125,8 @@ walk_local_vendors_parallel :: proc(
 		}
 		mem.dynamic_arena_init(&tasks[i].arena, locked, locked)
 		if i != last_active {
-			threads[i] = thread.create_and_start_with_data(&tasks[i], vendor_walk_run, nil, .Normal, false, "gauge-walk")
+			// lifetime: tasks remains in this frame until the thread.destroy join loop below.
+			threads[i] = thread.create_and_start_with_poly_data(&tasks[i], vendor_walk_run, nil, .Normal, false, "gauge-walk")
 			if threads[i] == nil {
 				vendor_walk_run(&tasks[i])
 			}
@@ -256,8 +256,7 @@ Parse_Pool :: struct {
 }
 
 @(private = "file")
-parse_pool_worker :: proc(raw: rawptr) {
-	pool := (^Parse_Pool)(raw)
+parse_pool_worker :: proc(pool: ^Parse_Pool) {
 	for {
 		if pool.stop != nil && sync.atomic_load(pool.stop) != 0 { return }
 		idx := int(sync.atomic_add(&pool.next_idx, 1))
@@ -299,7 +298,8 @@ parse_and_merge_changed_files :: proc(
 	worker_count := min(len(jobs), PARSE_MAX_WORKERS)
 	threads: [PARSE_MAX_WORKERS]^thread.Thread
 	for i in 0 ..< worker_count - 1 {
-		threads[i] = thread.create_and_start_with_data(&pool, parse_pool_worker, nil, .Normal, false, "gauge-parse")
+		// lifetime: pool remains in this frame until the thread.destroy join loop below.
+		threads[i] = thread.create_and_start_with_poly_data(&pool, parse_pool_worker, nil, .Normal, false, "gauge-parse")
 	}
 	parse_pool_worker(&pool)
 	for i in 0 ..< worker_count - 1 {

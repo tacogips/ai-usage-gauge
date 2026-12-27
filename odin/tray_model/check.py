@@ -184,8 +184,8 @@ ORACLE_SITES = {
 # controls driven by a directed trace.
 CREDIT_CONTROLS = [
     ("credit-source-swap", "project.odin",
-     "case 10: pk, which = .Claude, 2\n\tcase 11: pk, which = .Codex, 2",
-     "case 10: pk, which = .Codex, 2\n\tcase 11: pk, which = .Claude, 2",
+     '\t{"claude", "Claude Code", .Claude, 3, {{"weekly", "/W", 2, 0}, {"5h", "/5h", 1, 1}, {"credit","Credit",10,2}}},\n\t{"codex", "Codex", .Codex, 3, {{"weekly", "/W", 4, 0}, {"5h", "/5h", 3, 1}, {"credit","Credit",11,2}}},',
+     '\t{"claude", "Claude Code", .Claude, 3, {{"weekly", "/W", 2, 0}, {"5h", "/5h", 1, 1}, {"credit","Credit",11,2}}},\n\t{"codex", "Codex", .Codex, 3, {{"weekly", "/W", 4, 0}, {"5h", "/5h", 3, 1}, {"credit","Credit",10,2}}},',
      "hiddenCreditUpdateRun", r"observable strip (?:credit arc alpha area|ratio glyph)"),
     ("credit-visible-dirty", "model.odin", "c += {.VendorRows}", "c += {}",
      "visibleCreditUpdateRun", r'(?s)(?=.*changes got [01]+, model [01]+)(?=.*result got "NoChange", model "Ok")'),

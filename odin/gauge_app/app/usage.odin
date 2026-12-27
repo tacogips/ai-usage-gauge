@@ -90,6 +90,7 @@ apply_general :: proc(c: ^Ctx,id: u8) {
 }
 
 toggle_usage :: proc(c: ^Ctx,id: u8) {
+ if ra.is_system_setting(id) { apply_system(c, id); return }
 	if ra.is_general(id) || id == ra.SOURCES_CHANGE || ra.is_fetch_source(id) || ra.is_extra_setting(id) {apply_general(c,id); return}
 	if id == ra.USAGE_TAB {gauge.panel_set_feedback(&c.panel,""); c.usage_open = !c.usage_open; return}
 	if !c.usage_open {return}

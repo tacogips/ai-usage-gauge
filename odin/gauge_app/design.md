@@ -240,3 +240,7 @@ are src/{lib,main}.rs and frontend/tests/{api,appMarkupGuards,flatThemeStyles,
 machineAdminPanel,machineForm,rangeControls}.test.ts. Seven missing cases
 are machine administration and range controls, deferred to remote/views.
 No implementation commit or passing G1–G6 evidence exists at design time.
+
+## Realtime system monitor
+
+The host owns the Darwin sampler. Demand is evaluated after input and settings changes; an enabled menu item or visible System panel requests samples at a deadline-preserving one-second cadence. Rising demand resets the CPU baseline without moving the deadline. A failed clock read still records demand and resets on a rising edge, but never samples, moves the deadline, or bounds idle. The idle bound applies only with demand, an initialized sampler, and a valid clock. `system-monitor-v1` stores the six-bit mask; reads do not write, and writes require the instance lock. The live mask survives save failures.

@@ -51,23 +51,9 @@ pump :: proc(name: string) -> bool {
 	return true
 }
 
-run :: proc() -> (code: int) {
-	if res := si.begin_accessory(); res != .Ok {
-		fmt.eprintln("FAIL begin_accessory:", res)
-		return 1
-	}
-	fmt.println("MILESTONE begin_accessory")
-	h := new(th.Host)
-	defer free(h)
-	initialized := false
-	defer if initialized {
-		if r := th.invalidate(h); r.outcome != .Ok || !r.cleanup_complete {
-			fmt.eprintln("FAIL invalidate:", r.outcome)
-			code = 1
-		}
-	}
+run_body :: proc(h: ^th.Host, initialized: ^bool) -> int {
 	if !step("init", th.init(h, 1), .Ok) {return 1}
-	initialized = true
+	initialized^ = true
 	a := fixture(false)
 	b := fixture(true)
 	if !step("update_a", th.update(h, &a), .Ok) {return 1}
@@ -113,6 +99,25 @@ run :: proc() -> (code: int) {
 	}
 	if !pump("after_reattach") {return 1}
 	if !step("detach_again", th.detach(h), .Ok) {return 1}
+	return 0
+}
+
+run :: proc() -> int {
+	if res := si.begin_accessory(); res != .Ok {
+		fmt.eprintln("FAIL begin_accessory:", res)
+		return 1
+	}
+	fmt.println("MILESTONE begin_accessory")
+	h := new(th.Host)
+	defer free(h)
+	initialized := false
+	code := run_body(h, &initialized)
+	if initialized {
+		if r := th.invalidate(h); r.outcome != .Ok || !r.cleanup_complete {
+			fmt.eprintln("FAIL invalidate:", r.outcome)
+			code = 1
+		}
+	}
 	return code
 }
 
