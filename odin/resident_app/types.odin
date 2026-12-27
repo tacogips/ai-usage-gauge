@@ -37,7 +37,7 @@ REQUIRED_DAYS :: 30
 // Dashboard window geometry, logical points.
 WINDOW_WIDTH :: 960
 WINDOW_HEIGHT :: 720
-WINDOW_TITLE :: "Gauge"
+WINDOW_TITLE :: "AI Usage Gauge"
 PUMP_TIMEOUT_MS :: 16
 // Upper bound for an idle pump sleep; equals Gekko status_item MAX_TIMEOUT_MS.
 MAX_IDLE_PUMP_TIMEOUT_MS :: 1000
