@@ -320,3 +320,17 @@ Source: session-6 `workflowInput` item 3, Step 2 S6-D6 and Step 3 acceptance com
 - **Generated root:** no fallback (S6-03; see the session-3 amendment's replacement bullet). Log `mkdir -p G` and `test -d G` to `L/setup-generated-root.log` before any compile.
 - **Command 6 versus the intake wording:** the intake's "six exit=0 lines, 10 passing tests" describes the original §12 script only. The accepted design (§21, SYS-DES-S5-03) requires the superset: 14 `exit=0` lines, with test counts 10/5/5. Use 14, and record the six original §12 lines separately in `progress.md` so both readings are evidenced.
 - **Inputs from Wave 1:** use `resident_app` only through `ra.Input.system`/`system_mask` and `ra.View.system_panel_wanted` as committed by 1A, and the system IDs and `system_on` semantics as committed by 1B. Any mismatch is recorded with its log path and goes back to the owning Wave-1 plan. Never edit `odin/resident_app/**`.
+
+## Amendment 2026-12-27 (blocked-wave-scope-or-contract, round 1)
+
+Session 6 checkpoint amendment round 1 of 2 (implementation-wave-outcome comm-000285, wave-003; previous checkpoint `34dd1e9feec2e1bf382c96532373fe357c4f1d57`). This section overrides the session-6 "Wave" bullet above. `writePaths`, the D25 rule, the regression, command 6 (14 statuses) and every other command are unchanged.
+
+- **Blocker resolved:** the previous dispatch stopped with `blocked` because `afterWave1` steps 0b and 0c had no completion evidence (`tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/readiness.log`). They are now executed by the new wave-2 plan `plan-sysmon-wave1-closeout`. That plan adopts step 3 from the stable-tree joined-tree precheck, then runs 0b, then 0c.
+- **Wave and dependencies:** session-6 **wave 3**, `dependsOn: ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings", "plan-sysmon-wave1-closeout"]`.
+- **Readiness check:** this is command R, the first command, logged to `L/readiness.log` and appended to the existing file. Both checks must pass:
+  - `tail -1 tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout/afterwave1-step3-adoption.log` → `adopted`;
+  - `tail -1 tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log` → `0b completion: PASS`.
+
+  The 0c evidence is in the closeout plan's accepted output (31 `afterwave1-recheck-<k>.log` files ending `exit=0`). Do not wait for any other serial stage, and do not rerun 0b, 0c or the joined-tree check. If either check fails, report `blocked` with the log path, and make no edit.
+- **`mise.toml`:** 0b has run, so `N0` for command 9 is expected to be 1 (relative form unchanged). The `-define:ODIN_TEST_INLINE=true` count recorded before your edit must not drop. Keep every 0b flag. Add only `verify:sys-metrics` and its `[tasks.test].run` entry.
+- **Never edit** `tests/settings_gesture.py`, `odin/gauge_app/check.py` or `odin/resident_app/check.py`. They belong to the closeout plan's 0b.

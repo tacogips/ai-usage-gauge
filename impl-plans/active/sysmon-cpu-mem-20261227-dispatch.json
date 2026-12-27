@@ -33,9 +33,9 @@
       "Wave 0 plan-sysmon-wave1-baseline: Step 4 checks 1-3, step 0a, joined-tree self-test T0-T10 PASS, capture tree-before-wave1.json; both capture SHA-256 values in the worker's final report (design §21 beforeWave1).",
       "Wave 1A plan-sysmon-resident-runtime: System_Scope, system_tray_of, system_take_input, system_panel_wanted, guarded sync_system, the system_tray_input wrapper (tray.odin untouched), do_correct @(private = \"package\"), focused run 'Finished 8 tests' (design §8.3, §9.4, §21).",
       "Wave 1B plan-sysmon-resident-settings: only after Q6 approval of A-S5-1. Settings CPU/Memory rows (geometry, hit, Tab, painting, labels and help anchor, PANEL_MAX_LABELS 72), #+test first in system_ids_test.odin, focused run 'Finished 21 tests'. Otherwise blocked-awaiting-scope-approval with no edit (design §7, §21, D24).",
-      "afterWave1 in order: worker statuses and protected hashes, combined 'Finished 29 tests', joined-tree check exit 0, step0b, step0c, then gauge-app dispatch.",
-      "Wave 2 plan-sysmon-gauge-app: effective demand to system_turn and system_idle_bound, the system_app_next_sampler_failure_no_busy_wake regression, design-check 14 statuses with 10/5/5 tests (design §5, D25, §21).",
-      "Final Reconcile (afterWave2): aggregates, deps.py resident_app/gauge_app, all nine rechecks, the design-check replay (§12 + rem/cov/seg/turn/s5), mise run test with recovery, unchanged protected hashes. Then Step 8 archives 16 files and makes one local commit."
+      "afterWave1 in order: worker statuses and protected hashes, combined 'Finished 29 tests', joined-tree check exit 0, step0b, step0c, then gauge-app dispatch. Session 6 round 1: steps 3 (adopted serial-wave-002 precheck), 0b and 0c are executed by wave-2 plan plan-sysmon-wave1-closeout.",
+      "Wave 3 (session 6 round 1; previously wave 2) plan-sysmon-gauge-app: effective demand to system_turn and system_idle_bound, the system_app_next_sampler_failure_no_busy_wake regression, design-check 14 statuses with 10/5/5 tests (design §5, D25, §21).",
+      "Final Reconcile (afterWave2): aggregates, deps.py resident_app/gauge_app, all nine rechecks, the design-check replay (§12 + rem/cov/seg/turn/s5), mise run test with recovery, unchanged protected hashes. Then Step 8 archives 17 files (session 6 round 1, with plan-sysmon-wave1-closeout) and makes one local commit."
     ],
     "nonGoals": [
       "Per-process lists, network, disk, GPU, temperature, non-darwin samplers, persisted history.",
@@ -53,7 +53,8 @@
       "Workers never run build:port-raven, .raven/raven, deps.py, mise run verify:*, package check.py drivers or tests/test_resident_mirror.py; Reconcile runs them serially. Only the wave-0 baseline plan runs mise run builds:prepare (step 0a), alone.",
       "Workers record SHA-256 before and after each edit, edit only their writePaths, write progress only to tmp/sysmon-cpu-mem-20261227/<planId>/progress.md (1A/1B with an Attribution block), and never run git commit/add/stash/checkout/reset/worktree/branch on the checkout.",
       "Session 5: wave 0 baseline, then 1A and 1B in parallel on disjoint files of the same package (README rule 9 both directions), then gauge-app after both and afterWave1. 1B edits nothing unless scopeAmendment.approved == true.",
-      "All commands run in the foreground; no detached processes."
+      "All commands run in the foreground; no detached processes.",
+      "Session 6 round 1: plan-sysmon-wave1-closeout, which runs alone in wave 2, may run env -u ODIN_CHECK_RELEASE mise run verify:check-modes (pure Python, the 0b completion check) and the nine acceptedDependencies[].recheck lists verbatim, including lean and quint. Every other worker keeps the no-verify:* rule."
     ],
     "designDecisionsAndRationale": [
       {"decision": "D1-D10 unchanged (main-thread sampling, tray input, read-only correction guard, separate pref record, 5-panel order, quads only, VM rev-1 prefix, IDs below USAGE_BACK, monotonic history, deadline-preserving cadence).", "rationale": "Accepted in revision 3 (comm-000008)."},
@@ -68,7 +69,8 @@
       {"decision": "Session 5 (design revision 12, accepted comm-000209): D23 splits resident-app into 1A/1B (wave 1, disjoint) and gauge-app wave 2 depends on both. D24: exact writePaths, with A-S5-1 (settings.odin, types.odin, settings_test.odin, usage_keyboard_test.odin) gated by Q6. D25: effective demand at the app_next idle bound. Progress records live in log roots. Joined-tree audit with ordered beforeWave1/afterWave1. plan-sysmon-resident-app is superseded.", "rationale": "The intake requires one-turn parallel plans with exact file lists. Settings labels exceed the 64 cap at 960x720 (65) and at h>=738 (66). A failed sampler with raw demand clamps idle to 16 ms (session5.qnt noBusyWake)."},
       {"decision": "Plan-level clarifications (Step 4, for Step 5 acceptance): wave-0 plan-sysmon-wave1-baseline executes beforeWave1, so the archive becomes 16 files. joined_tree.py exempts exactly the Riela orchestrator roots tmp/riela-fanout/ and the current execution's wave root tmp/opus-terra-waves/<workflowExecutionId>/ (session 5: ...-session-5/; session 6, SYS-DES-S6-02: exactly tmp/opus-terra-waves/opus-terra-design-and-implement-review-loop-session-6/). Workflow checkpoint commits of unchanged design-docs/ or impl-plans/active/ files pass rule 1 only when the HEAD blob digest equals the baseline digest.", "rationale": "No pre-wave Reconcile exists (session-3 round 1). The Step 4 sandbox cannot run git status or python3 (approval required). The orchestrator writes tmp/riela-fanout and tmp/opus-terra-waves inside the checkout during every wave, and tmp/ is not gitignored. The checkpoint commit happens between Step 4 and dispatch."},
       {"decision": "Amendment 2026-12-27 round 1: blocked-wave-scope-or-contract, session 5, previous checkpoint 2a77407. (1) closureChecker rejects *_test.odin only under odin/, as D18 deps.py --forbid-tests-under odin does. The vendor/gekko/accessibility test files without #+test are outside scope (vendor edits are a non-goal). (2) 1A's plan-local closure accepts 'ok' or exactly the single pre-existing 1B-owned line odin/resident_app/system_ids_test.odin; the strict 'ok' resident_app closure moves to afterWave1 step 2 on the combined tree. (3) 1A resumes to finish the three missing pinned tests and the full guard and scene cases; no path change. (4) 1B is unchanged and stays gated on Q6 (user approval only). (5) joined_tree.py O_ALLOWED adds plan-sysmon-resident-runtime.md and plan-sysmon-gauge-app.md. afterWave1 reruns the self-test, binds the new script sha, and records orchestration-changes.txt lines for the amended files.", "rationale": "Evidence: tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-runtime/closure.log listed system_ids_test.odin (no #+test at HEAD; the design §10 #+test table assigns #+test to 1B and notes resident_app closures include it until then) plus three vendor/gekko/accessibility test files (press_test.odin has no build tags; the other two only #+build darwin). The unchanged checker can never pass for a gekko-importing package without a forbidden vendor edit. Checkpoint commits of amended plan files are otherwise joined-tree R2 violations. No design, ownership, DAG or planId change."},
-      {"decision": "Session 6 amendment (opus-terra-design-and-implement-review-loop-session-6, Step 3 comm-000250, base HEAD c445c873d180cdc922bc7fa363c49c68eb769683; design rev 12 unchanged). It supersedes the session-5 executable inputs and keeps them only as history. (S6-01) Q6/A-S5-1 is approved by the user (design-docs/user-qa/system-monitor-defaults.md Q6 Answer). The Step 4 approval checkpoint (approved: true, plus the four paths in 1B writePaths here and in plan-sysmon-resident-settings.md) is part of the workflow checkpoint commit, before the wave-0 capture. Wave 0 regenerates the reconcile root from scratch: Step 4 rewrites tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py, which is absent from the checkout at c445c87. Wave 0 then writes orchestration-changes.txt with exactly three lines (this manifest, README-sysmon.md, plan-sysmon-resident-settings.md): path<TAB>H<TAB>H<TAB>Q6 approval (session 6, pre-capture), where H = shasum -a 256 of git show <capture HEAD>:path and equals the current file. It replaces the session-5 2a77407 before-digest procedure (afterWave1 precondition (d)) and the post-capture 'Q6 approval checkpoint'. afterWave1 step 3 takes --baseline-sha and --script-sha literally from the two shasum lines in the session-6 wave-0 report. The session-5 value 9f04bcaa... and the amendment-r1 script sha are history and are never used. (S6-02) The orchestrator wave root is exactly tmp/opus-terra-waves/opus-terra-design-and-implement-review-loop-session-6/. Sibling execution roots (for example ...-session-5/, ...-session-60/) and all other tmp/ paths stay under rules 1-2, and the self-test T3 fixture asserts that. (S6-03) The generated-root fallback G' = L/bin is removed. G setup success is a compile precondition. (S6-04) 1A Attribution 'before' for system.odin, system_test.odin and app.odin is shasum -a 256 of git show c445c87:<path>, not 'absent' or the 2a77407 hash.", "rationale": "Step 3 comm-000250 findings SYS-DES-S6-01..03. A fresh session-6 capture serializes the new checkpoint HEAD, so the session-5 baseline hash cannot match. Session-6 wave artifacts are written under the session-6 execution ID. The effective workflowInput requires binaries under .raven/sysmon-cpu-mem-20261227/<planId>/. c445c87 committed the three 1A source files."}
+      {"decision": "Session 6 amendment (opus-terra-design-and-implement-review-loop-session-6, Step 3 comm-000250, base HEAD c445c873d180cdc922bc7fa363c49c68eb769683; design rev 12 unchanged). It supersedes the session-5 executable inputs and keeps them only as history. (S6-01) Q6/A-S5-1 is approved by the user (design-docs/user-qa/system-monitor-defaults.md Q6 Answer). The Step 4 approval checkpoint (approved: true, plus the four paths in 1B writePaths here and in plan-sysmon-resident-settings.md) is part of the workflow checkpoint commit, before the wave-0 capture. Wave 0 regenerates the reconcile root from scratch: Step 4 rewrites tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py, which is absent from the checkout at c445c87. Wave 0 then writes orchestration-changes.txt with exactly three lines (this manifest, README-sysmon.md, plan-sysmon-resident-settings.md): path<TAB>H<TAB>H<TAB>Q6 approval (session 6, pre-capture), where H = shasum -a 256 of git show <capture HEAD>:path and equals the current file. It replaces the session-5 2a77407 before-digest procedure (afterWave1 precondition (d)) and the post-capture 'Q6 approval checkpoint'. afterWave1 step 3 takes --baseline-sha and --script-sha literally from the two shasum lines in the session-6 wave-0 report. The session-5 value 9f04bcaa... and the amendment-r1 script sha are history and are never used. (S6-02) The orchestrator wave root is exactly tmp/opus-terra-waves/opus-terra-design-and-implement-review-loop-session-6/. Sibling execution roots (for example ...-session-5/, ...-session-60/) and all other tmp/ paths stay under rules 1-2, and the self-test T3 fixture asserts that. (S6-03) The generated-root fallback G' = L/bin is removed. G setup success is a compile precondition. (S6-04) 1A Attribution 'before' for system.odin, system_test.odin and app.odin is shasum -a 256 of git show c445c87:<path>, not 'absent' or the 2a77407 hash.", "rationale": "Step 3 comm-000250 findings SYS-DES-S6-01..03. A fresh session-6 capture serializes the new checkpoint HEAD, so the session-5 baseline hash cannot match. Session-6 wave artifacts are written under the session-6 execution ID. The effective workflowInput requires binaries under .raven/sysmon-cpu-mem-20261227/<planId>/. c445c87 committed the three 1A source files."},
+      {"decision": "Amendment 2026-12-27 round 1: blocked-wave-scope-or-contract, session 6, previous checkpoint 34dd1e9feec2e1bf382c96532373fe357c4f1d57. Blocked plan: plan-sysmon-gauge-app, dependency 'Serial afterWave1 Reconcile steps 0b and 0c' (evidence tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/readiness.log; the wave-002 serial reconcile ran afterWave1 steps 1-2 and an isolated joined-tree precheck but listed 0b/0c as notRunHere). Decision: the new wave-2 plan plan-sysmon-wave1-closeout executes afterWave1 in the design order. Step 3 is adopted from tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck.log (violations 0, exit 0, literal session-6 shas, byte-identical baseline copies, tree-after-wave1.json head 34dd1e9 with no gauge-app path), after proving the nine wave-1 digests are unchanged. Then step0b runs (the four 0b files plus reconcile/check-modes-alignment.log), then step0c (31 recheck commands, logs afterwave1-recheck-<k>.log in the nine archive-only log roots). plan-sysmon-gauge-app moves to wave 3, and its dependsOn adds plan-sysmon-wave1-closeout. mise.toml has one owner per wave (closeout in wave 2, gauge-app in wave 3). The archive becomes 17 files. planIds of existing plans are unchanged. No design change.", "rationale": "checkpointAmendment round 0 -> 1 of 2 (reason blocked-wave-scope-or-contract; summary tmp/opus-terra-waves/opus-terra-design-and-implement-review-loop-session-6/wave-003/wave-summary.json). Design §21 fixes the afterWave1 order (check -> 0b -> 0c -> dispatch) but names no executor, and the orchestrator has no pre-wave-2 stage that runs repository writers. Session 5 resolved the same gap for beforeWave1 with plan-sysmon-wave1-baseline. A joined-tree rerun now would also see the blocked gauge-app readiness log and this checkpoint, both outside the wave-1 audit, so the stable-tree precheck is adopted with integrity proofs and joined_tree.py stays byte-identical."}
     ],
     "intentionalTradeoffs": [
       "The first frame after demand resumes shows CPU absent (baseline) while memory is present (D10).",
@@ -102,6 +104,7 @@
       "tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py",
       "impl-plans/active/plan-sysmon-resident-app.md",
       "impl-plans/active/plan-sysmon-gauge-app.md",
+      "impl-plans/active/plan-sysmon-wave1-closeout.md",
       "impl-plans/active/plan-sysmon-tray-model.md",
       "impl-plans/active/plan-sysmon-dashboard-panel.md",
       "impl-plans/active/plan-menubar-remaining-rate.md",
@@ -259,7 +262,8 @@
   "waves": [
     {"wave": 0, "plans": ["plan-sysmon-wave1-baseline"]},
     {"wave": 1, "plans": ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"]},
-    {"wave": 2, "plans": ["plan-sysmon-gauge-app"]}
+    {"wave": 2, "plans": ["plan-sysmon-wave1-closeout"]},
+    {"wave": 3, "plans": ["plan-sysmon-gauge-app"]}
   ],
   "plans": [
     {
@@ -428,10 +432,85 @@
       ]
     },
     {
-      "planId": "plan-sysmon-gauge-app",
-      "planPath": "impl-plans/active/plan-sysmon-gauge-app.md",
+      "planId": "plan-sysmon-wave1-closeout",
+      "planPath": "impl-plans/active/plan-sysmon-wave1-closeout.md",
       "wave": 2,
       "dependsOn": ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings"],
+      "writePaths": [
+        "mise.toml",
+        "tests/settings_gesture.py",
+        "odin/gauge_app/check.py",
+        "odin/resident_app/check.py",
+        "tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-core",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model",
+        "tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host"
+      ],
+      "sharedPaths": [],
+      "sharedPathNotes": [
+        {"path": "mise.toml", "intendedEdit": "Step 0b only: the README AppKit-site and mode-only-site additions (flags only; no test name, count, assertion or existing flag removed). Do not add verify:sys-metrics; gauge-app (wave 3) reads mise.toml fresh and keeps these additions."},
+        {"path": "tests/settings_gesture.py", "intendedEdit": "Step 0b only: add \"-o:none\" and \"-define:ODIN_TEST_THREADS=1\" at lines 59-62."},
+        {"path": "odin/gauge_app/check.py", "intendedEdit": "Step 0b only: \"-o:\" + check_modes.modes()[0] at lines 641-652 (test-app, g2-live), 687 (ctl-pristine) and 701 (ctl-mutant-killed); STRICT, the mutant anchor, expect_code=1 and the witness regex unchanged."},
+        {"path": "odin/resident_app/check.py", "intendedEdit": "Step 0b only: add \"-define:ODIN_TEST_THREADS=1\" to TEST_FLAGS (lines 53-58)."},
+        {"path": "tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log", "intendedEdit": "The 0b completion log that the afterWave2 precondition reads; last line '0b completion: PASS'. No other file under tmp/sysmon-cpu-mem-20261227/reconcile is written."}
+      ],
+      "artifactRoots": [
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-policy-guard",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-panel-order",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-core",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-darwin-sampler",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-resident-contract",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-model",
+        "tmp/sysmon-cpu-mem-20261227/plan-menubar-remaining-rate",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-dashboard-panel",
+        "tmp/sysmon-cpu-mem-20261227/plan-sysmon-tray-host"
+      ],
+      "externalGeneratedRoot": ".raven/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout",
+      "acceptanceCriteria": [
+        "afterWave1 step 3 adopted: tmp/sysmon-cpu-mem-20261227/reconcile tree-before-wave1.json, joined_tree.py and orchestration-changes.txt hash to 0e1fdda814390ecd323b1e25765e9a0aa73118208b9f44c0a09075a066033dcf / d6480e6c356be95f2f12a924d091a7a3d9eaec64fa832c367253c8468737bb3b / d20e4a3eb7bcf3468c8add9fc944b0ca69551340713997dc9765a7adacde4fdc; the three copies in reconcile/serial-wave-002/joined-tree-precheck cmp-equal their originals; joined-tree-precheck.log has 'violations 0' and 'exit=0'; its tree-after-wave1.json head is 34dd1e9feec2e1bf382c96532373fe357c4f1d57 and its digest of each of the nine wave-1 files equals the current shasum; L/afterwave1-step3-adoption.log ends 'adopted'. joined_tree.py is never edited and the baseline is never recaptured.",
+        "Step 0b: only the README 0b additions in the four owned files (git diff -U0 shows no removed flag, test name or assertion); mise.toml parses with tomllib; reconcile/check-modes-alignment.log records the four completion checks with exit 0, the modeless 'odin test' count is 1, and its last line is '0b completion: PASS'.",
+        "Step 0c: all 31 acceptedDependencies[].recheck commands ran verbatim in manifest order after 0b; each log tmp/sysmon-cpu-mem-20261227/<planId>/afterwave1-recheck-<k>.log ends exit=0 with the README 0c expected counts. A failing recheck is recorded and reported blocked, never repaired here.",
+        "Protected SHA-256 6/6 OK against reconcile/protected-before.log, nothing staged, no edit outside writePaths; progress in tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout/progress.md."
+      ],
+      "verification": [
+        "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout",
+        "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout",
+        "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout",
+        "shasum -a 256 tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py tmp/sysmon-cpu-mem-20261227/reconcile/orchestration-changes.txt",
+        "cmp tmp/sysmon-cpu-mem-20261227/reconcile/tree-before-wave1.json tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck/tree-before-wave1.json",
+        "cmp tmp/sysmon-cpu-mem-20261227/reconcile/orchestration-changes.txt tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck/orchestration-changes.txt",
+        "cmp tmp/sysmon-cpu-mem-20261227/reconcile/protected-before.log tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck/protected-before.log",
+        "grep -x 'violations 0' tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck.log",
+        "grep -x 'exit=0' tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck.log",
+        "jq -r .head tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck/tree-after-wave1.json",
+        "jq -r --arg p <wave-1 path> '.entries[$p].digest' tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck/tree-after-wave1.json, compared with shasum -a 256 <wave-1 path>, for each of the nine wave-1 files",
+        "git diff --quiet HEAD -- odin/resident_app/system.odin odin/resident_app/app.odin odin/resident_app/tray.odin",
+        "shasum -a 256 -c tmp/sysmon-cpu-mem-20261227/reconcile/protected-before.log",
+        "shasum -a 256 mise.toml tests/settings_gesture.py odin/gauge_app/check.py odin/resident_app/check.py",
+        "<README step 0b edits, sites matched by task and package path>",
+        "python3 -B -c \"import tomllib, sys; tomllib.load(open(sys.argv[1], 'rb'))\" mise.toml",
+        "grep -nE \"odin test .*(gauge_app/app|resident_app|p/app)\" mise.toml",
+        "grep -nE \"odin test\" mise.toml | grep -vE -- \"-o:|-debug\" | wc -l",
+        "env -u ODIN_CHECK_RELEASE mise run verify:check-modes",
+        "tail -1 tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log",
+        "<each acceptedDependencies[].recheck command verbatim, in manifest order> > tmp/sysmon-cpu-mem-20261227/<planId>/afterwave1-recheck-<k>.log 2>&1",
+        "shasum -a 256 mise.toml tests/settings_gesture.py odin/gauge_app/check.py odin/resident_app/check.py tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log",
+        "git diff --cached --quiet"
+      ]
+    },
+    {
+      "planId": "plan-sysmon-gauge-app",
+      "planPath": "impl-plans/active/plan-sysmon-gauge-app.md",
+      "wave": 3,
+      "dependsOn": ["plan-sysmon-resident-runtime", "plan-sysmon-resident-settings", "plan-sysmon-wave1-closeout"],
       "writePaths": [
         "odin/gauge_app/app/system.odin",
         "odin/gauge_app/app/system_test.odin",
@@ -445,7 +524,7 @@
       ],
       "sharedPaths": [],
       "sharedPathNotes": [
-        {"path": "mise.toml", "intendedEdit": "Read fresh. In session 5, Reconcile step 0b runs in afterWave1, before this plan. Keep every step-0b define and -o: addition, never adding or removing one. Add only [tasks.\"verify:sys-metrics\"] (modes from scripts/check_modes.py, deps.py with --forbid-tests-under odin) and 'mise run verify:sys-metrics' in [tasks.test].run."},
+        {"path": "mise.toml", "intendedEdit": "Read fresh. Session 6 round 1: step 0b is applied by plan-sysmon-wave1-closeout (wave 2), before this plan. Keep every step-0b define and -o: addition, never adding or removing one. Add only [tasks.\"verify:sys-metrics\"] (modes from scripts/check_modes.py, deps.py with --forbid-tests-under odin) and 'mise run verify:sys-metrics' in [tasks.test].run."},
         {"path": "odin/gauge_app/app/app_loop.odin", "intendedEdit": "Session 5 (D25): compute eff := demand && c.system.sampler_ok once and pass it to both system_turn and system_idle_bound (app_loop.odin:434)."},
         {"path": "odin/gauge_app/app/system_test.odin", "intendedEdit": "Session 5: add system_app_next_sampler_failure_no_busy_wake, which runs through production app_next using the intent_test.odin:99-118 fixture."}
       ],
@@ -459,9 +538,12 @@
         "Session 5: system_turn and system_idle_bound receive the same effective demand (demand && c.system.sampler_ok). system_app_next_sampler_failure_no_busy_wake passes: idle 1000, no frame, next_due_ns and seq stay 0, and system_mask is the default.",
         "design-check.sh (the §12 script with out= redirected to the log root, plus the four §20.1 turn-* and the four §21 s5-* lines) exits 0. All 14 status lines read exit=0; 10 (§12), 5 (turn) and 5 (s5) directed tests pass; there is no invariant violation and no Lean error.",
         "The progress record is tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app/progress.md; nothing is written under impl-plans/progress.",
-        "Final Reconcile (afterWave2): verify:gauge-app, verify:sys-metrics, verify:check-modes, verify:safety, the deps.py gate gauge_app, then mise run test with recovery."
+        "Final Reconcile (afterWave2): verify:gauge-app, verify:sys-metrics, verify:check-modes, verify:safety, the deps.py gate gauge_app, then mise run test with recovery.",
+        "Session 6 round 1 readiness: plan-sysmon-wave1-closeout is accepted (dependsOn); tail -1 tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout/afterwave1-step3-adoption.log is 'adopted' and tail -1 tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log is '0b completion: PASS'. These satisfy afterWave1 steps 3-5; the worker waits for no other serial stage. If either check fails, report blocked with the log path."
       ],
       "verification": [
+        "tail -1 tmp/sysmon-cpu-mem-20261227/plan-sysmon-wave1-closeout/afterwave1-step3-adoption.log",
+        "tail -1 tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log",
         "mkdir -p tmp/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
         "mkdir -p .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
         "test -d .raven/sysmon-cpu-mem-20261227/plan-sysmon-gauge-app",
@@ -495,7 +577,7 @@
     }
   ],
   "reconcile": {
-    "owner": "serial Reconcile stage (README-sysmon.md 'Reconcile stage' and 'Session-5 Reconcile order'); beforeWave1 is executed by the wave-0 plan plan-sysmon-wave1-baseline; never concurrent with a wave",
+    "owner": "serial Reconcile stage (README-sysmon.md 'Reconcile stage' and 'Session-5 Reconcile order'); beforeWave1 is executed by the wave-0 plan plan-sysmon-wave1-baseline; session 6 round 1: afterWave1 steps 3-5 (step 3 adoption, step0b, step0c) are executed by the wave-2 plan plan-sysmon-wave1-closeout; never concurrent with a wave",
     "step0a": "mise run builds:prepare; then, with every path written out (no brace expansion), mkdir -p and test -d the .raven and tmp roots of all nine archive-only plans (plan-sysmon-policy-guard, plan-sysmon-panel-order, plan-sysmon-core, plan-sysmon-darwin-sampler, plan-sysmon-resident-contract, plan-sysmon-tray-model, plan-menubar-remaining-rate, plan-sysmon-dashboard-panel, plan-sysmon-tray-host) plus tmp/sysmon-cpu-mem-20261227/reconcile; record the six protected-file SHA-256 values in reconcile/protected-before.log. Session 5: runs in beforeWave1 (wave 0) before the self-test and capture.",
     "step0b": {
       "ownedFiles": ["mise.toml", "tests/settings_gesture.py", "odin/gauge_app/check.py", "odin/resident_app/check.py"],
@@ -508,8 +590,8 @@
       ],
       "expect": "every AppKit line has both defines and -o:; the second grep prints only the settings-persistence run_odin body (line 592, or its shifted position after gauge-app's verify:sys-metrics edit); verify:check-modes exits 0; log tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log"
     },
-    "step0c": "Session 5: run acceptedDependencies[].recheck (all nine) in afterWave1 after step0b, which itself follows the joined-tree check, and again in afterWave2. No worker depends on it.",
-    "step0Timing": "Session 5: step0a runs in beforeWave1 (wave 0, plan-sysmon-wave1-baseline), before the self-test and capture. step0b and step0c run in afterWave1 after the joined-tree check passes and before gauge-app is dispatched. reconcile/check-modes-alignment.log passing is a precondition of afterWave2, and step0c runs again in afterWave2. Site lists are anchored by task and package path. No worker depends on 0a/0b/0c.",
+    "step0c": "Session 5: run acceptedDependencies[].recheck (all nine) in afterWave1 after step0b, which itself follows the joined-tree check, and again in afterWave2. No worker depends on it. Session 6 round 1: the afterWave1 run is executed by plan-sysmon-wave1-closeout (wave 2), logs tmp/sysmon-cpu-mem-20261227/<planId>/afterwave1-recheck-<k>.log.",
+    "step0Timing": "Session 5: step0a runs in beforeWave1 (wave 0, plan-sysmon-wave1-baseline), before the self-test and capture. step0b and step0c run in afterWave1 after the joined-tree check passes and before gauge-app is dispatched. reconcile/check-modes-alignment.log passing is a precondition of afterWave2, and step0c runs again in afterWave2. Site lists are anchored by task and package path. No worker depends on 0a/0b/0c. Session 6 round 1: no orchestrator stage runs afterWave1 repository writers, so plan-sysmon-wave1-closeout (wave 2) executes, in order, step 3 (adopting the serial-wave-002 joined-tree precheck), step0b and step0c, after the joined-tree check and before gauge-app (wave 3). afterWave2 keeps the check-modes-alignment.log precondition and step0c again.",
     "beforeEachWave": "Superseded in session 5 by beforeWave1; workers still create their own G and L as their first commands.",
     "beforeWave1": [
       "1. Step 4 checks 1-3: python3 -B -m json.tool on this manifest exits 0, and README 'Session-5 manifest checks' 2 and 3 print true",
@@ -521,10 +603,10 @@
     "afterWave1": [
       "1. worker exit statuses (1A commands -1..10, 1B commands 0..12), worker attribution gates, and protected SHA-256 equal to reconcile/protected-before.log",
       "2. combined focused run: odin test odin/resident_app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.system_tray_of_mapping,resident_app.system_correction_guard_table,resident_app.system_update_carries_tray,resident_app.system_click_routed_before_correction,resident_app.system_scene_push_rules,resident_app.system_collapse_persistence_and_repaint,resident_app.system_panel_wanted_rules,resident_app.limits_dashboard_states,resident_app.system_id_contract,resident_app.legacy_usage_bounds_contract,resident_app.system_settings_geometry,resident_app.system_settings_hit,resident_app.system_settings_keyboard,resident_app.system_settings_drawing,resident_app.usage_keyboard_navigation,resident_app.budget_submitted_pointer_and_keyboard,resident_app.usage_failed_settings_frame_rejects_pointer,resident_app.usage_resize_discards_unsubmitted_candidate,resident_app.usage_promoted_icon_journey,resident_app.usage_back_keyboard,resident_app.usage_compact_legibility,resident_app.settings_style,resident_app.usage_grid,resident_app.settings_labels_are_bounded,resident_app.label_text_never_touches_a_saturated_slot,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.usage_budget_targets_and_last_icon,resident_app.usage_hidden_targets_reject_hits,resident_app.usage_controls_do_not_overlap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/sysmon-cpu-mem-20261227/reconcile/resident_app_wave1_test > tmp/sysmon-cpu-mem-20261227/reconcile/resident_app_wave1_test.log 2>&1; must exit 0 and report 'Finished 29 tests'. Amendment round 1: then the strict combined closure: mkdir -p .raven/sysmon-cpu-mem-20261227/reconcile/deps-resident; odin build odin/resident_app -build-mode:obj -no-entry-point -o:none -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -out:.raven/sysmon-cpu-mem-20261227/reconcile/deps-resident/entry.o -export-dependencies:json -export-dependencies-file:.raven/sysmon-cpu-mem-20261227/reconcile/deps-resident/files.json; <closureChecker> .raven/sysmon-cpu-mem-20261227/reconcile/deps-resident/files.json -odin/sys_metrics/darwin > tmp/sysmon-cpu-mem-20261227/reconcile/closure-resident-wave1.log 2>&1; must print 'ok' and exit 0",
-      "3. python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py check --root . --out tmp/sysmon-cpu-mem-20261227/reconcile --manifest impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json --baseline-sha <tree-before-wave1.json sha256 from the session-6 wave-0 final report> --script-sha <joined_tree.py sha256 from the session-6 wave-0 final report> > tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree.log 2>&1. Reconcile substitutes both values literally from the session-6 wave-0 report. They are never recomputed from files after Wave 1 ran, and the baseline is never recaptured. It compares against tree-before-wave1.json, validates orchestration-changes.txt (the three session-6 pre-capture Q6 lines written by wave 0, whose file sha256 also equals the wave-0 report) and applies rules 1-4; it must exit 0 with 'violations 0'. Session 6 (S6-01) supersedes the session-5 values below: the baseline sha 9f04bcaa77c0cdf5db735e23b3d2f31c628d58a6f1b2cb3152acae7f15c406fb, the wave-0 script sha 90f2e1d6...15ba and the amendment-r1 preconditions (a)-(d), including the 2a77407 before-digest lines. They are history and are not executed. Session-5 history, amendment round 1 preconditions (not executed in session 6), in order, before this check: (a) joined_tree.py differs from the wave-0 script (sha 90f2e1d6...15ba) only by the two added O_ALLOWED entries impl-plans/active/plan-sysmon-resident-runtime.md and impl-plans/active/plan-sysmon-gauge-app.md; (b) rerun python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py selftest --scratch .raven/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest-r1 --log tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest-r1.log, whose last line must be 'selftest PASS (11 cases, 0 failed)'; (c) shasum -a 256 tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py, recorded in reconcile/amendment-r1.log, is the <amendment round 1 script sha>; (d) write tmp/sysmon-cpu-mem-20261227/reconcile/orchestration-changes.txt with exactly one line per file this amendment changed (the manifest, README-sysmon.md, plan-sysmon-resident-runtime.md, plan-sysmon-resident-settings.md): path<TAB>sha256 of git show 2a7740720786cb2e785148861d2a80275115627d:path<TAB>sha256 of the current file, which must equal the blob at the amendment checkpoint commit (git diff --quiet <amendment checkpoint> -- path exits 0)<TAB>blocked-wave amendment round 1. A later approval or amendment replaces that path's line and never appends a second one.",
-      "4. step0b (README 0b; completion log reconcile/check-modes-alignment.log)",
-      "5. step0c (all nine acceptedDependencies rechecks)",
-      "6. dispatch plan-sysmon-gauge-app (wave 2)"
+      "3. python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py check --root . --out tmp/sysmon-cpu-mem-20261227/reconcile --manifest impl-plans/active/sysmon-cpu-mem-20261227-dispatch.json --baseline-sha <tree-before-wave1.json sha256 from the session-6 wave-0 final report> --script-sha <joined_tree.py sha256 from the session-6 wave-0 final report> > tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree.log 2>&1. Reconcile substitutes both values literally from the session-6 wave-0 report. They are never recomputed from files after Wave 1 ran, and the baseline is never recaptured. It compares against tree-before-wave1.json, validates orchestration-changes.txt (the three session-6 pre-capture Q6 lines written by wave 0, whose file sha256 also equals the wave-0 report) and applies rules 1-4; it must exit 0 with 'violations 0'. Session 6 (S6-01) supersedes the session-5 values below: the baseline sha 9f04bcaa77c0cdf5db735e23b3d2f31c628d58a6f1b2cb3152acae7f15c406fb, the wave-0 script sha 90f2e1d6...15ba and the amendment-r1 preconditions (a)-(d), including the 2a77407 before-digest lines. They are history and are not executed. Session-5 history, amendment round 1 preconditions (not executed in session 6), in order, before this check: (a) joined_tree.py differs from the wave-0 script (sha 90f2e1d6...15ba) only by the two added O_ALLOWED entries impl-plans/active/plan-sysmon-resident-runtime.md and impl-plans/active/plan-sysmon-gauge-app.md; (b) rerun python3 -B tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py selftest --scratch .raven/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest-r1 --log tmp/sysmon-cpu-mem-20261227/reconcile/joined-tree-selftest-r1.log, whose last line must be 'selftest PASS (11 cases, 0 failed)'; (c) shasum -a 256 tmp/sysmon-cpu-mem-20261227/reconcile/joined_tree.py, recorded in reconcile/amendment-r1.log, is the <amendment round 1 script sha>; (d) write tmp/sysmon-cpu-mem-20261227/reconcile/orchestration-changes.txt with exactly one line per file this amendment changed (the manifest, README-sysmon.md, plan-sysmon-resident-runtime.md, plan-sysmon-resident-settings.md): path<TAB>sha256 of git show 2a7740720786cb2e785148861d2a80275115627d:path<TAB>sha256 of the current file, which must equal the blob at the amendment checkpoint commit (git diff --quiet <amendment checkpoint> -- path exits 0)<TAB>blocked-wave amendment round 1. A later approval or amendment replaces that path's line and never appends a second one. Session 6 round 1: executed by adoption in plan-sysmon-wave1-closeout (wave 2) from tmp/sysmon-cpu-mem-20261227/reconcile/serial-wave-002/joined-tree-precheck.log ('violations 0', exit 0, literal session-6 shas, --out reconcile/serial-wave-002/joined-tree-precheck holding byte-identical baseline copies and tree-after-wave1.json at head 34dd1e9), after proving the nine wave-1 file digests are unchanged since that check. A rerun is not used: the tree now also holds the blocked gauge-app readiness log and the round-1 checkpoint, which are outside the wave-1 audit.",
+      "4. step0b (README 0b; completion log reconcile/check-modes-alignment.log). Session 6 round 1: executed by plan-sysmon-wave1-closeout (wave 2) after the step 3 adoption.",
+      "5. step0c (all nine acceptedDependencies rechecks). Session 6 round 1: executed by plan-sysmon-wave1-closeout (wave 2) after step0b.",
+      "6. dispatch plan-sysmon-gauge-app (wave 3; dependsOn plan-sysmon-wave1-closeout)"
     ],
     "afterWave2": [
       "precondition: step0b has run and tmp/sysmon-cpu-mem-20261227/reconcile/check-modes-alignment.log shows every completionChecks entry passing; if 0b has not run, run it first",
@@ -554,6 +636,6 @@
     "nativeStages": ["verify:dashboard-surface (resident_app.dashboard_surface_live via protected surface_live.py)", "verify:dashboard-panels GAUGE_G2 (mise.toml:270-275)", "native fixtures mise.toml:520, :565, :612", "odin/resident_app/check.py smoke cases", "verify:gauge-app stage g2-live"],
     "nativeRule": "native-blocked only when the first failing command is a native stage and the log shows WindowServer/AppKit unavailable; never a pass.",
     "fullSuiteRecovery": "The original test.log and exit status are kept. A depends failure triggers reruns of every dependency and then every run entry from the first; a run failure triggers reruns of each entry after it. Native stages are listed. Only the original exit 0 counts as a pass.",
-    "archive": "After the afterWave2 Reconcile stage passes and its results are recorded, the workflow plan-archive node (Step 8) moves 16 files to impl-plans/completed/: the 14 plan files (nine archive-only plans, the superseded plan-sysmon-resident-app, plan-sysmon-wave1-baseline, plan-sysmon-resident-runtime, plan-sysmon-resident-settings, plan-sysmon-gauge-app), README-sysmon.md and this file."
+    "archive": "After the afterWave2 Reconcile stage passes and its results are recorded, the workflow plan-archive node (Step 8) moves 17 files to impl-plans/completed/: the 15 plan files (nine archive-only plans, the superseded plan-sysmon-resident-app, plan-sysmon-wave1-baseline, plan-sysmon-resident-runtime, plan-sysmon-resident-settings, plan-sysmon-wave1-closeout, plan-sysmon-gauge-app), README-sysmon.md and this file. Session 6 round 1: 16 -> 17 files with plan-sysmon-wave1-closeout."
   }
 }
