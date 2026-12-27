@@ -115,7 +115,7 @@ system_settings_drawing :: proc(t: ^testing.T) {
    }
   }
   testing.expect(t,cpu && (mem == (width == 960)))
-  if height == 720 {testing.expect(t,n == 65 && !help)}
-  if height == 800 {testing.expect(t,n == 66 && help)}
+  if height == 720 {testing.expect(t,n == 66 && !help)}
+  if height == 800 {testing.expect(t,n == 67 && help)}
  }
 }

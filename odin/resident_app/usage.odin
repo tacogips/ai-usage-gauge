@@ -34,6 +34,7 @@ FETCH_KIRO :: SOURCES_CHANGE+1
 FETCH_MUSE :: SOURCES_CHANGE+2
 CACHE_CLEAR :: FETCH_MUSE+1
 CYCLE_CUSTOM :: CACHE_CLEAR+1
+USAGE_SPENT_AMOUNT :: CYCLE_CUSTOM+1
 FETCH_KIRO_BIT :: u32(1 << 0)
 FETCH_MUSE_BIT :: u32(1 << 1)
 SOURCES_HINT :: "Save quits Gauge. Reopen to refresh."
@@ -197,6 +198,7 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 	cw := (pw-124)/3
 	row,col := int(id-2)/3,int(id-2)%3
 	if id == USAGE_ALL || id == USAGE_NONE {row,col=len(USAGE_ROWS)+1,int(id-USAGE_ALL)}
+	if id == USAGE_SPENT_AMOUNT {row,col=len(USAGE_ROWS)+1,2}
 	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}
 	if is_system_setting(id) {
 		system_row, system_col, _ := system_cell(id)
@@ -218,6 +220,9 @@ usage_hit :: proc(open: bool,w,h,x,y: f64,sources := false,scan_hidden := false)
 		if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return id}
 	}
 	if open {
+		if r := usage_bounds(USAGE_SPENT_AMOUNT,w,h); r.width > 0 && r.height > 0 {
+			if x >= f64(r.left) && x < f64(r.left)+f64(r.width) && y >= f64(r.top) && y < f64(r.top)+f64(r.height) {return USAGE_SPENT_AMOUNT}
+		}
 		for id in u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE) {
 			r := usage_bounds(id,w,h)
 			if r.width <= 0 || r.height <= 0 {continue}
@@ -243,6 +248,7 @@ system_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
 }
 
 usage_on :: proc(p: ^Settings_Panel,id: u8) -> bool {
+	if id == USAGE_SPENT_AMOUNT {return p.show_cost}
 	col,bit,ok := usage_cell(id)
 	return ok && p.usage[col]&bit != 0
 }

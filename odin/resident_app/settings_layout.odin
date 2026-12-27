@@ -186,6 +186,18 @@ settings_chrome :: proc(a:^Attempt,width,height:f64,sc:int) -> bool {
 				if !settings_button(w,r,usage_on(p,id),sc) {return false}
 			}
 		}
+		if r := usage_bounds(USAGE_SPENT_AMOUNT, width, height); r.width > 0 && r.height > 0 {
+			if p.usage_focus == USAGE_SPENT_AMOUNT {
+				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.FOCUS_RING, sc) {return false}
+				r = {r.left + 1, r.top + 1, r.width - 2, r.height - 2}
+			}
+			if r.width >= 96 {
+				if !settings_box(w, r, ds.BUTTON_RADIUS, ds.BUTTON, sc) {return false}
+				if !settings_toggle_switch(w, r, p.show_cost, true, sc, 34, 18, false) {return false}
+			} else {
+				if !settings_button(w, r, p.show_cost, sc) {return false}
+			}
+		}
 		for id in u8(SYSTEM_CPU_MENU)..=u8(SYSTEM_MEM_VALUE) {
 			r := usage_bounds(id,width,height)
 			if r.width <= 0 || r.height <= 0 {continue}
