@@ -12,6 +12,7 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 artifact_name="ai-usage-gauge"
 version="$(tr -d '[:space:]' < "$repo_root/VERSION")"
+minimum_macos_version="26.0"
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   printf 'error: invalid VERSION: %s\n' "$version" >&2
   exit 1
@@ -64,7 +65,7 @@ write_info_plist() {
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${ver}</string>
   <key>CFBundleVersion</key><string>${ver}</string>
-  <key>LSMinimumSystemVersion</key><string>14.0</string>
+  <key>LSMinimumSystemVersion</key><string>${minimum_macos_version}</string>
   <key>LSMultipleInstancesProhibited</key><true/>
   <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
@@ -81,7 +82,7 @@ EOF
 
 build_target() {
   local target="$1"
-  local odin_target arch_pat work_dir staged_app bin_path app_zip dmg_path
+  local odin_target arch_pat work_dir staged_app bin_path app_zip dmg_path actual_minimum
   odin_target="$(odin_target_for "$target")"
   arch_pat="$(arch_grep_for "$target")"
   work_dir="$out_root/work/$artifact_name-$version-$target"
@@ -98,6 +99,7 @@ build_target() {
     cd "$repo_root"
     odin build odin/gauge_app/app \
       -target:"$odin_target" \
+      -minimum-os-version:"$minimum_macos_version" \
       -o:speed \
       -vet \
       -collection:gekko=vendor/gekko \
@@ -107,6 +109,11 @@ build_target() {
   chmod 0755 "$bin_path"
   strip -x "$bin_path"
   file "$bin_path" | grep -q "$arch_pat"
+  actual_minimum="$(vtool -show-build "$bin_path" | awk '$1 == "minos" { print $2 }')"
+  if [[ "$actual_minimum" != "$minimum_macos_version" ]]; then
+    printf 'error: %s targets macOS %s; expected %s\n' "$bin_path" "$actual_minimum" "$minimum_macos_version" >&2
+    exit 1
+  fi
   if otool -L "$bin_path" | tail -n +2 | grep -qvE '^\s*(/System/Library/|/usr/lib/)'; then
     printf 'error: non-system dynamic library dependency in %s\n' "$bin_path" >&2
     otool -L "$bin_path" >&2
