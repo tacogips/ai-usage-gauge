@@ -9,10 +9,10 @@ Checks, from the repository root:
      The scan is syntax-aware: comments and string literals are removed first, and
      `admit` is a placeholder only in tactic position, so the valid identifier
      `admit` / `GaugeMenu.admit` of odin/gauge_app/Menu.lean passes unedited.
-     The gates themselves additionally run the real axiom audit (lean-odin/Audit.lean
-     through `.raven/raven lean prove`).
+     The gates themselves additionally run the real axiom audit (through `.raven/raven lean prove`).
   3. Built-in controls: positive Menu.lean and four negative controls.
 """
+from functools import cache
 import re
 import subprocess
 import sys
@@ -103,11 +103,19 @@ def reachable_scripts(tasks, names):
     return scripts
 
 
+@cache
+def raven_proofs():
+    listing = subprocess.run([str(ROOT / ".raven/raven"), "verify", "--list"],
+                             cwd=ROOT, check=True, capture_output=True, text=True, timeout=1800)
+    return {line.split(maxsplit=1)[1] for line in listing.stdout.splitlines() if line.startswith("proof ")}
+
+
 def gate_text(gate, tasks, names, scripts):
     """Return the text of a reachable gate or None when it is not reachable from test."""
     if gate == G + "<raven-verify>":
-        texts = [t for n in names for t in run_commands(tasks[n]) if ".raven/raven verify" in t]
-        return "proofs/Verified.lean\n" + "\n".join(texts) if texts else None
+        if "verify:formal" not in names:
+            return None
+        return "\n".join(sorted(raven_proofs()))
     if gate.startswith(G):
         task = gate[len(G):]
         return "\n".join(run_commands(tasks[task])) if task in names else None
@@ -137,7 +145,8 @@ def coverage(files, tasks, gates=GATES):
         text = gate_text(gate, tasks, names, scripts)
         if text is None:
             problems.append(f"{f}: gate {gate} is not reachable from `mise run test`")
-        elif f not in text and Path(f).name not in text:
+        elif (f not in text.splitlines() if gate == G + "<raven-verify>"
+              else f not in text and Path(f).name not in text):
             problems.append(f"{f}: gate {gate} does not reference it")
         else:
             covered.append((f, gate, kind))

@@ -29,7 +29,7 @@ class OutputTest(unittest.TestCase):
         }, clear=True))
         self.stack.enter_context(patch.object(build, "PROJECT", self.project))
         self.fd = build.held(self.stack, os.open(self.project, build.DIR_FLAGS))
-        self.target = build.configured_dir(self.project)
+        self.target = build.raven_build_path(self.project)
         self.assertEqual(self.target.parent, self.base)
 
     def check_output(self, expected):
@@ -43,16 +43,14 @@ class OutputTest(unittest.TestCase):
     def override(self):
         root = self.project.parent / "Override root"
         self.stack.enter_context(patch.dict(os.environ, {"RAVEN_BUILD_ROOT": str(root)}))
-        target = build.configured_dir(self.project)
+        target = build.raven_build_path(self.project)
         self.assertEqual(target.parent, root.resolve())
         return target
 
     def implicit(self):
         # No Raven config: the isolated default under the private HOME applies.
         (self.project.parent / "config/raven/config.toml").unlink()
-        target, explicit = build.policy_dir(self.project)
-        self.assertFalse(explicit)
-        return target
+        return build.raven_build_path(self.project)
 
     def reject_local_directory(self, target):
         self.link.mkdir(mode=0o700)
@@ -124,25 +122,27 @@ class OutputTest(unittest.TestCase):
         self.assertEqual(self.link.readlink(), other)
 
     def race(self, winner):
-        create = os.symlink
+        run = build.raven_builds
 
-        def compete(src, dst, **kwargs):
-            create(winner, dst, **kwargs)
-            create(src, dst, **kwargs)
+        def compete(project, action):
+            if action == "prepare":
+                winner.mkdir(parents=True, exist_ok=True)
+                self.link.symlink_to(winner)
+            return run(project, action)
 
-        return patch.object(os, "symlink", side_effect=compete)
+        return patch.object(build, "raven_builds", side_effect=compete)
 
     def test_matching_winner(self):
-        with self.race(self.target) as create:
+        with self.race(self.target) as run:
             self.check_output(self.target)
-            create.assert_called_once()
+            self.assertEqual([args[1] for args, _ in run.call_args_list], ["path", "prepare"])
 
     def test_conflicting_winner(self):
         other = self.project / "other"
         other.mkdir(mode=0o700)
         sentinel = other / "keep"
         sentinel.write_bytes(b"unchanged")
-        with self.race(other), self.assertRaisesRegex(ValueError, "Raven link changed"):
+        with self.race(other), self.assertRaisesRegex(ValueError, "conflicts with expected output"):
             build.output(self.stack, self.fd)
         self.assertEqual(self.link.readlink(), other)
         self.assertEqual(list(other.iterdir()), [sentinel])

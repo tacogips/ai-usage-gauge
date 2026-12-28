@@ -3,7 +3,8 @@ name: odin-coding
 description: Implement, build, test and review Odin packages with mise and Raven. Holds the memory and thread safety rules for every Odin change.
 ---
 
-Start with `mise install` in a trusted checkout. Run `mise exec -- odin check src`
+Start with `mise install` and `mise run builds:prepare` in a trusted checkout.
+List formal checks with `raven verify --list` and run them with `mise run verify:formal`. Run `mise exec -- odin check src`
 and `mise exec -- odin check replay` for fast feedback. Use `mise run build` for the
 linked application. Keep transitions in a package independent of IO.
 Keep production source files focused and under 1,000 lines: when a file exceeds 1,000 lines,

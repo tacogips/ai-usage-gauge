@@ -754,13 +754,13 @@ def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict)
 
 def geometry_lean(run: "Run", mir: Path, lean: Path, lenv: dict) -> Path:
     """Prove, audit and emit the decision vectors. Returns the vector file path."""
-    raven = mir / ".raven" / "raven"
+    raven = RAVEN / "raven"
     proofs = mir / PKG / "proofs"
     env = dict(lenv)
     env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "geometry-olean"),
                 "RAVEN_LEAN_OUT": str(run.R / "geometry-lean-out")})
     run.stage("geometry-lean-prove", [str(raven), "lean", "prove", str(mir / GEOMETRY_PROOF)], cwd=mir, env=env)
-    run.stage("geometry-lean-audit", [sys.executable, "-B", "lean-odin/audit_axioms.py", "axioms", str(GEOMETRY_PROOF)],
+    run.stage("geometry-lean-audit", [str(raven), "lean", "audit-file", "axioms", str(GEOMETRY_PROOF)],
               cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
     vectors = run.R / "geometry-vectors.txt"
     ok, out = run.stage("geometry-lean-vectors", [str(lean), "-DwarningAsError=true", "--run", str(GEOMETRY_PROOF)],
@@ -940,14 +940,11 @@ def main() -> int:
     lenv["RAVEN_BUILD_ROOT"] = str(run.R / "mirror" / "raven-build")
     mise_env = run.env_for("mirror")
     mise_env.update(lenv)
-    # The mirror already holds Raven's sources and is no Git checkout: skip the submodule setup.
-    ok_raven, _ = run.stage("raven-storage", [sys.executable, "-IB", "vendor/raven/cli/build_paths.py", "--project", str(mir)],
+    raven = RAVEN / "raven"
+    ok_raven, _ = run.stage("raven-storage", [str(raven), "builds", "prepare", "--project", str(mir)],
                             cwd=mir, env=mise_env)
-    if ok_raven:
-        ok_raven, _ = run.stage("raven-build", ["mise", "run", "--skip-deps", "build:port-raven"], cwd=mir, env=mise_env)
     vectors_path = run.R / "vectors.txt"
     if ok_raven:
-        raven = mir / ".raven" / "raven"
         proofs = mir / PKG / "proofs"
         olean = run.R / "olean"
         olean.mkdir()
@@ -955,7 +952,7 @@ def main() -> int:
         lenv2.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(olean), "RAVEN_LEAN_OUT": str(run.R / "lean-out")})
         run.stage("lean-prove", [str(raven), "lean", "prove", str(proofs / "Verified.lean")], cwd=mir, env=lenv2)
         ok_ol, _ = run.stage("lean-olean", [str(raven), "lean", "olean", str(proofs / "Verified.lean")], cwd=mir, env=lenv2)
-        run.stage("lean-audit", [sys.executable, "-B", "lean-odin/audit_axioms.py", "axioms", str(PKG / "proofs" / "Verified.lean")],
+        run.stage("lean-audit", [str(raven), "lean", "audit-file", "axioms", str(PKG / "proofs" / "Verified.lean")],
                   cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
         if ok_ol and (olean / "Verified.olean").is_file():
             ev = dict(lenv)
@@ -1117,7 +1114,7 @@ def make_ctl_tree(run: Run, name: str) -> Path:
     base = run.R / "ctl" / name
     (base / "odin").mkdir(parents=True)
     shutil.copytree(ROOT / PKG, base / "odin" / "resident_app", ignore=shutil.ignore_patterns("__pycache__"))
-    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "dashboard_surface", "usage_windows"):
+    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "dashboard_surface", "usage_windows", "sys_metrics"):
         (base / "odin" / sib).symlink_to(ROOT / "odin" / sib)
     for top in ("vendor", "scripts"):
         (base / top).symlink_to(ROOT / top)
@@ -1194,7 +1191,7 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
         proofs = tree / PKG / "proofs"
         env = dict(lenv)
         env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "ctl" / "theorem-olean")})
-        ok, out = run.stage("ctl-theorem", [str(mir / ".raven" / "raven"), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
+        ok, out = run.stage("ctl-theorem", [str(RAVEN / "raven"), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
                             match=r"Verified\.lean:\d+:\d+: error")
         m = re.search(r"Verified\.lean:(\d+):\d+: error", out)
         if not ok or not m or not (line <= int(m.group(1)) <= line + 3):

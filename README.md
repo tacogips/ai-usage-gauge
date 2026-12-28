@@ -64,14 +64,26 @@ mise run build:cli
 mise run test
 ```
 
-The first model check downloads Apalache and TLC through Quint. Use
-`mise run verify` for model checking, replay and native proof integration.
-`mise run test` also checks failure handling. The native Raven commands under ignored bin/ are on the
-mise PATH. Prefix commands with `mise exec --` outside an activated shell.
+Quint installs Apalache and TLC on first use. Run `mise run verify:formal`
+for the project's Lean proofs, Quint models, generated bindings and replays.
+Use `mise exec -- bin/raven verify --list` to see the plan. `mise run test`
+also runs native checks, mutation controls and the Lean ABI integration.
+See the [Raven migration](docs/migration/ravenuse-ai-usage-gauge.md) for coverage.
+The pinned Raven binary and its aliases are on the mise PATH after bootstrap.
 
 ## Build output
 
-For a fresh checkout, `mise run build:cli` and tasks that depend on it prepare
+After initializing submodules and installing the pinned toolchain, bootstrap
+the CLI and prepare its output and import package:
+
+```sh
+mise run build:cli
+mise exec -- bin/raven builds prepare --project .
+mise exec -- bin/raven init
+```
+
+`mise run builds:prepare` runs the same sequence. `raven init` supplies the
+root `quint-odin/` package for the starter replays. Preparation creates
 two local links. `.raven` points to `~/.builds/raven/<directory>-<hash>/` and
 `_apalache-out` points to its `_apalache-out` subdirectory. The hash is
 the first 16 hex digits of SHA-256 of the canonical checkout path. Same-name
@@ -119,11 +131,11 @@ Start with a pure Odin package or an explicit state transition. Use the
 compiler check and inspect the reported arithmetic obligations.
 
 ```text
-raven-ir check examples/gate_controller
-raven-ir obligations examples/gate_controller
-raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt
+raven-ir check vendor/raven/examples/gate_controller
+raven-ir obligations vendor/raven/examples/gate_controller
+raven-ir extract-quint vendor/raven/examples/gate_controller -o .raven/gate.qnt
 raven-quint check .raven/gate.qnt
-raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean
+raven-ir extract-lean vendor/raven/examples/gate_controller -o .raven/Gate.lean
 raven-lean olean .raven/Gate.lean
 ```
 
@@ -140,10 +152,10 @@ instances and restricted mutable borrows. Try the grid example with
 checked indexing and arithmetic.
 
 ```text
-raven-ir check --fragment=advanced examples/fixed_arrays
-raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt
+raven-ir check --fragment=advanced vendor/raven/examples/fixed_arrays
+raven-ir extract-quint --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/grid.qnt
 raven-quint check .raven/grid.qnt
-raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean
+raven-ir extract-lean --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/Grid.lean
 raven-lean olean .raven/Grid.lean
 ```
 
@@ -179,7 +191,7 @@ Replay checks only the sampled executions of the implementation.
 
 ```text
 raven-lean prove proofs/Verified.lean
-raven-lean bindings
+raven lean bindings --all
 raven-lean build
 raven-lean run
 ```
@@ -193,7 +205,7 @@ Lean module. The local executable uses the project library and pinned Lean
 runtime. Rebuild after moving the checkout. The proof covers the Lean function.
 The host, compiler, FFI and memory management remain trusted.
 
-Use `raven quint` and `raven lean` as aliases, or `raven verify` to run both.
+Use `raven verify` for the project or pass a path to select a package.
 
 ## macOS menu bar settings
 

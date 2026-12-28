@@ -183,10 +183,14 @@ ORACLE_SITES = {
 # (name, file, old, new, directed scenario, diagnostic regex): replay-level
 # controls driven by a directed trace.
 CREDIT_CONTROLS = [
-    ("credit-source-swap", "project.odin",
+    ("credit-source-swap", "remaining.odin",
+     '\tcase 10: pk, which = .Claude, 2\n\tcase 11: pk, which = .Codex, 2',
+     '\tcase 10: pk, which = .Codex, 2\n\tcase 11: pk, which = .Claude, 2',
+     "hiddenCreditUpdateRun", r"observable strip (?:credit arc alpha area|ratio glyph)"),
+    ("credit-row-swap", "project.odin",
      '\t{"claude", "Claude Code", .Claude, 3, {{"weekly", "/W", 2, 0}, {"5h", "/5h", 1, 1}, {"credit","Credit",10,2}}},\n\t{"codex", "Codex", .Codex, 3, {{"weekly", "/W", 4, 0}, {"5h", "/5h", 3, 1}, {"credit","Credit",11,2}}},',
      '\t{"claude", "Claude Code", .Claude, 3, {{"weekly", "/W", 2, 0}, {"5h", "/5h", 1, 1}, {"credit","Credit",11,2}}},\n\t{"codex", "Codex", .Codex, 3, {{"weekly", "/W", 4, 0}, {"5h", "/5h", 3, 1}, {"credit","Credit",10,2}}},',
-     "hiddenCreditUpdateRun", r"observable strip (?:credit arc alpha area|ratio glyph)"),
+     "visibleCreditUpdateRun", r"observable vendor_gauge_claude_credit: got false, model true"),
     ("credit-visible-dirty", "model.odin", "c += {.VendorRows}", "c += {}",
      "visibleCreditUpdateRun", r'(?s)(?=.*changes got [01]+, model [01]+)(?=.*result got "NoChange", model "Ok")'),
 ]
@@ -1264,7 +1268,7 @@ def main() -> int:
                           "--attribute", "raven_checked", "--attribute", "raven_wrap",
                           "--require", str(PKG), "--require", str(UW),
                           "--forbid", "odin/sys_metrics", "--forbid", "vendor/gekko", "--forbid", "vendor/raven", "--forbid", "vendor/raven/cli",
-                          "--forbid", "ir", "--forbid", "lean-odin", "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"],
+                          "--forbid", "vendor/raven/ir", "--forbid", "lean-odin", "--forbid", "quint-odin", "--forbid", "vendor/raven/quint-odin"],
               must_match=r"odin/tray_model")
 
     # ---- Lean: run-local olean and output directories ----------------------

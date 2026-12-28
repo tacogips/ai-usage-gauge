@@ -9,10 +9,13 @@ import unittest
 from unittest.mock import Mock
 
 
+RAVEN = Path(".raven/raven").resolve()
+
+
 class ResidentMirror(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([sys.executable, "-B", "vendor/raven/cli/build_paths.py", "--project", "."], check=True)
+        subprocess.run([RAVEN, "builds", "prepare", "--project", "."], check=True)
 
     def test_api_closure_allows_only_approved_test_imports(self):
         gate = runpy.run_path("odin/resident_app/check.py")
@@ -92,7 +95,7 @@ class ResidentMirror(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as tmp:
             report = Path(tmp) / "resident.json"
             subprocess.run([
-                "odin", "build", "odin/resident_app", gate["COLLECTION"], gate["ATTRS"],
+                "odin", "build", "odin/resident_app", "-o:none", gate["COLLECTION"], gate["ATTRS"],
                 "-build-mode:obj", "-no-entry-point", f"-out:{tmp}/entry.o",
                 "-export-dependencies:json", f"-export-dependencies-file:{report}",
             ], check=True)
@@ -117,9 +120,10 @@ class ResidentMirror(unittest.TestCase):
             self.assertTrue((root / "odin/dashboard_scene/example/main.odin").is_file())
             build_root = Path(tmp) / "non-default-build-root"
             env = dict(os.environ, RAVEN_BUILD_ROOT=str(build_root))
-            resolver = [sys.executable, "-B", "vendor/raven/cli/build_paths.py", "--project", str(root)]
-            expected = Path(subprocess.check_output([*resolver, "--print-path"], cwd=root, env=env, text=True).strip())
-            subprocess.run(resolver, cwd=root, env=env, check=True)
+            project = ["--project", str(root)]
+            expected = Path(subprocess.check_output([RAVEN, "builds", "path", *project],
+                                                    cwd=root, env=env, text=True).strip())
+            subprocess.run([RAVEN, "builds", "prepare", *project], cwd=root, env=env, check=True)
             self.assertEqual((root / ".raven").resolve(), expected)
 
             def launch(_name, argv, *, cwd, env):
@@ -139,14 +143,14 @@ class ResidentMirror(unittest.TestCase):
             source = root / pkg / "forbidden_replay_probe.odin"
             self.assertFalse(source.exists())
             subprocess.run(args, cwd=root, env=env, check=True)
-            # quint-odin is a link to the library in the submodule: either name reaches the same directory.
             for path in ("quint-odin", "vendor/raven/quint-odin"):
                 with self.subTest(path=path):
                     source.write_text(f'package resident_app\nimport q "../../{path}"\nReplay_Probe :: q.Trace\n')
                     try:
                         result = subprocess.run(args, cwd=root, env=env, text=True, capture_output=True)
                         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
-                        self.assertIn("forbidden vendor/raven/quint-odin", result.stdout.splitlines(), result.stdout + result.stderr)
+                        library = (root / path).resolve().relative_to(root)
+                        self.assertIn(f"forbidden {library}", result.stdout.splitlines(), result.stdout + result.stderr)
                     finally:
                         source.unlink()
                     subprocess.run(args, cwd=root, env=env, check=True)

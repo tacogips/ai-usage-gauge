@@ -64,13 +64,13 @@ class Publication(unittest.TestCase):
         (self.repo / "scripts").mkdir()
         for source in (ROOT / "scripts").glob("gauge*.py"):
             shutil.copy(source, self.repo / "scripts")
-        for folder in ("odin", "vendor"):
+        for folder in ("bin", "odin", "vendor"):
             (self.repo / folder).symlink_to(ROOT / folder)
         shutil.copytree(ROOT / "Resources", self.repo / "Resources")
         self.enterContext(patch.object(build, "PROJECT", self.repo))
         self.enterContext(patch.dict(os.environ, RAVEN_BUILD_ROOT=str(self.base / "Raven output")))
         self.link = self.repo / ".raven"
-        self.leaf = build.configured_dir(self.repo)
+        self.leaf = build.raven_build_path(self.repo)
         self.ns = self.leaf / "gauge-bundle"
         self.app = self.ns / "AI Usage Gauge.app"
         self.foreign = self.base / "foreign"
@@ -119,6 +119,9 @@ class Publication(unittest.TestCase):
         self.assertEqual(os.readlink(self.link), raw)
         self.assertEqual(before, snapshot(self.foreign))
         self.link.unlink()
+        paired = self.repo / "_apalache-out"
+        self.assertEqual(paired.readlink(), self.leaf / "_apalache-out")
+        paired.unlink()
         for folder in (".raven", "_apalache-out"):
             with patch.dict(os.environ, RAVEN_BUILD_ROOT=str(self.repo / folder)):
                 with self.assertRaises(ValueError):
@@ -142,7 +145,7 @@ class Publication(unittest.TestCase):
         actual_run = subprocess.run
         for kind in ("partial", "absent", "empty", "no-mode", "script"):
             def simulate(args, **kw):
-                if args[1] != "build":
+                if args[1] != "build" or Path(args[0]).name != "odin":
                     return actual_run(args, **kw)
                 out = Path(args[-1].removeprefix("-out:"))
                 if kind != "absent":
@@ -161,7 +164,7 @@ class Publication(unittest.TestCase):
         for failure in ("sign", "verify"):
             calls = []
             def inject_failure(args, **kw):
-                if args[1] == "build":
+                if args[1] == "build" and Path(args[0]).name == "odin":
                     shutil.copy2(fixture, Path(args[-1].removeprefix("-out:")))
                     return subprocess.CompletedProcess(args, 0)
                 if args[0] == "/usr/bin/codesign" and args[1] == "--force":

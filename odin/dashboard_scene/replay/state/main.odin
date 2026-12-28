@@ -1,5 +1,7 @@
 package main
 
+// Replays traces from odin/dashboard_scene/model/dashboard_scene.qnt.
+
 // State-only ITF replay: applies every decoded model event to the real
 // production reducer (dst.dispatch) and compares result and full state at each
 // step. Usage: replay_state <trace.itf.json>... Prints one coverage line per

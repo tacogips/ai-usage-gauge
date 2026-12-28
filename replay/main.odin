@@ -1,6 +1,8 @@
 #+feature dynamic-literals
 package main
 
+// Replays traces from specs/counter.qnt.
+
 import "core:fmt"
 import "core:os"
 import q "../quint-odin"

@@ -1,5 +1,7 @@
 package main
 
+// Replays traces from odin/dashboard_scene/panel_order/order.qnt.
+
 import po ".."
 import dst "../../state"
 import q "../../../../vendor/raven/quint-odin"

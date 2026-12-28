@@ -21,7 +21,11 @@ are unsupported.
 
 Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
 for package boundaries. Keep runtime code independent of verification tooling.
-Use `mise run build:port-raven` and `.raven/raven` for application checks.
+Bootstrap Raven with `mise run build:cli`, then run
+`mise exec -- bin/raven builds prepare --project .` and `mise exec -- bin/raven init`.
+`mise run builds:prepare` runs that sequence. Use `mise run build:port-raven` and
+`.raven/raven` for application checks. Run `mise run verify:formal` for the project
+and `mise exec -- bin/raven verify --list` to inspect discovery.
 Use the standalone Quint CLI with the Rust simulator and TLC for model checking.
 
 Use `python3 -B scripts/odin_paths.py --logical` to display paths through
