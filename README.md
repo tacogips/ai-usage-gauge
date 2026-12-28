@@ -10,6 +10,8 @@ See the [dashboard capture gallery](docs/migration/dashboard/README.md), [migrat
 
 ## Quick start (macOS)
 
+Published releases support Apple Silicon Macs running macOS 26 or later.
+
 ```sh
 git submodule update --init --recursive
 mise install

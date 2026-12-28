@@ -16,6 +16,8 @@ Take the modes from `scripts/check_modes.py`, never from a list in a script; `mi
 
 Use the homebrew-release skill for Odin CLI archives, GitHub Releases for
 Homebrew, tap formula updates and installation checks.
+Build and publish macOS releases for Apple Silicon (arm64) only. Intel Macs
+are unsupported.
 
 Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
 for package boundaries. Keep runtime code independent of verification tooling.

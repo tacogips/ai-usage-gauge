@@ -6,13 +6,17 @@ set -euo pipefail
 #
 # Usage:
 #   kinko exec --env APPLE_SIGNING_IDENTITY,APPLE_ID,APPLE_PASSWORD,APPLE_TEAM_ID -- \
-#     scripts/build_homebrew_cask_release.sh [darwin-arm64] [darwin-x64]
+#     scripts/build_homebrew_cask_release.sh [darwin-arm64]
 
 script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "$script_dir/.." && pwd)"
 artifact_name="ai-usage-gauge"
 version="$(tr -d '[:space:]' < "$repo_root/VERSION")"
 minimum_macos_version="26.0"
+if [[ "$#" -gt 1 || "${1:-darwin-arm64}" != "darwin-arm64" ]]; then
+  printf 'error: only darwin-arm64 (Apple Silicon) is supported\n' >&2
+  exit 1
+fi
 if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
   printf 'error: invalid VERSION: %s\n' "$version" >&2
   exit 1
@@ -32,21 +36,6 @@ test -x "$stapler"
 
 out_root="${RELEASE_OUT_DIR:-$repo_root/.raven/release-v$version}"
 mkdir -p "$out_root"
-
-odin_target_for() {
-  case "$1" in
-    darwin-arm64) printf 'darwin_arm64' ;;
-    darwin-x64)   printf 'darwin_amd64' ;;
-    *) printf 'error: unsupported target: %s\n' "$1" >&2; exit 1 ;;
-  esac
-}
-
-arch_grep_for() {
-  case "$1" in
-    darwin-arm64) printf 'arm64' ;;
-    darwin-x64)   printf 'x86_64' ;;
-  esac
-}
 
 write_info_plist() {
   local plist="$1" ver="$2"
@@ -82,9 +71,7 @@ EOF
 
 build_target() {
   local target="$1"
-  local odin_target arch_pat work_dir staged_app bin_path app_zip dmg_path actual_minimum
-  odin_target="$(odin_target_for "$target")"
-  arch_pat="$(arch_grep_for "$target")"
+  local work_dir staged_app bin_path app_zip dmg_path actual_minimum
   work_dir="$out_root/work/$artifact_name-$version-$target"
   staged_app="$work_dir/AIUsageGauge.app"
   bin_path="$staged_app/Contents/MacOS/ai-usage-gauge-app"
@@ -94,11 +81,11 @@ build_target() {
   rm -rf "$work_dir" "$app_zip" "$dmg_path" "$dmg_path.sha256"
   mkdir -p "$staged_app/Contents/MacOS" "$staged_app/Contents/Resources"
 
-  printf '==> [%s] building Odin release binary (-target:%s -o:speed)\n' "$target" "$odin_target"
+  printf '==> [%s] building Odin release binary (-target:darwin_arm64 -o:speed)\n' "$target"
   (
     cd "$repo_root"
     odin build odin/gauge_app/app \
-      -target:"$odin_target" \
+      -target:darwin_arm64 \
       -minimum-os-version:"$minimum_macos_version" \
       -o:speed \
       -vet \
@@ -108,7 +95,7 @@ build_target() {
   )
   chmod 0755 "$bin_path"
   strip -x "$bin_path"
-  file "$bin_path" | grep -q "$arch_pat"
+  file "$bin_path" | grep -q 'arm64'
   actual_minimum="$(vtool -show-build "$bin_path" | awk '$1 == "minos" { print $2 }')"
   if [[ "$actual_minimum" != "$minimum_macos_version" ]]; then
     printf 'error: %s targets macOS %s; expected %s\n' "$bin_path" "$actual_minimum" "$minimum_macos_version" >&2
@@ -158,11 +145,4 @@ build_target() {
   cat "$dmg_path.sha256"
 }
 
-targets=("$@")
-if [[ "${#targets[@]}" -eq 0 ]]; then
-  targets=(darwin-arm64 darwin-x64)
-fi
-
-for t in "${targets[@]}"; do
-  build_target "$t"
-done
+build_target darwin-arm64
