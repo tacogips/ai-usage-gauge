@@ -326,8 +326,7 @@ draw_glyph :: proc(rgba: []u8, width, x: int, ch: u8) {
 	case '.': index = 12
 	case: return
 	}
-	// Coverage is baked at 16x16 samples per Retina pixel. The same
-	// 12-pixel advance keeps status item widths stable across refreshes.
+	// Coverage is baked at 16x16 samples per Retina pixel.
 	for y in 0 ..< 18 {
 		base := ((9 + y) * width + x) * 4 + 3
 		for col in 0 ..< 12 {
@@ -354,13 +353,34 @@ provider_art :: proc(chart: u8) -> (art: Art, provider: i8) {
 }
 
 @(private)
-strip_item_width :: proc(it: StripItem) -> int {
+strip_label_width :: proc(label: []u8) -> int {
+	cells := len(label)
+	// Percentages use a four-glyph field so 0% through 100% have the
+	// same advance. Credit balances use their natural width.
+	if cells > 0 && label[cells - 1] == '%' {
+		cells = max(cells, 4)
+	}
+	return 6 + 12 * cells
+}
+
+@(private)
+draw_strip_label :: proc(rgba: []u8, width, x: int, label: []u8) -> int {
+	end := x + strip_label_width(label)
+	start := end - 12 * len(label)
+	for ch, i in label {
+		draw_glyph(rgba, width, start + 12 * i, ch)
+	}
+	return end
+}
+
+@(private)
+strip_item_width :: proc(it: ^StripItem) -> int {
 	w := 0
 	if it.show_icon {
 		w += ART_N
 	}
 	if it.has_label {
-		w += 6 + 12 * int(it.label_len)
+		w += strip_label_width(it.label[:it.label_len])
 	}
 	return w
 }
@@ -372,17 +392,17 @@ strip_width :: proc(key: ^StripKey) -> int {
 	w := 0
 	drawn := 0
 	for i in 0 ..< int(key.n) {
-		it := key.items[i]
+		it := &key.items[i]
 		if !it.show_icon && !it.has_label {
 			continue
 		}
 		w += strip_item_width(it)
 		drawn += 1
 	}
-	for it in key.system {
+	for &it in key.system {
         if !it.show_icon {continue}
         w += ART_N
-        if it.has_label {w += 6 + 12 * int(it.label_len)}
+        if it.has_label {w += strip_label_width(it.label[:it.label_len])}
         drawn += 1
     }
 	if drawn > 1 {
@@ -457,14 +477,10 @@ render_strip :: proc(key: ^StripKey, planes: []u8, out2, out1: []u8) -> int {
 			x += ART_N
 		}
 		if it.has_label {
-			x += 6
-			for k in 0 ..< int(it.label_len) {
-				draw_glyph(rgba, width, x, it.label[k])
-				x += 12
-			}
+			x = draw_strip_label(rgba, width, x, it.label[:it.label_len])
 		}
 	}
-    for it, k in key.system {
+    for &it, k in key.system {
         if !it.show_icon {continue}
         if !first {x += STRIP_ICON_GAP}
         first = false
@@ -477,10 +493,10 @@ render_strip :: proc(key: ^StripKey, planes: []u8, out2, out1: []u8) -> int {
         }
         x += ART_N
         if it.has_label {
-            x += 6
-            for j in 0 ..< int(it.label_len) {draw_glyph(rgba, width, x, it.label[j]); x += 12}
+            x = draw_strip_label(rgba, width, x, it.label[:it.label_len])
         }
     }
+	assert(x == width)
 	downsample2x(rgba, width, STRIP_H, out1)
 	return width
 }

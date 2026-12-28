@@ -1042,19 +1042,19 @@ strip_layout_dedup_and_glyph_alpha :: proc(t: ^testing.T) {
 	key.items[0] = label_item(1, true, "45%", 0.45, true)
 	key.items[1] = label_item(0, false, "--", 0, false)
 	w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
-	testing.expect_value(t, w, 122)
+	testing.expect_value(t, w, 134)
 	// Items are drawn in chart order whatever the input order: Budget's "--"
-	// sits at 6..30 and Claude 5h's "45%" at 86..122 (frozen layout).
+	// sits at 6..30 and Claude 5h's "45%" at 98..134.
 	ink_dash, ink_pct, edge_pct := false, false, false
 	for y in 0 ..< STRIP_H {
 		for x in 6 ..< 30 {
 			a := alpha_at(r.out2[:], w, x, y)
 			ink_dash ||= a == 255
 		}
-		for x in 86 ..< 122 {
+		for x in 98 ..< 134 {
 			a := alpha_at(r.out2[:], w, x, y)
 			ink_pct ||= a == 255
-			edge_pct ||= x >= 110 && a > 0 && a < 255
+			edge_pct ||= x >= 122 && a > 0 && a < 255
 		}
 	}
 	testing.expect(t, ink_dash && ink_pct && edge_pct)
@@ -1067,6 +1067,39 @@ strip_layout_dedup_and_glyph_alpha :: proc(t: ^testing.T) {
 	defer delete(ref)
 	reduce_ref(r.out2[:w * STRIP_H * 4], w, STRIP_H, ref)
 	testing.expect(t, mem.compare(ref, r.out1[:w * STRIP_H]) == 0)
+}
+
+@(test)
+percentage_strip_width_and_alignment_survive_digit_changes :: proc(t: ^testing.T) {
+	r, err := new(Render)
+	if !testing.expect(t, err == nil) {return}
+	defer free(r)
+	inp := mk_input()
+	inp.budget.value = uw.Decimal{mag = 100}
+	inp.ratio_mask |= CHARTS[1].bit
+	inp.system = System_Input{cpu_present = true, mem_present = true, mem_total = 100, strip = 10}
+	providers := [1]Provider{{key = .Claude, five_hour = Window{present = true}}}
+	inp.providers = providers[:]
+
+	// Budget, Claude, CPU and memory each use 36 icon pixels, 6 gap
+	// pixels and 4 tabular glyphs. Adjacent items are 14 pixels apart.
+	WIDTH :: 402
+	for percent in ([4]u8{9, 10, 99, 100}) {
+		inp.sample.spend = uw.Decimal{mag = u128(100 - percent)}
+		providers[0].five_hour.remaining = OptF64{true, f64(percent)}
+		inp.system.cpu_pct = percent
+		inp.system.mem_used = u64(percent)
+		key := build_key(&inp)
+		w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
+		if !testing.expectf(t, w == WIDTH, "%d%% strip width: got %d, want %d", percent, w, WIDTH) {continue}
+		for start in ([4]int{78, 182, 286, 390}) {
+			for y in 0 ..< 18 {
+				for x in 0 ..< 12 {
+					testing.expect_value(t, alpha_at(r.out2[:], w, start + x, 9 + y), RATIO_ALPHA[10][y][x])
+				}
+			}
+		}
+	}
 }
 
 @(test)
@@ -1398,7 +1431,7 @@ system_strip_render_reduction_and_missing_data :: proc(t: ^testing.T) {
  key: StripKey
  system_key(&inp, &key)
  w := render_strip(&key, r.planes[:], r.out2[:], r.out1[:])
- testing.expect_value(t, w, 170)
+ testing.expect_value(t, w, 194)
  ref := make([]u8, w * STRIP_H)
  defer delete(ref)
  reduce_ref(r.out2[:w * STRIP_H * 4], w, STRIP_H, ref)
