@@ -756,7 +756,7 @@ def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict)
 
 def geometry_lean(run: "Run", mir: Path, lean: Path, lenv: dict) -> Path:
     """Prove, audit and emit the decision vectors. Returns the vector file path."""
-    raven = mir / ".raven" / "raven"
+    raven = RAVEN / "raven"
     proofs = mir / PKG / "proofs"
     env = dict(lenv)
     env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "geometry-olean"),
@@ -940,14 +940,11 @@ def main() -> int:
     lenv["RAVEN_BUILD_ROOT"] = str(run.R / "mirror" / "raven-build")
     mise_env = run.env_for("mirror")
     mise_env.update(lenv)
-    # The mirror already holds Raven's sources and is no Git checkout: skip the submodule setup.
-    ok_raven, _ = run.stage("raven-storage", [str(mir / "bin/raven"), "builds", "prepare", "--project", str(mir)],
+    raven = RAVEN / "raven"
+    ok_raven, _ = run.stage("raven-storage", [str(raven), "builds", "prepare", "--project", str(mir)],
                             cwd=mir, env=mise_env)
-    if ok_raven:
-        ok_raven, _ = run.stage("raven-build", ["mise", "run", "--skip-deps", "build:port-raven"], cwd=mir, env=mise_env)
     vectors_path = run.R / "vectors.txt"
     if ok_raven:
-        raven = mir / ".raven" / "raven"
         proofs = mir / PKG / "proofs"
         olean = run.R / "olean"
         olean.mkdir()
@@ -1117,7 +1114,7 @@ def make_ctl_tree(run: Run, name: str) -> Path:
     base = run.R / "ctl" / name
     (base / "odin").mkdir(parents=True)
     shutil.copytree(ROOT / PKG, base / "odin" / "resident_app", ignore=shutil.ignore_patterns("__pycache__"))
-    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "dashboard_surface", "usage_windows"):
+    for sib in ("tray_host", "tray_model", "dashboard_scene", "dashboard_paint", "dashboard_surface", "usage_windows", "sys_metrics"):
         (base / "odin" / sib).symlink_to(ROOT / "odin" / sib)
     for top in ("vendor", "scripts"):
         (base / top).symlink_to(ROOT / top)
@@ -1194,7 +1191,7 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
         proofs = tree / PKG / "proofs"
         env = dict(lenv)
         env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "ctl" / "theorem-olean")})
-        ok, out = run.stage("ctl-theorem", [str(mir / ".raven" / "raven"), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
+        ok, out = run.stage("ctl-theorem", [str(RAVEN / "raven"), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
                             match=r"Verified\.lean:\d+:\d+: error")
         m = re.search(r"Verified\.lean:(\d+):\d+: error", out)
         if not ok or not m or not (line <= int(m.group(1)) <= line + 3):

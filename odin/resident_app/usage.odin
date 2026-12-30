@@ -217,9 +217,13 @@ usage_bounds :: proc(id: u8,w,h: f64) -> ui.Rect {
 		case USAGE_VALUE_ALL:  col, is_right = 2, false
 		case USAGE_VALUE_NONE: col, is_right = 2, true
 		}
-		half := (cw - 7) / 2
-		x := f64(l.x) + 124 + f64(col)*cw + (half + 6 if is_right else 0)
-		return {left=f32(x), top=f32(y), width=f32(half), height=f32(pitch)-gap}
+		inner := f64(2) if w < 570 else 6
+		half := (cw - 1 - inner) / 2
+		// "None" needs more room than "All" in the narrow columns.
+		right := max(half, min(f64(27.5), cw - 1 - inner)) if w < 570 else half
+		left := cw - 1 - inner - right
+		x := f64(l.x) + 124 + f64(col)*cw + (left + inner if is_right else 0)
+		return {left=f32(x), top=f32(y), width=f32(right if is_right else left), height=f32(pitch)-gap}
 	}
 	row,col := 1 + int(id-2)/3, int(id-2)%3
 	if id == USAGE_BUDGET_ICON || id == USAGE_BUDGET_PERCENT {row,col=1+len(USAGE_ROWS),int(id-USAGE_BUDGET_ICON)+1}

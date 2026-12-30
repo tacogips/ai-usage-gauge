@@ -30,7 +30,7 @@ windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
 _.path = ["./bin"]
-# Keep the pinned Lean executable available to standalone proof checks.
+# Select the pinned Lean executable without adding its C toolchain to PATH.
 RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
 
 [tasks.odin]
@@ -39,16 +39,17 @@ raw_args = true
 run = "python scripts/odin-build.py"
 
 [tasks.build]
-depends = ["build:cli"]
+depends = ["builds:prepare"]
 run = "bin/raven-lean build"
 
 [tasks.run]
-depends = ["build:cli"]
+depends = ["builds:prepare"]
 run = "bin/raven-lean run"
 
-[tasks.verify]
+[tasks."verify:formal"]
+description = "Check this project's proofs, models, generated code and replays"
 depends = ["build:port-raven"]
-run = ".raven/raven verify"
+run = ".raven/raven verify --jobs 2"
 
 [tasks."verify:ui-boundary"]
 depends = ["builds:prepare"]
@@ -82,18 +83,6 @@ run = [
   "python -B odin/usage_snapshot/test_quint_gate.py",
   "python -B scripts/migration/verify.py usage_snapshot --strict",
 ]
-
-[tasks."verify:period-nav"]
-description = "Check period navigation async race model with Quint Rust simulation and bounded Veil verification"
-depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
-run = '''
-set -eu
-.raven/raven quint check odin/gauge_app/period_nav.qnt
-quint test odin/gauge_app/period_nav.qnt --backend rust --match 'Test$'
-quint run odin/gauge_app/period_nav.qnt --backend rust --invariant safe --max-samples 500 --max-steps 40 --seed 12345
-.raven/raven quint verify odin/gauge_app/period_nav.qnt --main period_nav_bounded --init boundedInit --step boundedStep --invariant boundedSafe
-'''
 
 [tasks."verify:gauge-app"]
 description = "Verify the resident coordinator, dashboard lifecycle and stale refresh rejection"
@@ -298,7 +287,7 @@ env = { ODIN_CHECK_RELEASE = "1" }
 run = "mise run test"
 
 [tasks.test]
-depends = ["build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries", "verify:check-modes"]
+depends = ["verify:formal", "build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries", "verify:check-modes"]
 run = [
   "mise run verify:sys-metrics",
   "mise run verify:codex-quota",
@@ -313,99 +302,81 @@ run = [
   "mise run verify:onboarding",
   "mise run verify:settings-clarity",
   "mise run verify:settings-persistence",
-  "mise run verify:period-nav",
   "python -B tests/test_lean_inventory.py",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
   # Keep Lean's bundled clang and linker off PATH when building the native bridge.
-  'if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; .raven/raven verify',
-  "python tests/build_paths.py",
+  'if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; .raven/raven lean run',
   "python tests/negative.py",
-  "bin/raven-ir extract-quint examples/gate_controller -o .raven/gate.qnt",
+  "bin/raven-ir extract-quint vendor/raven/examples/gate_controller -o .raven/gate.qnt",
   "bin/raven-quint check .raven/gate.qnt",
-  "bin/raven-ir extract-lean examples/gate_controller -o .raven/Gate.lean",
+  "bin/raven-ir extract-lean vendor/raven/examples/gate_controller -o .raven/Gate.lean",
   "bin/raven-lean olean .raven/Gate.lean",
-  "bin/raven-ir extract-quint --fragment=advanced examples/fixed_arrays -o .raven/grid.qnt",
+  "bin/raven-ir extract-quint --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/grid.qnt",
   "bin/raven-quint check .raven/grid.qnt",
-  "bin/raven-ir extract-lean --fragment=advanced examples/fixed_arrays -o .raven/Grid.lean",
+  "bin/raven-ir extract-lean --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/Grid.lean",
   "bin/raven-lean olean .raven/Grid.lean",
 ]
 
 [tasks."test:itf"]
-depends = ["build:cli"]
+depends = ["builds:prepare"]
 description = "Stage 2: strict ITF decoder, unit tests and real Quint traces"
 run = "python tests/stage2_itf.py"
 
 [tasks."test:quint"]
-depends = ["build:cli"]
+depends = ["builds:prepare"]
 description = "Stage 3: codegen, typed drivers, mutants and shrinking"
 run = "python tests/stage3_quint_connect.py"
 
-[tasks.prove]
-depends = ["build:cli"]
-run = "bin/raven-lean prove"
-
-[tasks.replay]
-depends = ["build:cli"]
-run = "bin/raven-quint test"
-
-[tasks.model]
-depends = ["build:cli"]
-run = "bin/raven quint verify specs/counter.qnt --invariant safe"
-
-[tasks."verify:lean"]
-depends = ["build:cli"]
-description = "Check the verified core or a standalone Lean proof"
-usage = 'arg "[file]" help="Lean proof file" default="proofs/Verified.lean"'
-run = 'bin/raven-lean prove "$usage_file"'
-
 [tasks."raven:checkout"]
-description = "Initialize the pinned Raven Git submodule and link the paths its tools expect"
-run = "python -B scripts/raven-setup.py"
-
-[tasks."build:raven"]
-depends = ["raven:checkout"]
-description = "Build the pinned Raven CLI and its aliases"
-sources = [
-  "vendor/raven/cli/*",
-  "vendor/raven/formal/*.odin",
-  "vendor/raven/support/*.odin",
-  "vendor/raven/ir/**/*.odin",
-  "vendor/raven/quint-odin/*.odin",
-  "vendor/raven/lean-odin/Audit.lean",
-  "vendor/raven/tests/parity_native/spec/*.odin",
-  "scripts/raven-setup.py",
-]
-outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
-run = [
-  "mkdir -p bin",
-  "odin build vendor/raven/cli -o:none -out:bin/raven",
-  "bin/raven install bin",
-]
+description = "Check that the pinned Raven submodule is initialized"
+run = 'test -f vendor/raven/cli/main.odin || { echo "Run git submodule update --init --recursive"; exit 1; }'
 
 [tasks."builds:prepare"]
-depends = ["build:raven"]
-description = "Prepare Raven's per-checkout storage"
-run = "bin/raven builds prepare --project ."
+depends = ["build:cli"]
+description = "Prepare Raven output storage and the Quint Odin import path"
+run = ["bin/raven builds prepare --project .", "bin/raven init"]
 
 [tasks."builds:migrate"]
-depends = ["build:raven"]
+depends = ["build:cli"]
 description = "Move existing local scratch directories to per-checkout storage while idle"
 run = "bin/raven builds migrate --project ."
 
 [tasks."build:cli"]
-depends = ["builds:prepare"]
-description = "Build Raven and prepare the output directory"
+depends = ["raven:checkout"]
+description = "Bootstrap bin/raven and its alias links from the pinned submodule"
+sources = [
+  "vendor/raven/cli/*.odin", "vendor/raven/cli/raven-builds.md",
+  "vendor/raven/ir/args/*.odin", "vendor/raven/support/*.odin",
+  "vendor/raven/ir/*.odin", "vendor/raven/ir/cmd/*.odin", "vendor/raven/ir/kernel/*.odin",
+  "vendor/raven/quint-odin/*.odin", "vendor/raven/lean-odin/Audit.lean", "vendor/raven/lean-odin/runtime.c",
+  "vendor/raven/tests/parity_native/spec/*.odin", "vendor/raven/formal/*.odin", "vendor/raven/.git",
+]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = '''
+set -eu
+mkdir -p bin
+stage=$(mktemp -d bin/bootstrap.XXXXXXXX)
+trap 'rm -rf "$stage"' EXIT
+odin build vendor/raven/cli -o:none -out:"$stage/raven"
+"$stage/raven" install bin
+'''
 
 [tasks."build:ir"]
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
-depends = ["build:cli"]
+depends = ["builds:prepare"]
 run = "bin/raven ir build-worker"
 
 [tasks."build:port-raven"]
 description = "Install the pinned Raven CLI in the application check directory"
 depends = ["builds:prepare"]
-run = "bin/raven install .raven"
+run = '''
+set -eu
+stage=$(mktemp -d .raven/port-cli.XXXXXXXX)
+trap 'rm -rf "$stage"' EXIT
+cp bin/raven "$stage/raven"
+mv -f "$stage/raven" .raven/raven
+'''
 
 [tasks."verify:safety"]
 description = "Find unsafe thread, defer and memory patterns and test the safe examples"
@@ -474,12 +445,12 @@ depends = ["builds:prepare"]
 run = "odin test tests/usage_boundaries -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/usage-boundaries"
 
 [tasks."build:gauge-bundle"]
-depends = ["build:raven"]
+depends = ["build:cli"]
 description = "Build the native macOS developer app in this checkout's Raven directory"
 run = "python -B scripts/gauge_bundle.py"
 
 [tasks."verify:gauge-bundle"]
-depends = ["build:raven"]
+depends = ["build:cli"]
 description = "Verify native bundle contents, launch arguments and build failure handling"
 run = "python -B tests/gauge_bundle.py"
 

@@ -182,7 +182,7 @@ system_strip_bits_and_absent_values :: proc(t: ^testing.T) {
  inp := Input{}
  inp.system = System_Input{cpu_present=true, cpu_pct=23, mem_present=true, mem_used=35, mem_total=100}
  masks := [?]u8{1, 2, 3, 4, 8, 15}
- widths := [?]int{36, 78, 78, 36, 78, 170}
+ widths := [?]int{36, 90, 90, 36, 90, 194}
  for mask, i in masks {
   inp.system.strip = mask
   key: StripKey

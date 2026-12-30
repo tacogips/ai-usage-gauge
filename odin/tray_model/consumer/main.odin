@@ -148,10 +148,10 @@ run :: proc() -> int {
 	}
 
 	// Independent geometry of the 25% strip: a 36 px icon, a 6 px gap and
-	// three 12 px glyphs at 2x, half of that at 1x, with ink in both parts.
+	// a blank cell followed by three 12 px glyphs at 2x, half of that at 1x.
 	{
 		ICON_2X :: 36
-		GAP_2X :: 6
+		GAP_2X :: 6 + 12
 		CELL_2X :: 12
 		GLYPHS :: len("25%")
 		W2 :: ICON_2X + GAP_2X + GLYPHS * CELL_2X

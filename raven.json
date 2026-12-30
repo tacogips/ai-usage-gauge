@@ -1,0 +1,50 @@
+{
+  "version": 1,
+  "models": {
+    "specs/counter.qnt": {"verify": ["safe"]},
+    "odin/gauge_app/period_nav.qnt": [
+      {"samples": 500, "steps": 40},
+      {"main": "period_nav_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 500, "steps": 40, "verify": ["boundedSafe"]}
+    ],
+    "odin/gauge_app/budget.qnt": [
+      {"samples": 100, "steps": 60},
+      {"main": "budget_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 60, "verify": ["boundedSafe"]}
+    ],
+    "odin/gauge_app/menu.qnt": [
+      {"samples": 100, "steps": 40},
+      {"main": "menu_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 40, "verify": ["boundedSafe"]}
+    ],
+    "odin/gauge_app/prefs.qnt": [
+      {"samples": 100, "steps": 40},
+      {"main": "prefs_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 40, "verify": ["boundedSafe"]},
+      {"main": "gauge_slots", "invariant": "slotSafe"}
+    ],
+    "odin/gauge_app/filter_prefs.qnt": {"invariant": "inv", "samples": 300, "steps": 40},
+    "odin/gauge_app/remote_status.qnt": {"invariant": "inv", "samples": 300, "steps": 40, "verify": ["inv"]},
+    "odin/gauge_app/first_run.qnt": {"samples": 500, "steps": 40, "verify": ["safe"]},
+    "odin/gauge_app/limits.qnt": {"samples": 100, "steps": 40, "verify": ["safe"]},
+    "odin/gauge_app/quota.qnt": {"samples": 100, "steps": 50},
+    "odin/gauge_app/onboarding/onboarding.qnt": {"samples": 1000, "steps": 50, "verify": ["safe"]},
+    "odin/dashboard_scene/panel_order/order.qnt": {"samples": 100, "steps": 50},
+    "odin/dashboard_scene/chart_pan/pan.qnt": {"samples": 100},
+    "odin/usage_windows/model/usage_windows.qnt": {"samples": 400, "steps": 8, "seed": 20261215},
+    "odin/resident_app/model/resident.qnt": [
+      {"main": "resident_normal", "runs": "Test$"},
+      {"main": "resident_near", "runs": "^nearLimitTest$"}
+    ]
+  },
+  "replays": {
+    "odin/dashboard_paint/replay": {
+      "flags": ["-define:DASHBOARD_PAINT_TEST_HOOKS=true", "-define:SCENE_PAINT_TEST_HOOKS=true"]
+    }
+  },
+  "skip": {
+    "tests/itf/check_showcase.odin": "Decoder fixture driven by mise run test:itf, with per-trace shape and allocation checks.",
+    "tests/regression": "Mutant counterexamples exercised by the existing mutation suites.",
+    "odin/tray_host/proofs/Eval.lean": "Evaluated against a generated input corpus by verify:tray-host.",
+    "odin/tray_model/proofs/OracleDriver.lean": "Executed with the definitions from TrayModel.lean by verify:tray-model.",
+    "odin/usage_windows/replay/raven.model.json": "Staged generation, freshness and replay run together in odin/usage_windows/tools/verify.py.",
+    "tests/usage_boundaries/Arithmetic.lean": "Proved after concatenation with fresh Raven IR extraction by verify:usage-scalar.",
+    "odin/usage_windows/proofs/KernelCorrespondence.lean": "Proved after concatenation with fresh Raven IR extraction by verify:usage-scalar."
+  }
+}

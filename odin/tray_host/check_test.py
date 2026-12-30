@@ -3,7 +3,7 @@
 
     python3 -B odin/tray_host/check_test.py -v
 
-Children are real subprocesses. Raven's native build-path policy
+Children are real subprocesses. Raven's native path policy
 runs against a synthetic checkout and home, so no user output is touched.
 """
 

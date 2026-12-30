@@ -1,5 +1,7 @@
 package main
 
+// Replays traces from odin/gauge_app/quota.qnt.
+
 import gauge ".."
 import src "../../usage_sources"
 import q "../../../vendor/raven/quint-odin"

@@ -8,8 +8,6 @@ import secrets
 import shutil
 import stat
 import subprocess
-import sys
-import tomllib
 
 from gauge_bundle_paths import open_directory_chain, require_private_directory
 from gauge_native_stage import APP, assemble, inspect_bundle, relative_to_fd, require
@@ -42,66 +40,40 @@ def ensure_dir(parent, name):
     return os.open(name, DIR_FLAGS, dir_fd=parent)
 
 
-def configured_dir(project):
-    result = subprocess.run([RAVEN, "builds", "path", "--project", project], check=True,
-                            text=True, stdout=subprocess.PIPE)
-    target = Path(result.stdout.removesuffix("\n"))
-    require(target.is_absolute(), "invalid Raven build path")
-    return target
+def raven_builds(project, action):
+    result = subprocess.run([str(RAVEN), "builds", action, "--project", str(project)],
+                            capture_output=True, text=True, timeout=1800)
+    if result.returncode:
+        raise ValueError(result.stderr.strip() or f"raven builds {action} exited {result.returncode}")
+    return result.stdout.removesuffix("\n")
 
 
-def explicit_build_policy():
-    if os.environ.get("RAVEN_BUILD_ROOT"):
-        return True
-    root = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
-    config = Path(root) / "raven/config.toml"
-    if not config.is_file():
-        return False
-    with config.open("rb") as stream:
-        policy = tomllib.load(stream).get("build", {})
-    require(isinstance(policy, dict), "expected a [build] table")
-    return "build-dir" in policy
+def raven_build_path(project):
+    path = Path(raven_builds(project, "path"))
+    require(path.is_absolute(), "Raven returned a nonabsolute output path")
+    return path
 
 
 def output(stack, project_fd):
-    explicit = explicit_build_policy()
-    target = configured_dir(PROJECT)
-    raven = entry(project_fd, ".raven")
-    blocked = [entry(project_fd, "_apalache-out"), raven]
+    target = raven_build_path(PROJECT)
     for name in (".raven", "_apalache-out"):
         require(not target.is_relative_to(PROJECT / name), "recursive output directory")
-    if explicit and raven is not None and not (
-            stat.S_ISLNK(raven.st_mode) and os.readlink(".raven", dir_fd=project_fd) == str(target)):
-        if stat.S_ISLNK(raven.st_mode):
-            actual = f"symlink to {os.readlink('.raven', dir_fd=project_fd)}"
-        else:
-            actual = "directory" if stat.S_ISDIR(raven.st_mode) else "file"
-        raise ValueError(f"{PROJECT / '.raven'} ({actual}) conflicts with expected output {target}. "
-                         "Inspect with raven home and raven builds path, then use raven builds migrate.")
-    if raven is not None and stat.S_ISDIR(raven.st_mode):
+    before = entry(project_fd, ".raven")
+    if before is not None and stat.S_ISLNK(before.st_mode):
+        link = os.readlink(".raven", dir_fd=project_fd)
+        require(link == str(target),
+                f"unexpected Raven link: symlink to {link} conflicts with expected output {target}")
+    raven_builds(PROJECT, "prepare")
+    raven = entry(project_fd, ".raven")
+    require(raven is not None, "Raven output disappeared")
+    if stat.S_ISDIR(raven.st_mode):
+        require(before is not None and os.path.samestat(before, raven), "Raven directory changed")
         fd = held(stack, os.open(".raven", DIR_FLAGS, dir_fd=project_fd))
-        require_private_directory(fd)
-        return fd
-    if raven is not None:
-        require(stat.S_ISLNK(raven.st_mode) and
-                os.readlink(".raven", dir_fd=project_fd) == str(target), "unexpected Raven link")
-        fd = held(stack, open_directory_chain(str(target)))
     else:
-        parent = held(stack, os.open("/", DIR_FLAGS))
-        for name in target.parts[1:]:
-            if os.path.samestat(os.fstat(parent), os.fstat(project_fd)):
-                require(name.casefold() not in (".raven", "_apalache-out"), "recursive output")
-            parent = held(stack, ensure_dir(parent, name))
-            require(not any(i and os.path.samestat(i, os.fstat(parent)) for i in blocked),
-                    "recursive output alias")
-        fd = parent
-        require_private_directory(fd)
-        try:
-            os.symlink(str(target), ".raven", dir_fd=project_fd)
-        except FileExistsError:
-            pass
+        require(stat.S_ISLNK(raven.st_mode) and
+                os.readlink(".raven", dir_fd=project_fd) == str(target), "Raven link changed")
+        fd = held(stack, open_directory_chain(str(target)))
     require_private_directory(fd)
-    require(os.readlink(".raven", dir_fd=project_fd) == str(target), "Raven link changed")
     require(os.path.samestat(os.stat(".raven", dir_fd=project_fd), os.fstat(fd)),
             "Raven destination changed")
     return fd

@@ -89,9 +89,8 @@ strip_expected :: proc(s: ^Strip_Oracle) -> (out: Strip_Expected) {
   if out.count > 0 { x += ITEM_GAP_2X }
   if icon { item.icon_x = x; x += ICON_2X }
   if len(item.ratio) > 0 {
-   x += RATIO_GAP_2X
-   item.ratio_x = x
-   x += GLYPH_W_2X * len(item.ratio)
+   x += RATIO_GAP_2X + GLYPH_W_2X * 4
+   item.ratio_x = x - GLYPH_W_2X * len(item.ratio)
   }
   out.items[out.count] = item
   out.count += 1

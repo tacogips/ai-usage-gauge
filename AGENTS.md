@@ -21,12 +21,15 @@ are unsupported.
 
 Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
 for package boundaries. Keep runtime code independent of verification tooling.
-Use `mise run build:port-raven` and `.raven/raven` for application checks.
-Use Raven's Veil backend for model checking and the standalone Quint CLI with
-the Rust simulator for trace generation and replay. Run
-`raven veil install --check` to confirm that the shared installation is ready.
-Use `raven quint refute` for expected violations. Explicit TLC gates retain
-their existing coverage where this Raven revision cannot produce a verdict.
+Bootstrap Raven with `mise run build:cli`, then run
+`mise exec -- bin/raven builds prepare --project .` and `mise exec -- bin/raven init`.
+`mise run builds:prepare` runs that sequence. Use `mise run build:port-raven` and
+`.raven/raven` for application checks. Run `mise run verify:formal` for the project
+and `mise exec -- bin/raven verify --list` to inspect discovery.
+Raven checks models with Veil and finds expected violations with the Rust
+simulator (`raven quint refute`). `raven veil install --check` must report that
+the shared installation is ready. Keep an explicit TLC gate only where Raven has
+no verdict.
 
 Use `python3 -B scripts/odin_paths.py --logical` to display paths through
 the configured root, including `~/.builds` symlinks. The default form returns

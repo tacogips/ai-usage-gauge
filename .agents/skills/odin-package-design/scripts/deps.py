@@ -3,6 +3,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -114,7 +115,7 @@ def main():
         report = Path(tmp) / "files.json"
         status = subprocess.run([
             "odin", "build", str(entry), *collections, *attributes,
-            "-build-mode:obj", "-no-entry-point",
+            "-o:none", "-build-mode:obj", "-no-entry-point",
             f"-out:{tmp}/entry.o", "-export-dependencies:json",
             f"-export-dependencies-file:{report}",
         ])

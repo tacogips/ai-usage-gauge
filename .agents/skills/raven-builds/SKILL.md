@@ -7,8 +7,9 @@ description: Locate Raven verification outputs and create isolated run directori
 
 Run from the target checkout root. Use its pinned Raven executable when
 available. Substitute `.raven/raven` or `bin/raven` for `raven` below if
-the project builds a local CLI. Follow the project's bootstrap task first.
-A standalone installation can use `raven builds prepare` before writing.
+the project builds a local CLI. Run `mise run builds:prepare` to bootstrap the pinned CLI, prepare storage
+and run `raven init`. A standalone installation can use `raven builds prepare`
+before writing.
 
 ## Disposable verification artifacts
 

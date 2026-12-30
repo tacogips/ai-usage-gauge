@@ -8,7 +8,7 @@ fragment with `bool`, fixed-width integers, enums with a fixed backing type, val
 structs, pure procedures, procedures with one leading `^State` parameter,
 `if` and exhaustive `switch`. Mark arithmetic that must not wrap with
 `@(raven_checked)` and compile natively with
-`-custom-attribute:raven_checked,raven_wrap`. Run `mise run build:cli`, then
+`-custom-attribute:raven_checked,raven_wrap`. Run `mise run builds:prepare`, then
 `raven-ir check PACKAGE`. Inspect source locations and error codes for unsupported constructs.
 Keep the native compiler check enabled. Inspect `raven-ir obligations PACKAGE` for the
 operations that can fault.

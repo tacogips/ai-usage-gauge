@@ -212,6 +212,26 @@ usage_grid :: proc(t: ^testing.T) {
 }
 
 @(test)
+usage_bulk_button_geometry_and_hits :: proc(t: ^testing.T) {
+	sizes := [4][2]f64{{300, 320}, {569, 320}, {570, 320}, {960, 720}}
+	ids := [?]u8{USAGE_ALL, USAGE_NONE, USAGE_ICON_ALL, USAGE_ICON_NONE, USAGE_VALUE_ALL, USAGE_VALUE_NONE}
+	for size in sizes {
+		w, h := size[0], size[1]
+		previous_right: f64
+		for id in ids {
+			r := usage_bounds(id, w, h)
+			left, top := f64(r.left), f64(r.top)
+			right, bottom := left + f64(r.width), top + f64(r.height)
+			testing.expect(t, r.width > 0 && r.height > 0)
+			testing.expect(t, left >= 0 && top >= 0 && right <= w && bottom <= h)
+			testing.expect(t, left >= previous_right)
+			testing.expect_value(t, usage_hit(true, w, h, (left + right)/2, (top + bottom)/2), id)
+			previous_right = right
+		}
+	}
+}
+
+@(test)
 usage_budget_targets_and_last_icon :: proc(t: ^testing.T) {
 	p: Settings_Panel
 	for h in ([3]f64{320,340,720}) {

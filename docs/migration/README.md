@@ -16,6 +16,9 @@ desired, and release signing/notarization).
 
 ## Evidence and decisions
 
+The [Raven migration](ravenuse-ai-usage-gauge.md) tracks the formal verification
+bootstrap, discovery and remaining integration checks.
+
 The earlier reference fd49d63 predates the vendor login work. Use
 [the newer Rust tree](https://github.com/tacogips/ai-usage-gauge/tree/f30689398f1c79a65fde283a91ebb981c1e15643)
 for feature review. [Sources](sources.tsv) indexes design and QA, screenshots,

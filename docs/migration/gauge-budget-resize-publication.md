@@ -90,7 +90,7 @@ If bounds have not changed when `resize_content_by` returns, the premise is wron
 All paths in the table are under `odin/resident_app`. Add the verification stages to `odin/resident_app/check.py`, which `verify:resident-app` already runs. `mise.toml` and the test aggregate stay unchanged.
 
 - Register `odin/resident_app/proofs/SettingsGeometry.lean` in `tests/test_lean_inventory.py` under `GATES`, mapped to `odin/resident_app/check.py` as a `proof` entry.
-- Run `.raven/raven lean prove` and `lean-odin/audit_axioms.py` on `odin/resident_app/proofs/SettingsGeometry.lean`, then check the emitted decision vectors.
+- Run `.raven/raven lean prove` and `.raven/raven lean audit-file axioms` on `odin/resident_app/proofs/SettingsGeometry.lean`, then check the emitted decision vectors.
 - Run standalone Quint checks on `odin/resident_app/model/settings_geometry.qnt` in `check.py`, covering `quint typecheck`, directed `quint test --backend rust`, random `quint run --backend rust`, and model checking with `quint verify --backend tlc`.
 - Exclude the `odin/resident_app` replay `*_test.odin` file from `check.py`'s default `discover_tests` app suite, alongside `SMOKE_FILES`, so `test-app-debug` and `test-app-speed` do not run a build-define-gated no-op. Run it only in the dedicated replay stage, where a missing trace or a zero trace or step count fails the stage.
 
