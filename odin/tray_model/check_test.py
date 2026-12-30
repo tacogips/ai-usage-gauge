@@ -79,9 +79,9 @@ def good(name: str) -> str:
 # (checkout, raven directory, raven symlink target), relative to a synthetic root
 # whose home directory is "home".
 LAYOUTS = {
-    "checkout-relative": ("work/checkout", "work/checkout/.raven", None),
-    "home-nested": ("home/src/checkout", "home/src/checkout/.raven", None),
-    "redirected-to-home": ("work/checkout", "work/checkout/.raven", "home/Library/Caches/raven/key"),
+    "checkout-relative": ("work/checkout", "work/checkout/raven-output", None),
+    "home-nested": ("home/src/checkout", "home/src/checkout/raven-output", None),
+    "redirected-to-home": ("work/checkout", "work/checkout/raven-output", "home/Library/Caches/raven/key"),
     "external-with-spaces": ("home/src/checkout", "external disk/raven build root", None),
 }
 
@@ -95,12 +95,15 @@ def relocated(layout: str):
         home, checkout, raven = root / "home", root / checkout_name, root / raven_name
         home.mkdir()
         checkout.mkdir(parents=True, exist_ok=True)
+        raven.parent.mkdir(parents=True, exist_ok=True)
         if target_name:
             (root / target_name).mkdir(parents=True)
             raven.symlink_to(root / target_name)
+        raven.mkdir(exist_ok=True)
         console = io.StringIO()
         with mock.patch.dict(os.environ, {"HOME": str(home)}), mock.patch.object(check, "CHECKOUT", checkout), \
-                mock.patch.object(check, "RAVEN", raven), contextlib.redirect_stdout(console):
+                mock.patch.object(check.raven_paths, "run_dir", side_effect=lambda prefix: Path(
+                    tempfile.mkdtemp(prefix=prefix + ".", dir=raven))), contextlib.redirect_stdout(console):
             yield home, checkout, console
 
 
@@ -285,7 +288,7 @@ class HarnessProbes(unittest.TestCase):
         plain = check.baseline_stages(("debug",))
         both = check.baseline_stages(("debug", "speed"))
         for must in ("ratio-check", "detector-tests", "test-debug", "lean-oracle-test-debug",
-                     "quint-tlc", "replay-clean", "lean-oracle-merged-shape"):
+                     "replay-clean", "lean-oracle-merged-shape"):
             self.assertIn(must, plain)
         self.assertFalse([name for name in plain if name.endswith("-speed")])
         self.assertEqual(sorted(set(both) - set(plain)), sorted(
@@ -378,9 +381,9 @@ class HarnessProbes(unittest.TestCase):
         self.assertEqual(sum(1 for ln in src.splitlines() if "-define:ODIN_TEST_NAMES" in ln), 1)
 
     def test_paths_are_redacted(self):
-        raw = f"{check.CHECKOUT}/.raven/x/logs/a.log"
+        raw = f"{check.CHECKOUT}/raven-output/x/logs/a.log"
         self.assertNotIn(str(check.CHECKOUT), check.redact(raw))
-        self.assertEqual(check.rel(raw), ".raven/x/logs/a.log")
+        self.assertEqual(check.rel(raw), "raven-output/x/logs/a.log")
         self.assertNotIn(str(Path.home()), check.redact(f"{Path.home()}/z"))
         _ok, detail = check.oracle_verdict("mutant", "title_and_cents", [(1, "m")], 1,
                                            f"{check.CHECKOUT}/odin/x.odin(1:1) Error: bad\n")

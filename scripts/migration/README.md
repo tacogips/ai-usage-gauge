@@ -22,7 +22,7 @@ sh scripts/migration/start.sh
 ```
 
 The queue holds a checkout lock and records one JSONL log per session
-under .raven/usage-migration. Astra writes the initial design. A rejected
+under `usage-migration` in the directory that `raven home` prints. Astra writes the initial design. A rejected
 design goes to Neon for revision, then back to independent design review.
 Riela 0.3.15 runs implementation and revisions with Muse Ember 1.1
 (`muse-agent`, `muse-ember-1.1`). Install the Muse CLI and sign in before
@@ -39,7 +39,7 @@ against the current migration branch and integrates it separately.
 The queue checks both evidence tables against the Rust commit in
 `scripts/migration_inventory.py` after acquiring the lock. Fetch main if
 that commit is absent in a single-branch checkout. Each invocation exports
-a fresh reference tree under .raven/usage-migration and logs its commit and
+a fresh reference tree under `usage-migration` in the directory that `raven home` prints and logs its commit and
 directory. Retries share that tree. Review the stage report against
 [the migration plan](../../docs/migration/README.md) and keep uncovered
 cases open even after the three ingestion stages pass.

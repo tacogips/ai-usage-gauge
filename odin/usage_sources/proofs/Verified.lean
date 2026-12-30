@@ -34,7 +34,7 @@ obligations of `odin/usage_sources/design.md`:
    computation, and exact u64 acceptance of JSON unsigned integers.
 
 Run with:
-  `mise exec -- .raven/raven lean prove odin/usage_sources/proofs/Verified.lean`
+  `mise exec -- bin/raven lean prove odin/usage_sources/proofs/Verified.lean`
 -/
 
 namespace UsageSources

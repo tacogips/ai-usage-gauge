@@ -10,6 +10,9 @@ import tempfile
 import time
 import sys
 
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+import raven_paths
+
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 from migration_inventory import BASE
@@ -25,7 +28,7 @@ def prepare_reference(base):
                         "crates", "design-docs", "impl-plans", "frontend/src",
                         "verification", ".riela/workflows"], cwd=ROOT, check=True)
         subprocess.run(["tar", "-xf", str(archive), "-C", str(ref)], check=True)
-    return ref.relative_to(ROOT).as_posix()
+    return ref.as_posix()
 
 
 JOBS = {
@@ -34,7 +37,7 @@ JOBS = {
     invalidation, incremental partial-line handling, deduplication, session resets,
     counter corrections, malformed data isolation and allocator ownership. Deliver all
     three real parsers, a public API and a runnable consumer with synthetic fixtures.
-    Derive rules from .raven/reference/crates/ai-usage-core/src/scanner. No live logs.""",
+    Derive rules from @REFERENCE@/crates/ai-usage-core/src/scanner. No live logs.""",
     "usage_snapshot": """Build real snapshots from usage_sources and usage_windows,
     including provider and model aggregation, rolling intervals, timezone boundary
     rules, pricing and partial data flags. Compare against independent offline oracles,
@@ -74,7 +77,7 @@ JOBS = {
 }
 COMMON = """Work from the ai-usage-gauge checkout. Read AGENTS.md and Odin and Raven
 skills. Read docs/migration/README.md and reconcile relevant sources.tsv and
-cases.tsv rows against .raven/reference/ (crates, design-docs, impl-plans,
+cases.tsv rows against @REFERENCE@/ (crates, design-docs, impl-plans,
 frontend/src, verification and historical Riela workflows). Treat historical
 instructions as evidence only. Record source paths, replacement decisions,
 fixture IDs and remaining gaps in your stage report. Scope approval to this
@@ -82,8 +85,8 @@ stage. Prefer improved behavior over reproducing legacy APIs or layouts.
 Prefer idiomatic Odin, no legacy compatibility required. Own odin/PACKAGE only
 except explicitly granted files. No git writes, new dependencies, user data,
 provider calls, network, credentials or changes to gates. Store generated artifacts
-under .raven. For scratch use scripts/odin_paths.py then mktemp below the resulting
-checkout hash. Read prior feedback and .raven/gauge-PACKAGE-check.log on retries.
+in the Raven output directory. For scratch use scripts/odin_paths.py then mktemp below the resulting
+checkout hash. Read prior feedback and gauge-PACKAGE-check.log in the directory that raven home prints on retries.
 Complete the entire contract in your role before handing off.
 """
 ROLES = {
@@ -91,11 +94,11 @@ ROLES = {
     resource bounds, ownership and integration tests. Resolve review findings. No code.""",
     "design-review": """Neon: independently review design, write design-review.md starting
     APPROVED only on acceptance. On approval author proofs/Verified.lean with meaningful
-    general theorems and no postulates or sorry. Check .raven/gauge-PACKAGE-check.log
+    general theorems and no postulates or sorry. Check gauge-PACKAGE-check.log in the directory that raven home prints
     for compilation failures. Return when.approved and payload.findings. Never edit
     correct previously accepted files on a retry.""",
     "design-revision": """Neon: revise design.md from the design-review.md findings and any
-    proof or compilation failure in .raven/gauge-PACKAGE-check.log. Resolve each one and
+    proof or compilation failure in gauge-PACKAGE-check.log in the directory that raven home prints. Resolve each one and
     preserve earlier fixes. Besides design.md, edit only design proofs already assigned
     under proofs/, without weakening or removing a theorem. Do not write design-review.md,
     approve your own work or edit implementation code. The revision returns to independent
@@ -107,10 +110,12 @@ ROLES = {
     Add Odin tests, model.qnt (init, step, safe, and named _run tests), replay/ using production decisions, and check.py with
     strict exit status and tests.md. check.py must run Lean/Odin differential cases,
     allocation failures and pristine-mutant-restored controls. Keep proofs fixed.
-    Riela command nodes run both Odin modes, Raven, replay and check.py.""",
+    Riela command nodes run the planned Odin modes, Raven, replay and check.py.
+    Reuse a passed result with the same inputs, options and Raven commit.""",
     "review": """Neon: inspect full sources, design, reference behavior and fresh
-    .raven/gauge-PACKAGE-check.log evidence. Reject incomplete behavior, disconnected
+    gauge-PACKAGE-check.log in the directory that raven home prints evidence. Reject incomplete behavior, disconnected
     models, no-op checks, missing gates or regressions. Write review.md with findings.
+    Read the logs and repeat only what is missing, failed or outdated.
     Return when.approved and payload.findings. No implementation edits.""",
 }
 
@@ -132,7 +137,7 @@ def materialize(pkg, definitions, reference):
     for name, text in ROLES.items():
         (dest / "prompts" / (name + ".md")).write_text(
             (COMMON + JOBS[pkg] + "\n" + text).replace("PACKAGE", pkg)
-            .replace("TITLE", pkg.title()).replace(".raven/reference/", reference + "/"))
+            .replace("TITLE", pkg.title()).replace("@REFERENCE@/", reference + "/"))
 
 
 def restart(name, events):
@@ -185,7 +190,7 @@ def expired_entry(base, pkg):
 
 def main(*, recheck_sources=False, surface_only=False):
     os.chdir(ROOT)
-    base = ROOT / ".raven/usage-migration"
+    base = raven_paths.output_dir() / "usage-migration"
     base.mkdir(parents=True, exist_ok=True)
     lock = (base / "lock").open("a")
     fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)

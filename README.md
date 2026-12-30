@@ -13,10 +13,11 @@ See the [dashboard capture gallery](docs/migration/dashboard/README.md), [migrat
 Published releases support Apple Silicon Macs running macOS 26 or later.
 
 ```sh
+git clone https://github.com/tacogips/ai-usage-gauge.git && cd ai-usage-gauge
 git submodule update --init --recursive
-mise install
+mise trust && mise install
 mise run build:gauge-bundle
-open .raven/Gauge.app
+open "$(mise exec -- raven home)/gauge-bundle/AI Usage Gauge.app"
 ```
 
 ## Odin architecture
@@ -64,40 +65,22 @@ mise run build:cli
 mise run test
 ```
 
-Quint installs Apalache and TLC on first use. Run `mise run verify:formal`
+Prepare Veil once per machine with `mise exec -- raven veil install`.
+The tray model is the only exhaustive check that requires Java. Run `mise run verify:formal`
 for the project's Lean proofs, Quint models, generated bindings and replays.
 Use `mise exec -- bin/raven verify --list` to see the plan. `mise run test`
 also runs native checks, mutation controls and the Lean ABI integration.
-See the [Raven migration](docs/migration/ravenuse-ai-usage-gauge.md) for coverage.
+See the [Raven migration](docs/migration/ravendone-ai-usage-gauge.md) for coverage.
 The pinned Raven binary and its aliases are on the mise PATH after bootstrap.
 
 ## Build output
 
-After initializing submodules and installing the pinned toolchain, bootstrap
-the CLI and prepare its output and import package:
-
-```sh
-mise run build:cli
-mise exec -- bin/raven builds prepare --project .
-mise exec -- bin/raven init
-```
-
-`mise run builds:prepare` runs the same sequence. `raven init` supplies the
-root `quint-odin/` package for the starter replays. Preparation creates
-two local links. `.raven` points to `~/.builds/raven/<directory>-<hash>/` and
-`_apalache-out` points to its `_apalache-out` subdirectory. The hash is
-the first 16 hex digits of SHA-256 of the canonical checkout path. Same-name
-clones and worktrees have distinct paths. Switching branches in place
-reuses the same directory. Set `RAVEN_BUILD_ROOT` before the first run to
-choose another parent. The CLI binaries stay in ignored `bin/`.
-Without an explicit storage policy, an existing local `.raven` directory is
-preserved and preparation does not create the paired `_apalache-out` link.
-
-The CLI sources follow the pinned Raven submodule. Initialize submodules
-before building. With explicit storage settings, a local output directory
-or a mismatched link stops the build. Compare `raven home` with
-`raven builds path` and stop writers before `mise run builds:migrate`.
-Migration refuses to combine two nonempty output trees.
+Run `mise run builds:prepare` to bootstrap `bin/raven` and prepare the
+`quint-odin/` import package. `mise exec -- raven home --create` prints the
+per-checkout output directory and creates it directly. New checkouts use no
+output links. Set `RAVEN_BUILD_ROOT` before the first run to choose its parent.
+In a checkout with an old `.raven` link, run `bin/raven builds unlink` once
+to remove the links and keep their output.
 
 Use `raven builds run -- PROGRAM [ARG...]` for disposable test output.
 Write temporary files to the child process’s `RAVEN_RUN_DIR`. Raven keeps
@@ -122,8 +105,7 @@ mise run odin build path/to/library -build-mode:shared
 Use `mise run odin run path/to/package` to run a program, or
 `mise run odin -- run path/to/package -- arg1` to pass it an argument.
 Odin removes executables from `run` and `test` after they finish unless you pass
-`-keep-executable`. Raven verification uses `.raven/` for its integration
-outputs and traces.
+`-keep-executable`. Raven keeps its integration outputs and traces in its output directory.
 
 ## From Odin to Quint and Lean
 
@@ -131,12 +113,13 @@ Start with a pure Odin package or an explicit state transition. Use the
 compiler check and inspect the reported arithmetic obligations.
 
 ```text
+out="$(mise exec -- raven home --create)"
 raven-ir check vendor/raven/examples/gate_controller
 raven-ir obligations vendor/raven/examples/gate_controller
-raven-ir extract-quint vendor/raven/examples/gate_controller -o .raven/gate.qnt
-raven-quint check .raven/gate.qnt
-raven-ir extract-lean vendor/raven/examples/gate_controller -o .raven/Gate.lean
-raven-lean olean .raven/Gate.lean
+raven-ir extract-quint vendor/raven/examples/gate_controller -o "$out/gate.qnt"
+raven-quint check "$out/gate.qnt"
+raven-ir extract-lean vendor/raven/examples/gate_controller -o "$out/Gate.lean"
+raven-lean olean "$out/Gate.lean"
 ```
 
 The extraction is restricted to the supported verification fragment. Keep
@@ -152,11 +135,12 @@ instances and restricted mutable borrows. Try the grid example with
 checked indexing and arithmetic.
 
 ```text
+out="$(mise exec -- raven home --create)"
 raven-ir check --fragment=advanced vendor/raven/examples/fixed_arrays
-raven-ir extract-quint --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/grid.qnt
-raven-quint check .raven/grid.qnt
-raven-ir extract-lean --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/Grid.lean
-raven-lean olean .raven/Grid.lean
+raven-ir extract-quint --fragment=advanced vendor/raven/examples/fixed_arrays -o "$out/grid.qnt"
+raven-quint check "$out/grid.qnt"
+raven-ir extract-lean --fragment=advanced vendor/raven/examples/fixed_arrays -o "$out/Grid.lean"
+raven-lean olean "$out/Grid.lean"
 ```
 
 Quint requires finite bounds for loops and recursion. Check
@@ -167,8 +151,7 @@ outcome and prove the bound separately if the application requires it.
 ## Quint to Odin
 
 ```text
-raven-quint check specs/counter.qnt
-raven-quint verify specs/counter.qnt --backend tlc --invariant safe
+raven quint verify specs/counter.qnt --invariant safe
 raven-quint simulate specs/counter.qnt safe 10 30 42
 raven-quint test specs/counter.qnt safe 10 30 42
 ```
@@ -184,7 +167,7 @@ names a string field of each ITF state. The first operation must be init.
 Callbacks consume inputs from the current row. The comparator checks the
 independently computed state on every row. Use q.integer for signed 64-bit
 integers including ITF #bigint. Other values are raw Odin JSON unions.
-Set RAVEN_RUNNER to select another runner package. TLC checks the model.
+Set RAVEN_RUNNER to select another runner package. Veil checks the model exhaustively.
 Replay checks only the sampled executions of the implementation.
 
 ## Lean to Odin

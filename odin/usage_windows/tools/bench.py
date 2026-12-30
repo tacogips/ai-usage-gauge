@@ -1,4 +1,4 @@
-"""Run the synthetic benchmark matrix and write its report under .raven.
+"""Run the synthetic benchmark matrix and write its report next to the binary.
 
 Usage (repository root, after the benchmark binary was built by verify.py):
     python -B odin/usage_windows/tools/bench.py --binary BIN --flags "BUILD FLAGS"

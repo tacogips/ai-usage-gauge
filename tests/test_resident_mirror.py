@@ -1,21 +1,26 @@
 """Check resident verification through a relocated Raven output directory."""
 from pathlib import Path
+
+import sys
 import os
 import runpy
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import Mock
 
 
-RAVEN = Path(".raven/raven").resolve()
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import raven_paths
+
+
+RAVEN = raven_paths.RAVEN
 
 
 class ResidentMirror(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([RAVEN, "builds", "prepare", "--project", "."], check=True)
+        subprocess.run([RAVEN, "home", "--create", "--project", "."], check=True)
 
     def test_api_closure_allows_only_approved_test_imports(self):
         gate = runpy.run_path("odin/resident_app/check.py")
@@ -92,7 +97,7 @@ class ResidentMirror(unittest.TestCase):
         gate = runpy.run_path("odin/resident_app/check.py")
         required = gate["APP_DIRS"] | gate["TRANSITIVE_DIRS"]
         panel = "odin/dashboard_scene/panel_order"
-        with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as tmp:
+        with tempfile.TemporaryDirectory(dir=raven_paths.output_dir()) as tmp:
             report = Path(tmp) / "resident.json"
             subprocess.run([
                 "odin", "build", "odin/resident_app", "-o:none", gate["COLLECTION"], gate["ATTRS"],
@@ -113,7 +118,7 @@ class ResidentMirror(unittest.TestCase):
 
     def test_mirror_rejects_both_replay_libraries(self):
         gate = runpy.run_path("odin/resident_app/check.py")
-        with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as tmp:
+        with tempfile.TemporaryDirectory(dir=raven_paths.output_dir()) as tmp:
             run = Mock(R=Path(tmp))
             root = gate["mirror"](run, "closure")
             run.problem.assert_not_called()
@@ -123,8 +128,10 @@ class ResidentMirror(unittest.TestCase):
             project = ["--project", str(root)]
             expected = Path(subprocess.check_output([RAVEN, "builds", "path", *project],
                                                     cwd=root, env=env, text=True).strip())
-            subprocess.run([RAVEN, "builds", "prepare", *project], cwd=root, env=env, check=True)
-            self.assertEqual((root / ".raven").resolve(), expected)
+            home = subprocess.check_output([RAVEN, "home", "--create", *project],
+                                           cwd=root, env=env, text=True)
+            self.assertEqual(Path(home.strip()), expected)
+            self.assertFalse((root / ".raven").exists())
 
             def launch(_name, argv, *, cwd, env):
                 self.assertEqual(env.get("RAVEN_BUILD_ROOT"), str(build_root))
@@ -135,7 +142,7 @@ class ResidentMirror(unittest.TestCase):
             run.stage = Mock(side_effect=launch)
             gate["ui_boundary"](run, root, str(build_root))
             run.stage.assert_called_once()
-            self.assertEqual((root / ".raven").resolve(), expected)
+            self.assertFalse((root / ".raven").exists())
             pkg = gate["PKG"]
             args = gate["dependency_command"](pkg, gate["NEG_FORBID"]["resident_app"])
             gate["dependency_stage"](run, "resident_app", pkg, gate["NEG_FORBID"]["resident_app"], root, str(build_root))
@@ -157,7 +164,7 @@ class ResidentMirror(unittest.TestCase):
 
     def test_relocated_output_and_escaping_link(self):
         mirror = runpy.run_path("odin/resident_app/check.py")["mirror"]
-        with tempfile.TemporaryDirectory(dir=Path(".raven").resolve()) as d:
+        with tempfile.TemporaryDirectory(dir=raven_paths.output_dir()) as d:
             root = Path(d)
             output = root / "build output"
             output.mkdir()

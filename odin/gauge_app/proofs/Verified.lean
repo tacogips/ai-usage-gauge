@@ -47,7 +47,7 @@ contracts; they do not certify OS file locking, POSIX threads, AppKit/Gekko
 rendering, disk I/O, or Odin compiler code generation.
 
 Run with:
-  `mise exec -- .raven/raven lean prove odin/gauge_app/proofs/Verified.lean`
+  `mise exec -- bin/raven lean prove odin/gauge_app/proofs/Verified.lean`
 -/
 
 namespace GaugeApp

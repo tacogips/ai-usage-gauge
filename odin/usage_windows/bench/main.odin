@@ -9,7 +9,7 @@ package main
 //   * sorted and shuffled orders of the same rows must give the same
 //     aggregation digest.
 // One JSON object per line goes to stdout. tools/bench.py adds build flags,
-// hardware and the command, and writes the report under .raven.
+// hardware and the command, and writes the report next to the binary.
 
 import "core:fmt"
 import "core:mem"

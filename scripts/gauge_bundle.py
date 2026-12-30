@@ -8,12 +8,14 @@ import secrets
 import shutil
 import stat
 import subprocess
+import sys
 
 from gauge_bundle_paths import open_directory_chain, require_private_directory
+import raven_paths
 from gauge_native_stage import APP, assemble, inspect_bundle, relative_to_fd, require
 
 PROJECT = Path(__file__).resolve().parents[1]
-RAVEN = PROJECT / "bin/raven"
+RAVEN = raven_paths.RAVEN
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 NAMESPACE = "gauge-bundle"
@@ -40,43 +42,33 @@ def ensure_dir(parent, name):
     return os.open(name, DIR_FLAGS, dir_fd=parent)
 
 
-def raven_builds(project, action):
-    result = subprocess.run([str(RAVEN), "builds", action, "--project", str(project)],
-                            capture_output=True, text=True, timeout=1800)
-    if result.returncode:
-        raise ValueError(result.stderr.strip() or f"raven builds {action} exited {result.returncode}")
-    return result.stdout.removesuffix("\n")
-
-
 def raven_build_path(project):
-    path = Path(raven_builds(project, "path"))
+    result = subprocess.run([str(RAVEN), "builds", "path", "--project", str(project)],
+                            capture_output=True, text=True, timeout=1800)
+    require(result.returncode == 0, result.stderr.strip() or "raven builds path failed")
+    path = Path(result.stdout.removesuffix("\n"))
     require(path.is_absolute(), "Raven returned a nonabsolute output path")
     return path
 
 
-def output(stack, project_fd):
+def raven_home(project):
+    try:
+        return raven_paths.output_dir(project, RAVEN)
+    except RuntimeError as error:
+        raise ValueError(str(error)) from error
+
+
+def output(stack):
     target = raven_build_path(PROJECT)
     for name in (".raven", "_apalache-out"):
         require(not target.is_relative_to(PROJECT / name), "recursive output directory")
-    before = entry(project_fd, ".raven")
-    if before is not None and stat.S_ISLNK(before.st_mode):
-        link = os.readlink(".raven", dir_fd=project_fd)
-        require(link == str(target),
-                f"unexpected Raven link: symlink to {link} conflicts with expected output {target}")
-    raven_builds(PROJECT, "prepare")
-    raven = entry(project_fd, ".raven")
-    require(raven is not None, "Raven output disappeared")
-    if stat.S_ISDIR(raven.st_mode):
-        require(before is not None and os.path.samestat(before, raven), "Raven directory changed")
-        fd = held(stack, os.open(".raven", DIR_FLAGS, dir_fd=project_fd))
-    else:
-        require(stat.S_ISLNK(raven.st_mode) and
-                os.readlink(".raven", dir_fd=project_fd) == str(target), "Raven link changed")
-        fd = held(stack, open_directory_chain(str(target)))
+    require(raven_home(PROJECT) == target,
+            f"Raven output conflicts with expected output {target}; "
+            "run raven builds unlink or raven builds migrate")
+    fd = held(stack, open_directory_chain(str(target)))
     require_private_directory(fd)
-    require(os.path.samestat(os.stat(".raven", dir_fd=project_fd), os.fstat(fd)),
-            "Raven destination changed")
-    return fd
+    require(os.path.samestat(os.stat(target), os.fstat(fd)), "Raven destination changed")
+    return target, fd
 
 
 def exchange(stage, namespace, replace):
@@ -95,8 +87,7 @@ def build():
     require(compiler, "Odin is unavailable")
     compiler = os.path.abspath(compiler)
     with ExitStack() as stack:
-        checkout = held(stack, open_directory_chain(str(PROJECT)))
-        root = output(stack, checkout)
+        target, root = output(stack)
         ns = held(stack, ensure_dir(root, NAMESPACE))
         owner = require_private_directory(ns)
         require(stat.S_IMODE(owner.st_mode) == 0o700, "expected private bundle directory")
@@ -119,7 +110,7 @@ def build():
         committed = False
         try:
             assemble(PROJECT, owner, stage, compiler)
-            public = PROJECT / ".raven" / NAMESPACE
+            public = target / NAMESPACE
             require(os.path.samestat(public.stat(), owner) and
                     os.path.samestat(entry(ns, LOCK), info) and os.fstat(lock).st_nlink == 1,
                     "bundle namespace or lock changed")

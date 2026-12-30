@@ -7,7 +7,7 @@ Run from the repository root. It never invokes `mise run test` (run that as a
 separate repository gate) and never recurses into itself. Every stage is one
 foreground child process whose stdout and stderr are drained to completion; a
 timeout kills and reaps the child and fails the stage. All fresh logs, binaries,
-traces and scratch live under an exclusive `.raven/resident-app.<nonce>/` (R).
+traces and scratch live under an exclusive resident-app.<nonce>/ in the Raven output directory (R).
 Each Odin invocation gets its own ODIN_BUILD_ROOT=R/<stage>; scratch (TMPDIR) is
 anchored in the hashed build directory of odin/resident_app inside that root.
 
@@ -32,9 +32,7 @@ import importlib.util
 import json
 import os
 import re
-import secrets
 import signal
-import socket
 import shutil
 import subprocess
 import sys
@@ -42,12 +40,12 @@ import tempfile
 import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 
 ROOT = Path.cwd().resolve()
 PKG = Path("odin/resident_app")
-RAVEN = ROOT / ".raven"
-STATUS = RAVEN / "resident-app-check.log"
+STATUS_NAME = "resident-app-check.log"
 COLLECTION = "-collection:gekko=vendor/gekko"
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 TEST_FLAGS = [
@@ -59,7 +57,7 @@ TEST_FLAGS = [
 ]
 LEAK_RE = re.compile(r"leak|bad free|double free|use after free|out of bounds|bad memory|panic|assertion failed", re.I)
 MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
-QUINT_RUNTIMES = ("rust-evaluator-v0.8.0", "apalache-dist-0.62.4")
+QUINT_RUNTIMES = ("rust-evaluator-v0.8.0",)
 # Installed Quint runtimes, captured at import time before any HOME override.
 QUINT_SOURCE = Path(os.path.expanduser("~")) / ".quint"
 
@@ -152,9 +150,7 @@ def hashed_dir(build_root: Path, package: Path) -> Path:
 
 class Run:
     def __init__(self) -> None:
-        RAVEN.mkdir(exist_ok=True)
-        self.R = RAVEN / f"resident-app.{secrets.token_hex(8)}"
-        self.R.mkdir()  # exclusive: raises when it exists
+        self.R = raven_paths.run_dir("resident-app")
         (self.R / "logs").mkdir()
         self.stages: list[dict] = []
         self.problems: list[str] = []
@@ -178,8 +174,8 @@ class Run:
             "notes": self.notes,
             "stages": self.stages,
         }
-        for target in (self.R / "manifest.json", STATUS):
-            tmp = target.with_suffix(target.suffix + ".tmp")
+        for target in (self.R / "manifest.json", self.R.parent / STATUS_NAME):
+            tmp = self.R / (target.name + ".tmp")
             tmp.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
             os.replace(tmp, target)
 
@@ -227,7 +223,7 @@ class Run:
                 out, _ = proc.communicate(timeout=timeout)
             except subprocess.TimeoutExpired:
                 timed_out = True
-                # Quint starts TLC in a JVM. Terminate the private process group
+                # Terminate the private process group
                 # so a timeout cannot orphan the model checker or its pipes.
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
@@ -635,14 +631,8 @@ def verify_quint_runtime(sub: str, tree: Path) -> None:
             if target != base and base not in target.parents:
                 raise QuintScratchError(f"quint runtime link escapes {sub}: {p}")
     files = [p for p in tree.rglob("*") if p.is_file()]
-    if sub.startswith("rust-evaluator"):
-        if not any(os.access(p, os.X_OK) for p in files):
-            raise QuintScratchError(f"quint runtime incomplete: no evaluator executable in {tree}")
-    else:
-        if not any(p.name == "apalache-mc" and os.access(p, os.X_OK) for p in files):
-            raise QuintScratchError(f"quint runtime incomplete: no apalache-mc in {tree}")
-        if not any(p.suffix == ".jar" for p in files):
-            raise QuintScratchError(f"quint runtime incomplete: no jar in {tree}")
+    if not any(os.access(p, os.X_OK) for p in files):
+        raise QuintScratchError(f"quint runtime incomplete: no evaluator executable in {tree}")
 
 
 def _force_rmtree(owned: Path) -> None:
@@ -684,13 +674,11 @@ def quint_scratch(run: "Run", *, runtimes: bool = True, source: Path | None = No
                 if len(_entries(source / sub)) != len(_entries(dest)):
                     raise QuintScratchError(f"quint runtime copy incomplete: {sub}")
         h, t = str(lown / "home"), str(lown / "tmp")
-        props = f'-Duser.home="{h}" -Djava.io.tmpdir="{t}"'
         env = {
             "HOME": h, "TMPDIR": t, "TMP": t, "TEMP": t, "DENO_DIR": str(lown / "deno"),
             "XDG_CACHE_HOME": str(lown / "cache"), "XDG_CONFIG_HOME": str(lown / "config"),
             "XDG_DATA_HOME": str(lown / "data"), "XDG_STATE_HOME": str(lown / "state"),
             "npm_config_cache": str(lown / "cache" / "npm"),
-            "JAVA_TOOL_OPTIONS": props, "_JAVA_OPTIONS": props,
         }
         yield env, lown / "work"
     except BaseException as ex:
@@ -707,13 +695,13 @@ def quint_scratch(run: "Run", *, runtimes: bool = True, source: Path | None = No
 
 
 def quint_gate(run: "Run", model: Path) -> None:
-    """Section 2c: typecheck, directed, random, near and TLC Quint stages in private scratch."""
+    """Section 2c: typecheck, directed, random, near Quint stages in private scratch."""
     traces = run.R / "traces"
     for sub in ("directed", "directed-near", "seed7", "seed20261216", "near"):
         (traces / sub).mkdir(parents=True, exist_ok=True)
     try:
         with quint_scratch(run) as (qenv, work):
-            qwork = {s: work / s for s in ("tc", "dir", "dirn", "r7", "r2026", "near", "tlc")}
+            qwork = {s: work / s for s in ("tc", "dir", "dirn", "r7", "r2026", "near")}
             for d in qwork.values():
                 d.mkdir(parents=True)
             quint_stages(run, model, traces, qenv, qwork)
@@ -741,20 +729,13 @@ def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict)
                                     "--init", "nearInit", "--step", "guidedStep", "--max-samples", "100", "--max-steps", "40",
                                     "--n-traces", "5", "--seed", "7",
                                     f"--out-itf={traces}/near/near_{{seq}}.itf.json"], cwd=qwork["near"], env=qenv)
-    # Concurrent worktrees must not share Apalache's default port.
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
-    run.stage("quint-tlc-near", ["quint", "verify", str(model), "--main", "resident_near", "--backend", "tlc", "--init", "nearInit",
-                                 "--server-endpoint", endpoint, "--step", "tlcStep", "--invariant", "safe", "--max-steps", "12"], cwd=qwork["tlc"], env=qenv, timeout=3000,
-                                 match=r"(?s)Model checking completed\. No error has been found\..*?\n[1-9][0-9,]* states generated, [1-9][0-9,]* distinct states found, 0 states left on queue\.\s+The depth of the complete state graph search is (?:1[2-9]|[2-9][0-9]|[1-9][0-9]{2,})\..*?\[ok\] No violation found")
 
 
 # ---- Settings resize publication ---------------------------------------------------------
 
 def geometry_lean(run: "Run", mir: Path, lean: Path, lenv: dict) -> Path:
     """Prove, audit and emit the decision vectors. Returns the vector file path."""
-    raven = RAVEN / "raven"
+    raven = raven_paths.RAVEN
     proofs = mir / PKG / "proofs"
     env = dict(lenv)
     env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "geometry-olean"),
@@ -790,14 +771,14 @@ def geometry_steps(paths: list[Path]) -> list[str]:
 
 
 def geometry_quint(run: "Run") -> Path:
-    """Typecheck, directed witnesses, random walks and TLC. Returns the decoded step file."""
+    """Typecheck, directed witnesses, random walks. Returns the decoded step file."""
     model = str(ROOT / GEOMETRY_MODEL)
     traces = run.R / "geometry-traces"
     traces.mkdir()
     main_module = ["--main", "settings_geometry"]
     try:
         with quint_scratch(run) as (qenv, work):
-            dirs = {s: work / s for s in ("tc", "dir", "rnd", "tlc")}
+            dirs = {s: work / s for s in ("tc", "dir", "rnd")}
             for d in dirs.values():
                 d.mkdir(parents=True)
             run.stage("geometry-quint-typecheck", ["quint", "typecheck", model], cwd=dirs["tc"], env=qenv)
@@ -807,12 +788,6 @@ def geometry_quint(run: "Run") -> Path:
             run.stage("geometry-quint-random", ["quint", "run", model, *main_module, "--backend", "rust",
                                                 "--invariant", "safe", "--max-samples", "200", "--max-steps", "30",
                                                 "--seed", "20261223"], cwd=dirs["rnd"], env=qenv)
-            with socket.socket() as probe:
-                probe.bind(("127.0.0.1", 0))
-                endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
-            run.stage("geometry-quint-tlc", ["quint", "verify", model, *main_module, "--backend", "tlc",
-                                             "--server-endpoint", endpoint, "--invariant", "safe", "--max-steps", "20"],
-                      cwd=dirs["tlc"], env=qenv, timeout=3000, match=r"\[ok\] No violation found")
     except QuintScratchError as ex:
         run.problem(str(ex))
     paths = sorted(traces.glob("*.itf.json"))
@@ -887,7 +862,7 @@ def main() -> int:
         run.problem(f"lean version {lv!r} is not 4.36.0")
     if "709b1cf" not in ver["odin"]:
         run.problem(f"odin version {ver['odin']!r} does not report the pinned nightly 709b1cf")
-    lenv = {"PATH": str(L / "bin") + os.pathsep + os.environ["PATH"], "RAVEN_TOOL_LEAN": str(lean), "LEAN_PATH": ""}
+    lenv = {"RAVEN_TOOL_LEAN": str(lean), "LEAN_PATH": ""}
 
     required = [
         "policy/transition.odin", "policy/transition_test.odin", "types.odin", "admit.odin", "app.odin", "tray.odin",
@@ -940,8 +915,8 @@ def main() -> int:
     lenv["RAVEN_BUILD_ROOT"] = str(run.R / "mirror" / "raven-build")
     mise_env = run.env_for("mirror")
     mise_env.update(lenv)
-    raven = RAVEN / "raven"
-    ok_raven, _ = run.stage("raven-storage", [str(raven), "builds", "prepare", "--project", str(mir)],
+    raven = raven_paths.RAVEN
+    ok_raven, _ = run.stage("raven-storage", [str(raven), "home", "--create", "--project", str(mir)],
                             cwd=mir, env=mise_env)
     vectors_path = run.R / "vectors.txt"
     if ok_raven:
@@ -970,7 +945,7 @@ def main() -> int:
                     "SETTINGS_GEOMETRY_VECTORS": str(geometry_vectors)}
     ui_ok, _ = ui_boundary(run, mir, lenv["RAVEN_BUILD_ROOT"])
 
-    # 2c. Quint: typecheck, directed, random, near, TLC. Scratch HOME with copied runtimes.
+    # 2c. Quint: typecheck, directed, random, and near. Scratch HOME with copied runtimes.
     model = ROOT / PKG / "model" / "resident.qnt"
     traces = run.R / "traces"
     quint_gate(run, model)
@@ -1191,7 +1166,7 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
         proofs = tree / PKG / "proofs"
         env = dict(lenv)
         env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "ctl" / "theorem-olean")})
-        ok, out = run.stage("ctl-theorem", [str(RAVEN / "raven"), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
+        ok, out = run.stage("ctl-theorem", [str(raven_paths.RAVEN), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
                             match=r"Verified\.lean:\d+:\d+: error")
         m = re.search(r"Verified\.lean:(\d+):\d+: error", out)
         if not ok or not m or not (line <= int(m.group(1)) <= line + 3):
@@ -1312,7 +1287,7 @@ def finish(run: Run, before: dict) -> int:
     run.write_manifest(verdict)
     for p in sorted(set(run.problems)):
         print(f"  - {p}")
-    print(f"VERDICT {verdict}; run dir {run.R}; manifest {run.R / 'manifest.json'}; status {STATUS}")
+    print(f"VERDICT {verdict}; run dir {run.R}; manifest {run.R / 'manifest.json'}; status {run.R.parent / STATUS_NAME}")
     return 0 if verdict == "PASS" else 1
 
 

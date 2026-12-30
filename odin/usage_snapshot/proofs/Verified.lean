@@ -38,7 +38,7 @@ they do not certify external timezone history, file I/O, JSON parsing,
 allocator behavior or Odin code generation.
 
 Run with:
-  `mise exec -- .raven/raven lean prove odin/usage_snapshot/proofs/Verified.lean`
+  `mise exec -- bin/raven lean prove odin/usage_snapshot/proofs/Verified.lean`
 -/
 
 namespace UsageSnapshot

@@ -4,10 +4,10 @@ package main
 //
 // This file is a template (`.odin.in`) so that `odin test` and `odin check`
 // on the package never try to compile it from the wrong directory. The
-// verification script copies it to `.raven/usage_windows_replay/main.odin`,
+// verification script copies it to `stage/usage_windows_replay/main.odin`,
 // next to the generated `usage_windows_types.gen.odin` and
 // `usage_windows_adapter.gen.odin`, which provide Action, Expected, Row and
-// the decoders. Nothing generated is ever written outside `.raven`.
+// the decoders. Nothing generated is ever written outside the Raven output directory.
 //
 // Contract with the model:
 //   * Only decoded ACTION INPUTS are applied to production code. Expected

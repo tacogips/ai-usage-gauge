@@ -31,6 +31,6 @@ the historical lock file, runs offline in a temporary directory and compares
 the results. It never updates the reference files.
 
 ```sh
-mkdir -p .raven
+mise run builds:prepare
 mise exec rust@1.100.1 -- python -B tests/tray_reference/capture.py
 ```

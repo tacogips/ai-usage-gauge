@@ -7,7 +7,7 @@ procedure by transliteration: the production code is compared against these
 definitions by executable vectors (see `Main.lean.in`, concatenated by
 check.py), and the theorems are what make those definitions trustworthy.
 
-Run: .raven/raven lean prove odin/dashboard_scene/proofs/Verified.lean
+Run: bin/raven lean prove odin/dashboard_scene/proofs/Verified.lean
 No sorry, no admit, no added axioms.
 -/
 

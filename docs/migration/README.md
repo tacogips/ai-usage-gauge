@@ -16,7 +16,7 @@ desired, and release signing/notarization).
 
 ## Evidence and decisions
 
-The [Raven migration](ravenuse-ai-usage-gauge.md) tracks the formal verification
+The [Raven migration](ravendone-ai-usage-gauge.md) tracks the formal verification
 bootstrap, discovery and remaining integration checks.
 
 The earlier reference fd49d63 predates the vendor login work. Use

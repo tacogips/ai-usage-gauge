@@ -16,9 +16,8 @@ import verify
 class MutationVerdict(unittest.TestCase):
     def test_real_raven_rejects_two_broken_proofs(self):
         """Exercise the actual CLI, its exit codes and Lean's diagnostic format."""
-        verify.SCRATCH.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=verify.SCRATCH) as tmp, \
-                patch.object(verify, "SCRATCH", Path(tmp)), contextlib.redirect_stdout(io.StringIO()):
+        with tempfile.TemporaryDirectory(dir=verify.raven_paths.output_dir()) as tmp, \
+                contextlib.redirect_stdout(io.StringIO()):
             root = Path(tmp)
             clean, mutant = root / "Original.lean", root / "Mutant.lean"
             proof = ("theorem in_half_open_spec (x stop : Nat) : "
@@ -35,19 +34,20 @@ class MutationVerdict(unittest.TestCase):
                     self.assertTrue(verify.boundary_failure(source, output), output)
                 return ok
 
-            run = verify.Harness()
+            run = verify.Harness(Path(tmp))
             self.assertTrue(prove(run, clean))
             self.assertTrue(prove(run, mutant))
             clean.write_bytes(mutant.read_bytes())
             self.assertFalse(prove(run, clean))
             self.assertFalse(prove(run, mutant))
-            fresh = verify.Harness()
+            fresh_scratch = Path(tmp) / "fresh"
+            fresh_scratch.mkdir()
+            fresh = verify.Harness(fresh_scratch)
             self.assertFalse(prove(fresh, clean))
             self.assertFalse(prove(fresh, mutant))
 
     def test_only_target_failure_after_clean_success_counts(self):
-        verify.SCRATCH.mkdir(parents=True, exist_ok=True)
-        with tempfile.TemporaryDirectory(dir=verify.SCRATCH) as tmp:
+        with tempfile.TemporaryDirectory(dir=verify.raven_paths.output_dir()) as tmp:
             root = Path(tmp)
             source = root / "Checked.lean"
             source.write_text("theorem in_half_open_spec : True := by\n  omega\n"
@@ -70,8 +70,9 @@ class MutationVerdict(unittest.TestCase):
             ]
             for clean, status, output, expected in cases:
                 with self.subTest(clean=clean, status=status, output=output), \
-                        patch.object(verify, "SCRATCH", root), contextlib.redirect_stdout(io.StringIO()):
-                    harness = verify.Harness()
+                        contextlib.redirect_stdout(io.StringIO()):
+                    scratch = Path(tempfile.mkdtemp(dir=root))
+                    harness = verify.Harness(scratch)
                     if clean is not None:
                         harness.results.append({"stage": "lean-correspondence", "ok": clean})
                     result = subprocess.CompletedProcess([], status, stdout=output)

@@ -245,22 +245,51 @@ theorem forall4096 (p : Nat → Bool)
 /-- Boolean test over every chart index. -/
 def allCharts (q : Nat → Bool) : Bool := allLt 12 q
 
+/-- A selection below 4096 has at most 12 members, and only the empty one has none. -/
+theorem cnt_range : ∀ n, n < 4096 → cnt n ≤ 12 ∧ (n ≠ 0 → 1 ≤ cnt n) := by
+  intro n hn
+  have h := forall4096 (fun n => Nat.ble (cnt n) 12 && (Nat.beq n 0 || Nat.ble 1 (cnt n)))
+    (by decide +kernel) n hn
+  simp only [Bool.and_eq_true, Bool.or_eq_true, Nat.ble_eq, Nat.beq_eq] at h
+  exact ⟨h.1, fun h0 => h.2.resolve_left h0⟩
+
+/-- A selection whose only member is chart `i` is the singleton `2 ^ i`. -/
+theorem sole_member : ∀ n, n < 4096 → ∀ i, i < 12 → memb n i = true → cnt n ≤ 1 → n = 2 ^ i := by
+  intro n hn i hi hm hc
+  have h := forall4096 (fun n => !Nat.ble (cnt n) 1 || allCharts (fun i => !memb n i || Nat.beq n (2 ^ i)))
+    (by decide +kernel) n hn
+  have hb : Nat.ble (cnt n) 1 = true := Nat.ble_eq.mpr hc
+  simp only [hb, Bool.not_true, Bool.false_or] at h
+  have h2 := allLt_spec 12 _ h i hi
+  simpa [hm] using h2
+
+/-- A singleton contains its chart and counts one member. -/
+theorem singleton_sole : ∀ i, i < 12 → memb (2 ^ i) i = true ∧ cnt (2 ^ i) ≤ 1 := by
+  decide +kernel
+
+theorem flipBit_lt (n i : Nat) (hn : n < 4096) (hi : i < 12) : flipBit n i < 4096 :=
+  Nat.xor_lt_two_pow (n := 12) hn (Nat.pow_lt_pow_right (by omega) hi)
+
+theorem flipBit_twice (n i : Nat) : flipBit (flipBit n i) i = n := by
+  simp [flipBit, Nat.xor_assoc]
+
 theorem norm_legal :
     ∀ n, n < 4096 → 1 ≤ cnt (normSet n) ∧ cnt (normSet n) ≤ 12 ∧ normSet n < 4096 := by
   intro n hn
-  have h := forall4096 (fun n => decide (1 ≤ cnt (normSet n) ∧ cnt (normSet n) ≤ 12 ∧ normSet n < 4096))
-    (by decide +kernel) n hn
-  exact of_decide_eq_true h
+  unfold normSet
+  split
+  · decide
+  · exact ⟨by omega, (cnt_range n hn).1, hn⟩
+
+theorem norm_keeps_nonempty : ∀ n, n < 4096 → 1 ≤ cnt n → normSet n = n := by
+  intro n _ h
+  have h0 : cnt n ≠ 0 := by omega
+  simp [normSet, h0]
 
 theorem norm_idempotent : ∀ n, n < 4096 → normSet (normSet n) = normSet n := by
   intro n hn
-  have h := forall4096 (fun n => normSet (normSet n) == normSet n) (by decide +kernel) n hn
-  exact beq_iff_eq.mp h
-
-theorem norm_keeps_nonempty : ∀ n, n < 4096 → 1 ≤ cnt n → normSet n = n := by
-  intro n hn
-  have h := forall4096 (fun n => decide (1 ≤ cnt n → normSet n = n)) (by decide +kernel) n hn
-  exact of_decide_eq_true h
+  have h := norm_legal n hn
+  exact norm_keeps_nonempty _ h.2.2 h.1
 
 theorem click_is_symmetric_difference :
     ∀ n, n < 4096 → ∀ i, i < 12 → pieEnabledN n i = true →
@@ -279,37 +308,50 @@ theorem click_preserves_bounds :
     ∀ n, n < 4096 → 1 ≤ cnt n → ∀ i, i < 12 →
       1 ≤ cnt (clickPie n i) ∧ cnt (clickPie n i) ≤ 12 ∧ clickPie n i < 4096 := by
   intro n hn h1 i hi
-  have h := forall4096 (fun n => decide (1 ≤ cnt n) → allCharts (fun i =>
-      decide (1 ≤ cnt (clickPie n i) ∧ cnt (clickPie n i) ≤ 12 ∧ clickPie n i < 4096)))
-    (by decide +kernel) n hn
-  have h2 := allLt_spec 12 _ (of_decide_eq_true h (decide_eq_true h1)) i hi
-  exact of_decide_eq_true h2
+  unfold clickPie
+  split
+  · rename_i he
+    have hlt := flipBit_lt n i hn hi
+    refine ⟨(cnt_range _ hlt).2 fun h0 => ?_, (cnt_range _ hlt).1, hlt⟩
+    have hn2 : n = 2 ^ i := by
+      have h := flipBit_twice n i
+      rw [h0] at h
+      simpa [flipBit] using h.symm
+    have hs := singleton_sole i hi
+    rw [← hn2] at hs
+    simp [pieEnabledN, hs.1, hs.2] at he
+  · exact ⟨h1, (cnt_range n hn).1, hn⟩
 
 theorem rejected_click_keeps_state :
     ∀ n, n < 4096 → ∀ i, i < 12 → pieEnabledN n i = false → clickPie n i = n := by
-  intro n hn i hi he
-  have h := forall4096 (fun n => allCharts (fun i => pieEnabledN n i || (clickPie n i == n)))
-    (by decide +kernel) n hn
-  have h1 := allLt_spec 12 _ h i hi
-  simpa [he] using h1
+  intro n _ i _ he
+  simp [clickPie, he]
 
 theorem rejected_iff_sole_selected :
     ∀ n, n < 4096 → ∀ i, i < 12 →
       (pieEnabledN n i = false ↔ (memb n i = true ∧ cnt n ≤ 1)) := by
-  intro n hn i hi
-  have h := forall4096 (fun n => allCharts (fun i =>
-      decide (pieEnabledN n i = false ↔ (memb n i = true ∧ cnt n ≤ 1)))) (by decide +kernel) n hn
-  exact of_decide_eq_true (allLt_spec 12 _ h i hi)
+  intro n _ i _
+  simp [pieEnabledN]
 
 /-- Two clicks on the same enabled chart restore the selection. -/
 theorem click_twice_restores :
     ∀ n, n < 4096 → 1 ≤ cnt n → ∀ i, i < 12 → pieEnabledN n i = true →
       clickPie (clickPie n i) i = n := by
   intro n hn h1 i hi he
-  have h := forall4096 (fun n => decide (1 ≤ cnt n) → allCharts (fun i =>
-      !pieEnabledN n i || (clickPie (clickPie n i) i == n))) (by decide +kernel) n hn
-  have h2 := allLt_spec 12 _ (of_decide_eq_true h (decide_eq_true h1)) i hi
-  simpa [he] using h2
+  have hc : clickPie n i = flipBit n i := by simp [clickPie, he]
+  have he2 : pieEnabledN (flipBit n i) i = true := by
+    cases hp : pieEnabledN (flipBit n i) i with
+    | true => rfl
+    | false =>
+      simp only [pieEnabledN, Bool.not_eq_false', Bool.and_eq_true, decide_eq_true_eq] at hp
+      have hs := sole_member _ (flipBit_lt n i hn hi) i hi hp.1 hp.2
+      have h := flipBit_twice n i
+      rw [hs] at h
+      have h0 : n = 0 := by simpa [flipBit] using h.symm
+      subst h0
+      exact absurd h1 (by decide)
+  rw [hc, clickPie, he2]
+  simp [flipBit_twice]
 
 /-! ### Accepted actions and tokens -/
 

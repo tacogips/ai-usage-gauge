@@ -20,13 +20,19 @@ class Verdict(unittest.TestCase):
             shutil.copyfile(Path(__file__).with_name("verify.py"), driver)
             helper = root / "scripts/check_modes.py"
             shutil.copyfile(check_modes.__file__, helper)
-            (root / ".raven").mkdir()
+            shutil.copyfile(check_modes.__file__.replace("check_modes", "raven_paths"), root / "scripts/raven_paths.py")
+            output = root / "Raven output"
+            output.mkdir()
+            raven = root / "bin/raven"
+            raven.parent.mkdir()
+            raven.write_text(f"#!/bin/sh\n[ \"$1 $2\" = 'home --create' ] && echo '{output}'\n")
+            raven.chmod(0o700)
             mise = root / "mise"
             mise.write_text('#!/bin/sh\necho call >> calls\n[ "$*" != "$FAIL" ]\n')
             mise.chmod(0o700)
 
             def execute(strict, fail, passed, calls, setting):
-                workflow = root / ".raven/gauge-usage_sources-check.log"
+                workflow = output / "gauge-usage_sources-check.log"
                 workflow.write_text("reviewed")
                 before = set(workflow.parent.glob("*/check.log"))
                 counter = root / "calls"
@@ -45,7 +51,7 @@ class Verdict(unittest.TestCase):
                     self.assertEqual(workflow.read_text(), "reviewed")
                     self.assertEqual(len(created), 1)
                     log = created.pop()
-                    self.assertIn(str(log.relative_to(root)), result.stderr)
+                    self.assertIn(str(log), result.stderr)
                 else:
                     self.assertFalse(created)
                     log = workflow
@@ -55,7 +61,7 @@ class Verdict(unittest.TestCase):
             for setting, every, checked in (("", 8, 6), ("1", 9, 7)):
                 for strict in (True, False):
                     execute(strict, "", True, every, setting)
-                    execute(strict, "exec -- .raven/raven lean prove odin/usage_sources/proofs/Verified.lean",
+                    execute(strict, "exec -- bin/raven lean prove odin/usage_sources/proofs/Verified.lean",
                             False, 1, setting)
                     execute(strict, "exec -- python -B odin/usage_sources/check.py", False, checked, setting)
 

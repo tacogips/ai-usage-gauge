@@ -5,6 +5,8 @@ intent: adapter.set only inside login_request (called only from apply_intent),
 native register/unregister only inside sm_mutate (called only through
 login_native_set). Startup and OpenSettings use the read-only observer.
 """
+import ast
+import json
 import re
 import sys
 from pathlib import Path
@@ -63,17 +65,20 @@ startup = "".join(main[a:b] for a, b in (span(main, "run_app"), span(main, "run_
 if "login_observe_adapter" not in startup:
     bad.append("startup no longer seeds from the read-only observer")
 
-# TLC stages must go through this checkout's Raven (no shared fixed port) and stay bounded.
 ROOT = APP.parents[2]
-vtxt = (ROOT / "tests/login/verify.py").read_text()
-if '"quint", "verify"' not in vtxt or "--max-steps" not in vtxt or "timeout" not in vtxt:
-    bad.append("login TLC stage lost Raven routing, --max-steps bound, or timeout")
-if re.search(r'\[\s*"quint"\s*,\s*"verify"', vtxt):
-    bad.append("login verify.py runs bare quint verify")
+models = json.loads((ROOT / "raven.json").read_text())["models"]
+for model in ("tests/login/login.qnt", "odin/gauge_app/onboarding/onboarding.qnt"):
+    if models.get(model, {}).get("verify") != ["safe"]:
+        bad.append(f"{model}: Raven must check safe exhaustively")
+
+driver = ast.parse((ROOT / "tests/login/verify.py").read_text())
+for node in ast.walk(driver):
+    if isinstance(node, (ast.List, ast.Tuple)) and [
+            getattr(item, "value", None) for item in node.elts[:2]] == "quint verify".split():
+        bad.append("login verify.py runs bare quint verify")
 for line in (ROOT / "mise.toml").read_text().splitlines():
-    if "onboarding.qnt" in line and "verify" in line:
-        if ".raven/raven" not in line or "--max-steps" not in line:
-            bad.append("verify:onboarding TLC not routed through Raven with --max-steps")
+    if re.search(r"(?<!raven )\bquint\s+verify\b", line):
+        bad.append("mise.toml runs bare quint verify")
 
 if bad:
     sys.exit("login guard failed:\n" + "\n".join(bad))

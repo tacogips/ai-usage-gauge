@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import json
 import os
 import subprocess
@@ -6,8 +7,9 @@ import subprocess
 # The CLI runs command nodes from the project root. Never read a prior verdict.
 root = Path(__file__).resolve().parents[3]
 os.chdir(root)
-Path(".raven").mkdir(exist_ok=True)
-log = Path(".raven/tray-model-check.log")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import raven_paths
+log = raven_paths.output_dir() / "tray-model-check.log"
 commands = [
     ["exec", "--", "python", "-B", "odin/tray_model/check.py"],
 ]
@@ -25,7 +27,7 @@ with log.open("w") as out:
             passed = True
     except OSError as error:
         print(error, file=out)
-# The model workspace cannot follow .raven outside the checkout. Expose only
+# The model workspace uses a private Raven output directory. Expose only
 # bounded compiler diagnostics here, never use this copy as a verdict.
 feedback = Path("odin/tray_model/verification.local.txt")
 if feedback.parent.is_dir():

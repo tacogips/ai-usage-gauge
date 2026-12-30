@@ -7,7 +7,7 @@ Run from the repository root. Never recurses into `mise run test`. Everything
 is foreground. It fails on any missing stage, missing required artifact,
 nonzero or unexpected exit, leak, incomplete log, uncovered trace behaviour or
 ineffective negative control. All generated files live in a fresh
-`.raven/tray-model.<random>/`. The driver never writes into the source tree:
+`tray-model.<random>/` in the Raven output directory. The driver never writes into the source tree:
 `oracle_vectors.py --check` compares the checked-in vectors with a regeneration.
 
 The Lean-backed oracle controls (ORACLE_MUTATIONS) run one public Odin test
@@ -18,7 +18,7 @@ and runs as the mandatory `detector-tests` stage.
 
 Order: harness self-checks -> detector probes -> static artifacts -> oracle vectors -> package
 tests (debug; speed in the release check) -> consumer, dependency closure and linkage -> Lean ->
-Quint (typecheck, directed, random, witnesses, bounded TLC) -> ITF replay
+Quint (typecheck, directed, random, witnesses) -> ITF replay
 against the real Odin transitions -> tampered-trace controls -> mutation
 controls (only after every clean stage above passed) -> clean recheck.
 
@@ -36,7 +36,6 @@ import json
 import math
 import os
 import re
-import secrets
 import shutil
 import struct
 import subprocess
@@ -46,12 +45,12 @@ import traceback
 from pathlib import Path
 from typing import NamedTuple
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 
 CHECKOUT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/tray_model")
 UW = Path("odin/usage_windows")
-RAVEN = CHECKOUT / ".raven"
 DEPS_PY = Path(".agents/skills/odin-package-design/scripts/deps.py")
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 BAD_MEM = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
@@ -63,7 +62,7 @@ LEAK_RE = r"leaks|bad frees|memory leak|bad free|incorrect free"
 PARSER_DIAGNOSTIC = r"(?i:\bUnexpected_Token\b)"
 READ_FAILURE = r"(?i:permission[_ ]denied|read[_ ](?:failure|error)|no such file|not found)"
 
-REQUIRED_TOOLS = ["odin", "python3", "otool", "quint", "java"]
+REQUIRED_TOOLS = ["odin", "python3", "otool", "quint"]
 REQUIRED_ARTIFACTS = [
     PKG / "proofs" / "TrayModel.lean",
     PKG / "model" / "tray_model.qnt",
@@ -801,8 +800,7 @@ def tool_version(cmd: list[str], required: bool = False) -> str:
 
 class Run:
     def __init__(self) -> None:
-        self.dir = (RAVEN / f"tray-model.{secrets.token_hex(6)}").resolve()
-        self.dir.mkdir(parents=True, exist_ok=False)
+        self.dir = raven_paths.run_dir("tray-model")
         (self.dir / "logs").mkdir()
         (self.dir / "traces").mkdir()
         (self.dir / "tmp").mkdir()
@@ -1012,7 +1010,7 @@ def tamper(src: str, dst: Path, how: str) -> bool:
     return True
 
 
-def select_lean() -> None:
+def select_lean() -> str:
     # The shell can put an unconfigured elan shim before mise's binary.
     # Use the same pinned executable for version checks and Raven children.
     lean = Path(subprocess.check_output(
@@ -1020,17 +1018,8 @@ def select_lean() -> None:
     ).strip())
     if not lean.is_absolute() or not lean.is_file() or not os.access(lean, os.X_OK):
         raise SystemExit(f"invalid mise Lean executable: {lean}")
-    os.environ["PATH"] = str(lean.parent) + os.pathsep + os.environ["PATH"]
-
-
-def tlc_stage(run: Run, qnt: str) -> bool:
-    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint)."""
-    tlc_base = run.dir / "tlc" / "quint-tlc"
-    for sub in ("cwd", "build", "tmp"):
-        (tlc_base / sub).mkdir(parents=True, exist_ok=True)
-    return run.stage("quint-tlc", [str(RAVEN / "raven"), "quint", "verify", qnt, "--main", "tray_model", "--backend", "tlc",
-                                   "--init", "init", "--step", "stepSmall", "--invariant", "safe", "--max-steps", "6"],
-                     env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")}, cwd=tlc_base / "cwd")
+    os.environ["RAVEN_TOOL_LEAN"] = str(lean)
+    return str(lean)
 
 
 def run_negative_controls(run: Run, files: list, problems: list, merged: Path, merged_text, merged_digest: str,
@@ -1135,7 +1124,7 @@ def run_negative_controls(run: Run, files: list, problems: list, merged: Path, m
         # proof line must report the failed arithmetic obligation.
         proof_line = lean_src[:lean_src.index("\n  omega", lean_src.index(old))].count("\n") + 2
         diagnostic = rf"TrayModel\.lean:{proof_line}:\d+: error: omega could not prove the goal:"
-        run.stage(f"control-{name}", [str(RAVEN / "raven"), "lean", "prove", str(falsified)],
+        run.stage(f"control-{name}", [str(raven_paths.RAVEN), "lean", "prove", str(falsified)],
                   expect=1, must_match=diagnostic,
                   env={"RAVEN_LEAN_OLEAN": str(ldir / "olean"), "RAVEN_LEAN_OUT": str(ldir / "out")})
 
@@ -1162,7 +1151,7 @@ def baseline_stages(modes) -> list:
     required = ["masks-check", "ratio-check", "bar-reference", "oracle-check", "detector-tests",
                 "lean-prove", "lean-oracle-inputs", "lean-oracle-expected", "lean-oracle-frac-bits",
                 "lean-oracle-counts", "lean-oracle-run", "lean-oracle-compare", "lean-oracle-merged-shape",
-                "quint-typecheck", "quint-directed", "quint-run-safe", "quint-tlc", "replay-build",
+                "quint-typecheck", "quint-directed", "quint-run-safe", "replay-build",
                 "replay-clean", "deps-py"]
     required += [f"{kind}-{mode}" for mode in modes for kind in ("test", "lean-oracle-test")]
     required += [f"consumer-{kind}-{mode}" for mode in modes for kind in ("build", "run", "otool")]
@@ -1176,15 +1165,15 @@ def main() -> int:
     if not Path("mise.toml").exists():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
         return 2
-    select_lean()
+    lean = select_lean()
     run = Run()
     problems: list[str] = []
     problems += harness_selftest(run.dir)
     for tool in REQUIRED_TOOLS:
         if shutil.which(tool) is None:
             problems.append(f"missing tool on PATH: {tool} (run via mise exec --)")
-    if not (RAVEN / "raven").exists():
-        problems.append("missing .raven/raven (coordinator builds it)")
+    if not (raven_paths.RAVEN).exists():
+        problems.append("missing bin/raven; run mise run build:cli")
     for art in REQUIRED_ARTIFACTS:
         if not art.exists():
             problems.append(f"required evidence not written: {art}")
@@ -1196,8 +1185,7 @@ def main() -> int:
     run.versions = {
         "odin": tool_version(["odin", "version"]),
         "quint": tool_version(["quint", "--version"]),
-        "lean": tool_version(["lean", "--version"], required=True),
-        "java": tool_version(["java", "-version"]),
+        "lean": tool_version([lean, "--version"], required=True),
         "python": sys.version.split()[0],
     }
     source_digest = tree_digest(PKG) + tree_digest(UW)
@@ -1275,7 +1263,7 @@ def main() -> int:
     lean_env = {"RAVEN_LEAN_OLEAN": str(run.dir / "lean" / "olean"), "RAVEN_LEAN_OUT": str(run.dir / "lean" / "out")}
     (run.dir / "lean" / "olean").mkdir(parents=True)
     (run.dir / "lean" / "out").mkdir(parents=True)
-    run.stage("lean-prove", [str(RAVEN / "raven"), "lean", "prove", str(PKG / "proofs" / "TrayModel.lean")], env=lean_env)
+    run.stage("lean-prove", [str(raven_paths.RAVEN), "lean", "prove", str(PKG / "proofs" / "TrayModel.lean")], env=lean_env)
 
     # ---- executable Lean oracle: proved definitions vs independent Python ---
     # The Lean driver runs the proved definitions themselves (the driver is
@@ -1308,7 +1296,7 @@ def main() -> int:
         if re.search(r"\b(sorry|admit|axiom)\b", re.sub(r"/-.*?-/", "", driver_src, flags=re.S)):
             problems.append("Lean oracle driver contains sorry, admit or axiom")
         driver.write_text(lean_src + "\n" + driver_src, encoding="utf-8")
-        if run.stage("lean-oracle-run", ["lean", "--run", str(driver)], stdin_path=inputs, stdout_path=lean_out):
+        if run.stage("lean-oracle-run", [lean, "--run", str(driver)], stdin_path=inputs, stdout_path=lean_out):
             got = lean_out.read_text(encoding="utf-8").splitlines()
             exp = expected.read_text(encoding="utf-8").splitlines()
             diffs = [(i, a, b) for i, (a, b) in enumerate(zip(got, exp)) if a != b]
@@ -1362,13 +1350,6 @@ def main() -> int:
                                      "--max-steps", "12", "--max-samples", "3000", "--seed", SEED,
                                      "--out-itf", f"{traces}/w_{w}_{{seq}}.itf.json"],
               expect_fail=True, must_match=f"❌ {w}")
-    # Bounded TLC on the reduced instance `stepSmall` (bounds are documented
-    # next to BUNDLES in the model): generations 0..5, instances {0, 1}, three
-    # input bundles, pie charts {0, 1, 2}, click rows {0, 1, 2, 3, 4, 9, 12},
-    # tokens {current, next}. Each action scopes its own nondet choices.
-    run.counts["tlc_bounds"] = "gen 0..5, instances {0,1}, 3 bundles, 7 click rows, depth 6"
-    tlc_stage(run, qnt)
-
     files = traces_of(run)
     for p in trace_problems(files):
         problems.append(p)

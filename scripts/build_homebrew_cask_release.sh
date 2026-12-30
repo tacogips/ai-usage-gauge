@@ -34,7 +34,11 @@ done
 test -x "$notarytool"
 test -x "$stapler"
 
-out_root="${RELEASE_OUT_DIR:-$repo_root/.raven/release-v$version}"
+if [ -n "${RELEASE_OUT_DIR:-}" ]; then
+  out_root="$RELEASE_OUT_DIR"
+else
+  out_root="$("$repo_root/bin/raven" home --create --project "$repo_root")/release-v$version" || exit 1
+fi
 mkdir -p "$out_root"
 
 write_info_plist() {

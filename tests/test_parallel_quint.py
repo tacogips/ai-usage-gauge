@@ -1,33 +1,22 @@
-"""Gate for parallel-safe bounded TLC in the four application checkers.
-
-Run with `mise exec -- python -B tests/test_parallel_quint.py` after
-`mise run --jobs 1 build:port-raven`. The checkers must route TLC through the
-checkout Raven CLI (which alone assigns the endpoint), keep their original
-bounds, scope scratch under .raven, and still reject every failed outcome.
-
-Scratch lives under .raven and is left to the coordinator."""
+"""Test parallel TLC processes, model source integrity and scene paths."""
 from __future__ import annotations
 
 import importlib.util
 import os
 import re
-import secrets
-import shutil
-import signal
 import subprocess
 import sys
-import textwrap
 import time
 import unittest
 from pathlib import Path
 from unittest import mock
 
 ROOT = Path(__file__).resolve().parents[1]
-RAVEN = ROOT / ".raven"
-RAVEN_CLI = RAVEN / "raven"
-RAVEN.mkdir(exist_ok=True)
-SCRATCH = RAVEN / f"parallel-quint-test.{secrets.token_hex(6)}"
-SCRATCH.mkdir()
+sys.path.insert(0, str(ROOT / "scripts"))
+import raven_paths
+
+RAVEN_CLI = raven_paths.RAVEN
+SCRATCH = raven_paths.run_dir("parallel-quint-test")
 
 
 def rel(p) -> str:
@@ -55,45 +44,7 @@ def digest(paths):
 GUARD_BEFORE = digest(GUARDED)
 
 SCENE = load("pq_scene", "odin/dashboard_scene/check.py")
-PAINT = load("pq_paint", "odin/dashboard_paint/check.py")
-TRAY_MODEL = load("pq_tray_model", "odin/tray_model/check.py")
-TRAY_HOST = load("pq_tray_host", "odin/tray_host/check.py")
-
-COMMON = ["--backend", "tlc"]
-OK_TEXT = ("5 states generated, 4 distinct states found, 0 states left on queue.\n"
-           "The depth of the complete state graph search is 7.\n"
-           "Model checking completed. No error has been found.\n[ok] No violation found\n")
-PAINT_OK = OK_TEXT
-
-
-def tail(init, step, main, invariant="safe", backend_first=False):
-    head = ["--backend", "tlc", "--main", main] if backend_first else ["--main", main, "--backend", "tlc"]
-    return [*head, "--init", init, "--step", step,
-            "--invariant", invariant, "--max-steps", "6"]
-
-
-# (row, checker, expected argv after `raven quint verify SPEC`, spec, timeout)
-SCENE_SPEC = ROOT / "odin/dashboard_scene/model/dashboard_scene.qnt"
-ROWS = [
-    ("tlc-nav", "scene", SCENE_SPEC, tail("t_init_ready", "t_nav", "dashboard_scene"), 3000),
-    ("tlc-filter", "scene", SCENE_SPEC, tail("t_init", "t_filter", "dashboard_scene"), 3000),
-    ("tlc-scroll", "scene", SCENE_SPEC, tail("t_init_ready", "t_scroll", "dashboard_scene"), 3000),
-    ("quint-tlc", "paint", ROOT / "odin/dashboard_paint/model/dashboard_paint.qnt",
-     tail("bounded_init", "bounded_step", "dashboard_paint_bounded"), 3000),
-    ("quint-tlc", "tray_model", ROOT / "odin/tray_model/model/tray_model.qnt",
-     tail("init", "stepSmall", "tray_model"), 1800),
-    ("quint-verify-tlc", "host", ROOT / "odin/tray_host/model/host.qnt",
-     tail("init", "tlcStep", "host", backend_first=True), 900),
-]
-
-# Controlled child outcomes: (kind, returncode, text)
-SUCCESS = ("exit", 0, OK_TEXT)
-FAILURES = [
-    ("nonzero with success text", ("exit", 1, OK_TEXT)),
-    ("launch failure", ("launch", None, "")),
-    ("signal", ("exit", -signal.SIGKILL, "")),
-    ("timeout", ("timeout", None, "partial")),
-]
+SUCCESS = ("exit", 0, "")
 
 
 class Boundary:
@@ -120,112 +71,17 @@ def fake_run(boundary, outcome):
     return run
 
 
-class FakePopen:
-    boundary = None
-    outcome = None
-
-    def __init__(self, argv, **kw):
-        kind, rc, text = self.outcome
-        self.boundary.answer(self.outcome, argv, kw, None)
-        self.pid = 2 ** 22 + 7  # never a real process group; killpg is patched
-        self.returncode = None
-        if kind == "launch":
-            raise FileNotFoundError(2, "no such file", str(argv[0]))
-        kw["stdout"].write(text.encode())
-        kw["stdout"].flush()
-        self._rc = rc
-
-    def wait(self, timeout=None):
-        kind = self.outcome[0]
-        if self.boundary.calls[-1]["timeout"] is None:
-            self.boundary.calls[-1]["timeout"] = timeout
-        if kind == "timeout" and not getattr(self, "_expired", False):
-            self._expired = True
-            raise subprocess.TimeoutExpired("fake", timeout)
-        self.returncode = self._rc if kind != "timeout" else -9
-        return self.returncode
-
-    def kill(self):
-        self._killed = True
-
-
-def drive(row, outcome):
-    """Run the production stage for `row`; return (accepted, captured call, run dir)."""
-    name, checker, spec, args, timeout = row
-    b = Boundary()
-    if checker == "scene":
-        scene_status = SCRATCH / "scene-status.log"
-        with mock.patch.object(SCENE, "STATUS", scene_status), mock.patch("subprocess.run", fake_run(b, outcome)):
-            run = SCENE.Run()
-            step = args[args.index("--step") + 1]
-            init = args[args.index("--init") + 1]
-            ok, _ = SCENE.tlc_stage(run, name, step, init)
-        run.log.close()
-        return ok, b.calls[-1], run.dir
-    if checker == "paint":
-        with mock.patch.object(PAINT, "INDEX", SCRATCH / "paint-index.log"), \
-                mock.patch("subprocess.run", fake_run(b, outcome)):
-            run = PAINT.Run()
-            ok, _ = PAINT.tlc_stage(run)
-        run.log.close()
-        return ok, b.calls[-1], run.dir
-    if checker == "tray_model":
-        with mock.patch("subprocess.run", fake_run(b, outcome)):
-            run = TRAY_MODEL.Run()
-            ok = TRAY_MODEL.tlc_stage(run, str(spec))
-        run.log.close()
-        return ok, b.calls[-1], run.dir
-    host_run = SCRATCH / f"host.{secrets.token_hex(4)}"
-    (host_run / "logs").mkdir(parents=True)
-    FakePopen.boundary, FakePopen.outcome = b, outcome
-    saved = (list(TRAY_HOST.records), list(TRAY_HOST.failures))
-    TRAY_HOST.records.clear()
-    TRAY_HOST.failures.clear()
-    try:
-        with mock.patch.object(TRAY_HOST, "RUN", str(host_run)), mock.patch("subprocess.Popen", FakePopen), \
-                mock.patch("os.killpg"):
-            TRAY_HOST.tlc("odin/tray_host/model/host.qnt")
-        accepted = not TRAY_HOST.failures
-    finally:
-        TRAY_HOST.records[:] = saved[0]
-        TRAY_HOST.failures[:] = saved[1]
-    return accepted, b.calls[-1], host_run
-
-
-def inside(path, parent) -> bool:
-    return Path(os.path.realpath(path)).is_relative_to(Path(os.path.realpath(parent)))
-
-
 class VerifierPaths(unittest.TestCase):
-    def test_all_rows_use_raven_with_original_parameters(self):
-        seen_scratch = set()
-        for row in ROWS:
-            name, checker, spec, args, timeout = row
-            with self.subTest(checker=checker, row=name):
-                ok, call, run_dir = drive(row, SUCCESS)
-                self.assertTrue(ok, "controlled success must be accepted")
-                self.assertEqual(call["argv"], [str(RAVEN_CLI), "quint", "verify", str(spec), *args])
-                self.assertTrue(spec.is_file())
-                self.assertFalse({"--server-endpoint", "--serverEndpoint"} & set(call["argv"]))
-                self.assertFalse(any(a.startswith(("--server-endpoint=", "--serverEndpoint=")) for a in call["argv"]))
-                self.assertEqual(call["timeout"], timeout)
-                self.assertTrue(inside(call["cwd"], run_dir), call["cwd"])
-                self.assertTrue(inside(call["cwd"], RAVEN))
-                env = call["env"]
-                for var in ("RAVEN_BUILD_ROOT", "TMPDIR"):
-                    self.assertTrue(inside(env[var], run_dir), (var, env[var]))
-                    self.assertNotIn(env[var], seen_scratch)
-                    seen_scratch.add(env[var])
-                self.assertEqual(env.get("PATH"), os.environ.get("PATH"))
-
     def test_scene_inputs_resolve_from_an_unrelated_cwd(self):
         elsewhere = SCRATCH / "elsewhere"
         elsewhere.mkdir()
         b = Boundary()
+        scene_run = SCRATCH / "scene-run"
+        scene_run.mkdir()
         cwd = os.getcwd()
         try:
             os.chdir(elsewhere)
-            with mock.patch.object(SCENE, "STATUS", SCRATCH / "scene-mode-status.log"), \
+            with mock.patch.object(raven_paths, "run_dir", return_value=scene_run), \
                     mock.patch("subprocess.run", fake_run(b, SUCCESS)):
                 run = SCENE.Run()
                 mode, opt = SCENE.MODES[-1]
@@ -250,43 +106,6 @@ class VerifierPaths(unittest.TestCase):
             self.assertNotRegex(src, r'\[\s*"quint"\s*,\s*"verify"', path)
         tm = (ROOT / "odin/tray_model/check.py").read_text()
         self.assertNotRegex(tm, r'quint\("quint-tlc"')
-
-
-class StatusHandling(unittest.TestCase):
-    def test_failed_outcomes_are_rejected(self):
-        for row in ROWS:
-            for label, outcome in FAILURES:
-                with self.subTest(checker=row[1], row=row[0], outcome=label):
-                    ok, _, _ = drive(row, outcome)
-                    self.assertFalse(ok)
-
-    def test_exit_zero_without_required_evidence_is_rejected(self):
-        for row in ROWS:
-            if row[1] not in ("paint", "host"):
-                continue
-            with self.subTest(checker=row[1]):
-                ok, _, _ = drive(row, ("exit", 0, ""))
-                self.assertFalse(ok)
-
-    def test_paint_requires_distinct_states_empty_queue_depth_and_no_violation(self):
-        row = next(r for r in ROWS if r[1] == "paint")
-        bad = {
-            "zero distinct states": OK_TEXT.replace("4 distinct", "0 distinct"),
-            "pending queue": OK_TEXT.replace("0 states left", "3 states left"),
-            "wrong depth": OK_TEXT.replace("search is 7", "search is 6"),
-            "no violation line": OK_TEXT.replace("No violation found", "done"),
-        }
-        for label, text in bad.items():
-            with self.subTest(label):
-                ok, _, _ = drive(row, ("exit", 0, text))
-                self.assertFalse(ok)
-
-    def test_host_requires_completion_report(self):
-        row = next(r for r in ROWS if r[1] == "host")
-        ok, _, _ = drive(row, ("exit", 0, "something unrelated\n"))
-        self.assertFalse(ok)
-        ok, _, _ = drive(row, ("exit", 0, "[ok] No violation found\n"))
-        self.assertTrue(ok)
 
 
 MODEL = """module {name} {{

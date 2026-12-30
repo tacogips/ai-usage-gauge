@@ -8,7 +8,7 @@ description: Locate Raven verification outputs and create isolated run directori
 Run from the target checkout root. Use its pinned Raven executable when
 available. Substitute `.raven/raven` or `bin/raven` for `raven` below if
 the project builds a local CLI. Follow the project's bootstrap task first.
-A standalone installation can use `raven builds prepare` before writing.
+Use `raven home --create` before writing durable output from a script.
 
 ## Disposable verification artifacts
 
@@ -43,12 +43,12 @@ including spaces, and check the command status before using the result.
 
 ```sh
 set -eu
-raven builds prepare
-output=$(raven home)
+output=$(raven home --create)
 test -n "$output" && test -d "$output" || exit 1
 ```
 
 Keep failure evidence and requested reports in the prepared output.
+Children of Raven can use the absolute directory in `RAVEN_OUTPUT_DIR`.
 Use the project's hashed Odin scratch directory for temporary source
 copies and compiler intermediates. Copy only required sources. Exclude
 `.raven`, `_apalache-out`, workflow sessions and build products at every
@@ -66,7 +66,8 @@ uncommitted edits or evidence.
   from the active directory until migration. Let Raven apply RAVEN_BUILD_ROOT
   or the user config at `~/.config/raven/config.toml` and derive the checkout
   hash. Never hardcode a mount, home directory, project name or hash.
-- Compare existing directories by filesystem identity, for example
+- To opt into legacy links, run `raven builds prepare`. Compare existing
+  directories by filesystem identity, for example
   `test "$output" -ef .raven`. Keep machine-specific paths out of tracked
   tests and workflow definitions.
 - Without an explicit policy, preparation preserves an existing local
@@ -76,5 +77,7 @@ uncommitted edits or evidence.
 - Use `raven builds migrate` only for an intended migration with writers
   stopped. Recheck both paths afterward. Preserve existing evidence on
   conflicts and report the failure.
+- After tasks have switched to direct output, run `raven builds unlink`
+  to remove managed links while keeping the output.
 
 Inside `raven builds run`, Quint simulation traces remain available until the outer command exits and are removed on success. Set `RAVEN_KEEP_TEST_SCRATCH=1` to retain the run, or `RAVEN_QUINT_KEEP_ALL=1` to retain simulation traces separately. Standalone simulations retain their traces.

@@ -1,5 +1,7 @@
 # Gauge verification with Raven
 
+The [direct-output migration](ravendone-ai-usage-gauge.md) supersedes the storage, bootstrap and TLC instructions in this record.
+
 The pinned Raven builds into ignored `bin/` before storage preparation.
 `mise run builds:prepare` then runs `raven builds prepare` and `raven init`.
 The CLI manages placement, migration, Lean audits and Quint shrinking.

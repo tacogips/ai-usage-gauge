@@ -7,14 +7,16 @@ from pathlib import Path
 import subprocess
 import sys
 
+
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
+import raven_paths
 from gauge_native_stage import APP, BINARY, ICON, inspect_bundle, relative_to_fd, require
 
 
 def main():
     subprocess.run([sys.executable, '-B', str(ROOT / 'scripts/gauge_bundle.py')], check=True, timeout=900)
-    namespace = ROOT / '.raven/gauge-bundle'
+    namespace = raven_paths.output_dir() / "gauge-bundle"
     fd = os.open(namespace, os.O_RDONLY | os.O_DIRECTORY)
     try:
         lock = os.open('build.lock', os.O_RDONLY | os.O_NOFOLLOW, dir_fd=fd)

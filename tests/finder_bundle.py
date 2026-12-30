@@ -3,7 +3,7 @@
 
 Never starts the production app. Each fixture is a separate build whose
 Application Support location, dialog script and resident actions live in one
-build-time directory under .raven. There is no runtime override in Gauge itself:
+build-time directory in the Raven output directory. There is no runtime override in Gauge itself:
 this harness only rewrites the fixture files between runs. Dialogs are answered
 by the build-time script, no global UI events are sent, and the login item and
 preferences are never touched. Checked (-o:none) builds are run; the release check adds speed builds.
@@ -11,17 +11,19 @@ preferences are never touched. Checked (-o:none) builds are run; the release che
 import fcntl
 import os
 from pathlib import Path
+
+import sys
 import plistlib
 import secrets
 import shutil
 import signal
 import stat
 import subprocess
-import sys
 import time
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.append(str(ROOT / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 MODES = check_modes.select(("checked", "none"), ("speed", "speed"))
 RUN_TIMEOUT = 90
@@ -313,7 +315,7 @@ SCENARIOS = (scenario_cancel, scenario_busy, scenario_callback_failure, scenario
 def main():
     odin = shutil.which("odin")
     require(odin is not None, "odin not found; run through mise")
-    base = Path(os.environ.get("RAVEN_RUN_DIR") or ROOT / ".raven").resolve()
+    base = Path(os.environ.get("RAVEN_RUN_DIR") or raven_paths.output_dir()).resolve()
     run_dir = base / f"finder-{secrets.token_hex(4)}"
     run_dir.mkdir(parents=True)
     for label, optimization in MODES:

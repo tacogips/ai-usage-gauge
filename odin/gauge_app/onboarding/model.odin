@@ -183,6 +183,8 @@ Model :: struct {
 }
 
 // who is a contender number (1..2). arg is a source choice (1..2).
+// Raven checks every reachable state of onboarding.qnt, and replay compares this procedure
+// with traces of that model. Change the model first when a transition changes.
 model_apply :: proc(m: ^Model, act: Action, who: int, arg: u8, limit: u32) {
 	i := who - 1
 	if act != .Init && act != .External && (i < 0 || i > 1) { return }

@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import json
 import os
 import subprocess
@@ -7,11 +8,12 @@ from oracle_gate import audit
 # The CLI runs command nodes from the project root. Never read a prior verdict.
 root = Path(__file__).resolve().parents[3]
 os.chdir(root)
-Path(".raven").mkdir(exist_ok=True)
-log = Path(".raven/tray-host-check.log")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import raven_paths
+log = raven_paths.output_dir() / "tray-host-check.log"
 commands = [['exec', '--', 'python', '-B', 'tests/ui_boundary.py'], ['exec', '--', 'python', '-B', 'odin/tray_host/check.py']]
 passed = False
-previous = {p.resolve() for p in log.parent.glob("tray-host.*/manifest.json")}
+previous = {p.resolve() for p in raven_paths.output_dir().glob("tray-host.*/manifest.json")}
 with log.open("w") as out:
     try:
         for command in commands:

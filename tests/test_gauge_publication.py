@@ -56,13 +56,13 @@ def run_workers(command, cwd, timeout=1400, popen=subprocess.Popen):
 @unittest.skipUnless(sys.platform == "darwin", "macOS bundle")
 class Publication(unittest.TestCase):
     def setUp(self):
-        scratch = tempfile.TemporaryDirectory(dir=(ROOT / ".raven").resolve(), prefix="bundle lab ")
+        scratch = tempfile.TemporaryDirectory(dir=build.raven_paths.output_dir(), prefix="bundle lab ")
         self.addCleanup(scratch.cleanup)
         self.base = Path(scratch.name)
         self.repo = self.base / "Gauge checkout"
         self.repo.mkdir()
         (self.repo / "scripts").mkdir()
-        for source in (ROOT / "scripts").glob("gauge*.py"):
+        for source in (*(ROOT / "scripts").glob("gauge*.py"), ROOT / "scripts/raven_paths.py"):
             shutil.copy(source, self.repo / "scripts")
         for folder in ("bin", "odin", "vendor"):
             (self.repo / folder).symlink_to(ROOT / folder)
@@ -110,8 +110,7 @@ class Publication(unittest.TestCase):
         (self.foreign / "inner").mkdir()
         (self.foreign / self.leaf.name).mkdir()
         raw = f"{decoy}/../{self.leaf.name}"
-        self.assertEqual(os.readlink(self.link), str(self.leaf))
-        self.link.unlink()
+        self.assertFalse(os.path.lexists(self.link))
         self.link.symlink_to(raw)
         before = snapshot(self.foreign)
         with self.assertRaises(ValueError):
@@ -119,9 +118,7 @@ class Publication(unittest.TestCase):
         self.assertEqual(os.readlink(self.link), raw)
         self.assertEqual(before, snapshot(self.foreign))
         self.link.unlink()
-        paired = self.repo / "_apalache-out"
-        self.assertEqual(paired.readlink(), self.leaf / "_apalache-out")
-        paired.unlink()
+        self.assertFalse(os.path.lexists(self.repo / "_apalache-out"))
         for folder in (".raven", "_apalache-out"):
             with patch.dict(os.environ, RAVEN_BUILD_ROOT=str(self.repo / folder)):
                 with self.assertRaises(ValueError):
@@ -212,7 +209,8 @@ class Publication(unittest.TestCase):
         start = ("import os,sys;os.read(int(sys.argv[1]),1);"
                  "sys.path.insert(0,'scripts');import gauge_bundle;gauge_bundle.build()")
         self.assertEqual(run_workers([sys.executable, "-B", "-c", start], self.repo), [0, 0])
-        self.assertEqual(os.readlink(self.link), str(self.leaf))
+        for name in (".raven", "_apalache-out"):
+            self.assertFalse(os.path.lexists(self.repo / name))
         self.assertEqual(set(p.name for p in self.ns.iterdir()), {"build.lock", self.app.name})
         plist = self.app / "Contents/Info.plist"
         program = self.app / "Contents/MacOS/ai-usage-gauge-app"

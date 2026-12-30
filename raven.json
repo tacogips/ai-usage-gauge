@@ -1,36 +1,61 @@
 {
   "version": 1,
   "models": {
-    "specs/counter.qnt": {"verify": ["--backend", "tlc"]},
+    "specs/counter.qnt": {"verify": ["safe"]},
     "odin/gauge_app/period_nav.qnt": [
       {"samples": 500, "steps": 40},
-      {"main": "period_nav_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 500, "steps": 40, "verify": ["--backend", "tlc"]}
+      {"main": "period_nav_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 500, "steps": 40, "verify": ["boundedSafe"]}
     ],
     "odin/gauge_app/budget.qnt": [
       {"samples": 100, "steps": 60},
-      {"main": "budget_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 60, "verify": ["--backend", "tlc"]}
+      {"main": "budget_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 60, "verify": ["boundedSafe"]}
     ],
     "odin/gauge_app/menu.qnt": [
       {"samples": 100, "steps": 40},
-      {"main": "menu_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 40, "verify": ["--backend", "tlc"]}
+      {"main": "menu_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 40, "verify": ["boundedSafe"]}
     ],
     "odin/gauge_app/prefs.qnt": [
       {"samples": 100, "steps": 40},
-      {"main": "prefs_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 40, "verify": ["--backend", "tlc"]},
+      {"main": "prefs_bounded", "init": "boundedInit", "step": "boundedStep", "invariant": "boundedSafe", "samples": 100, "steps": 40, "verify": ["boundedSafe"]},
       {"main": "gauge_slots", "invariant": "slotSafe"}
     ],
     "odin/gauge_app/filter_prefs.qnt": {"invariant": "inv", "samples": 300, "steps": 40},
-    "odin/gauge_app/remote_status.qnt": {"invariant": "inv", "samples": 300, "steps": 40, "verify": ["--backend", "tlc"]},
-    "odin/gauge_app/first_run.qnt": {"samples": 500, "steps": 40, "verify": ["--backend", "tlc"]},
-    "odin/gauge_app/limits.qnt": {"samples": 100, "steps": 40, "verify": ["--backend", "tlc"]},
+    "odin/gauge_app/remote_status.qnt": {"invariant": "inv", "samples": 300, "steps": 40, "verify": ["inv"]},
+    "odin/gauge_app/first_run.qnt": {"samples": 500, "steps": 40, "verify": ["safe"]},
+    "odin/gauge_app/limits.qnt": {"samples": 100, "steps": 40, "verify": ["safe"]},
     "odin/gauge_app/quota.qnt": {"samples": 100, "steps": 50},
-    "odin/gauge_app/onboarding/onboarding.qnt": {"samples": 1000, "steps": 50, "verify": ["--backend", "tlc", "--max-steps", "8"]},
+    "odin/gauge_app/onboarding/onboarding.qnt": {"samples": 1000, "steps": 50, "verify": ["safe"]},
     "odin/dashboard_scene/panel_order/order.qnt": {"samples": 100, "steps": 50},
     "odin/dashboard_scene/chart_pan/pan.qnt": {"samples": 100},
     "odin/usage_windows/model/usage_windows.qnt": {"samples": 400, "steps": 8, "seed": 20261215},
     "odin/resident_app/model/resident.qnt": [
       {"main": "resident_normal", "runs": "Test$"},
-      {"main": "resident_near", "runs": "^nearLimitTest$"}
+      {"main": "resident_near", "init": "nearInit", "step": "tlcStep", "verify": ["safe"], "engine": {"name": "veil", "reason": "Raven refuses the module constants"}, "runs": "^nearLimitTest$", "samples": 100, "steps": 20}
+    ],
+    "specs/kv_lease.qnt": {"verify": ["safe"]},
+    "odin/gauge_app/bounded.qnt": {"main": "bounded", "init": "boundedInit", "step": "boundedStep", "verify": ["boundedSafe"], "samples": 100, "steps": 20},
+    "odin/usage_sources/bounded.qnt": {"main": "bounded", "init": "boundedInit", "step": "boundedStep", "verify": ["boundedSafe"], "samples": 100, "steps": 20},
+    "odin/dashboard_paint/model/dashboard_paint.qnt": [
+      {},
+      {"main": "dashboard_paint_bounded", "init": "bounded_init", "step": "bounded_step", "verify": ["safe"], "samples": 100, "steps": 20}
+    ],
+    "odin/dashboard_scene/model/dashboard_scene.qnt": [
+      {},
+      {"init": "t_init_ready", "step": "t_nav", "verify": ["safe"], "runs": "^defaultsRun$", "samples": 100, "steps": 20},
+      {"init": "t_init", "step": "t_filter", "verify": ["safe"], "runs": "^defaultsRun$", "samples": 100, "steps": 20},
+      {"init": "t_init_ready", "step": "t_scroll", "verify": ["safe"], "runs": "^defaultsRun$", "samples": 100, "steps": 20}
+    ],
+    "odin/dashboard_surface/model.qnt": {"verify": ["safe"]},
+    "odin/usage_snapshot/model.qnt": {"verify": ["safe"]},
+    "tests/login/login.qnt": {"verify": ["safe"]},
+    "odin/resident_app/model/settings_geometry.qnt": {"verify": ["safe"]},
+    "odin/tray_host/model/host.qnt": [
+      {},
+      {"step": "tlcStep", "verify": ["safe"], "runs": "^attachRun$", "samples": 100, "steps": 20}
+    ],
+    "odin/tray_model/model/tray_model.qnt": [
+      {},
+      {"step": "stepSmall", "verify": ["safe"], "engine": {"name": "tlc", "reason": "Veil gave no verdict within three minutes"}, "runs": "^acceptedToggleRun$", "samples": 100, "steps": 20}
     ]
   },
   "replays": {

@@ -4,7 +4,7 @@
     mise exec -- python -B odin/usage_snapshot/check.py
 
 Run from the repository root. Every stage logs to a fresh
-`.raven/usage_snapshot.<random>/` directory and any failure fails the run:
+Raven run directory and any failure fails the run:
 Lean proof audit -> Odin package tests (none; speed in the release check; bad-memory tracking)
 -> Quint check, directed *_run tests (rust backend), randomized safe run
 -> ITF trace replay through the production helpers (with a tampered-trace
@@ -20,14 +20,15 @@ import re
 import shutil
 import subprocess
 import sys
-import tempfile
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
+import raven_verdict
 import check_modes  # noqa: E402
 
 ROOT = Path.cwd()
 PKG = Path("odin/usage_snapshot")
-SCRATCH = Path(tempfile.mkdtemp(prefix="usage_snapshot.", dir=ROOT / ".raven"))
+SCRATCH = raven_paths.run_dir("usage_snapshot")
 FAILURES = []
 ATTR = "-custom-attribute:raven_checked,raven_wrap"
 STRICT = [
@@ -47,7 +48,7 @@ def run(name, cmd, expect=0, env=None, cwd=None):
         proc = subprocess.run(cmd, cwd=cwd or ROOT, stdout=fh, stderr=subprocess.STDOUT, env=e)
     text = log.read_text(errors="replace")
     print(text[-1500:] if len(text) > 1500 else text, end="" if text.endswith("\n") else "\n")
-    print(f"exit {proc.returncode} log={log.relative_to(ROOT)}", flush=True)
+    print(f"exit {proc.returncode} log={log}", flush=True)
     ok = (proc.returncode != 0) if expect == "nonzero" else (proc.returncode == expect)
     if not ok:
         FAILURES.append(name)
@@ -55,7 +56,7 @@ def run(name, cmd, expect=0, env=None, cwd=None):
 
 
 def raven_bin():
-    p = ROOT / ".raven" / "raven"
+    p = raven_paths.RAVEN
     if p.exists():
         return str(p)
     # Build the pinned portable Raven CLI (same command mise uses).
@@ -427,198 +428,6 @@ def finishResStr (r : UsageSnapshot.OpResult) : String :=
     return src + "\nend UsageSnapshot\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-# --- Exhaustive BFS mirror of model.qnt (TLC diagnostics) ---------------------
-# Quint's TLC backend compiles via the Apalache gRPC server, which must bind
-# a TCP port; sandboxes that deny all binds make that stage unrunnable even
-# though the model is finite. When (and only when) the TLC log shows the
-# bind denial, this mirror enumerates every reachable state of model.qnt to
-# fixpoint and checks `safe` on all of them. Fidelity is bound to the real
-# Quint semantics later in stage 4: every state in the directed + randomized
-# ITF traces must be BFS-reachable. The mirror cannot substitute for a TLC result.
-
-BFS_FIELDS = ["next_serial", "pending", "published", "destroyed", "gen_a", "gen_b",
-              "res", "op_serial", "op_machine", "op_gen", "status_a", "status_b",
-              "disp", "pending_disp", "rate_rev", "pending_rate", "op_status", "op_kind"]
-BFS_REACHABLE = None
-
-
-def bfs_mirror():
-    def mark_ok(has_mark, mark_gen, new_gen, fresh, regressing, equal_same):
-        if new_gen <= 0:
-            return False
-        if not has_mark:
-            return True
-        if new_gen < mark_gen:
-            return False
-        if new_gen == mark_gen:
-            return equal_same
-        return (not regressing) if fresh else True
-
-    def other_of(m):
-        return "b" if m == "a" else "a"
-
-    def status_of(s, m):
-        return s["status_a"] if m == "a" else s["status_b"]
-
-    def mark_of(s, m):
-        return s["gen_a"] if m == "a" else s["gen_b"]
-
-    def norm(x):
-        return "Fresh" if x == "None" else x
-
-    def admitted(status, disp):
-        return status == "Fresh" or (status == "Stale" and disp == "Historical")
-
-    def accepted(s, machine, gen, status):
-        if status == "Missing":
-            return True
-        return mark_ok(mark_of(s, machine) != 0, mark_of(s, machine), gen,
-                       status == "Fresh", False, True)
-
-    def other_gen(s, machine):
-        o = other_of(machine)
-        if norm(status_of(s, o)) == "Missing":
-            return 0
-        return mark_of(s, o) if mark_of(s, o) > 0 else 1
-
-    def nxt(s, **kw):
-        t = dict(s)
-        t.update(kw)
-        return t
-
-    def successors(s):
-        out = []
-        if s["destroyed"]:
-            for kind in (0, 1, 2, 3):
-                out.append(nxt(s, pending=0, published=0, res="AfterDestroy",
-                               op_serial=1, op_kind=kind))
-            return out
-        if s["next_serial"] < 3:
-            ns = s["next_serial"] + 1
-            out.append(nxt(s, next_serial=ns, pending=ns, res="Begin", op_serial=ns,
-                           pending_disp=s["disp"], pending_rate=s["rate_rev"],
-                           op_status="", op_kind=0))
-            for rev in (1, 2):
-                out.append(nxt(s, next_serial=ns, pending=ns, res="Begin", op_serial=ns,
-                               pending_disp=s["disp"], pending_rate=rev,
-                               op_status="", op_kind=0))
-        rate_ok = s["pending_rate"] >= s["rate_rev"]
-        if s["pending"] != 0 and rate_ok:
-            out.append(nxt(s, pending=0, published=s["pending"],
-                           gen_a=s["gen_a"] if s["gen_a"] > 0 else 1,
-                           gen_b=s["gen_b"] if s["gen_b"] > 0 else 1,
-                           res="Published", op_serial=s["pending"], op_machine="",
-                           op_gen=0, status_a="Fresh", status_b="Fresh",
-                           rate_rev=s["pending_rate"], pending_rate=s["pending_rate"],
-                           op_status="Fresh", op_kind=0))
-        if s["pending"] != 0:
-            out.append(nxt(s, pending=0, res="FinishFail", op_serial=s["pending"],
-                           op_machine="", op_gen=0, op_status="", op_kind=0))
-            out.append(nxt(s, pending=0, res="Cancelled", op_serial=s["pending"]))
-        for ticket in (1, 2, 3):
-            if not (s["pending"] != 0 and s["pending"] == ticket):
-                out.append(nxt(s, res="Stale", op_serial=ticket))
-                out.append(nxt(s, res="CancelStale", op_serial=ticket))
-        for d in ("Current", "Historical"):
-            out.append(nxt(s, res="SetDisp", disp=d, op_status=d))
-        for machine in ("a", "b"):
-            # Generations per status exactly as enumerated in model.qnt
-            # step: Fresh {0,1,2}, Stale {1,2}, Missing {1}.
-            for status, gens in (("Fresh", (0, 1, 2)), ("Stale", (1, 2)), ("Missing", (1,))):
-                for gen in gens:
-                    other_adm = admitted(norm(status_of(s, other_of(machine))),
-                                         s["pending_disp"])
-                    adm = admitted(status, s["pending_disp"]) or other_adm
-                    if s["pending"] != 0 and rate_ok and accepted(s, machine, gen, status):
-                        if adm:
-                            o = other_of(machine)
-                            ga = gen if (machine == "a" and status != "Missing") else (
-                                other_gen(s, machine) if (o == "a" and norm(status_of(s, "a")) != "Missing") else s["gen_a"])
-                            gb = gen if (machine == "b" and status != "Missing") else (
-                                other_gen(s, machine) if (o == "b" and norm(status_of(s, "b")) != "Missing") else s["gen_b"])
-                            res = "Recovered" if (status == "Fresh" and status_of(s, machine) in ("Stale", "Missing")) else "Published"
-                            out.append(nxt(s, pending=0, published=s["pending"], gen_a=ga, gen_b=gb,
-                                           res=res, op_serial=s["pending"], op_machine=machine,
-                                           op_gen=gen,
-                                           status_a=status if machine == "a" else norm(status_of(s, other_of(machine))),
-                                           status_b=status if machine == "b" else norm(status_of(s, other_of(machine))),
-                                           rate_rev=s["pending_rate"], pending_rate=s["pending_rate"],
-                                           op_status=status, op_kind=0))
-                        else:
-                            out.append(nxt(s, pending=0, res="NoData", op_serial=s["pending"],
-                                           op_machine=machine, op_gen=gen,
-                                           op_status=status, op_kind=0))
-                    if status in ("Fresh", "Stale") and s["pending"] != 0:
-                        tmark = mark_of(s, machine)
-                        if not mark_ok(tmark != 0, tmark, gen, status == "Fresh", False, True):
-                            out.append(nxt(s, pending=0, res="FinishFail", op_serial=s["pending"],
-                                           op_machine=machine, op_gen=gen,
-                                           op_status=status, op_kind=0))
-        out.append(nxt(s, pending=0, published=0, destroyed=True, res="Destroy"))
-        return out
-
-    def safe(s, mutate=False):
-        first = (s["next_serial"] < 0) if mutate else (0 <= s["next_serial"] <= 3)
-        return (first and 0 <= s["published"] <= s["next_serial"]
-                and (s["pending"] == 0 or (s["pending"] == s["next_serial"]
-                     and s["pending"] > s["published"]))
-                and 0 <= s["gen_a"] <= 2 and 0 <= s["gen_b"] <= 2
-                and 1 <= s["rate_rev"] <= 2 and 1 <= s["pending_rate"] <= 2
-                and s["disp"] in ("Current", "Historical")
-                and s["pending_disp"] in ("Current", "Historical")
-                and s["status_a"] in ("None", "Fresh", "Stale", "Missing")
-                and s["status_b"] in ("None", "Fresh", "Stale", "Missing")
-                and (not s["destroyed"] or (s["pending"] == 0 and s["published"] == 0)))
-
-    def key(s):
-        return tuple(s[f] for f in BFS_FIELDS)
-
-    start = dict(next_serial=0, pending=0, published=0, destroyed=False, gen_a=0, gen_b=0,
-                 res="Init", op_serial=0, op_machine="", op_gen=0, status_a="None",
-                 status_b="None", disp="Current", pending_disp="Current", rate_rev=1,
-                 pending_rate=1, op_status="", op_kind=0)
-    seen = {key(start): start}
-    frontier = [start]
-    violations = 0
-    max_depth = 0
-    depth = {key(start): 0}
-    while frontier:
-        nxt_frontier = []
-        for s in frontier:
-            if not safe(s):
-                violations += 1
-            for t in successors(s):
-                k = key(t)
-                if k not in seen:
-                    seen[k] = t
-                    depth[k] = depth[key(s)] + 1
-                    max_depth = max(max_depth, depth[k])
-                    nxt_frontier.append(t)
-        frontier = nxt_frontier
-    # Negative witness: the mutated invariant (next_serial < 0) must fail.
-    mutant_violations = sum(1 for s in seen.values() if not safe(s, mutate=True))
-    tags = {s["res"] for s in seen.values()}
-    return seen, violations, mutant_violations, tags, max_depth
-
-
-def itf_state_key(st):
-    def val(v):
-        if isinstance(v, dict) and "#bigint" in v:
-            return int(v["#bigint"])
-        return v
-    fields = {}
-    if isinstance(st, dict) and "#map" in st:
-        for e in st["#map"]:
-            fields[e[0]] = val(e[1])
-    elif isinstance(st, dict):
-        for k, v in st.items():
-            fields[k] = val(v)
-    else:
-        return None
-    return tuple(fields.get(f, False if f == "destroyed" else "" if isinstance(
-        fields.get(f), str) else 0) for f in BFS_FIELDS)
-
-
 def res_tags(trace_files):
     seen = set()
     total = 0
@@ -630,11 +439,26 @@ def res_tags(trace_files):
     return seen, total
 
 
-def initial_counterexample(output):
-    return ("Error: Invariant q_inv is violated by the initial state:" in output
-            and "next_serial |-> 0," in output
-            and "[violation]" in output
-            and "[ok] No violation found" not in output)
+def verify_model(raven, model):
+    def stage(label, text, action):
+        work = SCRATCH / label
+        work.mkdir()
+        (work / "model.qnt").write_text(text, encoding="utf-8")
+        args = ["--invariant", "safe"] if action == "verify" else ["safe"]
+        return run(label, [raven, "quint", action, "model.qnt", *args], cwd=work)
+
+    source = Path(model).read_text(encoding="utf-8")
+    needle = "st.next_serial >= 0"
+    clean, output = stage("quint-verify", source, "verify")
+    if not clean or not raven_verdict.holds(output, "safe"):
+        FAILURES.append("quint-verify-clean")
+    elif source.count(needle) != 1:
+        FAILURES.append("quint-verify-mutation-target")
+    else:
+        mutant = source.replace(needle, "st.next_serial < 0", 1)
+        refuted, output = stage("quint-refute", mutant, "refute")
+        if not refuted or not raven_verdict.violates_initial(output, "safe", '"next_serial", 0'):
+            FAILURES.append("quint-refute-bad-witness")
 
 
 def main():
@@ -675,42 +499,7 @@ def main():
         print(f"CHECK FAILED: {len(directed_files)} directed traces (want {expected_runs})", file=sys.stderr)
         FAILURES.append("quint-directed-traces")
 
-    # Keep the model filename and JVM arguments identical for both runs.
-    # Only the working directory and the target predicate change.
-    def verify_tlc(stage, source, expected):
-        work = SCRATCH / stage
-        work.mkdir()
-        (work / "model.qnt").write_text(source, encoding="utf-8")
-        env = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work))
-        return run(stage, [raven, "quint", "verify", "model.qnt", "--backend", "tlc",
-                           "--invariant", "safe"], expect=expected, env=env, cwd=work)
-
-    source = Path(model).read_text(encoding="utf-8")
-    ok_tlc, ttext = verify_tlc("quint-tlc", source, 0)
-    if ok_tlc:
-        needle = "st.next_serial >= 0"
-        if "[ok] No violation found" not in ttext:
-            FAILURES.append("quint-tlc-clean")
-        elif source.count(needle) != 1:
-            FAILURES.append("quint-tlc-mutation-target")
-        else:
-            mutant = source.replace(needle, "st.next_serial < 0", 1)
-            failed, output = verify_tlc("quint-tlc-bad", mutant, "nonzero")
-            if failed and not initial_counterexample(output):
-                FAILURES.append("quint-tlc-bad-witness")
-    elif "Failed to bind" in ttext:
-        # Preserve the TLC failure. BFS gives additional diagnostic evidence.
-        seen, violations, mutant_violations, tags, max_depth = bfs_mirror()
-        globals()["BFS_REACHABLE"] = set(seen.keys())
-        print(f"bfs-fallback: states={len(seen)} depth={max_depth} violations={violations} mutant_violations={mutant_violations} tags={sorted(tags)}", flush=True)
-        if violations != 0:
-            FAILURES.append("quint-bfs-violations")
-        if mutant_violations == 0:
-            FAILURES.append("quint-bfs-mutant-not-killed")
-        for need in ("Init", "Begin", "Published", "Recovered", "FinishFail", "Stale",
-                     "Cancelled", "CancelStale", "NoData", "SetDisp", "Destroy", "AfterDestroy"):
-            if need not in tags:
-                FAILURES.append(f"bfs-witness-{need}")
+    verify_model(raven, model)
 
     # 4. Replay driver build + randomized safe traces replayed through it.
     replay_bin = SCRATCH / "replay-bin"
@@ -724,9 +513,9 @@ def main():
     ok_safe, stext = run("quint-safe",
                          [raven, "quint", "simulate", model, "safe", "1000", "60", "12345"])
     trace_files = []
-    m = re.search(r"ITF directory (\S+)", stext)
+    m = re.search(r"ITF directory (.+) \(seed \d+\)$", stext, re.M)
     if ok_safe and m:
-        tdir = Path(m.group(1))
+        tdir = (ROOT / m.group(1))
         if tdir.exists():
             trace_files = sorted(tdir.glob("*.itf.json"))
     if not trace_files:
@@ -744,19 +533,6 @@ def main():
                 print(f"CHECK FAILED: trace witness missing res={need} (have {sorted(tags)})", file=sys.stderr)
                 FAILURES.append(f"trace-witness-{need}")
         print(f"traces: files={len(trace_files)} states={nstates} tags={sorted(tags)}", flush=True)
-        if BFS_REACHABLE is not None:
-            # Bind the BFS mirror to real Quint semantics: every directed and
-            # randomized simulator state must be reachable in the mirror.
-            miss = 0
-            for tf in all_trace_files:
-                doc = json.loads(tf.read_text(encoding="utf-8"))
-                for row in doc.get("states", []):
-                    k = itf_state_key(row.get("st", {}))
-                    if k is not None and k not in BFS_REACHABLE:
-                        miss += 1
-            print(f"bfs-trace-crosscheck: states={nstates} unreachable={miss}", flush=True)
-            if miss:
-                FAILURES.append("quint-bfs-trace-mismatch")
         # Tampered-trace negative control.
         tampered = SCRATCH / "tampered.itf.json"
         doc = json.loads(trace_files[0].read_text(encoding="utf-8"))
@@ -973,9 +749,9 @@ def main():
         [odin, "test", str(PKG), ATTR, *STRICT, "-o:none", f"-out:{SCRATCH}/test-restored"])
 
     if FAILURES:
-        print(f"CHECK FAILED: {FAILURES} (logs under {SCRATCH.relative_to(ROOT)}/)", file=sys.stderr)
+        print(f"CHECK FAILED: {FAILURES} (logs under {SCRATCH}/)", file=sys.stderr)
         return 1
-    print(f"[ok] usage_snapshot check passed (logs under {SCRATCH.relative_to(ROOT)}/)")
+    print(f"[ok] usage_snapshot check passed (logs under {SCRATCH}/)")
     return 0
 
 

@@ -3,7 +3,7 @@
 Use the odin-coding skill for package changes, raven-quint for state machines
 and raven-lean for verified algorithms. Work from a reviewed invariant or theorem,
 implement the smallest change that satisfies it, then run `mise run test`.
-Keep generated traces and binaries under .raven. Check in a minimized failing
+Keep generated traces and binaries out of the checkout. Check in a minimized failing
 trace under tests when it becomes a regression test.
 
 Threads, `defer` cleanup, allocations and foreign callbacks follow the memory
@@ -21,12 +21,35 @@ are unsupported.
 
 Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
 for package boundaries. Keep runtime code independent of verification tooling.
-Bootstrap Raven with `mise run build:cli`, then run
-`mise exec -- bin/raven builds prepare --project .` and `mise exec -- bin/raven init`.
-`mise run builds:prepare` runs that sequence. Use `mise run build:port-raven` and
-`.raven/raven` for application checks. Run `mise run verify:formal` for the project
-and `mise exec -- bin/raven verify --list` to inspect discovery.
-Use the standalone Quint CLI with the Rust simulator and TLC for model checking.
+Bootstrap Raven with `mise run builds:prepare`. The binary is `bin/raven`, which
+`mise exec -- raven` finds. Run `mise run verify:formal` for the project and
+`mise exec -- raven verify --list` to inspect the plan.
+
+## Models
+
+- What must hold: `mise exec -- raven quint verify MODEL --invariant NAME`. What must be
+  violated, a witness or a mutant: `mise exec -- raven quint refute MODEL NAME`.
+- Exit 0 is the expected verdict, 1 the opposite, 2 usage, 3 no verdict. Exit 3 is never
+  a pass. A changed verdict is a finding: report it, do not adjust the model.
+- At most two heavy searches at once, three minutes each.
+- Exhaustive checks belong in `raven.json`. `tests/test_formal_plan.py` lists them.
+- `raven veil install --check` must say `ready`. Installing Veil is a step of the machine,
+  not of this project. Do not set RAVEN_VEIL_HOME here.
+
+## Fewer runs
+
+- While coding: `odin check` and the tests of the changed package.
+- Part finished: only its models and proofs, with `mise exec -- raven verify PATH`.
+- Review: read the logs. Repeat only what is missing, failed or outdated.
+- Same inputs, options and Raven commit already passed: reuse the result.
+- Complete test suite: once, before the merge.
+
+## Output
+
+Write disposable files to `$RAVEN_RUN_DIR` below `raven builds run -- PROGRAM`.
+Write lasting output to the directory that `raven home --create` prints. Python
+scripts take both from `scripts/raven_paths.py`. Quote the path.
+In a checkout with old `.raven` links run `bin/raven builds unlink` once.
 
 Use `python3 -B scripts/odin_paths.py --logical` to display paths through
 the configured root, including `~/.builds` symlinks. The default form returns

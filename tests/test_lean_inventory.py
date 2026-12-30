@@ -9,7 +9,7 @@ Checks, from the repository root:
      The scan is syntax-aware: comments and string literals are removed first, and
      `admit` is a placeholder only in tactic position, so the valid identifier
      `admit` / `GaugeMenu.admit` of odin/gauge_app/Menu.lean passes unedited.
-     The gates themselves additionally run the real axiom audit (through `.raven/raven lean prove`).
+     The gates themselves additionally run the real axiom audit (through `bin/raven lean prove`).
   3. Built-in controls: positive Menu.lean and four negative controls.
 """
 from functools import cache
@@ -18,6 +18,10 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import raven_paths
 
 ROOT = Path(__file__).resolve().parents[1]
 MIGRATION_VERIFY = "scripts/migration/verify.py"
@@ -30,15 +34,15 @@ GATES = {
     "proofs/Verified.lean": (G + "<raven-verify>", "proof"),
     "tests/usage_boundaries/Arithmetic.lean": (G + "verify:usage-scalar", "proof"),
     "odin/usage_windows/proofs/KernelCorrespondence.lean": (G + "verify:usage-scalar", "proof"),
-    "odin/usage_windows/proofs/UsageWindowsProofs.lean": (G + "verify:usage-scalar", "proof"),
-    "odin/gauge_app/proofs/Quota.lean": (G + "verify:codex-quota", "proof"),
-    "odin/gauge_app/onboarding/proofs/Commit.lean": (G + "verify:onboarding", "proof"),
-    "odin/dashboard_scene/panel_order/Order.lean": (G + "verify:dashboard-panels", "proof"),
-    "odin/dashboard_scene/chart_pan/Chart.lean": (G + "verify:chart-pan", "proof"),
-    "odin/gauge_app/Usage.lean": (G + "verify:menu-usage", "proof"),
-    "odin/gauge_app/Menu.lean": (G + "verify:settings-clarity", "proof"),
-    "odin/gauge_app/Prefs.lean": (G + "verify:settings-persistence", "proof"),
-    "tests/login/Login.lean": ("tests/login/verify.py", "proof"),
+    "odin/usage_windows/proofs/UsageWindowsProofs.lean": (G + "<raven-verify>", "proof"),
+    "odin/gauge_app/proofs/Quota.lean": (G + "<raven-verify>", "proof"),
+    "odin/gauge_app/onboarding/proofs/Commit.lean": (G + "<raven-verify>", "proof"),
+    "odin/dashboard_scene/panel_order/Order.lean": (G + "<raven-verify>", "proof"),
+    "odin/dashboard_scene/chart_pan/Chart.lean": (G + "<raven-verify>", "proof"),
+    "odin/gauge_app/Usage.lean": (G + "<raven-verify>", "proof"),
+    "odin/gauge_app/Menu.lean": (G + "<raven-verify>", "proof"),
+    "odin/gauge_app/Prefs.lean": (G + "<raven-verify>", "proof"),
+    "tests/login/Login.lean": (G + "<raven-verify>", "proof"),
     "odin/resident_app/proofs/SettingsGesture.lean": ("tests/settings_gesture.py", "proof"),
     "odin/resident_app/proofs/SettingsGeometry.lean": ("odin/resident_app/check.py", "proof"),
     "odin/resident_app/proofs/Verified.lean": ("odin/resident_app/check.py", "proof"),
@@ -105,7 +109,7 @@ def reachable_scripts(tasks, names):
 
 @cache
 def raven_proofs():
-    listing = subprocess.run([str(ROOT / ".raven/raven"), "verify", "--list"],
+    listing = subprocess.run([str(raven_paths.RAVEN), "verify", "--list"],
                              cwd=ROOT, check=True, capture_output=True, text=True, timeout=1800)
     return {line.split(maxsplit=1)[1] for line in listing.stdout.splitlines() if line.startswith("proof ")}
 

@@ -1,12 +1,14 @@
 from pathlib import Path
+import sys
 import json
 import os
 import subprocess
 
 root = Path(__file__).resolve().parents[3]
 os.chdir(root)
-Path(".raven").mkdir(exist_ok=True)
-log = Path(".raven/rust-parity-loop.log")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import raven_paths
+log = raven_paths.output_dir() / "rust-parity-loop.log"
 commands = [
     ["python3", "-B", "tests/ui_boundary.py"],
     ["lean", "odin/gauge_app/proofs/FilterPrefs.lean"],

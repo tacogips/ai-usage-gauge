@@ -52,7 +52,7 @@ native AppKit sampling, offscreen pixel readback, and Odin object lifetimes lie
 outside the Lean proof.
 
 Run with:
-  `mise exec -- .raven/raven lean prove odin/dashboard_surface/proofs/Verified.lean`
+  `mise exec -- bin/raven lean prove odin/dashboard_surface/proofs/Verified.lean`
 -/
 
 namespace DashboardSurface

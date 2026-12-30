@@ -4,8 +4,8 @@
     mise exec -- python -B odin/dashboard_paint/check.py
 
 Run from the repository root. Every stage is one foreground command with its
-complete output in a fresh `.raven/dashboard-paint.<random>/logs/`. The shared
-index `.raven/dashboard-paint-check.log` is published atomically: `running`
+complete output in a private Raven run directory. The shared index
+`dashboard-paint-check.log` is published atomically: `running`
 first, then the terminal verdict. An older run never overwrites a newer run's
 index. Missing tools, missing hardware, incomplete logs, skipped evidence, an
 unchanged mutant or a surviving negative control are failures, never skips.
@@ -32,14 +32,14 @@ import sys
 import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 PKG = Path("odin/dashboard_paint")
 SCENE = Path("odin/dashboard_scene")
 EXAMPLE = SCENE / "example"
-RAVEN = ROOT / ".raven"
-INDEX = RAVEN / "dashboard-paint-check.log"
+INDEX_NAME = "dashboard-paint-check.log"
 MODEL = PKG / "model" / "dashboard_paint.qnt"
 MAIN = "dashboard_paint"
 DEPS = ".agents/skills/odin-package-design/scripts/deps.py"
@@ -118,11 +118,10 @@ def lean_failure_matches(source: Path, output: str, expected: dict[str, str]) ->
 
 class Run:
     def __init__(self) -> None:
-        RAVEN.mkdir(exist_ok=True)
         self.started = time.time()
         self.id = f"{int(self.started * 1000)}-{secrets.token_hex(4)}"
-        self.dir = (RAVEN / f"dashboard-paint.{secrets.token_hex(6)}").resolve()
-        self.dir.mkdir(parents=True)
+        self.dir = raven_paths.run_dir("dashboard-paint")
+        self.index = self.dir.parent / INDEX_NAME
         (self.dir / "logs").mkdir()
         (self.dir / "traces").mkdir()
         (self.dir / "images").mkdir()
@@ -135,7 +134,7 @@ class Run:
     # -- shared index -----------------------------------------------------
     def read_index(self) -> dict | None:
         try:
-            return json.loads(INDEX.read_text(encoding="utf-8"))
+            return json.loads(self.index.read_text(encoding="utf-8"))
         except (OSError, ValueError):
             return None
 
@@ -149,9 +148,9 @@ class Run:
             "complete": final, "completion_marker": "DASHBOARD_PAINT_CHECK_COMPLETE" if final else "",
             "stages": [{k: s[k] for k in ("stage", "exit", "expected", "ok", "log")} for s in self.stages],
         }
-        tmp = INDEX.with_name(INDEX.name + f".{self.id}.tmp")
+        tmp = self.dir / "index.tmp"
         tmp.write_text(json.dumps(body, indent=2) + "\n", encoding="utf-8")
-        os.replace(tmp, INDEX)
+        os.replace(tmp, self.index)
 
     def say(self, msg: str) -> None:
         print(msg, flush=True)
@@ -223,7 +222,7 @@ class Run:
             self.say(f"  - {p}")
         for k, v in self.sections.items():
             self.say(f"  section {k}: {len([x for x in v if x.startswith('ok')])}/{len(v)} ok")
-        self.say(f"VERDICT {verdict}; run dir {self.dir}; aggregate log {self.dir / 'check.log'}; index {INDEX}")
+        self.say(f"VERDICT {verdict}; run dir {self.dir}; aggregate log {self.dir / 'check.log'}; index {self.index}")
         self.say("DASHBOARD_PAINT_CHECK_COMPLETE")
         self.log.close()
         self.publish(verdict, problems, final=True)
@@ -242,7 +241,7 @@ def lean_env() -> tuple[dict, str | None]:
     if r.returncode != 0 or not r.stdout.strip():
         return {}, None
     binp = Path(r.stdout.strip()) / "bin"
-    env = {"PATH": str(binp) + os.pathsep + os.environ["PATH"]}
+    env = {"RAVEN_TOOL_LEAN": str(binp / "lean")}
     lean = binp / "lean"
     return env, str(lean) if lean.exists() else None
 
@@ -396,19 +395,6 @@ ORACLE_MUTANTS = [
 # ---------------------------------------------------------------- main
 
 
-def tlc_stage(run):
-    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint)."""
-    tlc_base = run.dir / "tlc" / "quint-tlc"
-    for sub in ("cwd", "build", "tmp"):
-        (tlc_base / sub).mkdir(parents=True, exist_ok=True)
-    return run.stage("quint-tlc", [str(RAVEN / "raven"), "quint", "verify", str(ROOT / MODEL),
-                                   "--main", "dashboard_paint_bounded", "--backend", "tlc",
-                                   "--init", "bounded_init", "--step", "bounded_step",
-                                   "--invariant", "safe", "--max-steps", "6"], section="model",
-                     env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")},
-                     cwd=tlc_base / "cwd", must_match=r"(?s)[1-9]\d* distinct states found, 0 states left on queue.*depth of the complete state graph search is 7\..*No violation found")
-
-
 def main() -> int:
     if not Path("mise.toml").exists() or not PKG.is_dir():
         print("CHECK FAILED: run from the repository root", file=sys.stderr)
@@ -424,8 +410,8 @@ def main() -> int:
     for tool in ("odin", "python3", "quint", "mise"):
         if shutil.which(tool) is None:
             problems.append(f"missing tool on PATH: {tool} (run via mise exec --)")
-    if not (RAVEN / "raven").exists():
-        problems.append("missing .raven/raven (the coordinator builds it with mise run build:port-raven)")
+    if not (raven_paths.RAVEN).exists():
+        problems.append("missing bin/raven; run mise run build:cli")
     for rel in REQUIRED_FILES:
         if not (PKG / rel).is_file():
             problems.append(f"required file missing: {PKG / rel}")
@@ -560,7 +546,7 @@ def main() -> int:
         if re.search(rf"\b{banned}\b", stripped):
             problems.append(f"{proof}: contains {banned!r}")
     lenv_run = {**lenv, **lean_dirs(run, "baseline")}
-    run.stage("lean-prove", [RAVEN / "raven", "lean", "prove", proof], env=lenv_run, section="proof")
+    run.stage("lean-prove", [raven_paths.RAVEN, "lean", "prove", proof], env=lenv_run, section="proof")
     oracle_src = run.dir / "Oracle.lean"
     oracle_src.write_text(ptext + "\n" + (PKG / "proofs" / "Main.lean.in").read_text(encoding="utf-8"), encoding="utf-8")
     ok_v, vectors = run.stage("lean-oracle-vectors", [lean, "--run", oracle_src], env={**lenv, **lean_dirs(run, "oracle")},
@@ -573,7 +559,7 @@ def main() -> int:
                                 names="dashboard_paint.test_lean_oracle_rows", must_match=r"dashboard_paint oracle rows=[1-9]\d* mismatches=0",
                                 section="proof")
 
-    # 7. Quint: typecheck, directed tests, seeded random runs, witnesses, bounded TLC -----------------
+    # 7. Quint: typecheck, directed tests, seeded random runs, witnesses -----------------
     q = str(MODEL)
     tdir = run.dir / "traces"
     (tdir / "directed").mkdir()
@@ -596,7 +582,6 @@ def main() -> int:
                             expect=1, must_match=rf"{w}\b|(?i:violat|found an issue)", section="model")
         if ok_w and (not wit.is_file() or wit.stat().st_size == 0):
             problems.append(f"witness {w}: violated but no counterexample trace was written to {wit}")
-    ok_t, tlc_out = tlc_stage(run)
     traces = sorted(tdir.rglob("*.itf.json"))
     if len([t for t in traces if "directed" in t.parts]) < 5:
         problems.append("fewer than 5 directed ITF traces")
@@ -638,7 +623,7 @@ def main() -> int:
         base = make_tree(run, "mut-lean")
         lf = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
         if mutate(lf, "(s = 1 ∨ s = 2) ∧ 1 ≤ w ∧ 1 ≤ h ∧", "(s = 1 ∨ s = 2) ∧ 1 ≤ h ∧ 1 ≤ h ∧", problems, "lean-bound"):
-            run.stage("control-lean-bound", [RAVEN / "raven", "lean", "prove", lf], expect=None,
+            run.stage("control-lean-bound", [raven_paths.RAVEN, "lean", "prove", lf], expect=None,
                       lean_errors={"view_products": "omega could not prove the goal:"},
                       env={**lenv, **lean_dirs(run, "mutant")})
         # Lean: break the ordered-admission semantics every list theorem is about.
@@ -646,7 +631,7 @@ def main() -> int:
         lf2 = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
         if mutate(lf2, "| (b, e) :: rest, i => if b then (i, e) else ff rest (i + 1)",
                   "| (b, e) :: rest, i => if b then (i + 1, e) else ff rest (i + 1)", problems, "lean-ff-index"):
-            run.stage("control-lean-ff-index", [RAVEN / "raven", "lean", "prove", lf2], expect=None,
+            run.stage("control-lean-ff-index", [raven_paths.RAVEN, "lean", "prove", lf2], expect=None,
                       lean_errors={"ff_fail": "unsolved goals", "ff_bounds": "omega could not prove the goal:"},
                       must_match=r"(?m)^⊢ False$", env={**lenv, **lean_dirs(run, "mutant-ff")})
         # Oracle kills: production decision mutants that only the Lean-printed rows can see.

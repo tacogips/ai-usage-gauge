@@ -1,9 +1,15 @@
 """One-time offline reference capture. Run from the Gauge checkout with cargo and rustc on PATH."""
+import sys
 from pathlib import Path
 import hashlib
 import json
 import subprocess
 import tempfile
+
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 commit = '163980da7b7c6e8ac473dd12a56a056b564994a3'
 app = 'crates/ai-usage-app/'
 def digest(b):
@@ -60,7 +66,7 @@ fn main() {
     (out/'manifest.json').write_text(json.dumps(meta,indent=2)+'\n')
 if __name__=='__main__':
     here = Path(__file__).resolve().parent
-    with tempfile.TemporaryDirectory(dir=".raven") as name:
+    with tempfile.TemporaryDirectory(dir=raven_paths.output_dir()) as name:
         work = Path(name).resolve()
         capture(work)
         expected = json.loads((here / "manifest.json").read_bytes())

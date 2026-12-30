@@ -8,6 +8,7 @@ import sys
 import tempfile
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import check_modes  # noqa: E402
+import raven_paths  # noqa: E402
 
 os.chdir(Path(__file__).resolve().parents[2])
 parser = argparse.ArgumentParser()
@@ -17,21 +18,21 @@ args = parser.parse_args()
 pkg = args.package
 path = f"odin/{pkg}"
 model = path + "/model.qnt"
-evidence = Path(tempfile.mkdtemp(prefix=pkg + ".", dir=".raven"))
+evidence = raven_paths.run_dir(pkg)
 # Riela retries read a stable path. Standalone checks must never replace it.
-log = evidence / "check.log" if args.strict else Path(f".raven/gauge-{pkg}-check.log")
+log = evidence / "check.log" if args.strict else raven_paths.output_dir() / f"gauge-{pkg}-check.log"
 if args.strict:
     print(f"Verification log {log}", file=sys.stderr, flush=True)
-audit = [".raven/raven", "lean", "prove", path + "/proofs/Verified.lean"]
+audit = ["bin/raven", "lean", "prove", path + "/proofs/Verified.lean"]
 commands = [audit]
 for mode in check_modes.modes():
     commands.append(["odin", "test", path, "-vet", "-o:" + mode,
                      "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1",
                      "-out:" + str(evidence / mode)])
 commands.extend([
-    [".raven/raven", "quint", "check", model],
+    ["bin/raven", "quint", "check", model],
     ["quint", "test", model, "--backend", "rust", "--match", "_run$"],
-    [".raven/raven", "quint", "test", model, "safe", "1000", "60", "12345"],
+    ["bin/raven", "quint", "test", model, "safe", "1000", "60", "12345"],
     ["python", "-B", path + "/check.py"],
     ["python", "-B", "tests/ui_boundary.py"],
     audit,

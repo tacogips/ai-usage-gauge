@@ -29,13 +29,6 @@ def make_runtime(source: Path) -> None:
     (ev / "quint_evaluator").chmod(0o755)
     (ev / "readonly.txt").write_text("x")
     (ev / "readonly.txt").chmod(0o444)
-    ap = source / "apalache-dist-0.62.4" / "apalache"
-    (ap / "bin").mkdir(parents=True)
-    (ap / "lib").mkdir()
-    (ap / "bin" / "apalache-mc").write_text("#!/bin/sh\n")
-    (ap / "bin" / "apalache-mc").chmod(0o755)
-    (ap / "lib" / "apalache.jar").write_bytes(b"jar")
-    (ap / "lib" / "alias.jar").symlink_to("apalache.jar")
 
 
 class Base(unittest.TestCase):
@@ -47,12 +40,14 @@ class Base(unittest.TestCase):
         phys.mkdir()
         self.link = tmp / "build link"
         self.link.symlink_to(phys)
+        raven = tmp / "raven"
+        raven.mkdir()
         patches = [
             mock.patch.dict(os.environ, {"ODIN_BUILD_ROOT": str(self.link), "DENO_DIR": "/inherited/deno",
                                          "XDG_CACHE_HOME": "/inherited/cache", "TMPDIR": str(tmp / "ambient"),
                                          "JAVA_TOOL_OPTIONS": "-Duser.home=/inherited"}),
-            mock.patch.object(check, "RAVEN", tmp / "raven"),
-            mock.patch.object(check, "STATUS", tmp / "raven" / "status.log"),
+            mock.patch.object(check.raven_paths, "run_dir", side_effect=lambda prefix: Path(
+                tempfile.mkdtemp(prefix=prefix + ".", dir=raven))),
         ]
         for p in patches:
             p.start()
@@ -103,13 +98,11 @@ class Staging(Base):
                 self.assertEqual(oct(home.parent.stat().st_mode & 0o777), "0o700")
                 for k in ("TMPDIR", "TMP", "TEMP", "DENO_DIR", "XDG_CACHE_HOME"):
                     self.assertEqual(Path(info[k]).resolve().parent, home.resolve().parent, k)
-                self.assertIn(f'-Duser.home="{home}"', info["JAVA_TOOL_OPTIONS"])
-                self.assertIn(f'-Djava.io.tmpdir="{home.parent}', info["JAVA_TOOL_OPTIONS"])
+                self.assertEqual(info["JAVA_TOOL_OPTIONS"], "-Duser.home=/inherited")
                 self.assertEqual(Path(info["cwd"]).resolve(), work_dir.resolve())
                 self.assertTrue((home / ".quint" / "rust-evaluator-v0.8.0" / "quint_evaluator").is_file())
                 self.assertTrue(os.access(home / ".quint" / "rust-evaluator-v0.8.0" / "quint_evaluator", os.X_OK))
-                self.assertFalse((home / ".quint" / "apalache-dist-0.62.4" / "apalache" / "lib" / "alias.jar").resolve()
-                                 .is_relative_to(self.source.resolve()))
+                self.assertEqual({p.name for p in (home / ".quint").iterdir()}, {"rust-evaluator-v0.8.0"})
                 seen.append(home.parent.name)
             self.assertEqual(self.owned(), [])
         self.assertEqual(len(set(seen)), 2)
@@ -127,7 +120,7 @@ class Staging(Base):
                     with check.quint_scratch(run, source=self.source):
                         self.fail("body must not run")
             self.assert_untouched()
-            shutil.rmtree(self.source / "apalache-dist-0.62.4")
+            shutil.rmtree(self.source / "rust-evaluator-v0.8.0")
             self.before = self.snapshot(self.source)
             with self.assertRaisesRegex(check.QuintScratchError, "runtime missing"):
                 with check.quint_scratch(run, source=self.source):
@@ -135,9 +128,8 @@ class Staging(Base):
             self.assert_untouched()
             make_runtime(Path(self.tmp.name) / "again")
             again = Path(self.tmp.name) / "again"
-            (again / "apalache-dist-0.62.4" / "apalache" / "lib" / "apalache.jar").unlink()
-            (again / "apalache-dist-0.62.4" / "apalache" / "lib" / "alias.jar").unlink()
-            with self.assertRaisesRegex(check.QuintScratchError, "no jar"):
+            (again / "rust-evaluator-v0.8.0/quint_evaluator").chmod(0o644)
+            with self.assertRaisesRegex(check.QuintScratchError, "no evaluator executable"):
                 with check.quint_scratch(run, source=again):
                     self.fail("body must not run")
             self.assertEqual(self.owned(), [])

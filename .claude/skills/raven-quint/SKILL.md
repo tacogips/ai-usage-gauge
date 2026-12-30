@@ -21,3 +21,8 @@ with the expected state. Copy borrowed strings and collections before retaining
 them across steps. Run `mise run test:itf` and `mise run test:quint`. For a typed
 failure, pass the compiled failing runner to `shrink INPUT NEW_FILE --runner BIN`
 and verify the reduced trace also passes under the corrected runner.
+
+Check finite models with `raven quint verify MODEL --invariant NAME`. Veil
+checks every reachable state. Use `raven quint refute MODEL NAME` for
+witnesses and mutants. A simulator miss continues to Veil. Exit 3 means no
+verdict.

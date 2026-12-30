@@ -8,7 +8,7 @@ import ingest as queue
 
 
 def check():
-    with tempfile.TemporaryDirectory(dir=queue.ROOT / ".raven") as tmp:
+    with tempfile.TemporaryDirectory(dir=queue.raven_paths.output_dir()) as tmp:
         root = Path(tmp)
         definitions = root / "workflows"
         reference = queue.prepare_reference(root)
@@ -39,7 +39,7 @@ def check():
                                "review": "gemini-4-neon"}.items():
                 assert nodes[key]["model"] == model
                 prompt = (base / nodes[key]["promptTemplateFile"]).read_text()
-                assert fresh + "/" in prompt and ".raven/reference/" not in prompt
+                assert fresh + "/" in prompt and "@REFERENCE@/" not in prompt
                 assert "cases.tsv" in prompt
                 assert "odin/" + pkg in prompt and "PACKAGE" not in prompt
             revision = nodes["design-revision"]
@@ -70,6 +70,7 @@ def check():
                 print(json.dumps(dict(type="run_result", result=data)), file=kw["stdout"])
             return subprocess.CompletedProcess(args, 0)
         with mock.patch.object(queue, "ROOT", root), mock.patch.object(queue, "materialize"), mock.patch.object(queue, "prepare_reference", return_value=fresh), \
+                mock.patch.object(queue.raven_paths, "output_dir", return_value=root), \
                 mock.patch.object(queue.subprocess, "run", fake), mock.patch.object(queue.time, "sleep"):
             try:
                 queue.main()

@@ -1,6 +1,7 @@
 """Run from the repository root. Mock all workers, including the check command."""
 import json
 from pathlib import Path
+import sys
 import subprocess
 import tempfile
 
@@ -19,8 +20,9 @@ no = {"when":{"approved":False}, "payload":{"passed":False}}
 good = dict.fromkeys([*steps,"design-revision"],yes)
 retry = dict(good, **{s:[no,yes,yes] for s in ("design-review","verify","review")})
 expected = steps[:2] + ["design-revision","design-review"] + steps[2:5] + steps[2:6] + steps[2:]
-Path(".raven").mkdir(exist_ok=True)
-with tempfile.TemporaryDirectory(dir=".raven") as tmp:
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import raven_paths
+with tempfile.TemporaryDirectory(dir=raven_paths.output_dir()) as tmp:
     path = Path(tmp)/"scenario.json"
     for scenario, order, rejected in [(good,steps,None), (retry,expected,None),
             (dict(good,review=[no]*20),None,"review"),

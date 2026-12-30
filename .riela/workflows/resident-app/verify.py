@@ -1,4 +1,5 @@
 from pathlib import Path
+import sys
 import json
 import os
 import subprocess
@@ -6,8 +7,9 @@ import subprocess
 # The CLI runs command nodes from the project root. Never read a prior verdict.
 root = Path(__file__).resolve().parents[3]
 os.chdir(root)
-Path(".raven").mkdir(exist_ok=True)
-log = Path(".raven/resident-app-workflow.log")
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
+import raven_paths
+log = raven_paths.output_dir() / "resident-app-workflow.log"
 commands = [['exec', '--', 'python', '-B', 'tests/ui_boundary.py'], ['exec', '--', 'python', '-B', 'odin/resident_app/check.py']]
 passed = False
 with log.open("w") as out:

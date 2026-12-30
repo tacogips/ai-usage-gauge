@@ -6,9 +6,9 @@
 Runs from the repository root. It never calls `mise run test`. It:
 
   1. refuses to start when a required tool is missing or the wrong version
-     (odin, quint 0.35.x, .raven/raven built from vendor/raven);
+     (odin, quint 0.35.x, bin/raven built from vendor/raven);
   2. delegates every stage to tools/verify.py with no stage skipped: native
-     tests (-vet, fail on bad memory), `.raven/raven ir/lean/quint`, Quint
+     tests (-vet, fail on bad memory), `bin/raven ir/lean/quint`, Quint
      typecheck/directed/seeded `--backend rust` runs, ITF replay against the
      real Odin package, tamper rejection and the boundary mutant;
   3. then audits coverage independently of verify.py's own pass flags:
@@ -17,7 +17,7 @@ Runs from the repository root. It never calls `mise run test`. It:
      actions at least once, and at least one directed Quint test must have run.
 
 Any failure, missing tool, missing log or zero coverage exits nonzero.
-All generated files stay under .raven. No network and no personal files.
+All generated files stay in the Raven output directory. No network and no personal files.
 """
 
 import argparse
@@ -29,12 +29,12 @@ import subprocess
 import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 
 PKG = "odin/usage_windows"
-SCRATCH = Path(".raven/usage_windows")
 REQUIRED_TOOLS = ["odin", "quint"]
-REQUIRED_BINS = [".raven/raven"]  # pinned CLI from vendor/raven (mise run build:port-raven)
+REQUIRED_BINS = [raven_paths.RAVEN]  # pinned CLI from vendor/raven (mise run build:port-raven)
 WITNESSES = (
     "w_exact_positive", "w_watermark_cost", "w_preseed", "w_bad_watermark",
     "w_missing_boundary", "w_row_at_watermark", "w_bucket_rounds_down", "w_filtered",
@@ -77,9 +77,9 @@ def preflight() -> str | None:
     return None
 
 
-def audit(seed: int) -> list[str]:
+def audit(scratch: Path, seed: int) -> list[str]:
     problems: list[str] = []
-    summary = SCRATCH / "summary.json"
+    summary = scratch / "summary.json"
     if not summary.exists():
         return ["no summary.json: verify.py did not finish"]
     results = json.loads(summary.read_text(encoding="utf-8"))
@@ -96,7 +96,7 @@ def audit(seed: int) -> list[str]:
             problems.append(f"stage failed: {r['stage']} ({r['log']})")
         elif not log.exists() or not log.read_text(encoding="utf-8", errors="replace").rstrip().endswith("[ok]"):
             problems.append(f"incomplete log: {r['log']}")
-    traces = sorted(glob.glob(str(SCRATCH / "traces" / "safe_*.itf.json")))
+    traces = sorted(glob.glob(str(scratch / "traces" / "safe_*.itf.json")))
     if not traces:
         problems.append("zero ITF traces: coverage is empty")
     seen: set[str] = set()
@@ -132,21 +132,19 @@ def main() -> int:
     err = preflight()
     if err:
         return fail(err)
-    summary = SCRATCH / "summary.json"
-    if summary.exists():
-        summary.unlink()  # a stale summary must never count as evidence
+    scratch = raven_paths.run_dir("usage_windows")
     if subprocess.run([sys.executable, "-B", f"{PKG}/tools/test_verdict.py"]).returncode:
         return fail("mutation verdict regression")
     proc = subprocess.run(
-        [sys.executable, "-B", f"{PKG}/tools/verify.py", "--seed", str(args.seed)],
+        [sys.executable, "-B", f"{PKG}/tools/verify.py", "--seed", str(args.seed), "--run-dir", str(scratch)],
     )
-    problems = audit(args.seed)
+    problems = audit(scratch, args.seed)
     if proc.returncode != 0:
         problems.insert(0, f"verify.py exited {proc.returncode}")
     for p in problems:
         print(f"  - {p}", file=sys.stderr)
     if problems:
-        return fail(f"{len(problems)} problem(s); logs under {SCRATCH}/logs")
+        return fail(f"{len(problems)} problem(s); logs under {scratch}/logs")
     print("CHECK OK")
     return 0
 

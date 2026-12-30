@@ -71,7 +71,7 @@ root=$(python3 -B scripts/odin_paths.py)
 run=$(mktemp -d "$root/run.XXXXXXXX")
 export TMPDIR="$run" TMP="$run" TEMP="$run"
 trap 'rm -rf "$run"' EXIT
-out=$(mktemp -d .raven/dashboard.XXXXXXXX)
+out=$(mktemp -d "$(mise exec -- raven home --create)/dashboard.XXXXXXXX")
 for target in dashboard_paint.visual_interactions resident_app.settings_visual; do
   mise exec -- odin test "odin/${target%%.*}" -vet -collection:gekko=vendor/gekko \
     -custom-attribute:raven_checked,raven_wrap "-define:ODIN_TEST_NAMES=$target" \

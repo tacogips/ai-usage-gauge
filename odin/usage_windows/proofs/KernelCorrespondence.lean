@@ -1,8 +1,8 @@
 -- Correspondence proofs for the extracted production kernel.
 --
--- This file is appended to `.raven/usage_windows/Kernel.lean` (extracted by
+-- This file is appended to the extracted `Kernel.lean` in the run directory (extracted by
 -- `raven ir extract-lean odin/usage_windows/scalar.odin`) by tools/verify.py
--- and checked with `.raven/raven lean prove`. Every theorem below is about
+-- and checked with `bin/raven lean prove`. Every theorem below is about
 -- `UsageWindows.<proc>` as extracted from the shipped Odin source, and each
 -- specification is written independently of that source (flat integer
 -- arithmetic, divisibility, truth tables), so a change to the Odin kernel

@@ -10,7 +10,7 @@ are what make those definitions trustworthy. Pointer lifetime discipline,
 floating conversions, real frees, CoreText and GPU completion are NOT covered
 here; they need the native evidence in check.py.
 
-Run: .raven/raven lean prove odin/dashboard_paint/proofs/Verified.lean
+Run: bin/raven lean prove odin/dashboard_paint/proofs/Verified.lean
 No sorry, no admit, no added axioms.
 -/
 

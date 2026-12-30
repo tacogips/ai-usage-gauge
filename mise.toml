@@ -47,8 +47,8 @@ run = "bin/raven-lean run"
 
 [tasks."verify:formal"]
 description = "Check this project's proofs, models, generated code and replays"
-depends = ["build:port-raven"]
-run = ".raven/raven verify --jobs 2"
+depends = ["builds:prepare"]
+run = "bin/raven verify --jobs 2"
 
 [tasks."verify:ui-boundary"]
 depends = ["builds:prepare"]
@@ -62,7 +62,7 @@ run = "python -B tests/settings_gesture.py"
 description = "Check menu and dashboard integration, window lifecycle, proof replay and native recovery"
 depends = ["verify:ui-boundary", "verify:settings-gesture"]
 run = [
-  "odin test odin/tray_model/replay -o:none -custom-attribute:raven_checked,raven_wrap -out:.raven/tray-replay-test",
+  "mise run test:tray-replay",
   "python -B tests/test_resident_mirror.py",
   "python -B odin/resident_app/check.py",
 ]
@@ -76,7 +76,7 @@ run = [
 ]
 
 [tasks."verify:usage-snapshot"]
-description = "Verify usage snapshots, replay and pricing decisions, including the TLC baseline and counterexample"
+description = "Verify usage snapshots, replay and pricing decisions, including the Veil baseline and counterexample"
 depends = ["build:port-raven"]
 run = [
   "python -B odin/usage_snapshot/test_tlc_gate.py",
@@ -94,7 +94,7 @@ run = [
 [tasks."verify:login"]
 description = "Prove and test launch-at-login decisions with fakes only, then build the app (speed builds belong to the release check)"
 depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = 'python -B tests/login/verify.py "$RAVEN_RUN_DIR"'
 
 [tasks."verify:dashboard-surface"]
@@ -105,28 +105,19 @@ run = "python -B scripts/migration/verify.py dashboard_surface --strict"
 [tasks."verify:codex-quota"]
 description = "Check local Codex quota observation, cache precedence and replacement"
 depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = '''
 set -eu
 d="$RAVEN_RUN_DIR"
 p=odin/gauge_app
-.raven/raven lean prove "$p/proofs/Quota.lean"
-.raven/raven quint check "$p/first_run.qnt"
 quint test "$p/first_run.qnt" --backend rust --out-itf "$d/{test}.itf.json"
-quint run "$p/first_run.qnt" --backend rust --invariant safe --max-samples 500 --max-steps 40 --seed 12345
-.raven/raven quint verify "$p/first_run.qnt" --backend tlc --invariant safe
 FIRST_RUN_ITF="$d/firstRunTest.itf.json" odin test "$p/app" -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.first_run_empty_home,main.first_run_replay,main.limits_fetch_without_observation_file,main.limits_fetch_parse_agy_usage_command -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/first-run"
-.raven/raven quint check "$p/quota.qnt"
 quint test "$p/quota.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/quota_replay" -vet -out:"$d/replay"
 "$d/replay" "$d/rotationTest.itf.json" "$d/boundaryTest.itf.json"
-RAVEN_RUNNER="$p/quota_replay" .raven/raven quint test "$p/quota.qnt" safe 100 50 12345
 odin test odin/usage_sources -o:none -vet -define:ODIN_TEST_NAMES=usage_sources.codex_quota_fields -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/fields"
 odin test "$p" -o:none -vet -define:ODIN_TEST_NAMES=gauge_app.codex_quota_refresh -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/refresh"
-# Refresh publication: model, bounded TLC, production replay and one mutation.
-.raven/raven quint check "$p/limits.qnt"
-root="$PWD"
-(cd "$d" && APALACHE_OUT_DIR="$d/apalache" quint verify "$root/$p/limits.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --invariant safe)
+# Refresh publication: production replay and one mutation.
 quint test "$p/limits.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 quint run "$p/limits.qnt" --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/limits_{seq}.itf.json"
 odin build "$p/limits_replay" -vet -out:"$d/limits-replay"
@@ -178,25 +169,17 @@ done
 '''
 
 [tasks."verify:onboarding"]
-description = "Check source setup: Lean commit proof, Quint model with Rust simulation and TLC, ITF replay, negative controls, and checked Odin tests (speed in the release check) on synthetic macOS homes"
+description = "Check source setup: ITF replay, negative controls, and checked Odin tests (speed in the release check) on synthetic macOS homes"
 depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = '''
 set -eu
 d="$RAVEN_RUN_DIR"
 p=odin/gauge_app/onboarding
-.raven/raven lean prove "$p/proofs/Commit.lean"
-.raven/raven quint check "$p/onboarding.qnt"
 quint test "$p/onboarding.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
-quint run "$p/onboarding.qnt" --backend rust --invariant safe --max-samples 1000 --max-steps 40 --seed 12345
-tlc="$d/tlc"
-mkdir -p "$tlc/cwd" "$tlc/build" "$tlc/tmp"
-root="$PWD"
-(cd "$tlc/cwd" && RAVEN_BUILD_ROOT="$tlc/build" TMPDIR="$tlc/tmp" "$root/.raven/raven" quint verify "$root/$p/onboarding.qnt" --backend tlc --invariant safe --max-steps 8)
 odin build "$p/replay" -vet -out:"$d/replay"
 "$d/replay" "$d/changeTest.itf.json" "$d/staleTest.itf.json" "$d/externalStaleTest.itf.json" "$d/duplicateTest.itf.json" "$d/failureTest.itf.json" "$d/cancelTest.itf.json"
 python -B tests/onboarding/mutants.py "$d" "$p/onboarding.qnt" "$d/replay"
-RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/onboarding.qnt" safe 100 50 12345
 modes=$(python3 -B scripts/check_modes.py modes) || exit 2
 for mode in $modes; do
   odin test tests/onboarding -o:"$mode" -vet -custom-attribute:raven_checked,raven_wrap -define:ONBOARDING_ROOT="$d" -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/onboarding-$mode"
@@ -206,7 +189,7 @@ done
 [tasks."verify:finder"]
 description = "Check the no-argument Finder launch: onboarding proofs and replay, source closure, explicit-read gating, Settings source control, and real accessory startup in isolated signed checked fixture apps (speed too in the release check)"
 depends = ["verify:onboarding"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = '''
 set -eu
 d="$RAVEN_RUN_DIR"
@@ -228,7 +211,7 @@ python -B tests/finder_bundle.py
 [tasks."verify:sys-metrics"]
 description = "Verify system metrics and package boundaries"
 depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = '''
 set -eu
 d="$RAVEN_RUN_DIR"
@@ -242,15 +225,12 @@ python3 -B .agents/skills/odin-package-design/scripts/deps.py odin/dashboard_sce
 '''
 
 [tasks."verify:dashboard-panels"]
-description = "Prove panel order, replay gestures and exercise dashboard drawing"
+description = "Replay panel order and gestures and exercise dashboard drawing"
 depends = ["build:port-raven"]
 run = '''
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/panels.XXXXXXXX")
+d=$(mktemp -d "$(bin/raven home --create)/panels.XXXXXXXX")
 p=odin/dashboard_scene/panel_order
-.raven/raven lean prove "$p/Order.lean"
-.raven/raven quint check "$p/order.qnt"
-.raven/raven quint check "$p/surface.qnt"
 quint test "$p/surface.qnt" --backend rust --match 'surfaceTest$' --out-itf "$d/{test}.itf.json"
 quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/replay" -vet -out:"$d/replay"
@@ -265,7 +245,6 @@ panels[0] = panels[1]
 PYTHON
 if "$d/replay" "$d/duplicate.json" >"$d/rejection.log" 2>&1; then exit 1; fi
 grep -q 'step 3 action up expected' "$d/rejection.log"
-RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/order.qnt" safe 100 50 12345
 odin test odin/dashboard_paint -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=dashboard_paint.visual_interactions -define:SURFACE_ITF="$d/surfaceTest.itf.json" -define:VISUAL_PATH="$d" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/pixels"
 odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
 python -B odin/dashboard_scene/check.py
@@ -303,20 +282,14 @@ run = [
   "mise run verify:onboarding",
   "mise run verify:settings-clarity",
   "mise run verify:settings-persistence",
+  "python -B tests/test_formal_plan.py",
   "python -B tests/test_lean_inventory.py",
   "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
   "python -B odin/usage_windows/tools/test_verdict.py",
   # Keep Lean's bundled clang and linker off PATH when building the native bridge.
-  'if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; .raven/raven lean run',
+  'if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; bin/raven lean run',
   "python tests/negative.py",
-  "bin/raven-ir extract-quint vendor/raven/examples/gate_controller -o .raven/gate.qnt",
-  "bin/raven-quint check .raven/gate.qnt",
-  "bin/raven-ir extract-lean vendor/raven/examples/gate_controller -o .raven/Gate.lean",
-  "bin/raven-lean olean .raven/Gate.lean",
-  "bin/raven-ir extract-quint --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/grid.qnt",
-  "bin/raven-quint check .raven/grid.qnt",
-  "bin/raven-ir extract-lean --fragment=advanced vendor/raven/examples/fixed_arrays -o .raven/Grid.lean",
-  "bin/raven-lean olean .raven/Grid.lean",
+  "mise run test:ir-examples",
 ]
 
 [tasks."test:itf"]
@@ -335,8 +308,8 @@ run = 'test -f vendor/raven/cli/main.odin || { echo "Run git submodule update --
 
 [tasks."builds:prepare"]
 depends = ["build:cli"]
-description = "Prepare Raven output storage and the Quint Odin import path"
-run = ["bin/raven builds prepare --project .", "bin/raven init"]
+description = "Create the Raven output directory and the Quint Odin import path"
+run = ["bin/raven home --create", "bin/raven init"]
 
 [tasks."builds:migrate"]
 depends = ["build:cli"]
@@ -364,20 +337,13 @@ odin build vendor/raven/cli -o:none -out:"$stage/raven"
 '''
 
 [tasks."build:ir"]
-description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
+description = "Build the IR worker bin/raven-ir when ir/ changed (content fingerprint)"
 depends = ["builds:prepare"]
 run = "bin/raven ir build-worker"
 
 [tasks."build:port-raven"]
-description = "Build the pinned Raven CLI used for the application port"
+description = "Prepare the pinned Raven CLI and its support paths"
 depends = ["builds:prepare"]
-run = '''
-set -eu
-stage=$(mktemp -d .raven/port-cli.XXXXXXXX)
-trap 'rm -rf "$stage"' EXIT
-cp bin/raven "$stage/raven"
-mv -f "$stage/raven" .raven/raven
-'''
 
 [tasks."verify:safety"]
 description = "Find unsafe thread, defer and memory patterns and test the safe examples"
@@ -396,20 +362,21 @@ description = "Restore the read-only Rust reference sources for the migration wo
 depends = ["builds:prepare"]
 run = '''
 set -eu
-mkdir -p .raven/port-reference
-git archive --format=tar --output=.raven/port-reference/source.tar fd49d63bc8cd93e786330232bb70f795c546c930 crates/ai-usage-core/src crates/ai-usage-core/tests
-tar -xf .raven/port-reference/source.tar -C .raven/port-reference
+out="$(bin/raven home --create)/port-reference"
+mkdir -p "$out"
+git archive --format=tar --output="$out/source.tar" fd49d63bc8cd93e786330232bb70f795c546c930 crates/ai-usage-core/src crates/ai-usage-core/tests
+tar -xf "$out/source.tar" -C "$out"
 '''
 [tasks."verify:usage-scalar"]
 description = "Check the extracted usage window decisions against the pinned Raven toolchain"
 depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = '''
 set -eu
 d="$RAVEN_RUN_DIR"
 
 p=odin/usage_windows/scalar.odin
-r=.raven/raven
+r=bin/raven
 $r ir check "$p"
 $r ir obligations "$p"
 $r ir extract-quint "$p" -o "$d/core.qnt"
@@ -422,7 +389,6 @@ cat "$d/Core.lean" tests/usage_boundaries/Arithmetic.lean > "$d/Checked.lean"
 $r lean prove "$d/Checked.lean"
 cat "$d/Core.lean" odin/usage_windows/proofs/KernelCorrespondence.lean > "$d/Correspondence.lean"
 $r lean prove "$d/Correspondence.lean"
-$r lean prove odin/usage_windows/proofs/UsageWindowsProofs.lean
 odin test odin/usage_windows -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/usage-windows"
 '''
 
@@ -443,7 +409,8 @@ run = "python -B odin/dashboard_paint/check.py"
 
 [tasks."test:usage-boundaries"]
 depends = ["builds:prepare"]
-run = "odin test tests/usage_boundaries -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/usage-boundaries"
+shell = "bin/raven builds run -- sh -e -c"
+run = 'odin test tests/usage_boundaries -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$RAVEN_RUN_DIR/usage-boundaries"'
 
 [tasks."build:gauge-bundle"]
 depends = ["build:cli"]
@@ -460,7 +427,7 @@ depends = ["build:port-raven"]
 description = "Measure actual macOS compositing behind a visible Odin dashboard (pass its PID)"
 run = '''
 set -eu
-root=$(.raven/raven home)
+root=$(bin/raven home --create)
 d=$(mktemp -d "$root/backdrop-probe.XXXXXXXX")
 export TMPDIR="$d" TMP="$d" TEMP="$d"
 swiftc -module-cache-path "$root/swift-modules" tests/dashboard_backdrop.swift -o "$d/probe"
@@ -470,18 +437,15 @@ swiftc -module-cache-path "$root/swift-modules" tests/dashboard_backdrop.swift -
 [tasks."verify:chart-pan"]
 description = "Prove dashboard chart input rules and replay pan gestures through Odin"
 depends = ["build:port-raven"]
-shell = ".raven/raven builds run -- sh -e -c"
+shell = "bin/raven builds run -- sh -e -c"
 run = '''
 set -eu
 d="$RAVEN_RUN_DIR"
 p=odin/dashboard_scene/chart_pan
-.raven/raven lean prove "$p/Chart.lean"
-.raven/raven quint check "$p/pan.qnt"
 quint test "$p/pan.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/replay" -vet -out:"$d/replay"
 "$d/replay" "$d/clickTest.itf.json" "$d/edgeClickTest.itf.json" "$d/wheelTest.itf.json" "$d/leftTest.itf.json" "$d/rightTest.itf.json" "$d/captureTest.itf.json"
 python -B tests/chart_pan_negative.py "$d"
-RAVEN_RUNNER="$p/replay" .raven/raven quint test "$p/pan.qnt" safe 100 60 12345
 odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
 '''
 
@@ -489,17 +453,9 @@ odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -cust
 depends = ["build:port-raven"]
 run = """
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/menu-usage.XXXXXXXX")
+d=$(mktemp -d "$(bin/raven home --create)/menu-usage.XXXXXXXX")
 export TMPDIR="$d"
-root="$PWD"
-export APALACHE_OUT_DIR="$d/apalache"
-.raven/raven lean prove odin/gauge_app/Usage.lean
-(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/usage.qnt")
-(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/budget.qnt")
-(cd "$d" && quint verify "$root/odin/gauge_app/budget.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main budget_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
 quint run odin/gauge_app/budget.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345 --n-traces 100 --out-itf "$d/budget_{seq}.itf.json"
-quint test odin/gauge_app/usage.qnt --backend rust --match independenceTest
-quint run odin/gauge_app/usage.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345
 # Include every test in the focused journey files, including new regression cases.
 resident_journeys=$(awk '/^@[(]test[)]/ { test = 1; next } test && / :: proc[(]t: [[:punct:]]testing[.]T[)]/ { sub(/ .*/, "", $1); printf ",resident_app.%s", $1; test = 0 }' odin/resident_app/usage_keyboard_test.odin odin/resident_app/budget_accessibility_test.odin odin/resident_app/tray_routing_test.odin)
 host_journeys=$(awk '/^@[(]test[)]/ { test = 1; next } test && / :: proc[(]t: [[:punct:]]testing[.]T[)]/ { sub(/ .*/, "", $1); printf ",main.%s", $1; test = 0 }' odin/gauge_app/app/usage_test.odin odin/gauge_app/app/budget_replay_test.odin)
@@ -532,17 +488,9 @@ description = "Check the projected native menu, General Settings controls and tr
 depends = ["build:port-raven"]
 run = '''
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/settings-clarity.XXXXXXXX")
+d=$(mktemp -d "$(bin/raven home --create)/settings-clarity.XXXXXXXX")
 export TMPDIR="$d"
-root="$PWD"
-export APALACHE_OUT_DIR="$d/apalache"
 printf 'settings-clarity logs under %s\n' "$d"
-# Formal checks: retained ids and hidden exclusion, then bounded publication,
-# replacement and activation (Rust simulator and TLC).
-.raven/raven lean prove odin/gauge_app/Menu.lean
-(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/menu.qnt")
-(cd "$d" && quint verify "$root/odin/gauge_app/menu.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main menu_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
-quint test odin/gauge_app/menu.qnt --backend rust --match 'Test$'
 quint run odin/gauge_app/menu.qnt --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/menu_{seq}.itf.json"
 # Each Odin run is foreground, memory checked and must execute at least one test.
 run_odin() {
@@ -572,19 +520,13 @@ grep -Eq "Finished [1-9][0-9]* tests? in" "$native_log"
 '''
 
 [tasks."verify:settings-persistence"]
-description = "Check committed settings: Lean, Quint, replay with mutations, checked Odin (optimized in the release check), and the real Settings window"
+description = "Check committed settings: replay with mutations, checked Odin (optimized in the release check), and the real Settings window"
 depends = ["build:port-raven"]
 run = '''
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/settings-persistence.XXXXXXXX")
+d=$(mktemp -d "$(bin/raven home --create)/settings-persistence.XXXXXXXX")
 export TMPDIR="$d"
-root="$PWD"
-export APALACHE_OUT_DIR="$d/apalache"
 printf 'settings-persistence logs under %s\n' "$d"
-.raven/raven lean prove odin/gauge_app/Prefs.lean
-(cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/prefs.qnt")
-(cd "$d" && quint verify "$root/odin/gauge_app/prefs.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main prefs_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
-quint test odin/gauge_app/prefs.qnt --backend rust --match 'Test$'
 quint run odin/gauge_app/prefs.qnt --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/prefs_{seq}.itf.json"
 # Every Odin run is foreground, memory checked, and must execute at least one test.
 run_odin() {
@@ -625,6 +567,28 @@ description = "Compare 1x/2x status icons with a read-only GAUGE_RATES observati
 depends = ["build:port-raven"]
 run = """
 set -eu
-d=$(mktemp -d "$(.raven/raven home)/observed-icons.XXXXXXXX")
+d=$(mktemp -d "$(bin/raven home --create)/observed-icons.XXXXXXXX")
 odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:OBSERVED_RATES="${GAUGE_RATES:?Set GAUGE_RATES}" -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.observed_usage -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/check"
 """
+
+[tasks."test:ir-examples"]
+description = "Extract the pinned IR examples and check the Quint and Lean output"
+depends = ["builds:prepare"]
+shell = "bin/raven builds run -- sh -e -c"
+run = """
+d="$RAVEN_RUN_DIR"
+raven=bin/raven
+$raven ir extract-quint vendor/raven/examples/gate_controller -o "$d/gate.qnt"
+$raven quint check "$d/gate.qnt"
+$raven ir extract-lean vendor/raven/examples/gate_controller -o "$d/Gate.lean"
+$raven lean olean "$d/Gate.lean"
+$raven ir extract-quint --fragment=advanced vendor/raven/examples/fixed_arrays -o "$d/grid.qnt"
+$raven quint check "$d/grid.qnt"
+$raven ir extract-lean --fragment=advanced vendor/raven/examples/fixed_arrays -o "$d/Grid.lean"
+$raven lean olean "$d/Grid.lean"
+"""
+
+[tasks."test:tray-replay"]
+depends = ["builds:prepare"]
+shell = "bin/raven builds run -- sh -e -c"
+run = 'odin test odin/tray_model/replay -o:none -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$RAVEN_RUN_DIR/tray-replay-test"'

@@ -20,14 +20,14 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import check  # noqa: E402
 
-RAVEN = os.path.join(check.ROOT, ".raven", "raven")
+RAVEN = str(check.raven_paths.RAVEN)
 KEYS = ["RAVEN_BUILD_ROOT", "TMPDIR", "ODIN_BUILD_ROOT", "TRAY_HOST_PROBE"]
 PRINT_ENV = "import json, os; print(json.dumps({k: os.environ.get(k) for k in %r}))" % KEYS
 
 
 class RunEnvironmentTest(unittest.TestCase):
     def setUp(self):
-        scratch = os.path.join(check.ROOT, ".raven")
+        scratch = check.raven_paths.output_dir()
         tmp = tempfile.TemporaryDirectory(prefix="tray host env ",
                                           dir=scratch if os.path.isdir(scratch) else None)
         self.addCleanup(tmp.cleanup)
@@ -101,22 +101,6 @@ class RunEnvironmentTest(unittest.TestCase):
         self.assertEqual(self.child_env("env", env_extra=extra)["RAVEN_BUILD_ROOT"], private)
         self.assertEqual(self.effective_root("root", env_extra=extra), self.output_under(private))
         self.assertEqual(os.environ["RAVEN_BUILD_ROOT"], str(self.root))
-
-    def test_tlc_keeps_its_private_root(self):
-        os.environ["RAVEN_BUILD_ROOT"] = str(self.root)
-        real_run = check.run
-        seen = {}
-
-        def probe(name, argv, **kwargs):
-            rec, text = real_run(name, [sys.executable, "-B", "-c", PRINT_ENV], **kwargs)
-            seen.update(json.loads(text))
-            return rec, "No violation"
-
-        with mock.patch.object(check, "run", probe):
-            check.tlc("model.qnt")
-        self.assertEqual(seen["RAVEN_BUILD_ROOT"], str(self.run_dir / "tlc" / "build"))
-        self.assertEqual(seen["TMPDIR"], str(self.run_dir / "tlc" / "tmp"))
-        self.assertEqual(check.failures, [])
 
     def test_default_root_stays_unset(self):
         self.assertIsNone(self.child_env("env")["RAVEN_BUILD_ROOT"])

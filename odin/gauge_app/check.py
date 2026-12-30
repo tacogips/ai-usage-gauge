@@ -4,8 +4,7 @@
     mise exec -- python -B odin/gauge_app/check.py
 
 Run from the repository root. Foreground only; every child is drained
-to completion and logged under an exclusive .raven/gauge-app-check*/
-directory. Exit 1 unless every gate passes; the last line is the
+to completion and logged in a private Raven run directory. Exit 1 unless every gate passes; the last line is the
 manifest (run_dir) path. Gates:
   1. Lean proofs (proofs/Verified.lean via raven-lean).
   2. Odin tests in debug (and speed in the release check), bad-memory failure on,
@@ -24,7 +23,7 @@ manifest (run_dir) path. Gates:
      the headless and app entries, app-package tests, the live Gekko
      G2 close/reopen/quit scenario, and the UI-boundary scan
      (no AppKit/Metal/e.event in gauge integration).
-  6b. Bounded TLC over bounded.qnt (depth-counted wrapper around
+  6b. Exhaustive Veil check over bounded.qnt (depth-counted wrapper around
      model.qnt). Require a clean baseline and a counterexample at depth
      zero for the exact accepted_data mutation.
   7. Pristine/mutant controls on a scratch copy of odin/: pristine
@@ -44,13 +43,14 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
+import raven_verdict
 import check_modes  # noqa: E402
 
 ROOT = Path.cwd().resolve()
@@ -364,54 +364,52 @@ def traceLine (id : String) (evs : List GaugeApp.Event) : String :=
     return src + "\nend GaugeApp\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-def verify_tlc(run_dir: Path, raven: str) -> bool:
-    # TLC cannot represent u64.max. Only the bounded run uses a reduced
-    # counter limit. Simulator and replay keep the production model.
+def verify_model(run_dir: Path, raven: str) -> bool:
+    # Keep the original reduced limit beside its mutant. The project-wide
+    # check and production replay still use the production limit.
     original = (PKG / "model.qnt").read_text(encoding="utf-8")
     wrapper = (PKG / "bounded.qnt").read_bytes()
     bound = "pure val MAXV = 18446744073709551615"
     needle = "st.accepted_data >= 0"
     if original.count(bound) != 1 or original.count(needle) != 1:
-        FAILURES.append("quint-tlc-target")
+        FAILURES.append("quint-verify-target")
         return False
     source = original.replace(bound, "pure val MAXV = 8", 1)
 
-    def stage(name, text, code):
+    def stage(name, text, action):
         work = run_dir / name
         work.mkdir()
         (work / "model.qnt").write_text(text, encoding="utf-8")
         (work / "bounded.qnt").write_bytes(wrapper)
-        return run_stage(run_dir / "logs", name,
-                         [raven, "quint", "verify", "bounded.qnt", "--backend", "tlc",
-                          "--init", "boundedInit", "--step", "boundedStep",
-                          "--invariant", "boundedSafe"],
-                         cwd=work, env=dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work)),
-                         expect_code=code)
+        cmd = [raven, "quint", action, "bounded.qnt", "--main", "bounded",
+               "--init", "boundedInit", "--step", "boundedStep"]
+        if action == "verify":
+            cmd.extend(["--invariant", "boundedSafe"])
+        else:
+            cmd.insert(4, "boundedSafe")
+        return run_stage(run_dir / "logs", name, cmd, cwd=work, expect_code=0)
 
-    clean, baseline = stage("quint-tlc", source, 0)
-    if not clean or "[ok] No violation found" not in baseline or "[violation]" in baseline:
-        FAILURES.append("quint-tlc-baseline")
+    clean, baseline = stage("quint-verify", source, "verify")
+    if not clean or not raven_verdict.holds(baseline, "boundedSafe"):
+        FAILURES.append("quint-verify-baseline")
         return False
     mutant = source.replace(needle, "st.accepted_data < 0", 1)
-    failed, output = stage("quint-tlc-bad", mutant, 1)
-    if not (failed and "Error: Invariant q_inv is violated by the initial state:" in output
-            and "accepted_data |-> 0," in output and r"/\ depth = 0" in output.splitlines()
-            and "[violation]" in output and "error: found a counterexample" in output
-            and "[ok] No violation found" not in output):
-        FAILURES.append("quint-tlc-bad-witness")
+    refuted, output = stage("quint-refute", mutant, "refute")
+    if not refuted or not raven_verdict.violates_initial(
+            output, "boundedSafe", '"accepted_data", 0', "\ndepth = 0\n"):
+        FAILURES.append("quint-refute-bad-witness")
         return False
     return True
 
 
 def raven_bin() -> str:
-    for cand in (ROOT / ".raven" / "raven", ROOT / "bin" / "raven"):
-        if cand.exists():
-            return str(cand)
+    if raven_paths.RAVEN.exists():
+        return str(raven_paths.RAVEN)
     raise SystemExit("raven binary missing: build with `mise run build:cli`")
 
 
 def main() -> int:
-    run_dir = ROOT / ".raven" / f"gauge-app-check.{secrets.token_hex(8)}"
+    run_dir = raven_paths.run_dir("gauge-app-check")
     logs = run_dir / "logs"
     logs.mkdir(parents=True)
     odin = os.environ.get("ODIN") or shutil.which("odin") or "odin"
@@ -462,19 +460,6 @@ def main() -> int:
         ok &= runs_ok
         ok &= run_stage(logs, f"quint-simulate-{name}",
                         [raven, "quint", "simulate", model_path, "inv", "300", "40", "12345"])[0]
-    # Exhaustive only for the small model; filter_prefs is too large for TLC.
-    tlc_dir = run_dir / "tlc-remote"
-    tlc_dir.mkdir()
-    (tlc_dir / "remote_status.qnt").write_bytes((PKG / "remote_status.qnt").read_bytes())
-    tlc_ok, tlc_text = run_stage(logs, "quint-tlc-remote-status",
-                                 [raven, "quint", "verify", "remote_status.qnt", "--backend", "tlc",
-                                  "--invariant", "inv"],
-                                 cwd=tlc_dir, env=dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(tlc_dir)))
-    if tlc_ok and "[ok] No violation found" not in tlc_text:
-        FAILURES.append("quint-tlc-remote-status-witness")
-        tlc_ok = False
-    ok &= tlc_ok
-
     # 2. Odin tests, each planned mode. Floor guards accidental test removal.
     for mode, name in check_modes.select(("none", "test-debug"), ("speed", "test-speed")):
         stage_ok, text = run_stage(logs, name, [odin, "test", str(PKG), *STRICT, f"-o:{mode}"])
@@ -506,9 +491,9 @@ def main() -> int:
                                  [raven, "quint", "simulate", model, "safe", "300", "40", "12345"])
     ok &= sim_ok
     trace_files = list(directed_files)
-    m = re.search(r"ITF directory (\S+)", sim_text)
-    if sim_ok and m and Path(m.group(1)).exists():
-        random_files = sorted(Path(m.group(1)).glob("*.itf.json"))
+    m = re.search(r"ITF directory (.+) \(seed \d+\)$", sim_text, re.M)
+    if sim_ok and m and (ROOT / m.group(1)).exists():
+        random_files = sorted((ROOT / m.group(1)).glob("*.itf.json"))
         print(f"  quint-simulate: {len(random_files)} randomized traces", flush=True)
         trace_files += random_files
     elif sim_ok:
@@ -516,8 +501,8 @@ def main() -> int:
         FAILURES.append("quint-simulate-traces")
         ok = False
 
-    # 3b. No simulator or Python fallback can discharge the TLC gate.
-    ok &= verify_tlc(run_dir, raven)
+    # 3b. Require an exhaustive baseline and an initial-state counterexample.
+    ok &= verify_model(run_dir, raven)
 
     # 4. Replay driver over production step.
     replay_bin = run_dir / "replay-bin"

@@ -16,7 +16,7 @@ TRACE = (
 
 def run() -> None:
     with Harness("test") as h:
-        # The original relies on a Stage 1 .raven/replay; build an isolated copy instead.
+        # The original relies on the original standalone replay; build an isolated copy instead.
         replay = h.path("replay")
         h.run(["odin", "build", "replay", "-o:none", f"-out:{replay}"])
 

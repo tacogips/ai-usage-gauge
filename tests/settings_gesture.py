@@ -1,9 +1,15 @@
 """Cross-check all native settings gesture decisions and replay Quint traces."""
 import itertools
 import json
+import sys
 from pathlib import Path
 import subprocess
 import tempfile
+
+
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
+import raven_paths
 
 
 def run(*args):
@@ -49,10 +55,10 @@ def replay(path, table):
 def main():
     model = "odin/resident_app/settings_gesture.qnt"
     proof = "odin/resident_app/proofs/SettingsGesture.lean"
-    with tempfile.TemporaryDirectory(prefix="settings-gesture.", dir=Path(".raven").resolve()) as tmp:
+    with tempfile.TemporaryDirectory(prefix="settings-gesture.", dir=raven_paths.output_dir()) as tmp:
         work = Path(tmp)
-        subprocess.run([".raven/raven", "lean", "prove", proof], check=True)
-        subprocess.run([".raven/raven", "quint", "check", model], check=True)
+        subprocess.run([raven_paths.RAVEN, "lean", "prove", proof], check=True)
+        subprocess.run([raven_paths.RAVEN, "quint", "check", model], check=True)
         lean = Path(run("mise", "where", "github:leanprover/lean4").strip()) / "bin" / "lean"
         expected = vectors(run(lean, "--run", proof))
         native = vectors(run(

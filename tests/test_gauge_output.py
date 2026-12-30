@@ -16,7 +16,7 @@ class OutputTest(unittest.TestCase):
     def setUp(self):
         self.stack = ExitStack()
         self.addCleanup(self.stack.close)
-        lab = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir=ROOT / ".raven"))).resolve()
+        lab = Path(self.stack.enter_context(tempfile.TemporaryDirectory(dir=build.raven_paths.output_dir()))).resolve()
         self.project = lab / "Gauge checkout"
         self.project.mkdir(mode=0o700)
         self.link = self.project / ".raven"
@@ -28,17 +28,17 @@ class OutputTest(unittest.TestCase):
             "HOME": str(lab), "XDG_CONFIG_HOME": str(lab / "config"),
         }, clear=True))
         self.stack.enter_context(patch.object(build, "PROJECT", self.project))
-        self.fd = build.held(self.stack, os.open(self.project, build.DIR_FLAGS))
         self.target = build.raven_build_path(self.project)
         self.assertEqual(self.target.parent, self.base)
 
     def check_output(self, expected):
-        fd = build.output(self.stack, self.fd)
+        path, fd = build.output(self.stack)
+        self.assertEqual(path, expected)
         self.assertTrue(os.path.samestat(os.fstat(fd), expected.stat()))
 
     def test_xdg(self):
         self.check_output(self.target)
-        self.assertEqual(self.link.readlink(), self.target)
+        self.assertFalse(os.path.lexists(self.link))
 
     def override(self):
         root = self.project.parent / "Override root"
@@ -58,7 +58,7 @@ class OutputTest(unittest.TestCase):
         sentinel.write_bytes(b"unchanged")
         before = self.link.lstat()
         with self.assertRaisesRegex(ValueError, "conflicts with expected output.*raven builds migrate"):
-            build.output(self.stack, self.fd)
+            build.output(self.stack)
         self.assertTrue(os.path.samestat(before, self.link.lstat()))
         self.assertFalse(self.link.is_symlink())
         self.assertEqual(sentinel.read_bytes(), b"unchanged")
@@ -80,7 +80,7 @@ class OutputTest(unittest.TestCase):
             self.link.unlink(missing_ok=True)
             self.link.symlink_to(other)
             with self.assertRaisesRegex(ValueError, "symlink to .*conflicts"):
-                build.output(self.stack, self.fd)
+                build.output(self.stack)
             self.assertEqual(self.link.readlink(), other)
             self.assertFalse(target.exists())
 
@@ -89,14 +89,14 @@ class OutputTest(unittest.TestCase):
         for resolve in (lambda: self.target, self.override):
             target = resolve()
             with self.assertRaisesRegex(ValueError, r"\(file\) conflicts"):
-                build.output(self.stack, self.fd)
+                build.output(self.stack)
             self.assertEqual(self.link.read_bytes(), b"keep")
             self.assertFalse(target.exists())
 
     def test_override_absent_and_matching(self):
         target = self.override()
         self.check_output(target)
-        self.assertEqual(self.link.readlink(), target)
+        self.assertFalse(os.path.lexists(self.link))
         self.assertFalse(self.target.exists())
         (target / "keep").write_bytes(b"x")
         self.check_output(target)
@@ -104,38 +104,33 @@ class OutputTest(unittest.TestCase):
 
     def test_implicit_local_directory(self):
         target = self.implicit()
-        self.link.mkdir(mode=0o700)
-        self.check_output(self.link)
-        self.assertFalse(self.link.is_symlink())
-        self.assertFalse(target.exists())
+        self.reject_local_directory(target)
 
     def test_implicit_absent_and_foreign_link(self):
         target = self.implicit()
         self.check_output(target)
-        self.assertEqual(self.link.readlink(), target)
-        self.link.unlink()
+        self.assertFalse(os.path.lexists(self.link))
         other = self.project / "other"
         other.mkdir(mode=0o700)
         self.link.symlink_to(other)
-        with self.assertRaisesRegex(ValueError, "unexpected Raven link"):
-            build.output(self.stack, self.fd)
+        with self.assertRaisesRegex(ValueError, "conflicts with expected output"):
+            build.output(self.stack)
         self.assertEqual(self.link.readlink(), other)
 
     def race(self, winner):
-        run = build.raven_builds
+        run = build.raven_home
 
-        def compete(project, action):
-            if action == "prepare":
-                winner.mkdir(parents=True, exist_ok=True)
-                self.link.symlink_to(winner)
-            return run(project, action)
+        def compete(project):
+            winner.mkdir(parents=True, exist_ok=True)
+            self.link.symlink_to(winner)
+            return run(project)
 
-        return patch.object(build, "raven_builds", side_effect=compete)
+        return patch.object(build, "raven_home", side_effect=compete)
 
     def test_matching_winner(self):
         with self.race(self.target) as run:
             self.check_output(self.target)
-            self.assertEqual([args[1] for args, _ in run.call_args_list], ["path", "prepare"])
+            run.assert_called_once_with(self.project)
 
     def test_conflicting_winner(self):
         other = self.project / "other"
@@ -143,7 +138,7 @@ class OutputTest(unittest.TestCase):
         sentinel = other / "keep"
         sentinel.write_bytes(b"unchanged")
         with self.race(other), self.assertRaisesRegex(ValueError, "conflicts with expected output"):
-            build.output(self.stack, self.fd)
+            build.output(self.stack)
         self.assertEqual(self.link.readlink(), other)
         self.assertEqual(list(other.iterdir()), [sentinel])
         self.assertEqual(sentinel.read_bytes(), b"unchanged")

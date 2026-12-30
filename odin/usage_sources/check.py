@@ -4,7 +4,7 @@
     mise exec -- python3 -B odin/usage_sources/check.py
 
 Run from the repository root. Foreground only; every stage logs to a fresh
-`.raven/usage_sources.<random>/` directory and any failure fails the run.
+private Raven run directory and any failure fails the run.
 No stage is skipped: a missing quint/lean/odin/raven tool is an error.
 
 Stages: Lean proof audit -> Odin package tests (none; speed in the release check) -> Quint
@@ -16,25 +16,24 @@ against an independent Python oracle -> external consumer (synthetic
 fixtures, tampered-fixture negative control) -> dependency closure ->
 production-code mutant control (pristine passes, mutant fails package
 tests, trace replay and the consumer in both optimization modes, restored
-passes). TLC checks all eight-transition prefixes of the scanner.
+passes). Raven checks all eight-transition prefixes of the scanner.
 Trace coverage and test-build-tag isolation are audited in-process before
 success is reported.
 """
 
 import json
-import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 
 ROOT = Path.cwd()
 PKG = Path("odin/usage_sources")
-SCRATCH = ROOT / ".raven" / f"usage_sources.{secrets.token_hex(6)}"
+SCRATCH = raven_paths.run_dir("usage_sources")
 FAILURES = []
 
 REQUIRED_RES = {
@@ -54,7 +53,7 @@ def run(name, cmd, expect=0):
     text = log.read_text(errors="replace")
     print(text[-2000:] if len(text) > 2000 else text, end="" if text.endswith("\n") else "\n")
     ok = (proc.returncode != 0) if expect == "nonzero" else (proc.returncode == expect)
-    print(f"== {name}: exit {proc.returncode} (want {expect}) log={log.relative_to(ROOT)} "
+    print(f"== {name}: exit {proc.returncode} (want {expect}) log={log} "
           f"{'ok' if ok else 'FAIL'}", flush=True)
     if not ok:
         FAILURES.append(name)
@@ -320,28 +319,10 @@ def audit_traces(trace_files):
 STEP_REQUIRED_RES = {"Rescan", "CandidateIgnored"}
 
 
-def check_bound(raven, quint):
-    # TLC can explore past the CLI simulation horizon. Count transitions
-    # in a separate wrapper so replay retains the scanner's original state.
+def check_bound(quint):
+    # Count transitions in a wrapper that preserves the replay state.
     model = ROOT / PKG / "bounded.qnt"
     actions = ["--init", "boundedInit", "--step", "boundedStep"]
-    work = SCRATCH / "tlc-work"
-    work.mkdir()
-    log = SCRATCH / "quint-tlc.log"
-    cmd = [str(raven), "quint", "verify", str(model), "--backend", "tlc",
-           *actions, "--invariant", "boundedSafe"]
-    print("== quint-tlc:", cmd, flush=True)
-    with log.open("w") as out:
-        proc = subprocess.run(cmd, cwd=work, stdout=out, stderr=subprocess.STDOUT,
-                              env=dict(os.environ, TMPDIR=str(work), TMP=str(work), TEMP=str(work)))
-    text = log.read_text(errors="replace")
-    print(text[-1200:], flush=True)
-    if (proc.returncode or ", 0 states left on queue." not in text or
-            "The depth of the complete state graph search is 9." not in text or
-            "[ok] No violation found" not in text):
-        FAILURES.append("quint-tlc")
-        return
-
     # Prevent an accidentally shortened bound from silently passing.
     trace = SCRATCH / "depth.itf.json"
     if run("depth-control", [quint, "run", str(model), "--backend", "rust", *actions,
@@ -356,9 +337,9 @@ def check_bound(raven, quint):
 
 def main():
     SCRATCH.mkdir(parents=True, exist_ok=True)
-    raven = ROOT / ".raven" / "raven"
+    raven = raven_paths.RAVEN
     if not raven.exists():
-        print("missing .raven/raven; run `mise run build:port-raven` first")
+        print("missing bin/raven; run mise run build:cli")
         return 1
     for tool in ("odin", "quint", "lean", "python3"):
         if shutil.which(tool) is None:
@@ -397,7 +378,7 @@ def main():
                                      "--invariants", "safe", "--out-itf", str(step_trace)]):
             step_traces.append(step_trace)
 
-    check_bound(raven, quint)
+    check_bound(quint)
 
     trace_files = sorted(traces_dir.glob("*.itf.json"))
     trace_files.extend(step_traces)

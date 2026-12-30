@@ -5,13 +5,12 @@
 
 Run from the repository root. It never invokes `mise run test`. Every stage is
 one foreground command with its complete output kept in a fresh
-`.raven/dashboard-scene.<random>/logs/`. `.raven/dashboard-scene-check.log` is
-replaced atomically: first with a "running" record, finally with the verdict
+Raven run directory. The shared `dashboard-scene-check.log` is replaced atomically: first with a "running" record, finally with the verdict
 and the run directory. A missing required artifact, failed stage, proof
 failure, leak, unexpected exit, missing coverage or negative control that did
 not fail is a failure; nothing is ever skipped silently.
 
-STATUS: UNVERIFIED. This driver was written in a session where no build tool
+Status: UNVERIFIED. This driver was written in a session where no build tool
 could be executed. Its first real run may expose mistakes in the commands
 (quint output file naming, odin flags) as well as in the code under test.
 """
@@ -20,20 +19,19 @@ import hashlib
 import json
 import os
 import re
-import secrets
 import shutil
 import subprocess
 import sys
 import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
+import raven_paths
 import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
 MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
 PKG = ROOT / "odin" / "dashboard_scene"
-RAVEN = ROOT / ".raven"
-STATUS = RAVEN / "dashboard-scene-check.log"
+STATUS_NAME = "dashboard-scene-check.log"
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 BAD_MEM = "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true"
 LEAK_RE = re.compile(r"leak|bad free|double free|use after free|out of bounds|bad memory", re.I)
@@ -42,7 +40,6 @@ MODEL = PKG / "model" / "dashboard_scene.qnt"
 MAIN = "dashboard_scene"
 # (step, stage name, init). Navigation and scrolling start from admitted Ready
 # states; starting them in Loading made every key and wheel event "Disabled".
-TLC_FAMILIES = [("t_nav", "tlc-nav", "t_init_ready"), ("t_filter", "tlc-filter", "t_init"), ("t_scroll", "tlc-scroll", "t_init_ready")]
 OPS = {"resize", "active", "status", "source", "pointer", "wheel", "key"}
 REQUIRED_FILES = [
     "state/geometry.odin", "state/layout.odin", "state/reducer.odin", "state/state_test.odin",
@@ -77,9 +74,7 @@ CONTROL_FAILURES = {
 
 class Run:
     def __init__(self) -> None:
-        RAVEN.mkdir(exist_ok=True)
-        self.dir = (RAVEN / f"dashboard-scene.{secrets.token_hex(6)}").resolve()
-        self.dir.mkdir(parents=True)
+        self.dir = raven_paths.run_dir("dashboard-scene")
         (self.dir / "logs").mkdir()
         (self.dir / "traces").mkdir()
         self.stages: list[dict] = []
@@ -89,9 +84,9 @@ class Run:
     def publish(self, verdict: str, problems: list[str]) -> None:
         body = json.dumps({"verdict": verdict, "run_dir": str(self.dir), "problems": problems,
                            "stages": [{k: s[k] for k in ("stage", "exit", "expected", "ok", "log")} for s in self.stages]}, indent=2)
-        tmp = STATUS.with_suffix(".tmp")
+        tmp = self.dir / "status.tmp"
         tmp.write_text(body + "\n", encoding="utf-8")
-        os.replace(tmp, STATUS)
+        os.replace(tmp, (self.dir.parent / STATUS_NAME))
 
     def say(self, msg: str) -> None:
         print(msg, flush=True)
@@ -138,7 +133,7 @@ class Run:
         (self.dir / "manifest.json").write_text(json.dumps({"verdict": verdict, "problems": problems, "stages": self.stages}, indent=2))
         for p in problems:
             self.say(f"  - {p}")
-        self.say(f"VERDICT {verdict}; run dir {self.dir}; aggregate log {self.dir / 'check.log'}; status {STATUS}")
+        self.say(f"VERDICT {verdict}; run dir {self.dir}; aggregate log {self.dir / 'check.log'}; status {self.dir.parent / STATUS_NAME}")
         self.publish(verdict, problems)
         self.log.close()
         return 0 if verdict == "PASS" else 1
@@ -146,26 +141,12 @@ class Run:
 
 # ---------------------------------------------------------------- tools
 
-def tlc_stage(run: Run, name: str, step: str, tinit: str) -> tuple[bool, str]:
-    """Bounded TLC through the checkout Raven CLI, which alone picks the endpoint.
-
-    Each call owns a private cwd, build root and TMPDIR under the run's managed
-    .raven directory; failures are reported as they are, never retried."""
-    base = run.dir / "tlc" / name
-    for sub in ("cwd", "build", "tmp"):
-        (base / sub).mkdir(parents=True, exist_ok=True)
-    env = {"RAVEN_BUILD_ROOT": str(base / "build"), "TMPDIR": str(base / "tmp")}
-    return run.stage(name, [str(RAVEN / "raven"), "quint", "verify", str(MODEL), "--main", MAIN, "--backend", "tlc",
-                            "--init", tinit, "--step", step, "--invariant", "safe", "--max-steps", "6"],
-                     env=env, cwd=base / "cwd")
-
-
 def lean_env() -> dict:
-    """Prepend the pinned Lean toolchain to PATH when mise knows it."""
+    """Resolve the pinned Lean executable through mise."""
     try:
         r = subprocess.run(["mise", "where", "github:leanprover/lean4"], capture_output=True, text=True, timeout=60)
         if r.returncode == 0 and r.stdout.strip():
-            return {"PATH": str(Path(r.stdout.strip()) / "bin") + os.pathsep + os.environ["PATH"]}
+            return {"RAVEN_TOOL_LEAN": str(Path(r.stdout.strip()) / "bin/lean")}
     except (OSError, subprocess.TimeoutExpired):
         pass
     return {}
@@ -217,15 +198,15 @@ def main() -> int:
     for tool in ("odin", "python3", "quint", "mise"):
         if shutil.which(tool) is None:
             problems.append(f"missing tool on PATH: {tool} (run via mise exec --)")
-    if not (RAVEN / "raven").exists():
-        problems.append("missing .raven/raven (the coordinator builds it with mise run build:port-raven)")
+    if not (raven_paths.RAVEN).exists():
+        problems.append("missing bin/raven; run mise run build:cli")
     for rel in REQUIRED_FILES:
         if not (PKG / rel).is_file():
             problems.append(f"required file missing: {PKG / rel}")
     if problems:
         return run.finish(problems)
     lenv = lean_env()
-    lean = shutil.which("lean", path=lenv.get("PATH"))
+    lean = shutil.which(lenv.get("RAVEN_TOOL_LEAN", "lean"))
     if lean is None:
         problems.append("lean not found (mise where github:leanprover/lean4)")
         return run.finish(problems)
@@ -241,8 +222,8 @@ def main() -> int:
         odin_test(run, f"test-scene-{mode}", PKG, opt)
 
     # 3. Lean proofs and the executable oracle.
-    run.stage("lean-prove", [str(RAVEN / "raven"), "lean", "prove", str(PKG / "proofs" / "Verified.lean")], env=lenv)
-    run.stage("lean-compact", [str(RAVEN / "raven"), "lean", "prove", str(PKG / "proofs" / "Compact.lean")], env=lenv)
+    run.stage("lean-prove", [str(raven_paths.RAVEN), "lean", "prove", str(PKG / "proofs" / "Verified.lean")], env=lenv)
+    run.stage("lean-compact", [str(raven_paths.RAVEN), "lean", "prove", str(PKG / "proofs" / "Compact.lean")], env=lenv)
     oracle_src = run.dir / "Oracle.lean"
     oracle_src.write_text((PKG / "proofs" / "Verified.lean").read_text() + "\n" + (PKG / "proofs" / "Main.lean.in").read_text())
     _, vectors = run.stage("lean-oracle-vectors", [lean, "--run", str(oracle_src)], env=lenv, must_match=r"count\|")
@@ -256,7 +237,7 @@ def main() -> int:
         if ok_ob:
             run.stage(f"oracle-compare-{mode}", [str(oracle_opt), str(vec)], must_match=r"(?i)oracle ok", leak_scan=True)
 
-    # 4. Quint: typecheck, directed runs, seeded random runs, witnesses, bounded TLC.
+    # 4. Quint: typecheck, directed runs, seeded random runs, witnesses.
     q = str(MODEL)
     run.stage("quint-typecheck", ["quint", "typecheck", q])
     tdir = run.dir / "traces"
@@ -287,9 +268,6 @@ def main() -> int:
                                    "--init", init, "--step", step, "--max-samples", "1" if w in guided else "2000",
                                    "--max-steps", "40", "--seed", "20261215", f"--out-itf={tdir / f'witness_{w}.itf.json'}"],
                   expect=1, must_match=rf"❌ {w}\b")
-    for step, name, tinit in TLC_FAMILIES:
-        tlc_stage(run, name, step, tinit)
-
     # 5. ITF replay against the real production transitions.
     traces = sorted(tdir.rglob("*.itf.json"))
     directed = [t for t in traces if "directed" in t.parts]
@@ -367,7 +345,7 @@ def main() -> int:
         # Corrupted proved bound: Lean must reject it.
         tree = make_ctl_tree(run, "proof-bound")
         if mutate(tree / "proofs" / "Verified.lean", "barLen h v p ≤ h := by", "barLen h v p + 1 ≤ h := by", problems, "proof-bound"):
-            ok, _ = run.stage("control-proof-bound", [str(RAVEN / "raven"), "lean", "prove", str(tree / "proofs" / "Verified.lean")], expect=None, env=lenv)
+            ok, _ = run.stage("control-proof-bound", [str(raven_paths.RAVEN), "lean", "prove", str(tree / "proofs" / "Verified.lean")], expect=None, env=lenv)
             if not ok:
                 problems.append("negative control proof-bound: corrupted theorem still proved")
         # Corrupted oracle vector: the Odin oracle must disagree.

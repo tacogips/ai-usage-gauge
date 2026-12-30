@@ -19,6 +19,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 os.chdir(ROOT)
+sys.path.insert(0, str(ROOT / "scripts"))
+import raven_paths
 
 # Skips the exhaustive model checkers (TLC, Apalache) so the rest of a stage can run
 # in environments where they are unavailable. Unset (the default) runs everything.
@@ -70,14 +72,10 @@ def load_states(path: str | Path) -> list:
 
 
 class Harness:
-    """Per-run scratch directory under .raven plus the expect_failure family."""
+    """Per-run scratch directory in Raven output plus the expect_failure family."""
 
     def __init__(self, prefix: str, dotless: bool = False) -> None:
-        Path(".raven").mkdir(exist_ok=True)
-        name = prefix + ("_" if dotless else ".")
-        made = tempfile.mkdtemp(prefix=name, dir=".raven")
-        # relative, like `mktemp -d .raven/stageN.XXXXXX` (the CLI rejects absolute module paths)
-        self.dir = os.path.relpath(made, ROOT)
+        self.dir = str(raven_paths.run_dir(prefix))
         self.log = f"{self.dir}/log"
         self._cleanups: list = []
 

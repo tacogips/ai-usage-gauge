@@ -12,7 +12,7 @@ spec.loader.exec_module(check)
 
 class MirrorTest(unittest.TestCase):
     def test_clean_mirror_and_escaping_link(self):
-        with tempfile.TemporaryDirectory(dir=Path('.raven').resolve()) as tmp:
+        with tempfile.TemporaryDirectory(dir=check.raven_paths.output_dir()) as tmp:
             root = Path(tmp) / 'source'
             for rel in ('odin/resident_app/check.py', 'odin/resident_app/policy/transition.odin', 'scripts/odin-build.py'):
                 path = root / rel

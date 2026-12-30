@@ -5,26 +5,16 @@ from unittest.mock import patch
 import check
 
 
-CLEAN = """Model checking completed. No error has been found.
-6921 states generated, 173 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 5.
-[ok] No violation found (3358ms).
-"""
-BAD = """Error: Invariant q_inv is violated by the initial state:
-st = [ last |-> "Invalid", prior |-> "Invalid", op |-> "Init",
- sample |-> "Invalid", page |-> "Dashboard", accepted |-> FALSE,
- alpha |-> 0, fault |-> FALSE, open |-> TRUE, wasOpen |-> TRUE ]
-[violation] Found an issue (4817ms).
-error: found a counterexample
-"""
+CLEAN = "holds safe: veil, 177 states\n"
+BAD = '[State 0]\nst = Rec("alpha", 0, "last", "Invalid")\nviolated safe: simulator, 1 state, seed 42\n'
 
 
 class Evidence(unittest.TestCase):
     def test_truncated_or_contradictory(self):
-        self.assertEqual(check.tlc_summary(CLEAN), (6921, 173, 5))
-        for text in ("", CLEAN + BAD, CLEAN + CLEAN, CLEAN.replace("0 states left", "2 states left"),
-                     CLEAN.replace("is 5", "is 0"), CLEAN.replace("173 distinct", "9999 distinct")):
-            self.assertIsNone(check.tlc_summary(text))
+        self.assertTrue(check.raven_verdict.holds(CLEAN, "safe"))
+        for text in ("", CLEAN + BAD, CLEAN + CLEAN, CLEAN.replace("177", "0"),
+                     CLEAN.replace("states", "pending"), CLEAN.replace("veil", "tlc")):
+            self.assertFalse(check.raven_verdict.holds(text, "safe"))
 
     def test_mutant_must_fail_for_expected_reason(self):
         for name, (_, _, test, _) in check.MUTANT_TESTS.items():
@@ -41,19 +31,29 @@ class Evidence(unittest.TestCase):
                 self.assertFalse(check.targeted_result(name, invalid, True))
 
     def test_initial_witness_only(self):
-        self.assertTrue(check.initial_violation(BAD))
-        for text in ("", BAD + CLEAN, BAD + BAD, "Failed to bind", BAD.replace("alpha |-> 0", "alpha |-> 44"),
-                     BAD.replace("Init", "Step"), BAD.replace("q_inv", "other")):
-            self.assertFalse(check.initial_violation(text))
+        for text in (BAD, "", BAD + CLEAN, BAD + BAD, "Failed to bind",
+                     BAD.replace('"alpha", 0', '"alpha", 44'),
+                     BAD.replace("State 0", "State 1"), BAD.replace("safe:", "other:"),
+                     BAD.replace("1 state", "2 states")):
+            with self.subTest(text=text):
+                self.assertEqual(check.raven_verdict.violates_initial(text, "safe", '"alpha", 0'), text == BAD)
 
     def test_baseline_failure_stops_control(self):
         for result in [(True, ""), (False, CLEAN), (True, CLEAN + BAD)]:
             with patch.object(check, "FAILURES", []) as failures, patch.object(check, "stage", return_value=result) as stage, \
                  patch.object(Path, "mkdir"), patch.object(Path, "write_text"):
-                check.verify_tlc(Path("unused"), Path("unused"))
+                check.verify_model(Path("unused"), Path("unused"))
                 self.assertEqual(stage.call_count, 1)
                 if result[0]:
-                    self.assertEqual(failures, ["quint-tlc-incomplete"])
+                    self.assertEqual(failures, ["quint-verify-incomplete"])
+
+    def test_no_verdict_cannot_kill_mutant(self):
+        with patch.object(check, "stage", side_effect=[(True, CLEAN), (False, BAD)]) as stage, \
+             patch.object(Path, "mkdir"), patch.object(Path, "write_text"):
+            check.verify_model(Path("unused"), Path("unused"))
+        self.assertEqual(stage.call_count, 2)
+        self.assertEqual(stage.call_args.args[2][2], "refute")
+        self.assertEqual(stage.call_args.kwargs.get("expect", 0), 0)
 
 
 if __name__ == "__main__":
