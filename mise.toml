@@ -1,6 +1,7 @@
 [tools]
 python = "3.13.18"
 odin = "dev-2026-12"
+# Used by the retained resident lifecycle TLC check.
 java = "temurin-21.0.13.1+2.0.LTS"
 
 [tools."github:quint-co/quint"]
@@ -79,7 +80,7 @@ run = [
 description = "Verify usage snapshots, replay and pricing decisions, including the Veil baseline and counterexample"
 depends = ["build:port-raven"]
 run = [
-  "python -B odin/usage_snapshot/test_tlc_gate.py",
+  "python -B odin/usage_snapshot/test_quint_gate.py",
   "python -B scripts/migration/verify.py usage_snapshot --strict",
 ]
 
@@ -87,7 +88,7 @@ run = [
 description = "Verify the resident coordinator, dashboard lifecycle and stale refresh rejection"
 depends = ["build:port-raven"]
 run = [
-  "python -B odin/gauge_app/test_tlc.py",
+  "python -B odin/gauge_app/test_quint_gate.py",
   "python -B scripts/migration/verify.py gauge_app --strict",
 ]
 

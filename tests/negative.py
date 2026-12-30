@@ -52,6 +52,7 @@ def run() -> None:
             sed_first(Path("specs/counter.qnt").read_text(encoding="utf-8"), "value <= 10", "value < 0"),
             encoding="utf-8",
         )
+        h.run([raven("raven-quint"), "refute", counter, "safe"])
         h.expect_failure(
             "violation|invariant",
             [raven("raven-quint"), "simulate", counter, "safe", "1", "2", "42"],

@@ -44,6 +44,7 @@ class Base(unittest.TestCase):
         raven.mkdir()
         patches = [
             mock.patch.dict(os.environ, {"ODIN_BUILD_ROOT": str(self.link), "DENO_DIR": "/inherited/deno",
+                                         "QUINT_HOME": str(tmp / "ambient-quint"),
                                          "XDG_CACHE_HOME": "/inherited/cache", "TMPDIR": str(tmp / "ambient"),
                                          "JAVA_TOOL_OPTIONS": "-Duser.home=/inherited"}),
             mock.patch.object(check.raven_paths, "run_dir", side_effect=lambda prefix: Path(
@@ -81,7 +82,7 @@ class Staging(Base):
         run = check.Run()
         seen = []
         code = ("import json,os;from pathlib import Path;h=Path(os.environ['HOME']);"
-                "print(json.dumps({k:os.environ[k] for k in ('HOME','TMPDIR','TMP','TEMP','DENO_DIR','XDG_CACHE_HOME','JAVA_TOOL_OPTIONS')}"
+                "print(json.dumps({k:os.environ[k] for k in ('HOME','QUINT_HOME','TMPDIR','TMP','TEMP','DENO_DIR','XDG_CACHE_HOME','JAVA_TOOL_OPTIONS')}"
                 "|{'cwd':os.getcwd(),'marker':(h/'marker').exists()}));(h/'marker').write_text('1')")
         for _ in range(2):
             with check.quint_scratch(run, source=self.source) as (env, work):
@@ -92,6 +93,7 @@ class Staging(Base):
                 info = json.loads(out.strip().splitlines()[-1])
                 self.assertFalse(info["marker"])
                 home = Path(info["HOME"])
+                self.assertEqual(Path(info["QUINT_HOME"]), home / ".quint")
                 self.assertTrue(str(home).startswith(str(self.link) + os.sep))
                 self.assertEqual(home.resolve().parent.parent, self.build.resolve())
                 self.assertTrue(home.parent.name.startswith("run."))
@@ -242,7 +244,12 @@ class RealQuint(Base):
                                                    "--match", ".*Test$", f"--out-itf={traces}/{{test}}.itf.json"],
                                 cwd=work / "dir", env=env, match=r"[1-9]\d* passing")
             self.assertTrue(ok, out)
-            self.assertFalse(Path(os.path.expanduser("~")).resolve() in home.resolve().parents)
+            real_home = Path.home().resolve()
+            private_quint = (home / ".quint").resolve()
+            self.assertNotEqual(home.resolve(), real_home)
+            self.assertEqual(Path(env["QUINT_HOME"]).resolve(), private_quint)
+            for original in (real_home / ".quint", REAL_SOURCE):
+                self.assertFalse(private_quint.is_relative_to(original.resolve()))
         self.assertEqual(self.owned(), [])
         itfs = sorted(traces.glob("*.itf.json"))
         self.assertTrue(itfs)

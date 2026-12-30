@@ -22,7 +22,7 @@ os.chdir(ROOT)
 sys.path.insert(0, str(ROOT / "scripts"))
 import raven_paths
 
-# Skips the exhaustive model checkers (TLC, Apalache) so the rest of a stage can run
+# Skips the exhaustive model check so the rest of a stage can run
 # in environments where they are unavailable. Unset (the default) runs everything.
 SKIP_MODEL_CHECK = os.environ.get("RAVEN_PY_SKIP_MODEL_CHECK") == "1"
 

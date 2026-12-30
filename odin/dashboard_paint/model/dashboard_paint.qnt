@@ -312,6 +312,8 @@ module dashboard_paint {
 module dashboard_paint_bounded {
   import dashboard_paint.*
   var turns: int
+  // Refuting this witness confirms that the bounded walk reaches its full depth.
+  val before_turn_limit = turns < 6
   action bounded_init = all { init, turns' = 0 }
   action bounded_step = any {
     all { turns < 6, tlc_step, turns' = turns + 1 },

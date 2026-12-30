@@ -51,9 +51,9 @@ Mutants. For each new package re-extract a mutated copy of the Odin source and
 confirm that Veil names the violated invariant and that `raven quint refute` finds it, that the native replay of the
 clean traces diverges (shrink with `raven-quint shrink TRACE NEW --runner BIN`),
 and that the unchanged proof file fails on a named theorem. When a mutant survives, inspect its reachability and strengthen the
-property or inputs if necessary. Run `mise run test` for the starter and use `vendor/raven/examples/gate_controller`
-and `vendor/raven/examples/fixed_arrays` as core and advanced extraction examples.
-For additional case studies, see tab_focus and bounded_layout in Raven.
+property or inputs if necessary. Use `examples/gate_controller` and
+`examples/fixed_arrays` as core and advanced extraction examples. Follow the
+verification stages in AGENTS.md.
 
 State the trust boundary with the result: translators, compiler, Lean, Quint,
 Veil and the C boundary are trusted; model checking covers the harness bounds;

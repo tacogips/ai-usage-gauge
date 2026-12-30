@@ -59,7 +59,7 @@ LEAK_RE = re.compile(r"leak|bad free|double free|use after free|out of bounds|ba
 MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
 QUINT_RUNTIMES = ("rust-evaluator-v0.8.0",)
 # Installed Quint runtimes, captured at import time before any HOME override.
-QUINT_SOURCE = Path(os.path.expanduser("~")) / ".quint"
+QUINT_SOURCE = Path(os.environ.get("QUINT_HOME") or Path.home() / ".quint")
 
 # Bare -vet also vets upstream quint-odin and dependency test files, which fail under the
 # pinned compiler and are not editable here. Vet only the packages this directory owns.
@@ -676,6 +676,7 @@ def quint_scratch(run: "Run", *, runtimes: bool = True, source: Path | None = No
         h, t = str(lown / "home"), str(lown / "tmp")
         env = {
             "HOME": h, "TMPDIR": t, "TMP": t, "TEMP": t, "DENO_DIR": str(lown / "deno"),
+            "QUINT_HOME": str(lown / "home" / ".quint"),
             "XDG_CACHE_HOME": str(lown / "cache"), "XDG_CONFIG_HOME": str(lown / "config"),
             "XDG_DATA_HOME": str(lown / "data"), "XDG_STATE_HOME": str(lown / "state"),
             "npm_config_cache": str(lown / "cache" / "npm"),

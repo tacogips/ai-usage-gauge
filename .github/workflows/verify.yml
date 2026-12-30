@@ -5,6 +5,9 @@ permissions:
 jobs:
   verify:
     runs-on: macos-latest
+    env:
+      RAVEN_VEIL_HOME: ${{ runner.temp }}/raven-veil
+      QUINT_HOME: ${{ runner.temp }}/raven-quint
     steps:
       - uses: actions/checkout@v4
         with:

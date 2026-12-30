@@ -3,6 +3,10 @@ name: raven-quint
 description: Specify transitions in Quint and reproduce ITF divergences in Odin.
 ---
 
+Write, simulate and model check a new or changed model at the design stage, before
+the Odin code. When that part of the code is finished, run its model and replay
+again. The models of the other parts wait for the final `mise run test`.
+
 Write the invariant independently of the implementation. Record the operation and
 all inputs in the post-state, using op = "init" initially. Check with
 `raven quint check MODEL` and `raven verify MODEL`. Add typed dispatch callbacks
@@ -11,6 +15,12 @@ Never populate actual outputs from expected fields. Run `raven verify REPLAY_DIR
 retain the failing ITF path and seed. Use `raven quint shrink INPUT NEW_FILE` for
 deterministic step failures. Replay the shortened file before and after fixing
 the implementation and keep it as a regression case.
+
+A successful `raven-quint test` reclaims its own traces after replay. For
+a downstream check that reads them, scope `RAVEN_QUINT_KEEP_ALL=1` to that
+invocation. Use its printed directory and seed. Failed tests and
+`raven-quint simulate` keep their evidence. A parallel test may be writing
+to a neighboring directory.
 
 For typed models, start from examples/kv_lease/raven.model.json. Map every input
 and observable to its Quint declaration. Run `mise exec -- raven quint codegen

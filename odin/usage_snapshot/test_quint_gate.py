@@ -1,4 +1,4 @@
-"""Run from the repository root via mise exec -- python -B odin/usage_snapshot/test_tlc_gate.py."""
+"""Run via mise exec -- python -B odin/usage_snapshot/test_quint_gate.py."""
 import contextlib
 import io
 import tempfile

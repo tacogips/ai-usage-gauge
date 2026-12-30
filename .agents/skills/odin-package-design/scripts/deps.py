@@ -42,7 +42,6 @@ def main():
     attributes = ["-custom-attribute:" + ",".join(args.attribute)] if args.attribute else []
     sources = (root / "vendor/raven/cli/main.odin", root / "cli/main.odin")
     metadata = root / ".gitmodules"
-    declared = False
     if metadata.is_file():
         try:
             result = subprocess.run(
@@ -67,20 +66,21 @@ def main():
                     if not path or not (root / path / "cli/main.odin").is_file():
                         print(f"Raven submodule is not initialized; initialize {path or section} before continuing", file=sys.stderr)
                         return 1
-                    declared = True
+                    uses_raven = True
         except (OSError, subprocess.CalledProcessError, ValueError) as error:
             print(f"Cannot read submodule declarations: {error}", file=sys.stderr)
             return 1
-    command = next((str(p) for p in (root / "bin/raven", root / ".raven/raven")
-                    if p.is_file() and os.access(p, os.X_OK)), None) or shutil.which("raven")
-    if command is None and (declared or any(p.is_file() for p in sources)):
-        print("Raven command not found; build or install raven before continuing", file=sys.stderr)
-        return 1
-    if command:
-        command = os.path.abspath(command)
+    raven = root / "bin/raven"
+    if uses_raven or raven.is_file():
+        if not raven.is_file() or not os.access(raven, os.X_OK):
+            print("Build the checkout Raven CLI before checking package dependencies", file=sys.stderr)
+            return 1
 
-        def query(*verb):
-            result = subprocess.run([command, *verb, "--project", str(root)], stdout=subprocess.PIPE)
+        def command(*args):
+            return [raven, *args, "--project", root]
+
+        def query(*args):
+            result = subprocess.run(command(*args), stdout=subprocess.PIPE)
             if result.returncode:
                 raise RuntimeError("Raven path lookup failed")
             value = os.fsdecode(result.stdout.removesuffix(b"\n"))

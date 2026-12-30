@@ -62,6 +62,7 @@ Run from the project root. Review the configuration before trusting it.
 mise trust
 mise install
 mise run build:cli
+mise exec -- bin/raven veil install --check
 mise run test
 ```
 

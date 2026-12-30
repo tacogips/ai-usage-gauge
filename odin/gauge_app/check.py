@@ -428,6 +428,8 @@ def main() -> int:
     # Separate checks for the offline-query release predicate and lifecycle.
     ok &= run_stage(logs, "lean-prove-query", [raven, "lean", "prove", str(PKG / "proofs" / "QueryRelease.lean")])[0]
     ok &= run_stage(logs, "quint-check-query", [raven, "quint", "check", str(PKG / "query.qnt")])[0]
+    ok &= run_stage(logs, "quint-verify-query",
+                    [raven, "quint", "verify", str(PKG / "query.qnt"), "--invariant", "safe"])[0]
     runs_ok, runs_text = run_stage(logs, "quint-directed-query",
                                    [quint, "test", str(PKG / "query.qnt"), "--backend", "rust",
                                     "--match", "Run$", "--seed=12345"])

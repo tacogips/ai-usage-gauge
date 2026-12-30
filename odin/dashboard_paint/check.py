@@ -290,6 +290,7 @@ def make_tree(run: Run, name: str) -> Path:
     (base / "odin" / "sys_metrics").symlink_to(ROOT / "odin" / "sys_metrics")
     (base / "odin" / "dashboard_surface").symlink_to(ROOT / "odin" / "dashboard_surface")
     (base / "vendor").symlink_to(ROOT / "vendor")
+    (base / "bin").symlink_to(ROOT / "bin")  # deps.py runs the checkout Raven CLI
     return base
 
 

@@ -105,7 +105,7 @@ class VerifierPaths(unittest.TestCase):
             src = (ROOT / "odin" / path / "check.py").read_text()
             self.assertNotRegex(src, r'\[\s*"quint"\s*,\s*"verify"', path)
         tm = (ROOT / "odin/tray_model/check.py").read_text()
-        self.assertNotRegex(tm, r'quint\("quint-tlc"')
+        self.assertNotRegex(tm, r'quint\("quint-verify"')
 
 
 MODEL = """module {name} {{
@@ -116,102 +116,64 @@ MODEL = """module {name} {{
 }}
 """
 
-RECORDER = """\
-import os, subprocess, sys, time
-rec = os.environ["PQ_REC"]
-me = os.environ["PQ_ME"]
-arg = sys.argv[1:]
-endpoint = arg[arg.index("--server-endpoint") + 1] if "--server-endpoint" in arg else ""
-start = time.time()
-open(os.path.join(rec, me + ".start"), "w").write("%r\\n%s\\n" % (start, endpoint))
-deadline = start + 60
-while time.time() < deadline:
-    if len([f for f in os.listdir(rec) if f.endswith(".start")]) >= 2:
-        break
-    time.sleep(0.05)
-else:
-    sys.stderr.write("recorder: peer never started\\n")
-    sys.exit(97)
-rc = subprocess.run([os.environ["PQ_REAL"], *arg]).returncode
-open(os.path.join(rec, me + ".end"), "w").write("%r\\n%d\\n" % (time.time(), rc))
-sys.exit(rc)
-"""
-
-
 class ConcurrentRaven(unittest.TestCase):
-    def test_two_bounded_tlc_runs_get_distinct_endpoints(self):
+    def test_two_veil_checks_own_distinct_output_roots(self):
         self.assertTrue(RAVEN_CLI.is_file() and os.access(RAVEN_CLI, os.X_OK),
                         "build the checkout Raven first: mise run --jobs 1 build:port-raven")
-        real = subprocess.run(["mise", "which", "quint"], capture_output=True, text=True, timeout=60, cwd=ROOT)
-        self.assertEqual(real.returncode, 0, real.stderr)
-        real_quint = real.stdout.strip()
-        self.assertTrue(real_quint)
         proof = SCRATCH / "concurrent"
-        rec = proof / "records"
-        rec.mkdir(parents=True)
-        recorder = proof / "recorder.py"
-        recorder.write_text(RECORDER)
-        wrapper = proof / "quint-recorder"
-        wrapper.write_text('#!/bin/sh\nexec "%s" -B "%s" "$@"\n' % (sys.executable, recorder))
-        wrapper.chmod(0o755)
         children = []
+        reader, writer = os.pipe()
         try:
-            for i, top in enumerate((2, 3)):
-                name = f"tiny{i}"
+            for top in (2, 3):
+                name = f"tiny{top}"
                 work = proof / name
                 for sub in ("cwd", "build", "tmp"):
                     (work / sub).mkdir(parents=True)
-                (work / "spec.qnt").write_text(MODEL.format(name=name, top=top))
-                env = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_TOOL_")}
-                env.update({"RAVEN_TOOL_QUINT": str(wrapper), "PQ_REC": str(rec), "PQ_ME": name,
-                            "PQ_REAL": real_quint, "RAVEN_BUILD_ROOT": str(work / "build"),
-                            "TMPDIR": str(work / "tmp")})
+                model = work / f"{name}.qnt"
+                model.write_text(MODEL.format(name=name, top=top))
+                env = {**os.environ, "RAVEN_BUILD_ROOT": str(work / "build"),
+                       "TMPDIR": str(work / "tmp")}
                 log = work / "out.log"
-                fh = open(log, "wb")
-                proc = subprocess.Popen(
-                    [str(RAVEN_CLI), "quint", "verify", str(work / "spec.qnt"), "--main", name, "--init", "init",
-                     "--step", "step", "--invariant", "safe", "--max-steps", "4", "--backend", "tlc"],
-                    cwd=work / "cwd", env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
-                children.append((name, proc, log, fh))
-            results = {}
-            deadline = time.time() + 280
-            for name, proc, log, fh in children:
-                try:
-                    results[name] = proc.wait(timeout=max(1, deadline - time.time()))
-                except subprocess.TimeoutExpired:
-                    results[name] = None
+                command = [str(RAVEN_CLI), "quint", "verify", str(model), *tail("init", "step", name)]
+                # Hold both peers until the parent has launched them.
+                barrier = """import os
+import sys
+
+fd = int(sys.argv[1])
+os.read(fd, 1)
+os.close(fd)
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+                with log.open("wb") as stream:
+                    proc = subprocess.Popen([sys.executable, "-B", "-c", barrier, str(reader), *command],
+                                            cwd=work / "cwd", env=env, stdout=stream,
+                                            stderr=subprocess.STDOUT, pass_fds=(reader,), process_group=0)
+                children.append((proc, log, work, top + 1))
+            os.close(writer)
+            writer = None
+            deadline = time.monotonic() + 280
+            for proc, log, _, _ in children:
+                status = proc.wait(timeout=max(1, deadline - time.monotonic()))
+                print(f"proof child exit {status} log {rel(log)}", flush=True)
+                self.assertEqual(status, 0, log.read_text(errors="replace"))
         finally:
-            for name, proc, log, fh in children:
+            if writer is not None:
+                os.close(writer)
+            os.close(reader)
+            for proc, _, _, _ in children:
                 if proc.poll() is None:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
-                    except OSError:
-                        proc.kill()
+                    except ProcessLookupError:
+                        pass
                     proc.wait()
-                fh.close()
-        for name, proc, log, fh in children:
-            print("proof child %s exit %s log %s" % (name, results[name], rel(log)), flush=True)
-        ports = set()
-        spans = []
-        for name, proc, log, fh in children:
-            text = log.read_text(errors="replace")
-            self.assertEqual(results[name], 0, text[-2000:])
-            self.assertRegex(text, r"\[ok\] No violation found|No violation found", name)
-            self.assertRegex(text, r"distinct states found")
-            start_f, end_f = rec / (name + ".start"), rec / (name + ".end")
-            self.assertTrue(start_f.is_file() and end_f.is_file(), "missing recorder observations")
-            start_lines = start_f.read_text().splitlines()
-            end_lines = end_f.read_text().splitlines()
-            self.assertEqual(end_lines[1], "0")
-            m = re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\]):(\d+)", start_lines[1])
-            self.assertIsNotNone(m, "no loopback endpoint observed: %r" % start_lines[1:])
-            port = int(m.group(2))
-            self.assertNotEqual(port, 8822)
-            ports.add(port)
-            spans.append((float(start_lines[0]), float(end_lines[0])))
-        self.assertEqual(len(ports), 2, "children must use distinct ports")
-        (a0, a1), (b0, b1) = spans
-        self.assertTrue(a0 < b1 and b0 < a1, "runs did not overlap: %r" % spans)
+        outputs = set()
+        for _, log, work, states in children:
+            self.assertRegex(log.read_text(errors="replace"), rf"(?m)^holds safe: veil, {states} states$")
+            directory = (work / "cwd/.raven").resolve(strict=True)
+            self.assertTrue(directory.is_relative_to(work / "build"))
+            outputs.add(directory)
+        self.assertEqual(len(outputs), 2)
 
 
 if __name__ == "__main__":
