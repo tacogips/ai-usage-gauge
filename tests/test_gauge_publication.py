@@ -64,7 +64,7 @@ class Publication(unittest.TestCase):
         (self.repo / "scripts").mkdir()
         for source in (ROOT / "scripts").glob("gauge*.py"):
             shutil.copy(source, self.repo / "scripts")
-        for folder in ("odin", "vendor"):
+        for folder in ("odin", "vendor", "bin"):
             (self.repo / folder).symlink_to(ROOT / folder)
         shutil.copytree(ROOT / "Resources", self.repo / "Resources")
         self.enterContext(patch.object(build, "PROJECT", self.repo))

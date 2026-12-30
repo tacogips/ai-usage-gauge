@@ -60,16 +60,10 @@ def step(name, cmd, timeout=None, env=None, cwd=None):
         sys.exit(f"verify:login failed in {name}; see {log.relative_to(ROOT)}")
 
 
-def check_tlc_exhaustive(log):
-    """TLC must have explored the whole finite graph: no error, empty queue, explicit stats."""
-    text = log.read_text()
-    stats = re.search(r"([\d,]+) states generated, ([\d,]+) distinct states found, (\d+) states left on queue", text)
-    if not stats or "No error has been found" not in text:
-        sys.exit("verify:login failed in quint-tlc: no completion statistics; see " + str(log.relative_to(ROOT)))
-    generated, distinct, left = (int(g.replace(",", "")) for g in stats.groups())
-    print(f"quint-tlc: {generated} generated, {distinct} distinct, {left} left on queue", flush=True)
-    if left != 0 or distinct == 0:
-        sys.exit("verify:login failed in quint-tlc: reachable graph not exhausted")
+def check_veil_exhaustive(log):
+    verdicts = re.findall(r"^holds safe: veil, [1-9]\d* states$", log.read_text(encoding="utf-8"), re.M)
+    if len(verdicts) != 1:
+        sys.exit("verify:login failed in quint-veil: missing exhaustive verdict, see " + str(log.relative_to(ROOT)))
 
 
 def trace_model(run, trace):
@@ -96,15 +90,8 @@ def main():
     step("quint-test", ["quint", "test", "tests/login/login.qnt", "--backend", "rust", "--match", "Test$"])
     step("quint-run", ["quint", "run", "tests/login/login.qnt", "--backend", "rust", "--invariant", "safe",
                        "--max-samples", "200", "--max-steps", "30", "--seed", "12345"])
-    # TLC runs through this checkout's Raven CLI, which alone picks a free endpoint,
-    # so concurrent checkers never collide on a fixed port. Scratch is private to this run.
-    tlc = run / "tlc"
-    for sub in ("cwd", "build", "tmp"):
-        (tlc / sub).mkdir(parents=True, exist_ok=True)
-    step("quint-tlc", [str(ROOT / RAVEN), "quint", "verify", str(ROOT / "tests/login/login.qnt"), "--backend", "tlc",
-                       "--invariant", "safe", "--max-steps", "20"], timeout=300, cwd=tlc / "cwd",
-         env={**os.environ, "RAVEN_BUILD_ROOT": str(tlc / "build"), "TMPDIR": str(tlc / "tmp")})
-    check_tlc_exhaustive(LOGS / "quint-tlc.log")
+    step("quint-veil", [RAVEN, "quint", "verify", "tests/login/login.qnt", "--invariant", "safe"], timeout=300)
+    check_veil_exhaustive(LOGS / "quint-veil.log")
     trace = run / "login-trace.txt"
     for mode in check_modes.modes():
         step(f"odin-test-{mode}", ["odin", "test", "odin/gauge_app/app", f"-o:{mode}", *ODIN,

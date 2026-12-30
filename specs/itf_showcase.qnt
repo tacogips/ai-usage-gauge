@@ -48,3 +48,9 @@ module itf_showcase {
 
   val bounded = step >= 0 and step <= 10
 }
+
+module showcase_bounded {
+  import itf_showcase.*
+  // Use the same five-step horizon as the ITF replay fixture.
+  action bounded_step = all { step < 5, step_ }
+}

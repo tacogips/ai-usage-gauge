@@ -42,7 +42,11 @@ MODEL = PKG / "model" / "dashboard_scene.qnt"
 MAIN = "dashboard_scene"
 # (step, stage name, init). Navigation and scrolling start from admitted Ready
 # states; starting them in Loading made every key and wheel event "Disabled".
-TLC_FAMILIES = [("t_nav", "tlc-nav", "t_init_ready"), ("t_filter", "tlc-filter", "t_init"), ("t_scroll", "tlc-scroll", "t_init_ready")]
+VERIFY_FAMILIES = [
+    ("t_nav", "quint-verify-nav", "t_init_ready"),
+    ("t_filter", "quint-verify-filter", "t_init"),
+    ("t_scroll", "quint-verify-scroll", "t_init_ready"),
+]
 OPS = {"resize", "active", "status", "source", "pointer", "wheel", "key"}
 REQUIRED_FILES = [
     "state/geometry.odin", "state/layout.odin", "state/reducer.odin", "state/state_test.odin",
@@ -146,18 +150,15 @@ class Run:
 
 # ---------------------------------------------------------------- tools
 
-def tlc_stage(run: Run, name: str, step: str, tinit: str) -> tuple[bool, str]:
-    """Bounded TLC through the checkout Raven CLI, which alone picks the endpoint.
-
-    Each call owns a private cwd, build root and TMPDIR under the run's managed
-    .raven directory; failures are reported as they are, never retried."""
-    base = run.dir / "tlc" / name
+def verify_stage(run: Run, name: str, step: str, tinit: str) -> tuple[bool, str]:
+    """Check one bounded action family with private scratch."""
+    base = run.dir / "quint-verify" / name
     for sub in ("cwd", "build", "tmp"):
         (base / sub).mkdir(parents=True, exist_ok=True)
     env = {"RAVEN_BUILD_ROOT": str(base / "build"), "TMPDIR": str(base / "tmp")}
-    return run.stage(name, [str(RAVEN / "raven"), "quint", "verify", str(MODEL), "--main", MAIN, "--backend", "tlc",
-                            "--init", tinit, "--step", step, "--invariant", "safe", "--max-steps", "6"],
-                     env=env, cwd=base / "cwd")
+    return run.stage(name, [str(RAVEN / "raven"), "quint", "verify", str(MODEL), "--main", MAIN,
+                            "--init", tinit, "--step", step, "--invariant", "safe"],
+                     env=env, cwd=base / "cwd", must_match=r"(?m)^holds safe: veil, [1-9]\d* states?$")
 
 
 def lean_env() -> dict:
@@ -256,7 +257,7 @@ def main() -> int:
         if ok_ob:
             run.stage(f"oracle-compare-{mode}", [str(oracle_opt), str(vec)], must_match=r"(?i)oracle ok", leak_scan=True)
 
-    # 4. Quint: typecheck, directed runs, seeded random runs, witnesses, bounded TLC.
+    # 4. Quint: typecheck, directed runs, seeded random runs, witnesses, bounded Veil.
     q = str(MODEL)
     run.stage("quint-typecheck", ["quint", "typecheck", q])
     tdir = run.dir / "traces"
@@ -287,8 +288,8 @@ def main() -> int:
                                    "--init", init, "--step", step, "--max-samples", "1" if w in guided else "2000",
                                    "--max-steps", "40", "--seed", "20261215", f"--out-itf={tdir / f'witness_{w}.itf.json'}"],
                   expect=1, must_match=rf"❌ {w}\b")
-    for step, name, tinit in TLC_FAMILIES:
-        tlc_stage(run, name, step, tinit)
+    for step, name, tinit in VERIFY_FAMILIES:
+        verify_stage(run, name, step, tinit)
 
     # 5. ITF replay against the real production transitions.
     traces = sorted(tdir.rglob("*.itf.json"))

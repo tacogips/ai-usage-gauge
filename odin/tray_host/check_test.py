@@ -3,7 +3,7 @@
 
     python3 -B odin/tray_host/check_test.py -v
 
-Children are real subprocesses. Raven's own path policy (vendor/raven/cli/build_paths.py)
+Children are real subprocesses. Raven's native build-path policy
 runs against a synthetic checkout and home, so no user output is touched.
 """
 
@@ -20,7 +20,7 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE))
 import check  # noqa: E402
 
-BUILD_PATHS = os.path.join(check.ROOT, "vendor/raven/cli", "build_paths.py")
+RAVEN = os.path.join(check.ROOT, ".raven", "raven")
 KEYS = ["RAVEN_BUILD_ROOT", "TMPDIR", "ODIN_BUILD_ROOT", "TRAY_HOST_PROBE"]
 PRINT_ENV = "import json, os; print(json.dumps({k: os.environ.get(k) for k in %r}))" % KEYS
 
@@ -59,7 +59,7 @@ class RunEnvironmentTest(unittest.TestCase):
         return json.loads(self.child(name, [sys.executable, "-B", "-c", PRINT_ENV], **kwargs))
 
     def effective_root(self, name, **kwargs):
-        argv = [sys.executable, "-B", BUILD_PATHS, "--project", str(self.project), "--print-path"]
+        argv = [RAVEN, "builds", "path", "--project", str(self.project)]
         return self.child(name, argv, **kwargs).strip()
 
     def output_under(self, root):
@@ -84,7 +84,7 @@ class RunEnvironmentTest(unittest.TestCase):
         # the user's configuration names another destination.
         self.configure_other_default()
         os.environ["RAVEN_BUILD_ROOT"] = str(self.root)
-        prepare = [sys.executable, "-B", BUILD_PATHS, "--project", str(self.project)]
+        prepare = [RAVEN, "builds", "prepare", "--project", str(self.project)]
         self.child("prepare", prepare)
         self.child("prepare-again", prepare)
         self.assertEqual(os.path.realpath(self.project / ".raven"), self.output_under(self.root))
@@ -102,7 +102,7 @@ class RunEnvironmentTest(unittest.TestCase):
         self.assertEqual(self.effective_root("root", env_extra=extra), self.output_under(private))
         self.assertEqual(os.environ["RAVEN_BUILD_ROOT"], str(self.root))
 
-    def test_tlc_keeps_its_private_root(self):
+    def test_veil_keeps_its_private_root(self):
         os.environ["RAVEN_BUILD_ROOT"] = str(self.root)
         real_run = check.run
         seen = {}
@@ -110,12 +110,12 @@ class RunEnvironmentTest(unittest.TestCase):
         def probe(name, argv, **kwargs):
             rec, text = real_run(name, [sys.executable, "-B", "-c", PRINT_ENV], **kwargs)
             seen.update(json.loads(text))
-            return rec, "No violation"
+            return rec, "holds safe: veil, 1208 states"
 
         with mock.patch.object(check, "run", probe):
-            check.tlc("model.qnt")
-        self.assertEqual(seen["RAVEN_BUILD_ROOT"], str(self.run_dir / "tlc" / "build"))
-        self.assertEqual(seen["TMPDIR"], str(self.run_dir / "tlc" / "tmp"))
+            check.verify_model("model.qnt")
+        self.assertEqual(seen["RAVEN_BUILD_ROOT"], str(self.run_dir / "quint-verify" / "build"))
+        self.assertEqual(seen["TMPDIR"], str(self.run_dir / "quint-verify" / "tmp"))
         self.assertEqual(check.failures, [])
 
     def test_default_root_stays_unset(self):

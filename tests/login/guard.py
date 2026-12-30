@@ -63,17 +63,17 @@ startup = "".join(main[a:b] for a, b in (span(main, "run_app"), span(main, "run_
 if "login_observe_adapter" not in startup:
     bad.append("startup no longer seeds from the read-only observer")
 
-# TLC stages must go through this checkout's Raven (no shared fixed port) and stay bounded.
+# Exhaustive gates must use the pinned Raven CLI and the named safety invariant.
 ROOT = APP.parents[2]
 vtxt = (ROOT / "tests/login/verify.py").read_text()
-if '"quint", "verify"' not in vtxt or "--max-steps" not in vtxt or "timeout" not in vtxt:
-    bad.append("login TLC stage lost Raven routing, --max-steps bound, or timeout")
 if re.search(r'\[\s*"quint"\s*,\s*"verify"', vtxt):
     bad.append("login verify.py runs bare quint verify")
-for line in (ROOT / "mise.toml").read_text().splitlines():
-    if "onboarding.qnt" in line and "verify" in line:
-        if ".raven/raven" not in line or "--max-steps" not in line:
-            bad.append("verify:onboarding TLC not routed through Raven with --max-steps")
+if 'step("quint-veil", [RAVEN, "quint", "verify", "tests/login/login.qnt", "--invariant", "safe"], timeout=300)' not in vtxt:
+    bad.append("login Veil stage lost Raven routing, the safe invariant, or its timeout")
+checks = [line for line in (ROOT / "mise.toml").read_text().splitlines()
+          if "onboarding.qnt" in line and "quint verify" in line]
+if checks != ['.raven/raven quint verify "$p/onboarding.qnt" --invariant safe']:
+    bad.append("verify:onboarding lost the exhaustive Raven check")
 
 if bad:
     sys.exit("login guard failed:\n" + "\n".join(bad))

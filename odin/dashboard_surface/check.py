@@ -7,8 +7,8 @@ Run from the repository root. Foreground only; complete logs under an
 exclusive .raven/dashboard-surface-check*/ directory. Gates:
   1. Odin tests (unoptimized; speed too in the release check; bad-memory failure on).
   2. Lean proof audit for proofs/Verified.lean.
-  3. Quint check + directed *_run tests (rust backend) + bounded TLC
-     (quint verify --backend tlc --invariant safe; states/depth reported).
+  3. Quint check + directed *_run tests (rust backend) + exhaustive Veil verification.
+     A Rust refutation validates the initial-state invariant mutant.
   4. Replay driver: directed checks, ITF trace replay over simulated
      traces, tampered-trace negative controls (unknown op, missing
      field, wrong alpha, step-after-close all rejected), and the
@@ -199,59 +199,62 @@ def targeted_result(name, text, killed):
             any("[ERROR]" in line and line.endswith(message) for line in text.splitlines()))
 
 
-def tlc_summary(text):
-    states = re.findall(r"^(\d+) states generated, (\d+) distinct states found, "
-                        r"(\d+) states left on queue\.$", text, re.M)
-    depth = re.findall(r"^The depth of the complete state graph search is (\d+)\.$", text, re.M)
-    if (len(states) != 1 or len(depth) != 1
-            or text.count("Model checking completed. No error has been found.") != 1
-            or text.count("[ok] No violation found") != 1
-            or re.search(r"^(?:Error:|error:|\[violation\])", text, re.M)):
+def verified_states(text):
+    lines = text.strip().splitlines()
+    verdicts = [line for line in lines if line.startswith(("holds ", "violated "))]
+    if (len(verdicts) != 1 or verdicts[0] != lines[-1]
+            or re.search(r"^(?:Error:|error:|raven: no verdict:|\[State )", text, re.M)):
         return None
-    generated, distinct, pending = map(int, states[0])
-    height = int(depth[0])
-    if pending or not 1 < height <= distinct <= generated:
-        return None
-    return generated, distinct, height
+    match = re.fullmatch(r"holds safe: veil, ([1-9]\d*) states?", verdicts[0])
+    return int(match[1]) if match and int(match[1]) > 1 else None
 
 
 def initial_violation(text):
-    witness = ("Error: Invariant q_inv is violated by the initial state:"
-               ' st = [ last |-> "Invalid", prior |-> "Invalid", op |-> "Init",'
-               ' sample |-> "Invalid", page |-> "Dashboard", accepted |-> FALSE,'
-               ' alpha |-> 0, fault |-> FALSE, open |-> TRUE, wasOpen |-> TRUE ]')
-    return (" ".join(text.split()).count(witness) == 1
-            and text.count("[violation] Found an issue") == 1
-            and re.findall(r"^(?:Error|error):.*$", text, re.M) == [
-                "Error: Invariant q_inv is violated by the initial state:",
-                "error: found a counterexample"]
-            and "[ok]" not in text and "Model checking completed" not in text)
+    evidence = [line for line in text.strip().splitlines() if not line.startswith("raven: engine ")]
+    if len(evidence) != 3 or evidence[0] != "[State 0]" or not re.fullmatch(
+            r"violated safe: (?:simulator, 1 state, seed \d+|veil, 1 state)", evidence[2]):
+        return False
+    state = re.fullmatch(r"st = Rec\((.*)\)", evidence[1])
+    if not state:
+        return False
+    try:
+        fields = json.loads("[" + state[1] + "]")
+    except json.JSONDecodeError:
+        return False
+    expected = {"last": "Invalid", "prior": "Invalid", "op": "Init", "sample": "Invalid",
+                "page": "Dashboard", "accepted": False, "alpha": 0, "fault": False,
+                "open": True, "wasOpen": True}
+    keys = fields[::2]
+    return (len(fields) == 2 * len(expected) and all(isinstance(key, str) for key in keys)
+            and len(set(keys)) == len(expected)
+            and all(key in expected and type(value) is type(expected[key]) and value == expected[key]
+                    for key, value in zip(keys, fields[1::2])))
 
 
-def verify_tlc(run_dir, logs):
-    original = (PKG / "model.qnt").read_text()
+def verify_model(run_dir, logs):
+    model = PKG / "model.qnt"
+    original = model.read_text()
     needle = "val safe = inSamples"
     if original.count(needle) != 1:
-        FAILURES.append("quint-tlc-target")
+        FAILURES.append("quint-verify-target")
         return
-    altered = original.replace(needle, "val safe = st.alpha != 0 and inSamples", 1)
-    for label, source, code in (("clean", original, 0), ("initial", altered, 1)):
-        work = run_dir / label
-        work.mkdir()
-        (work / "model.qnt").write_text(source)
-        ok, text = stage(logs, "quint-tlc-" + label,
-                         [str(ROOT / ".raven/raven"), "quint", "verify", "model.qnt",
-                          "--backend", "tlc", "--invariant", "safe"], expect=code, cwd=work)
-        if not ok:
-            return  # stage records failed exits
-        if label == "clean":
-            counts = tlc_summary(text)
-            if not counts:
-                FAILURES.append("quint-tlc-incomplete")
-                return
-            print("PASS quint-tlc-report generated=%d distinct=%d depth=%d" % counts, flush=True)
-        elif not initial_violation(text):
-            FAILURES.append("quint-tlc-wrong-counterexample")
+    raven = [str(ROOT / ".raven/raven"), "quint"]
+    ok, text = stage(logs, "quint-verify-clean", [*raven, "verify", str(model), "--invariant", "safe"])
+    if not ok:
+        return
+    count = verified_states(text)
+    if count is None:
+        FAILURES.append("quint-verify-incomplete")
+        return
+    print(f"PASS quint-verify-report distinct={count}", flush=True)
+
+    work = run_dir / "initial"
+    work.mkdir()
+    mutant = work / "model.qnt"
+    mutant.write_text(original.replace(needle, "val safe = st.alpha != 0 and inSamples", 1))
+    ok, text = stage(logs, "quint-refute-initial", [*raven, "refute", str(mutant), "safe"])
+    if ok and not initial_violation(text):
+        FAILURES.append("quint-refute-wrong-counterexample")
 
 
 def main() -> int:
@@ -268,10 +271,10 @@ def main() -> int:
                f"-out:{run_dir / mode}"])
     # 2. Lean proof audit.
     stage(logs, "lean-prove", [".raven/raven", "lean", "prove", str(PKG / "proofs/Verified.lean")])
-    # 3. Quint check + directed runs + bounded TLC.
+    # 3. Quint check + directed runs + exhaustive Veil verification.
     stage(logs, "quint-check", [".raven/raven", "quint", "check", str(PKG / "model.qnt")])
     stage(logs, "quint-run-tests", ["quint", "test", str(PKG / "model.qnt"), "--backend", "rust", "--match", "_run$"])
-    verify_tlc(run_dir, logs)
+    verify_model(run_dir, logs)
     # 4. Replay: directed + simulated traces + differential table.
     replay_bin = run_dir / "replay"
     ok, _ = stage(logs, "replay-build", ["odin", "build", str(PKG / "replay"), "-o:none", f"-out:{replay_bin}"])

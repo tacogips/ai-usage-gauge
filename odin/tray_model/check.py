@@ -18,7 +18,7 @@ and runs as the mandatory `detector-tests` stage.
 
 Order: harness self-checks -> detector probes -> static artifacts -> oracle vectors -> package
 tests (debug; speed in the release check) -> consumer, dependency closure and linkage -> Lean ->
-Quint (typecheck, directed, random, witnesses, bounded TLC) -> ITF replay
+Quint (typecheck, directed, random, witnesses, bounded Veil) -> ITF replay
 against the real Odin transitions -> tampered-trace controls -> mutation
 controls (only after every clean stage above passed) -> clean recheck.
 
@@ -63,7 +63,7 @@ LEAK_RE = r"leaks|bad frees|memory leak|bad free|incorrect free"
 PARSER_DIAGNOSTIC = r"(?i:\bUnexpected_Token\b)"
 READ_FAILURE = r"(?i:permission[_ ]denied|read[_ ](?:failure|error)|no such file|not found)"
 
-REQUIRED_TOOLS = ["odin", "python3", "otool", "quint", "java"]
+REQUIRED_TOOLS = ["odin", "python3", "otool", "quint"]
 REQUIRED_ARTIFACTS = [
     PKG / "proofs" / "TrayModel.lean",
     PKG / "model" / "tray_model.qnt",
@@ -1019,14 +1019,15 @@ def select_lean() -> None:
     os.environ["PATH"] = str(lean.parent) + os.pathsep + os.environ["PATH"]
 
 
-def tlc_stage(run: Run, qnt: str) -> bool:
-    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint)."""
-    tlc_base = run.dir / "tlc" / "quint-tlc"
+def verify_stage(run: Run, qnt: str) -> bool:
+    """Check the reachable graph of the reduced stepSmall transition."""
+    work = run.dir / "quint-verify"
     for sub in ("cwd", "build", "tmp"):
-        (tlc_base / sub).mkdir(parents=True, exist_ok=True)
-    return run.stage("quint-tlc", [str(RAVEN / "raven"), "quint", "verify", qnt, "--main", "tray_model", "--backend", "tlc",
-                                   "--init", "init", "--step", "stepSmall", "--invariant", "safe", "--max-steps", "6"],
-                     env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")}, cwd=tlc_base / "cwd")
+        (work / sub).mkdir(parents=True, exist_ok=True)
+    return run.stage("quint-verify", [str(RAVEN / "raven"), "quint", "verify", qnt, "--main", "tray_model",
+                                     "--init", "init", "--step", "stepSmall", "--invariant", "safe"],
+                     env={"RAVEN_BUILD_ROOT": str(work / "build"), "TMPDIR": str(work / "tmp")},
+                     cwd=work / "cwd", must_match=r"(?m)^holds safe: veil, [1-9]\d* states?$")
 
 
 def run_negative_controls(run: Run, files: list, problems: list, merged: Path, merged_text, merged_digest: str,
@@ -1158,7 +1159,7 @@ def baseline_stages(modes) -> list:
     required = ["masks-check", "ratio-check", "bar-reference", "oracle-check", "detector-tests",
                 "lean-prove", "lean-oracle-inputs", "lean-oracle-expected", "lean-oracle-frac-bits",
                 "lean-oracle-counts", "lean-oracle-run", "lean-oracle-compare", "lean-oracle-merged-shape",
-                "quint-typecheck", "quint-directed", "quint-run-safe", "quint-tlc", "replay-build",
+                "quint-typecheck", "quint-directed", "quint-run-safe", "quint-verify", "replay-build",
                 "replay-clean", "deps-py"]
     required += [f"{kind}-{mode}" for mode in modes for kind in ("test", "lean-oracle-test")]
     required += [f"consumer-{kind}-{mode}" for mode in modes for kind in ("build", "run", "otool")]
@@ -1193,7 +1194,6 @@ def main() -> int:
         "odin": tool_version(["odin", "version"]),
         "quint": tool_version(["quint", "--version"]),
         "lean": tool_version(["lean", "--version"], required=True),
-        "java": tool_version(["java", "-version"]),
         "python": sys.version.split()[0],
     }
     source_digest = tree_digest(PKG) + tree_digest(UW)
@@ -1358,12 +1358,12 @@ def main() -> int:
                                      "--max-steps", "12", "--max-samples", "3000", "--seed", SEED,
                                      "--out-itf", f"{traces}/w_{w}_{{seq}}.itf.json"],
               expect_fail=True, must_match=f"❌ {w}")
-    # Bounded TLC on the reduced instance `stepSmall` (bounds are documented
+    # Veil on the reduced instance `stepSmall` (bounds are documented
     # next to BUNDLES in the model): generations 0..5, instances {0, 1}, three
     # input bundles, pie charts {0, 1, 2}, click rows {0, 1, 2, 3, 4, 9, 12},
     # tokens {current, next}. Each action scopes its own nondet choices.
-    run.counts["tlc_bounds"] = "gen 0..5, instances {0,1}, 3 bundles, 7 click rows, depth 6"
-    tlc_stage(run, qnt)
+    run.counts["quint_verify_bounds"] = "stepSmall, gen 0..5, instances {0,1}, 3 bundles, 7 click rows"
+    verify_stage(run, qnt)
 
     files = traces_of(run)
     for p in trace_problems(files):

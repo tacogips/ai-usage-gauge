@@ -1,9 +1,9 @@
-"""Gate for parallel-safe bounded TLC in the four application checkers.
+"""Gate for parallel-safe bounded verification in the application checkers.
 
 Run with `mise exec -- python -B tests/test_parallel_quint.py` after
-`mise run --jobs 1 build:port-raven`. The checkers must route TLC through the
-checkout Raven CLI (which alone assigns the endpoint), keep their original
-bounds, scope scratch under .raven, and still reject every failed outcome.
+`mise run --jobs 1 build:port-raven`. The checkers must use the checkout
+Raven CLI, keep their original bounds, scope scratch under .raven, and
+reject failed outcomes.
 
 Scratch lives under .raven and is left to the coordinator."""
 from __future__ import annotations
@@ -12,11 +12,9 @@ import importlib.util
 import os
 import re
 import secrets
-import shutil
 import signal
 import subprocess
 import sys
-import textwrap
 import time
 import unittest
 from pathlib import Path
@@ -59,37 +57,31 @@ PAINT = load("pq_paint", "odin/dashboard_paint/check.py")
 TRAY_MODEL = load("pq_tray_model", "odin/tray_model/check.py")
 TRAY_HOST = load("pq_tray_host", "odin/tray_host/check.py")
 
-COMMON = ["--backend", "tlc"]
-OK_TEXT = ("5 states generated, 4 distinct states found, 0 states left on queue.\n"
-           "The depth of the complete state graph search is 7.\n"
-           "Model checking completed. No error has been found.\n[ok] No violation found\n")
-PAINT_OK = OK_TEXT
+VEIL_OK = "holds safe: veil, 4 states\n"
 
 
-def tail(init, step, main, invariant="safe", backend_first=False):
-    head = ["--backend", "tlc", "--main", main] if backend_first else ["--main", main, "--backend", "tlc"]
-    return [*head, "--init", init, "--step", step,
-            "--invariant", invariant, "--max-steps", "6"]
+def tail(init, step, main):
+    return ["--main", main, "--init", init, "--step", step, "--invariant", "safe"]
 
 
 # (row, checker, expected argv after `raven quint verify SPEC`, spec, timeout)
 SCENE_SPEC = ROOT / "odin/dashboard_scene/model/dashboard_scene.qnt"
 ROWS = [
-    ("tlc-nav", "scene", SCENE_SPEC, tail("t_init_ready", "t_nav", "dashboard_scene"), 3000),
-    ("tlc-filter", "scene", SCENE_SPEC, tail("t_init", "t_filter", "dashboard_scene"), 3000),
-    ("tlc-scroll", "scene", SCENE_SPEC, tail("t_init_ready", "t_scroll", "dashboard_scene"), 3000),
-    ("quint-tlc", "paint", ROOT / "odin/dashboard_paint/model/dashboard_paint.qnt",
+    ("quint-verify-nav", "scene", SCENE_SPEC, tail("t_init_ready", "t_nav", "dashboard_scene"), 3000),
+    ("quint-verify-filter", "scene", SCENE_SPEC, tail("t_init", "t_filter", "dashboard_scene"), 3000),
+    ("quint-verify-scroll", "scene", SCENE_SPEC, tail("t_init_ready", "t_scroll", "dashboard_scene"), 3000),
+    ("quint-verify", "paint", ROOT / "odin/dashboard_paint/model/dashboard_paint.qnt",
      tail("bounded_init", "bounded_step", "dashboard_paint_bounded"), 3000),
-    ("quint-tlc", "tray_model", ROOT / "odin/tray_model/model/tray_model.qnt",
+    ("quint-verify", "tray_model", ROOT / "odin/tray_model/model/tray_model.qnt",
      tail("init", "stepSmall", "tray_model"), 1800),
-    ("quint-verify-tlc", "host", ROOT / "odin/tray_host/model/host.qnt",
-     tail("init", "tlcStep", "host", backend_first=True), 900),
+    ("quint-verify", "host", ROOT / "odin/tray_host/model/host.qnt",
+     tail("init", "tlcStep", "host"), 900),
 ]
 
 # Controlled child outcomes: (kind, returncode, text)
-SUCCESS = ("exit", 0, OK_TEXT)
+SUCCESS = ("exit", 0, VEIL_OK)
 FAILURES = [
-    ("nonzero with success text", ("exit", 1, OK_TEXT)),
+    ("nonzero with success text", ("exit", 1, VEIL_OK)),
     ("launch failure", ("launch", None, "")),
     ("signal", ("exit", -signal.SIGKILL, "")),
     ("timeout", ("timeout", None, "partial")),
@@ -159,20 +151,20 @@ def drive(row, outcome):
             run = SCENE.Run()
             step = args[args.index("--step") + 1]
             init = args[args.index("--init") + 1]
-            ok, _ = SCENE.tlc_stage(run, name, step, init)
+            ok, _ = SCENE.verify_stage(run, name, step, init)
         run.log.close()
         return ok, b.calls[-1], run.dir
     if checker == "paint":
         with mock.patch.object(PAINT, "INDEX", SCRATCH / "paint-index.log"), \
                 mock.patch("subprocess.run", fake_run(b, outcome)):
             run = PAINT.Run()
-            ok, _ = PAINT.tlc_stage(run)
+            ok, _ = PAINT.verify_stage(run)
         run.log.close()
         return ok, b.calls[-1], run.dir
     if checker == "tray_model":
         with mock.patch("subprocess.run", fake_run(b, outcome)):
             run = TRAY_MODEL.Run()
-            ok = TRAY_MODEL.tlc_stage(run, str(spec))
+            ok = TRAY_MODEL.verify_stage(run, str(spec))
         run.log.close()
         return ok, b.calls[-1], run.dir
     host_run = SCRATCH / f"host.{secrets.token_hex(4)}"
@@ -184,7 +176,7 @@ def drive(row, outcome):
     try:
         with mock.patch.object(TRAY_HOST, "RUN", str(host_run)), mock.patch("subprocess.Popen", FakePopen), \
                 mock.patch("os.killpg"):
-            TRAY_HOST.tlc("odin/tray_host/model/host.qnt")
+            TRAY_HOST.verify_model("odin/tray_host/model/host.qnt")
         accepted = not TRAY_HOST.failures
     finally:
         TRAY_HOST.records[:] = saved[0]
@@ -249,7 +241,7 @@ class VerifierPaths(unittest.TestCase):
             src = (ROOT / "odin" / path / "check.py").read_text()
             self.assertNotRegex(src, r'\[\s*"quint"\s*,\s*"verify"', path)
         tm = (ROOT / "odin/tray_model/check.py").read_text()
-        self.assertNotRegex(tm, r'quint\("quint-tlc"')
+        self.assertNotRegex(tm, r'quint\("quint-verify"')
 
 
 class StatusHandling(unittest.TestCase):
@@ -262,19 +254,18 @@ class StatusHandling(unittest.TestCase):
 
     def test_exit_zero_without_required_evidence_is_rejected(self):
         for row in ROWS:
-            if row[1] not in ("paint", "host"):
-                continue
             with self.subTest(checker=row[1]):
                 ok, _, _ = drive(row, ("exit", 0, ""))
                 self.assertFalse(ok)
 
-    def test_paint_requires_distinct_states_empty_queue_depth_and_no_violation(self):
+    def test_paint_requires_complete_veil_verdict(self):
         row = next(r for r in ROWS if r[1] == "paint")
         bad = {
-            "zero distinct states": OK_TEXT.replace("4 distinct", "0 distinct"),
-            "pending queue": OK_TEXT.replace("0 states left", "3 states left"),
-            "wrong depth": OK_TEXT.replace("search is 7", "search is 6"),
-            "no violation line": OK_TEXT.replace("No violation found", "done"),
+            "zero distinct states": VEIL_OK.replace("4 states", "0 states"),
+            "truncated report": "holds safe: veil,",
+            "wrong invariant": VEIL_OK.replace("safe", "unrelated"),
+            "wrong engine": VEIL_OK.replace("veil", "simulator"),
+            "violation": VEIL_OK.replace("holds", "violated"),
         }
         for label, text in bad.items():
             with self.subTest(label):
@@ -286,6 +277,8 @@ class StatusHandling(unittest.TestCase):
         ok, _, _ = drive(row, ("exit", 0, "something unrelated\n"))
         self.assertFalse(ok)
         ok, _, _ = drive(row, ("exit", 0, "[ok] No violation found\n"))
+        self.assertFalse(ok)
+        ok, _, _ = drive(row, ("exit", 0, VEIL_OK))
         self.assertTrue(ok)
 
 
@@ -297,102 +290,64 @@ MODEL = """module {name} {{
 }}
 """
 
-RECORDER = """\
-import os, subprocess, sys, time
-rec = os.environ["PQ_REC"]
-me = os.environ["PQ_ME"]
-arg = sys.argv[1:]
-endpoint = arg[arg.index("--server-endpoint") + 1] if "--server-endpoint" in arg else ""
-start = time.time()
-open(os.path.join(rec, me + ".start"), "w").write("%r\\n%s\\n" % (start, endpoint))
-deadline = start + 60
-while time.time() < deadline:
-    if len([f for f in os.listdir(rec) if f.endswith(".start")]) >= 2:
-        break
-    time.sleep(0.05)
-else:
-    sys.stderr.write("recorder: peer never started\\n")
-    sys.exit(97)
-rc = subprocess.run([os.environ["PQ_REAL"], *arg]).returncode
-open(os.path.join(rec, me + ".end"), "w").write("%r\\n%d\\n" % (time.time(), rc))
-sys.exit(rc)
-"""
-
-
 class ConcurrentRaven(unittest.TestCase):
-    def test_two_bounded_tlc_runs_get_distinct_endpoints(self):
+    def test_two_veil_checks_own_distinct_output_roots(self):
         self.assertTrue(RAVEN_CLI.is_file() and os.access(RAVEN_CLI, os.X_OK),
                         "build the checkout Raven first: mise run --jobs 1 build:port-raven")
-        real = subprocess.run(["mise", "which", "quint"], capture_output=True, text=True, timeout=60, cwd=ROOT)
-        self.assertEqual(real.returncode, 0, real.stderr)
-        real_quint = real.stdout.strip()
-        self.assertTrue(real_quint)
         proof = SCRATCH / "concurrent"
-        rec = proof / "records"
-        rec.mkdir(parents=True)
-        recorder = proof / "recorder.py"
-        recorder.write_text(RECORDER)
-        wrapper = proof / "quint-recorder"
-        wrapper.write_text('#!/bin/sh\nexec "%s" -B "%s" "$@"\n' % (sys.executable, recorder))
-        wrapper.chmod(0o755)
         children = []
+        reader, writer = os.pipe()
         try:
-            for i, top in enumerate((2, 3)):
-                name = f"tiny{i}"
+            for top in (2, 3):
+                name = f"tiny{top}"
                 work = proof / name
                 for sub in ("cwd", "build", "tmp"):
                     (work / sub).mkdir(parents=True)
-                (work / "spec.qnt").write_text(MODEL.format(name=name, top=top))
-                env = {k: v for k, v in os.environ.items() if not k.startswith("RAVEN_TOOL_")}
-                env.update({"RAVEN_TOOL_QUINT": str(wrapper), "PQ_REC": str(rec), "PQ_ME": name,
-                            "PQ_REAL": real_quint, "RAVEN_BUILD_ROOT": str(work / "build"),
-                            "TMPDIR": str(work / "tmp")})
+                model = work / f"{name}.qnt"
+                model.write_text(MODEL.format(name=name, top=top))
+                env = {**os.environ, "RAVEN_BUILD_ROOT": str(work / "build"),
+                       "TMPDIR": str(work / "tmp")}
                 log = work / "out.log"
-                fh = open(log, "wb")
-                proc = subprocess.Popen(
-                    [str(RAVEN_CLI), "quint", "verify", str(work / "spec.qnt"), "--main", name, "--init", "init",
-                     "--step", "step", "--invariant", "safe", "--max-steps", "4", "--backend", "tlc"],
-                    cwd=work / "cwd", env=env, stdout=fh, stderr=subprocess.STDOUT, start_new_session=True)
-                children.append((name, proc, log, fh))
-            results = {}
-            deadline = time.time() + 280
-            for name, proc, log, fh in children:
-                try:
-                    results[name] = proc.wait(timeout=max(1, deadline - time.time()))
-                except subprocess.TimeoutExpired:
-                    results[name] = None
+                command = [str(RAVEN_CLI), "quint", "verify", str(model), *tail("init", "step", name)]
+                # Hold both peers until the parent has launched them.
+                barrier = """import os
+import sys
+
+fd = int(sys.argv[1])
+os.read(fd, 1)
+os.close(fd)
+os.execv(sys.argv[2], sys.argv[2:])
+"""
+                with log.open("wb") as stream:
+                    proc = subprocess.Popen([sys.executable, "-B", "-c", barrier, str(reader), *command],
+                                            cwd=work / "cwd", env=env, stdout=stream,
+                                            stderr=subprocess.STDOUT, pass_fds=(reader,), process_group=0)
+                children.append((proc, log, work, top + 1))
+            os.close(writer)
+            writer = None
+            deadline = time.monotonic() + 280
+            for proc, log, _, _ in children:
+                status = proc.wait(timeout=max(1, deadline - time.monotonic()))
+                print(f"proof child exit {status} log {rel(log)}", flush=True)
+                self.assertEqual(status, 0, log.read_text(errors="replace"))
         finally:
-            for name, proc, log, fh in children:
+            if writer is not None:
+                os.close(writer)
+            os.close(reader)
+            for proc, _, _, _ in children:
                 if proc.poll() is None:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
-                    except OSError:
-                        proc.kill()
+                    except ProcessLookupError:
+                        pass
                     proc.wait()
-                fh.close()
-        for name, proc, log, fh in children:
-            print("proof child %s exit %s log %s" % (name, results[name], rel(log)), flush=True)
-        ports = set()
-        spans = []
-        for name, proc, log, fh in children:
-            text = log.read_text(errors="replace")
-            self.assertEqual(results[name], 0, text[-2000:])
-            self.assertRegex(text, r"\[ok\] No violation found|No violation found", name)
-            self.assertRegex(text, r"distinct states found")
-            start_f, end_f = rec / (name + ".start"), rec / (name + ".end")
-            self.assertTrue(start_f.is_file() and end_f.is_file(), "missing recorder observations")
-            start_lines = start_f.read_text().splitlines()
-            end_lines = end_f.read_text().splitlines()
-            self.assertEqual(end_lines[1], "0")
-            m = re.fullmatch(r"(127\.0\.0\.1|localhost|\[::1\]):(\d+)", start_lines[1])
-            self.assertIsNotNone(m, "no loopback endpoint observed: %r" % start_lines[1:])
-            port = int(m.group(2))
-            self.assertNotEqual(port, 8822)
-            ports.add(port)
-            spans.append((float(start_lines[0]), float(end_lines[0])))
-        self.assertEqual(len(ports), 2, "children must use distinct ports")
-        (a0, a1), (b0, b1) = spans
-        self.assertTrue(a0 < b1 and b0 < a1, "runs did not overlap: %r" % spans)
+        outputs = set()
+        for _, log, work, states in children:
+            self.assertRegex(log.read_text(errors="replace"), rf"(?m)^holds safe: veil, {states} states$")
+            directory = (work / "cwd/.raven").resolve(strict=True)
+            self.assertTrue(directory.is_relative_to(work / "build"))
+            outputs.add(directory)
+        self.assertEqual(len(outputs), 2)
 
 
 if __name__ == "__main__":

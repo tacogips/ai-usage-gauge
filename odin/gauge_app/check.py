@@ -24,7 +24,7 @@ manifest (run_dir) path. Gates:
      the headless and app entries, app-package tests, the live Gekko
      G2 close/reopen/quit scenario, and the UI-boundary scan
      (no AppKit/Metal/e.event in gauge integration).
-  6b. Bounded TLC over bounded.qnt (depth-counted wrapper around
+  6b. Bounded Veil over bounded.qnt (depth-counted wrapper around
      model.qnt). Require a clean baseline and a counterexample at depth
      zero for the exact accepted_data mutation.
   7. Pristine/mutant controls on a scratch copy of odin/: pristine
@@ -364,41 +364,43 @@ def traceLine (id : String) (evs : List GaugeApp.Event) : String :=
     return src + "\nend GaugeApp\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-def verify_tlc(run_dir: Path, raven: str) -> bool:
-    # TLC cannot represent u64.max. Only the bounded run uses a reduced
-    # counter limit. Simulator and replay keep the production model.
+def verify_bounded(run_dir: Path, raven: str) -> bool:
+    # Keep the eight-transition instance and its reduced counter limit.
+    # Simulator and replay exercise the production counter range.
     original = (PKG / "model.qnt").read_text(encoding="utf-8")
     wrapper = (PKG / "bounded.qnt").read_bytes()
     bound = "pure val MAXV = 18446744073709551615"
     needle = "st.accepted_data >= 0"
     if original.count(bound) != 1 or original.count(needle) != 1:
-        FAILURES.append("quint-tlc-target")
+        FAILURES.append("quint-verify-target")
         return False
     source = original.replace(bound, "pure val MAXV = 8", 1)
 
-    def stage(name, text, code):
+    def stage(name, text, check_args):
         work = run_dir / name
         work.mkdir()
         (work / "model.qnt").write_text(text, encoding="utf-8")
         (work / "bounded.qnt").write_bytes(wrapper)
+        env = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work))
+        env["RAVEN_BUILD_ROOT"] = str(work / "build")
         return run_stage(run_dir / "logs", name,
-                         [raven, "quint", "verify", "bounded.qnt", "--backend", "tlc",
-                          "--init", "boundedInit", "--step", "boundedStep",
-                          "--invariant", "boundedSafe"],
-                         cwd=work, env=dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work)),
-                         expect_code=code)
+                         [raven, "quint", *check_args, "--init", "boundedInit", "--step", "boundedStep"],
+                         cwd=work, env=env, expect_code=0)
 
-    clean, baseline = stage("quint-tlc", source, 0)
-    if not clean or "[ok] No violation found" not in baseline or "[violation]" in baseline:
-        FAILURES.append("quint-tlc-baseline")
+    clean, baseline = stage("quint-verify", source, ["verify", "bounded.qnt", "--invariant", "boundedSafe"])
+    verdicts = re.findall(r"^(?:holds|violated) .+$", baseline, re.M)
+    if not clean or len(verdicts) != 1 or not re.fullmatch(r"holds boundedSafe: veil, [1-9]\d* states?", verdicts[0]):
+        FAILURES.append("quint-verify-baseline")
         return False
     mutant = source.replace(needle, "st.accepted_data < 0", 1)
-    failed, output = stage("quint-tlc-bad", mutant, 1)
-    if not (failed and "Error: Invariant q_inv is violated by the initial state:" in output
-            and "accepted_data |-> 0," in output and r"/\ depth = 0" in output.splitlines()
-            and "[violation]" in output and "error: found a counterexample" in output
-            and "[ok] No violation found" not in output):
-        FAILURES.append("quint-tlc-bad-witness")
+    refuted, output = stage("quint-refute-mutant", mutant, ["refute", "bounded.qnt", "boundedSafe"])
+    states = re.findall(r"^\[State \d+\]$", output, re.M)
+    verdicts = re.findall(r"^(?:holds|violated) .+$", output, re.M)
+    if not (refuted and states == ["[State 0]"] and "depth = 0" in output.splitlines()
+            and re.search(r'^st = Rec\(.*"accepted_data", 0(?:, |\)$)', output, re.M)
+            and len(verdicts) == 1
+            and re.fullmatch(r"violated boundedSafe: (?:simulator, 1 state, seed \d+|veil, 1 state)", verdicts[0])):
+        FAILURES.append("quint-refute-mutant-witness")
         return False
     return True
 
@@ -430,6 +432,8 @@ def main() -> int:
     # Separate checks for the offline-query release predicate and lifecycle.
     ok &= run_stage(logs, "lean-prove-query", [raven, "lean", "prove", str(PKG / "proofs" / "QueryRelease.lean")])[0]
     ok &= run_stage(logs, "quint-check-query", [raven, "quint", "check", str(PKG / "query.qnt")])[0]
+    ok &= run_stage(logs, "quint-verify-query",
+                    [raven, "quint", "verify", str(PKG / "query.qnt"), "--invariant", "safe"])[0]
     runs_ok, runs_text = run_stage(logs, "quint-directed-query",
                                    [quint, "test", str(PKG / "query.qnt"), "--backend", "rust",
                                     "--match", "Run$", "--seed=12345"])
@@ -462,18 +466,13 @@ def main() -> int:
         ok &= runs_ok
         ok &= run_stage(logs, f"quint-simulate-{name}",
                         [raven, "quint", "simulate", model_path, "inv", "300", "40", "12345"])[0]
-    # Exhaustive only for the small model; filter_prefs is too large for TLC.
-    tlc_dir = run_dir / "tlc-remote"
-    tlc_dir.mkdir()
-    (tlc_dir / "remote_status.qnt").write_bytes((PKG / "remote_status.qnt").read_bytes())
-    tlc_ok, tlc_text = run_stage(logs, "quint-tlc-remote-status",
-                                 [raven, "quint", "verify", "remote_status.qnt", "--backend", "tlc",
-                                  "--invariant", "inv"],
-                                 cwd=tlc_dir, env=dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(tlc_dir)))
-    if tlc_ok and "[ok] No violation found" not in tlc_text:
-        FAILURES.append("quint-tlc-remote-status-witness")
-        tlc_ok = False
-    ok &= tlc_ok
+    # Check the complete reachable graph for the finite remote-status model.
+    remote_ok, output = run_stage(logs, "quint-verify-remote-status",
+                                  [raven, "quint", "verify", str(PKG / "remote_status.qnt"), "--invariant", "inv"])
+    if remote_ok and not re.search(r"(?m)^holds inv: veil, [1-9]\d* states?$", output):
+        FAILURES.append("quint-verify-remote-status-witness")
+        remote_ok = False
+    ok &= remote_ok
 
     # 2. Odin tests, each planned mode. Floor guards accidental test removal.
     for mode, name in check_modes.select(("none", "test-debug"), ("speed", "test-speed")):
@@ -516,8 +515,8 @@ def main() -> int:
         FAILURES.append("quint-simulate-traces")
         ok = False
 
-    # 3b. No simulator or Python fallback can discharge the TLC gate.
-    ok &= verify_tlc(run_dir, raven)
+    # 3b. Check the finite coordinator instance and its initial-state mutant.
+    ok &= verify_bounded(run_dir, raven)
 
     # 4. Replay driver over production step.
     replay_bin = run_dir / "replay-bin"

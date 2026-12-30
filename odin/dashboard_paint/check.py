@@ -291,6 +291,7 @@ def make_tree(run: Run, name: str) -> Path:
     (base / "odin" / "sys_metrics").symlink_to(ROOT / "odin" / "sys_metrics")
     (base / "odin" / "dashboard_surface").symlink_to(ROOT / "odin" / "dashboard_surface")
     (base / "vendor").symlink_to(ROOT / "vendor")
+    (base / "bin").symlink_to(ROOT / "bin")  # deps.py runs the checkout Raven CLI
     return base
 
 
@@ -396,17 +397,16 @@ ORACLE_MUTANTS = [
 # ---------------------------------------------------------------- main
 
 
-def tlc_stage(run):
-    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint)."""
-    tlc_base = run.dir / "tlc" / "quint-tlc"
+def verify_stage(run):
+    """Check the bounded model with the pinned Raven CLI."""
+    work = run.dir / "quint-verify"
     for sub in ("cwd", "build", "tmp"):
-        (tlc_base / sub).mkdir(parents=True, exist_ok=True)
-    return run.stage("quint-tlc", [str(RAVEN / "raven"), "quint", "verify", str(ROOT / MODEL),
-                                   "--main", "dashboard_paint_bounded", "--backend", "tlc",
-                                   "--init", "bounded_init", "--step", "bounded_step",
-                                   "--invariant", "safe", "--max-steps", "6"], section="model",
-                     env={"RAVEN_BUILD_ROOT": str(tlc_base / "build"), "TMPDIR": str(tlc_base / "tmp")},
-                     cwd=tlc_base / "cwd", must_match=r"(?s)[1-9]\d* distinct states found, 0 states left on queue.*depth of the complete state graph search is 7\..*No violation found")
+        (work / sub).mkdir(parents=True, exist_ok=True)
+    return run.stage("quint-verify", [str(RAVEN / "raven"), "quint", "verify", str(ROOT / MODEL),
+                                     "--main", "dashboard_paint_bounded", "--init", "bounded_init",
+                                     "--step", "bounded_step", "--invariant", "safe"], section="model",
+                     env={"RAVEN_BUILD_ROOT": str(work / "build"), "TMPDIR": str(work / "tmp")},
+                     cwd=work / "cwd", must_match=r"(?m)^holds safe: veil, [1-9]\d* states?$")
 
 
 def main() -> int:
@@ -573,7 +573,7 @@ def main() -> int:
                                 names="dashboard_paint.test_lean_oracle_rows", must_match=r"dashboard_paint oracle rows=[1-9]\d* mismatches=0",
                                 section="proof")
 
-    # 7. Quint: typecheck, directed tests, seeded random runs, witnesses, bounded TLC -----------------
+    # 7. Quint: typecheck, directed tests, seeded random runs, witnesses, bounded Veil ----------------
     q = str(MODEL)
     tdir = run.dir / "traces"
     (tdir / "directed").mkdir()
@@ -596,7 +596,13 @@ def main() -> int:
                             expect=1, must_match=rf"{w}\b|(?i:violat|found an issue)", section="model")
         if ok_w and (not wit.is_file() or wit.stat().st_size == 0):
             problems.append(f"witness {w}: violated but no counterexample trace was written to {wit}")
-    ok_t, tlc_out = tlc_stage(run)
+    verified, _ = verify_stage(run)
+    if verified:
+        run.stage("quint-refute-depth", [str(RAVEN / "raven"), "quint", "refute", q, "before_turn_limit",
+                                        "--main", "dashboard_paint_bounded", "--init", "bounded_init",
+                                        "--step", "bounded_step"], section="model",
+                  must_match=(r"(?ms)^\[State 6\]$.*^turns = 6$.*"
+                              r"^violated before_turn_limit: (?:simulator|veil), 7 states(?:, seed \d+)?$"))
     traces = sorted(tdir.rglob("*.itf.json"))
     if len([t for t in traces if "directed" in t.parts]) < 5:
         problems.append("fewer than 5 directed ITF traces")

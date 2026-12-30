@@ -1,6 +1,7 @@
 [tools]
 python = "3.13.18"
 odin = "dev-2026-12"
+# Used by the retained resident lifecycle TLC check.
 java = "temurin-21.0.13.1+2.0.LTS"
 
 [tools."github:quint-co/quint"]
@@ -29,7 +30,7 @@ windows-x64 = { asset_pattern = "lean-*-windows.tar.zst" }
 
 [env]
 _.path = ["./bin"]
-# Select only the Lean executable while Raven is pinned to the initial revision.
+# Keep the pinned Lean executable available to standalone proof checks.
 RAVEN_TOOL_LEAN = { value = """{% if env.RAVEN_TOOL_LEAN %}{{ env.RAVEN_TOOL_LEAN }}{% else %}{{ tools["github:leanprover/lean4"].path }}/bin/lean{% if os() == "windows" %}.exe{% endif %}{% endif %}""", tools = true }
 
 [tasks.odin]
@@ -75,32 +76,30 @@ run = [
 ]
 
 [tasks."verify:usage-snapshot"]
-description = "Verify usage snapshots, replay and pricing decisions, including the TLC baseline and counterexample"
+description = "Verify usage snapshots, replay, pricing decisions and the initial-state counterexample"
 depends = ["build:port-raven"]
 run = [
-  "python -B odin/usage_snapshot/test_tlc_gate.py",
+  "python -B odin/usage_snapshot/test_quint_gate.py",
   "python -B scripts/migration/verify.py usage_snapshot --strict",
 ]
 
 [tasks."verify:period-nav"]
-description = "Check period navigation async race model with Quint Rust simulator and bounded TLC"
+description = "Check period navigation async race model with Quint Rust simulation and bounded Veil verification"
 depends = ["build:port-raven"]
 shell = ".raven/raven builds run -- sh -e -c"
 run = '''
 set -eu
-d="$RAVEN_RUN_DIR"
-root="$PWD"
 .raven/raven quint check odin/gauge_app/period_nav.qnt
 quint test odin/gauge_app/period_nav.qnt --backend rust --match 'Test$'
 quint run odin/gauge_app/period_nav.qnt --backend rust --invariant safe --max-samples 500 --max-steps 40 --seed 12345
-(cd "$d" && APALACHE_OUT_DIR="$d/apalache" quint verify "$root/odin/gauge_app/period_nav.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main period_nav_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+.raven/raven quint verify odin/gauge_app/period_nav.qnt --main period_nav_bounded --init boundedInit --step boundedStep --invariant boundedSafe
 '''
 
 [tasks."verify:gauge-app"]
 description = "Verify the resident coordinator, dashboard lifecycle and stale refresh rejection"
 depends = ["build:port-raven"]
 run = [
-  "python -B odin/gauge_app/test_tlc.py",
+  "python -B odin/gauge_app/test_quint_gate.py",
   "python -B scripts/migration/verify.py gauge_app --strict",
 ]
 
@@ -127,19 +126,19 @@ p=odin/gauge_app
 .raven/raven quint check "$p/first_run.qnt"
 quint test "$p/first_run.qnt" --backend rust --out-itf "$d/{test}.itf.json"
 quint run "$p/first_run.qnt" --backend rust --invariant safe --max-samples 500 --max-steps 40 --seed 12345
-.raven/raven quint verify "$p/first_run.qnt" --backend tlc --invariant safe
+.raven/raven quint verify "$p/first_run.qnt" --invariant safe
 FIRST_RUN_ITF="$d/firstRunTest.itf.json" odin test "$p/app" -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.first_run_empty_home,main.first_run_replay,main.limits_fetch_without_observation_file,main.limits_fetch_parse_agy_usage_command -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/first-run"
 .raven/raven quint check "$p/quota.qnt"
+.raven/raven quint verify "$p/quota.qnt" --invariant safe
 quint test "$p/quota.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 odin build "$p/quota_replay" -vet -out:"$d/replay"
 "$d/replay" "$d/rotationTest.itf.json" "$d/boundaryTest.itf.json"
 RAVEN_RUNNER="$p/quota_replay" .raven/raven quint test "$p/quota.qnt" safe 100 50 12345
 odin test odin/usage_sources -o:none -vet -define:ODIN_TEST_NAMES=usage_sources.codex_quota_fields -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/fields"
 odin test "$p" -o:none -vet -define:ODIN_TEST_NAMES=gauge_app.codex_quota_refresh -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/refresh"
-# Refresh publication: model, bounded TLC, production replay and one mutation.
+# Refresh publication: model, Veil, production replay and one mutation.
 .raven/raven quint check "$p/limits.qnt"
-root="$PWD"
-(cd "$d" && APALACHE_OUT_DIR="$d/apalache" quint verify "$root/$p/limits.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --invariant safe)
+.raven/raven quint verify "$p/limits.qnt" --invariant safe
 quint test "$p/limits.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 quint run "$p/limits.qnt" --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/limits_{seq}.itf.json"
 odin build "$p/limits_replay" -vet -out:"$d/limits-replay"
@@ -191,7 +190,7 @@ done
 '''
 
 [tasks."verify:onboarding"]
-description = "Check source setup: Lean commit proof, Quint model with Rust simulation and TLC, ITF replay, negative controls, and checked Odin tests (speed in the release check) on synthetic macOS homes"
+description = "Check source setup: Lean commit proof, Quint model with Rust simulation and Veil, ITF replay, negative controls, and checked Odin tests (speed in the release check) on synthetic macOS homes"
 depends = ["build:port-raven"]
 shell = ".raven/raven builds run -- sh -e -c"
 run = '''
@@ -202,10 +201,7 @@ p=odin/gauge_app/onboarding
 .raven/raven quint check "$p/onboarding.qnt"
 quint test "$p/onboarding.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
 quint run "$p/onboarding.qnt" --backend rust --invariant safe --max-samples 1000 --max-steps 40 --seed 12345
-tlc="$d/tlc"
-mkdir -p "$tlc/cwd" "$tlc/build" "$tlc/tmp"
-root="$PWD"
-(cd "$tlc/cwd" && RAVEN_BUILD_ROOT="$tlc/build" TMPDIR="$tlc/tmp" "$root/.raven/raven" quint verify "$root/$p/onboarding.qnt" --backend tlc --invariant safe --max-steps 8)
+.raven/raven quint verify "$p/onboarding.qnt" --invariant safe
 odin build "$p/replay" -vet -out:"$d/replay"
 "$d/replay" "$d/changeTest.itf.json" "$d/staleTest.itf.json" "$d/externalStaleTest.itf.json" "$d/duplicateTest.itf.json" "$d/failureTest.itf.json" "$d/cancelTest.itf.json"
 python -B tests/onboarding/mutants.py "$d" "$p/onboarding.qnt" "$d/replay"
@@ -263,6 +259,7 @@ d=$(mktemp -d "$(.raven/raven home)/panels.XXXXXXXX")
 p=odin/dashboard_scene/panel_order
 .raven/raven lean prove "$p/Order.lean"
 .raven/raven quint check "$p/order.qnt"
+.raven/raven quint verify "$p/order.qnt" --invariant safe
 .raven/raven quint check "$p/surface.qnt"
 quint test "$p/surface.qnt" --backend rust --match 'surfaceTest$' --out-itf "$d/{test}.itf.json"
 quint test "$p/order.qnt" --backend rust --match 'Test$' --out-itf "$d/{test}.itf.json"
@@ -354,7 +351,7 @@ run = "bin/raven-quint test"
 
 [tasks.model]
 depends = ["build:cli"]
-run = "bin/raven-quint verify specs/counter.qnt --backend tlc --invariant safe"
+run = "bin/raven quint verify specs/counter.qnt --invariant safe"
 
 [tasks."verify:lean"]
 depends = ["build:cli"]
@@ -366,25 +363,39 @@ run = 'bin/raven-lean prove "$usage_file"'
 description = "Initialize the pinned Raven Git submodule and link the paths its tools expect"
 run = "python -B scripts/raven-setup.py"
 
-[tasks."builds:prepare"]
+[tasks."build:raven"]
 depends = ["raven:checkout"]
-description = "Link Raven and Apalache scratch directories to per-checkout storage"
-run = "python -IB vendor/raven/cli/build_paths.py --project ."
+description = "Build the pinned Raven CLI and its aliases"
+sources = [
+  "vendor/raven/cli/*",
+  "vendor/raven/formal/*.odin",
+  "vendor/raven/support/*.odin",
+  "vendor/raven/ir/**/*.odin",
+  "vendor/raven/quint-odin/*.odin",
+  "vendor/raven/lean-odin/Audit.lean",
+  "vendor/raven/tests/parity_native/spec/*.odin",
+  "scripts/raven-setup.py",
+]
+outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
+run = [
+  "mkdir -p bin",
+  "odin build vendor/raven/cli -o:none -out:bin/raven",
+  "bin/raven install bin",
+]
+
+[tasks."builds:prepare"]
+depends = ["build:raven"]
+description = "Prepare Raven's per-checkout storage"
+run = "bin/raven builds prepare --project ."
 
 [tasks."builds:migrate"]
-depends = ["raven:checkout"]
+depends = ["build:raven"]
 description = "Move existing local scratch directories to per-checkout storage while idle"
-run = "python -IB vendor/raven/cli/build_paths.py --project . --migrate"
+run = "bin/raven builds migrate --project ."
 
 [tasks."build:cli"]
 depends = ["builds:prepare"]
-description = "Build bin/raven and its alias links from the pinned submodule"
-sources = ["vendor/raven/cli/*", "vendor/raven/ir/args/*.odin", "vendor/raven/.git", "scripts/raven-setup.py"]
-outputs = ["bin/raven", "bin/raven-ir", "bin/raven-lean", "bin/raven-quint"]
-run = [
-  "odin build vendor/raven/cli -o:none -out:.raven/raven-boot",
-  ".raven/raven-boot install bin",
-]
+description = "Build Raven and prepare the output directory"
 
 [tasks."build:ir"]
 description = "Build the IR worker .raven/raven-ir when ir/ changed (content fingerprint)"
@@ -392,9 +403,9 @@ depends = ["build:cli"]
 run = "bin/raven ir build-worker"
 
 [tasks."build:port-raven"]
-description = "Build the pinned Raven CLI used for the application port"
+description = "Install the pinned Raven CLI in the application check directory"
 depends = ["builds:prepare"]
-run = "odin build vendor/raven/cli -o:none -out:.raven/raven"
+run = "bin/raven install .raven"
 
 [tasks."verify:safety"]
 description = "Find unsafe thread, defer and memory patterns and test the safe examples"
@@ -463,10 +474,12 @@ depends = ["builds:prepare"]
 run = "odin test tests/usage_boundaries -o:none -vet -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:.raven/usage-boundaries"
 
 [tasks."build:gauge-bundle"]
+depends = ["build:raven"]
 description = "Build the native macOS developer app in this checkout's Raven directory"
 run = "python -B scripts/gauge_bundle.py"
 
 [tasks."verify:gauge-bundle"]
+depends = ["build:raven"]
 description = "Verify native bundle contents, launch arguments and build failure handling"
 run = "python -B tests/gauge_bundle.py"
 
@@ -507,11 +520,10 @@ set -eu
 d=$(mktemp -d "$(.raven/raven home)/menu-usage.XXXXXXXX")
 export TMPDIR="$d"
 root="$PWD"
-export APALACHE_OUT_DIR="$d/apalache"
 .raven/raven lean prove odin/gauge_app/Usage.lean
 (cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/usage.qnt")
 (cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/budget.qnt")
-(cd "$d" && quint verify "$root/odin/gauge_app/budget.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main budget_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+.raven/raven quint verify odin/gauge_app/budget.qnt --main budget_bounded --init boundedInit --step boundedStep --invariant boundedSafe
 quint run odin/gauge_app/budget.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345 --n-traces 100 --out-itf "$d/budget_{seq}.itf.json"
 quint test odin/gauge_app/usage.qnt --backend rust --match independenceTest
 quint run odin/gauge_app/usage.qnt --backend rust --invariant safe --max-samples 100 --max-steps 60 --seed 12345
@@ -550,13 +562,12 @@ set -eu
 d=$(mktemp -d "$(.raven/raven home)/settings-clarity.XXXXXXXX")
 export TMPDIR="$d"
 root="$PWD"
-export APALACHE_OUT_DIR="$d/apalache"
 printf 'settings-clarity logs under %s\n' "$d"
 # Formal checks: retained ids and hidden exclusion, then bounded publication,
-# replacement and activation (Rust simulator and TLC).
+# replacement and activation (Rust simulator and Veil).
 .raven/raven lean prove odin/gauge_app/Menu.lean
 (cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/menu.qnt")
-(cd "$d" && quint verify "$root/odin/gauge_app/menu.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main menu_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+.raven/raven quint verify odin/gauge_app/menu.qnt --main menu_bounded --init boundedInit --step boundedStep --invariant boundedSafe
 quint test odin/gauge_app/menu.qnt --backend rust --match 'Test$'
 quint run odin/gauge_app/menu.qnt --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/menu_{seq}.itf.json"
 # Each Odin run is foreground, memory checked and must execute at least one test.
@@ -594,11 +605,10 @@ set -eu
 d=$(mktemp -d "$(.raven/raven home)/settings-persistence.XXXXXXXX")
 export TMPDIR="$d"
 root="$PWD"
-export APALACHE_OUT_DIR="$d/apalache"
 printf 'settings-persistence logs under %s\n' "$d"
 .raven/raven lean prove odin/gauge_app/Prefs.lean
 (cd "$d" && "$root/.raven/raven" quint check "$root/odin/gauge_app/prefs.qnt")
-(cd "$d" && quint verify "$root/odin/gauge_app/prefs.qnt" --backend tlc --server-endpoint "localhost:$(python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1]); s.close()')" --main prefs_bounded --init boundedInit --step boundedStep --invariant boundedSafe)
+.raven/raven quint verify odin/gauge_app/prefs.qnt --main prefs_bounded --init boundedInit --step boundedStep --invariant boundedSafe
 quint test odin/gauge_app/prefs.qnt --backend rust --match 'Test$'
 quint run odin/gauge_app/prefs.qnt --backend rust --invariant safe --max-samples 100 --max-steps 40 --seed 12345 --n-traces 100 --out-itf "$d/prefs_{seq}.itf.json"
 # Every Odin run is foreground, memory checked, and must execute at least one test.

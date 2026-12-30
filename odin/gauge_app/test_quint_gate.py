@@ -8,12 +8,9 @@ import check
 
 
 class Gate(unittest.TestCase):
-    clean = "[ok] No violation found"
-    witness = """Error: Invariant q_inv is violated by the initial state:
-accepted_data |-> 0,
-/\\ depth = 0
-[violation]
-error: found a counterexample"""
+    clean = "holds boundedSafe: veil, 520234 states\n"
+    witness = ('[State 0]\ndepth = 0\nst = Rec("accepted_data", 0)\n'
+               'violated boundedSafe: simulator, 1 state, seed 42\n')
 
     def exercise(self, baseline, mutant, expected, count):
         with tempfile.TemporaryDirectory() as directory:
@@ -21,14 +18,18 @@ error: found a counterexample"""
             with patch.object(check, "FAILURES", []), patch.object(
                 check, "run_stage", side_effect=[baseline, mutant]
             ) as run:
-                self.assertEqual(check.verify_tlc(root, "raven"), expected)
+                self.assertEqual(check.verify_bounded(root, "raven"), expected)
                 self.assertEqual(run.call_count, count)
                 self.assertEqual(bool(check.FAILURES), not expected)
                 if count == 2:
                     first, second = run.call_args_list
-                    self.assertEqual(first.args[2], second.args[2])
+                    actions = ["--init", "boundedInit", "--step", "boundedStep"]
+                    self.assertEqual(first.args[2], ["raven", "quint", "verify", "bounded.qnt",
+                                                     "--invariant", "boundedSafe", *actions])
+                    self.assertEqual(second.args[2], ["raven", "quint", "refute", "bounded.qnt",
+                                                      "boundedSafe", *actions])
                     self.assertEqual(first.kwargs["expect_code"], 0)
-                    self.assertEqual(second.kwargs["expect_code"], 1)
+                    self.assertEqual(second.kwargs["expect_code"], 0)
                     a, b = (call.kwargs["cwd"] for call in (first, second))
                     self.assertNotEqual(a, b)
                     self.assertEqual((a / "bounded.qnt").read_bytes(), (b / "bounded.qnt").read_bytes())
@@ -42,7 +43,7 @@ error: found a counterexample"""
     def test_only_initial_counterexample_counts(self):
         for text in ["Failed to bind", "parse error", self.witness + self.clean,
                      self.witness.replace("depth = 0", "depth = 1"),
-                     self.witness.replace("accepted_data |-> 0", "accepted_data |-> 1")]:
+                     self.witness.replace('"accepted_data", 0', '"accepted_data", 1')]:
             self.exercise((True, self.clean), (True, text), False, 2)
         self.exercise((True, self.clean), (False, self.witness), False, 2)
         self.exercise((True, self.clean), (True, self.witness), True, 2)

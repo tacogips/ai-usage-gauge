@@ -5,9 +5,20 @@ permissions:
 jobs:
   verify:
     runs-on: macos-latest
+    env:
+      RAVEN_VEIL_HOME: ${{ runner.temp }}/raven-veil
+      QUINT_HOME: ${{ runner.temp }}/raven-quint
     steps:
       - uses: actions/checkout@v4
         with:
           submodules: recursive
       - uses: jdx/mise-action@v3
+      - name: Prepare Veil on the hosted runner
+        run: |
+          mise run build:cli
+          mise exec -- bin/raven veil install
+      - name: Prepare the standalone Rust and retained TLC runtimes
+        run: |
+          mise exec -- quint run specs/counter.qnt --backend rust --invariant safe --max-steps 1 --seed 42
+          mise exec -- quint compile specs/counter.qnt --target tlaplus --invariant safe --out "$RUNNER_TEMP/raven-legacy-bootstrap.tla"
       - run: mise run test

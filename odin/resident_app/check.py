@@ -61,7 +61,7 @@ LEAK_RE = re.compile(r"leak|bad free|double free|use after free|out of bounds|ba
 MODES = check_modes.select(("debug", "-debug"), ("speed", "-o:speed"))
 QUINT_RUNTIMES = ("rust-evaluator-v0.8.0", "apalache-dist-0.62.4")
 # Installed Quint runtimes, captured at import time before any HOME override.
-QUINT_SOURCE = Path(os.path.expanduser("~")) / ".quint"
+QUINT_SOURCE = Path(os.environ.get("QUINT_HOME") or Path.home() / ".quint")
 
 # Bare -vet also vets upstream quint-odin and dependency test files, which fail under the
 # pinned compiler and are not editable here. Vet only the packages this directory owns.
@@ -687,6 +687,7 @@ def quint_scratch(run: "Run", *, runtimes: bool = True, source: Path | None = No
         props = f'-Duser.home="{h}" -Djava.io.tmpdir="{t}"'
         env = {
             "HOME": h, "TMPDIR": t, "TMP": t, "TEMP": t, "DENO_DIR": str(lown / "deno"),
+            "QUINT_HOME": str(lown / "home" / ".quint"),
             "XDG_CACHE_HOME": str(lown / "cache"), "XDG_CONFIG_HOME": str(lown / "config"),
             "XDG_DATA_HOME": str(lown / "data"), "XDG_STATE_HOME": str(lown / "state"),
             "npm_config_cache": str(lown / "cache" / "npm"),
@@ -741,7 +742,8 @@ def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict)
                                     "--init", "nearInit", "--step", "guidedStep", "--max-samples", "100", "--max-steps", "40",
                                     "--n-traces", "5", "--seed", "7",
                                     f"--out-itf={traces}/near/near_{{seq}}.itf.json"], cwd=qwork["near"], env=qenv)
-    # Concurrent worktrees must not share Apalache's default port.
+    # The pinned Veil integration cannot translate the Quint constant resident::NONE.
+    # Keep the legacy check with a private endpoint.
     with socket.socket() as probe:
         probe.bind(("127.0.0.1", 0))
         endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
@@ -760,7 +762,7 @@ def geometry_lean(run: "Run", mir: Path, lean: Path, lenv: dict) -> Path:
     env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "geometry-olean"),
                 "RAVEN_LEAN_OUT": str(run.R / "geometry-lean-out")})
     run.stage("geometry-lean-prove", [str(raven), "lean", "prove", str(mir / GEOMETRY_PROOF)], cwd=mir, env=env)
-    run.stage("geometry-lean-audit", [sys.executable, "-B", "lean-odin/audit_axioms.py", "axioms", str(GEOMETRY_PROOF)],
+    run.stage("geometry-lean-audit", [str(raven), "lean", "audit-file", "axioms", str(GEOMETRY_PROOF)],
               cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
     vectors = run.R / "geometry-vectors.txt"
     ok, out = run.stage("geometry-lean-vectors", [str(lean), "-DwarningAsError=true", "--run", str(GEOMETRY_PROOF)],
@@ -790,14 +792,14 @@ def geometry_steps(paths: list[Path]) -> list[str]:
 
 
 def geometry_quint(run: "Run") -> Path:
-    """Typecheck, directed witnesses, random walks and TLC. Returns the decoded step file."""
+    """Typecheck, directed witnesses, random walks and Veil. Returns the decoded step file."""
     model = str(ROOT / GEOMETRY_MODEL)
     traces = run.R / "geometry-traces"
     traces.mkdir()
     main_module = ["--main", "settings_geometry"]
     try:
         with quint_scratch(run) as (qenv, work):
-            dirs = {s: work / s for s in ("tc", "dir", "rnd", "tlc")}
+            dirs = {s: work / s for s in ("tc", "dir", "rnd")}
             for d in dirs.values():
                 d.mkdir(parents=True)
             run.stage("geometry-quint-typecheck", ["quint", "typecheck", model], cwd=dirs["tc"], env=qenv)
@@ -807,12 +809,10 @@ def geometry_quint(run: "Run") -> Path:
             run.stage("geometry-quint-random", ["quint", "run", model, *main_module, "--backend", "rust",
                                                 "--invariant", "safe", "--max-samples", "200", "--max-steps", "30",
                                                 "--seed", "20261223"], cwd=dirs["rnd"], env=qenv)
-            with socket.socket() as probe:
-                probe.bind(("127.0.0.1", 0))
-                endpoint = f"127.0.0.1:{probe.getsockname()[1]}"
-            run.stage("geometry-quint-tlc", ["quint", "verify", model, *main_module, "--backend", "tlc",
-                                             "--server-endpoint", endpoint, "--invariant", "safe", "--max-steps", "20"],
-                      cwd=dirs["tlc"], env=qenv, timeout=3000, match=r"\[ok\] No violation found")
+            # Raven resolves the shared Veil installation in the caller's environment.
+            run.stage("geometry-quint-verify",
+                      [str(RAVEN / "raven"), "quint", "verify", model, *main_module, "--invariant", "safe"],
+                      timeout=3000, match=r"^holds safe: veil, [1-9]\d* states?$")
     except QuintScratchError as ex:
         run.problem(str(ex))
     paths = sorted(traces.glob("*.itf.json"))
@@ -941,7 +941,7 @@ def main() -> int:
     mise_env = run.env_for("mirror")
     mise_env.update(lenv)
     # The mirror already holds Raven's sources and is no Git checkout: skip the submodule setup.
-    ok_raven, _ = run.stage("raven-storage", [sys.executable, "-IB", "vendor/raven/cli/build_paths.py", "--project", str(mir)],
+    ok_raven, _ = run.stage("raven-storage", [str(mir / "bin/raven"), "builds", "prepare", "--project", str(mir)],
                             cwd=mir, env=mise_env)
     if ok_raven:
         ok_raven, _ = run.stage("raven-build", ["mise", "run", "--skip-deps", "build:port-raven"], cwd=mir, env=mise_env)
@@ -955,7 +955,7 @@ def main() -> int:
         lenv2.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(olean), "RAVEN_LEAN_OUT": str(run.R / "lean-out")})
         run.stage("lean-prove", [str(raven), "lean", "prove", str(proofs / "Verified.lean")], cwd=mir, env=lenv2)
         ok_ol, _ = run.stage("lean-olean", [str(raven), "lean", "olean", str(proofs / "Verified.lean")], cwd=mir, env=lenv2)
-        run.stage("lean-audit", [sys.executable, "-B", "lean-odin/audit_axioms.py", "axioms", str(PKG / "proofs" / "Verified.lean")],
+        run.stage("lean-audit", [str(raven), "lean", "audit-file", "axioms", str(PKG / "proofs" / "Verified.lean")],
                   cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
         if ok_ol and (olean / "Verified.olean").is_file():
             ev = dict(lenv)

@@ -23,7 +23,7 @@ RUN = os.path.join(ROOT, ".raven", "tray-host." + secrets.token_hex(6))
 BUILD_TIMEOUT = 300
 NATIVE_TIMEOUT = 30
 REPLAY_TIMEOUT = 900  # debug replay of 57 traces measured 173 s idle; 300 s was too tight under load
-TLC_TIMEOUT = 900
+MODEL_TIMEOUT = 900
 PORTABLE_TIMEOUT = 900  # debug portable tests took 233 s of the 300 s default (all_actions_route_once)
 ATTRS = "-custom-attribute:raven_checked,raven_wrap"
 MEM = [
@@ -77,7 +77,7 @@ def run(name, argv, timeout=BUILD_TIMEOUT, env_extra=None, expect_rc=0, cwd=None
             except subprocess.TimeoutExpired:
                 timed_out = True
                 try:
-                    os.killpg(proc.pid, 9)  # children (java/TLC, odin) must not orphan
+                    os.killpg(proc.pid, 9)  # Reap the command and all of its workers on timeout.
                 except OSError:
                     proc.kill()
                 proc.wait()
@@ -126,10 +126,10 @@ def preflight():
     for tool in ["odin", "python3"]:
         if shutil.which(tool) is None:
             failures.append("preflight: tool %s not found" % tool)
-    quint_home = os.path.expanduser("~/.quint")
-    for rel in ["rust-evaluator-v0.8.0", "apalache-dist-0.62.4"]:
-        if not os.path.isdir(os.path.join(quint_home, rel)):
-            failures.append("preflight: ~/.quint/%s missing" % rel)
+    quint_home = os.environ.get("QUINT_HOME") or os.path.expanduser("~/.quint")
+    evaluator = os.path.join(quint_home, "rust-evaluator-v0.8.0")
+    if not os.path.isdir(evaluator):
+        failures.append("preflight: missing Quint Rust evaluator at %s" % evaluator)
     if shutil.which("quint") is None:
         failures.append("preflight: standalone quint not found")
     # The pending Gekko media contract must be real, never faked locally.
@@ -244,22 +244,19 @@ def read_json(path):
         return json.load(fh)
 
 
-def tlc(model):
-    """Bounded TLC through the checkout Raven CLI (Raven picks the endpoint).
-
-    Apalache/TLC write `_apalache-out` into their cwd: keep it inside the run."""
-    tlc_cwd = os.path.join(RUN, "tlc")
+def verify_model(model):
+    """Check the finite graph defined by tlcStep using the pinned Raven CLI."""
+    work = os.path.join(RUN, "quint-verify")
     for sub in ("", "build", "tmp"):
-        os.makedirs(os.path.join(tlc_cwd, sub), exist_ok=True)
-    rec, text = run("quint-verify-tlc",
+        os.makedirs(os.path.join(work, sub), exist_ok=True)
+    rec, text = run("quint-verify",
                     [os.path.join(ROOT, ".raven", "raven"), "quint", "verify", os.path.join(ROOT, model),
-                     "--backend", "tlc", "--main", "host", "--init", "init",
-                     "--step", "tlcStep", "--invariant", "safe", "--max-steps", "6"],
-                    timeout=TLC_TIMEOUT, cwd=tlc_cwd,
-                    env_extra={"RAVEN_BUILD_ROOT": os.path.join(tlc_cwd, "build"),
-                               "TMPDIR": os.path.join(tlc_cwd, "tmp")})
-    if rec["status"] == "ok" and not re.search(r"\[ok\]|No violation|no error", text, re.I):
-        failures.append("quint-verify-tlc: exit 0 without a completion report (log %s)" % rec["log"])
+                     "--main", "host", "--init", "init", "--step", "tlcStep", "--invariant", "safe"],
+                    timeout=MODEL_TIMEOUT, cwd=work,
+                    env_extra={"RAVEN_BUILD_ROOT": os.path.join(work, "build"),
+                               "TMPDIR": os.path.join(work, "tmp")})
+    if rec["status"] == "ok" and not re.search(r"^holds safe: veil, [1-9]\d* states?$", text, re.M):
+        failures.append("quint-verify: missing exhaustive verdict (log %s)" % rec["log"])
     return rec
 
 
@@ -292,7 +289,7 @@ def quint():
                                       or ("❌ " + w) not in text):
             failures.append("quint-witness-%s: exit 1 without an invariant violation report (log %s)"
                             % (w, rec["log"]))
-    tlc(model)
+    verify_model(model)
     return sorted(glob.glob(traces + "/*.itf.json"))
 
 

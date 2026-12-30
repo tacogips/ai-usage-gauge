@@ -3,7 +3,6 @@ from pathlib import Path
 import os
 import runpy
 import subprocess
-import sys
 import tempfile
 import unittest
 from unittest.mock import Mock
@@ -12,7 +11,7 @@ from unittest.mock import Mock
 class ResidentMirror(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
-        subprocess.run([sys.executable, "-B", "vendor/raven/cli/build_paths.py", "--project", "."], check=True)
+        subprocess.run([".raven/raven", "builds", "prepare", "--project", "."], check=True)
 
     def test_api_closure_allows_only_approved_test_imports(self):
         gate = runpy.run_path("odin/resident_app/check.py")
@@ -117,9 +116,10 @@ class ResidentMirror(unittest.TestCase):
             self.assertTrue((root / "odin/dashboard_scene/example/main.odin").is_file())
             build_root = Path(tmp) / "non-default-build-root"
             env = dict(os.environ, RAVEN_BUILD_ROOT=str(build_root))
-            resolver = [sys.executable, "-B", "vendor/raven/cli/build_paths.py", "--project", str(root)]
-            expected = Path(subprocess.check_output([*resolver, "--print-path"], cwd=root, env=env, text=True).strip())
-            subprocess.run(resolver, cwd=root, env=env, check=True)
+            resolver = str(root / "bin/raven")
+            expected = Path(subprocess.check_output(
+                [resolver, "builds", "path", "--project", str(root)], cwd=root, env=env, text=True).strip())
+            subprocess.run([resolver, "builds", "prepare", "--project", str(root)], cwd=root, env=env, check=True)
             self.assertEqual((root / ".raven").resolve(), expected)
 
             def launch(_name, argv, *, cwd, env):

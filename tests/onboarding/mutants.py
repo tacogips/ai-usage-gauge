@@ -50,6 +50,10 @@ def main() -> int:
     ])
     if result.returncode == 0:
         failures.append("bound mutant survived the invariant check")
+    refutation = run([".raven/raven", "quint", "refute", str(bound_model), "safe"])
+    if refutation.returncode != 0:
+        failures.append(f"Raven did not refute the bound mutant (exit {refutation.returncode})\n"
+                        + refutation.stdout + refutation.stderr)
 
     # 3. Letting a commit succeed without approval breaks the lease-and-approval safety.
     approval = mutate(text, "if (not(approved and valid and lease)) \"denied\"", "if (not(valid and lease)) \"denied\"")

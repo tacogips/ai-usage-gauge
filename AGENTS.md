@@ -22,7 +22,11 @@ are unsupported.
 Use the [Odin package design skill](.agents/skills/odin-package-design/SKILL.md)
 for package boundaries. Keep runtime code independent of verification tooling.
 Use `mise run build:port-raven` and `.raven/raven` for application checks.
-Use the standalone Quint CLI with the Rust simulator and TLC for model checking.
+Use Raven's Veil backend for model checking and the standalone Quint CLI with
+the Rust simulator for trace generation and replay. Run
+`raven veil install --check` to confirm that the shared installation is ready.
+Use `raven quint refute` for expected violations. Explicit TLC gates retain
+their existing coverage where this Raven revision cannot produce a verdict.
 
 Use `python3 -B scripts/odin_paths.py --logical` to display paths through
 the configured root, including `~/.builds` symlinks. The default form returns

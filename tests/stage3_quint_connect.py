@@ -63,12 +63,12 @@ def run() -> None:
         if Path(h.path("kw_types.gen.odin")).exists() or Path(h.path("pa_types.gen.odin")).exists():
             raise TestFailure("failed codegen left generated files behind")
 
-        print("== model checking (TLC) ==", flush=True)
+        print("== model checking ==", flush=True)
         if SKIP_MODEL_CHECK:
             print("SKIPPED (RAVEN_PY_SKIP_MODEL_CHECK=1)", flush=True)
         else:
-            h.run([QUINT, "verify", "specs/counter.qnt", "--backend", "tlc", "--invariant", "safe"])
-            h.run([QUINT, "verify", "specs/kv_lease.qnt", "--backend", "tlc", "--invariant", "safe"])
+            h.run([QUINT, "verify", "specs/counter.qnt", "--invariant", "safe"])
+            h.run([QUINT, "verify", "specs/kv_lease.qnt", "--invariant", "safe"])
 
         print("== build runners ==", flush=True)
         counter = h.path("counter_declarative")
@@ -110,7 +110,7 @@ def run() -> None:
             h.expect_failure(pattern, [bad, failing])
             print(h.log_text(), end="", flush=True)
             short = h.path(f"{name}.short.json")
-            h.run(["python", "quint-odin/shrink.py", failing, short, "--runner", bad])
+            h.run([QUINT, "shrink", failing, short, "--runner", bad])
             # shrunk trace: fails identically on the mutant, passes on the clean build
             h.expect_failure(pattern, [bad, short])
             h.run([clean, short])
@@ -150,14 +150,14 @@ def run() -> None:
         print("== shrink fails closed on a passing trace and on a bad runner ==", flush=True)
         h.expect_failure(
             "Trace passes replay",
-            ["python", "quint-odin/shrink.py", base, h.path("never.json"), "--runner", kv],
+            [QUINT, "shrink", base, h.path("never.json"), "--runner", kv],
         )
         crash = Path(h.path("crash.py"))
         crash.write_text(f"#!{sys.executable}\nraise SystemExit(7)\n", encoding="utf-8")
         crash.chmod(crash.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
         h.expect_failure(
             "crashed or failed without a step diagnostic",
-            ["python", "quint-odin/shrink.py", base, h.path("never2.json"), "--runner", str(crash)],
+            [QUINT, "shrink", base, h.path("never2.json"), "--runner", str(crash)],
         )
 
 

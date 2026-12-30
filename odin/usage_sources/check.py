@@ -16,7 +16,7 @@ against an independent Python oracle -> external consumer (synthetic
 fixtures, tampered-fixture negative control) -> dependency closure ->
 production-code mutant control (pristine passes, mutant fails package
 tests, trace replay and the consumer in both optimization modes, restored
-passes). TLC checks all eight-transition prefixes of the scanner.
+passes). Veil checks all eight-transition prefixes of the scanner.
 Trace coverage and test-build-tag isolation are audited in-process before
 success is reported.
 """
@@ -321,25 +321,21 @@ STEP_REQUIRED_RES = {"Rescan", "CandidateIgnored"}
 
 
 def check_bound(raven, quint):
-    # TLC can explore past the CLI simulation horizon. Count transitions
-    # in a separate wrapper so replay retains the scanner's original state.
+    # The wrapper counts transitions independently of the simulator's horizon.
     model = ROOT / PKG / "bounded.qnt"
     actions = ["--init", "boundedInit", "--step", "boundedStep"]
-    work = SCRATCH / "tlc-work"
+    work = SCRATCH / "quint-verify"
     work.mkdir()
-    log = SCRATCH / "quint-tlc.log"
-    cmd = [str(raven), "quint", "verify", str(model), "--backend", "tlc",
-           *actions, "--invariant", "boundedSafe"]
-    print("== quint-tlc:", cmd, flush=True)
+    log = SCRATCH / "quint-verify.log"
+    cmd = [str(raven), "quint", "verify", str(model), *actions, "--invariant", "boundedSafe"]
+    print("== quint-verify:", cmd, flush=True)
     with log.open("w") as out:
-        proc = subprocess.run(cmd, cwd=work, stdout=out, stderr=subprocess.STDOUT,
+        proc = subprocess.run(cmd, cwd=ROOT, stdout=out, stderr=subprocess.STDOUT,
                               env=dict(os.environ, TMPDIR=str(work), TMP=str(work), TEMP=str(work)))
     text = log.read_text(errors="replace")
     print(text[-1200:], flush=True)
-    if (proc.returncode or ", 0 states left on queue." not in text or
-            "The depth of the complete state graph search is 9." not in text or
-            "[ok] No violation found" not in text):
-        FAILURES.append("quint-tlc")
+    if proc.returncode or not re.search(r"^holds boundedSafe: veil, [1-9]\d* states?$", text, re.M):
+        FAILURES.append("quint-verify")
         return
 
     # Prevent an accidentally shortened bound from silently passing.

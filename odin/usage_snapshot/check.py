@@ -427,14 +427,11 @@ def finishResStr (r : UsageSnapshot.OpResult) : String :=
     return src + "\nend UsageSnapshot\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
-# --- Exhaustive BFS mirror of model.qnt (TLC diagnostics) ---------------------
-# Quint's TLC backend compiles via the Apalache gRPC server, which must bind
-# a TCP port; sandboxes that deny all binds make that stage unrunnable even
-# though the model is finite. When (and only when) the TLC log shows the
-# bind denial, this mirror enumerates every reachable state of model.qnt to
-# fixpoint and checks `safe` on all of them. Fidelity is bound to the real
-# Quint semantics later in stage 4: every state in the directed + randomized
-# ITF traces must be BFS-reachable. The mirror cannot substitute for a TLC result.
+# --- Exhaustive BFS mirror of model.qnt (verification diagnostics) ----------
+# When model checking returns no verdict, the mirror enumerates reachable
+# states and checks `safe` on all of them. Stage 4 also checks that each state
+# in the directed and randomized ITF traces is BFS-reachable. The exhaustive
+# Veil gate still requires its own positive verdict.
 
 BFS_FIELDS = ["next_serial", "pending", "published", "destroyed", "gen_a", "gen_b",
               "res", "op_serial", "op_machine", "op_gen", "status_a", "status_b",
@@ -631,10 +628,11 @@ def res_tags(trace_files):
 
 
 def initial_counterexample(output):
-    return ("Error: Invariant q_inv is violated by the initial state:" in output
-            and "next_serial |-> 0," in output
-            and "[violation]" in output
-            and "[ok] No violation found" not in output)
+    return (re.findall(r"(?m)^\[State (\d+)\]$", output) == ["0"]
+            and re.search(r'(?m)^st = Rec\([^\n]*"next_serial", 0(?:,|\))', output) is not None
+            and re.search(r"(?m)^violated safe: (?:simulator|veil), 1 state(?:, seed \d+)?$",
+                          output) is not None
+            and "holds safe:" not in output)
 
 
 def main():
@@ -675,31 +673,28 @@ def main():
         print(f"CHECK FAILED: {len(directed_files)} directed traces (want {expected_runs})", file=sys.stderr)
         FAILURES.append("quint-directed-traces")
 
-    # Keep the model filename and JVM arguments identical for both runs.
-    # Only the working directory and the target predicate change.
-    def verify_tlc(stage, source, expected):
+    def check_invariant(stage, source, verb, invariant):
         work = SCRATCH / stage
         work.mkdir()
         (work / "model.qnt").write_text(source, encoding="utf-8")
         env = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work))
-        return run(stage, [raven, "quint", "verify", "model.qnt", "--backend", "tlc",
-                           "--invariant", "safe"], expect=expected, env=env, cwd=work)
+        env["RAVEN_BUILD_ROOT"] = str(work / "build")
+        return run(stage, [raven, "quint", verb, "model.qnt", *invariant], env=env, cwd=work)
 
     source = Path(model).read_text(encoding="utf-8")
-    ok_tlc, ttext = verify_tlc("quint-tlc", source, 0)
-    if ok_tlc:
+    ok_verify, output = check_invariant("quint-verify", source, "verify", ("--invariant", "safe"))
+    if ok_verify:
         needle = "st.next_serial >= 0"
-        if "[ok] No violation found" not in ttext:
-            FAILURES.append("quint-tlc-clean")
+        if not re.search(r"(?m)^holds safe: veil, [1-9]\d* states?$", output):
+            FAILURES.append("quint-verify-clean")
         elif source.count(needle) != 1:
-            FAILURES.append("quint-tlc-mutation-target")
+            FAILURES.append("quint-refute-mutation-target")
         else:
             mutant = source.replace(needle, "st.next_serial < 0", 1)
-            failed, output = verify_tlc("quint-tlc-bad", mutant, "nonzero")
-            if failed and not initial_counterexample(output):
-                FAILURES.append("quint-tlc-bad-witness")
-    elif "Failed to bind" in ttext:
-        # Preserve the TLC failure. BFS gives additional diagnostic evidence.
+            refuted, output = check_invariant("quint-refute", mutant, "refute", ("safe",))
+            if refuted and not initial_counterexample(output):
+                FAILURES.append("quint-refute-witness")
+    elif "raven: no verdict:" in output:
         seen, violations, mutant_violations, tags, max_depth = bfs_mirror()
         globals()["BFS_REACHABLE"] = set(seen.keys())
         print(f"bfs-fallback: states={len(seen)} depth={max_depth} violations={violations} mutant_violations={mutant_violations} tags={sorted(tags)}", flush=True)

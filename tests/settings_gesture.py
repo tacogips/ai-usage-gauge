@@ -53,6 +53,7 @@ def main():
         work = Path(tmp)
         subprocess.run([".raven/raven", "lean", "prove", proof], check=True)
         subprocess.run([".raven/raven", "quint", "check", model], check=True)
+        subprocess.run([".raven/raven", "quint", "verify", model, "--invariant", "safe"], check=True)
         lean = Path(run("mise", "where", "github:leanprover/lean4").strip()) / "bin" / "lean"
         expected = vectors(run(lean, "--run", proof))
         native = vectors(run(

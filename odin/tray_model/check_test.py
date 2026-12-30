@@ -285,7 +285,7 @@ class HarnessProbes(unittest.TestCase):
         plain = check.baseline_stages(("debug",))
         both = check.baseline_stages(("debug", "speed"))
         for must in ("ratio-check", "detector-tests", "test-debug", "lean-oracle-test-debug",
-                     "quint-tlc", "replay-clean", "lean-oracle-merged-shape"):
+                     "quint-verify", "replay-clean", "lean-oracle-merged-shape"):
             self.assertIn(must, plain)
         self.assertFalse([name for name in plain if name.endswith("-speed")])
         self.assertEqual(sorted(set(both) - set(plain)), sorted(

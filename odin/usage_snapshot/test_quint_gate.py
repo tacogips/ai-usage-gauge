@@ -1,4 +1,4 @@
-"""Run from the repository root via mise exec -- python -B odin/usage_snapshot/test_tlc_gate.py."""
+"""Run via mise exec -- python -B odin/usage_snapshot/test_quint_gate.py."""
 import contextlib
 import io
 import unittest
@@ -6,23 +6,24 @@ from unittest.mock import patch
 
 import check
 
-CLEAN = "[ok] No violation found"
-BROKEN = """Error: Invariant q_inv is violated by the initial state:
-st = [next_serial |-> 0, pending |-> 0]
-[violation] Found an issue"""
+CLEAN = "holds safe: veil, 252815 states"
+BROKEN = '''[State 0]
+st = Rec("next_serial", 0, "pending", 0)
+violated safe: simulator, 1 state, seed 42'''
 
 
 class GateTests(unittest.TestCase):
     def test_witness(self):
         self.assertTrue(check.initial_counterexample(BROKEN))
-        for bad in ("Failed to bind", "syntax error", "[violation]",
-                    BROKEN.replace("q_inv", "other"), BROKEN + CLEAN,
-                    BROKEN.replace("|-> 0,", "|-> 1,")):
+        for bad in ("raven: no verdict: translation failed", "syntax error", "violated safe",
+                    BROKEN.replace("safe", "other"), BROKEN + "\n" + CLEAN,
+                    BROKEN.replace("[State 0]", "[State 1]"),
+                    BROKEN.replace('"next_serial", 0', '"next_serial", 1')):
             with self.subTest(output=bad):
                 self.assertFalse(check.initial_counterexample(bad))
 
     def test_baseline_required(self):
-        # Exercise the normal driver through the TLC gate with controlled
+        # Exercise the normal driver through the Quint gate with controlled
         # subprocess results, stopping before replay or native consumers.
         class Stop(Exception):
             pass
@@ -33,13 +34,13 @@ class GateTests(unittest.TestCase):
             def fake_run(name, *args, **kwargs):
                 if name == "build-replay":
                     raise Stop
-                if name == "quint-tlc":
+                if name == "quint-verify":
                     if rc:
                         check.FAILURES.append(name)
                     return rc == 0, output
-                if name == "quint-tlc-bad":
+                if name == "quint-refute":
                     calls.append(name)
-                    return True, "JVM failed to start"
+                    return True, "tool returned no witness"
                 return False, ""
 
             with self.subTest(rc=rc, output=output), \
@@ -53,7 +54,7 @@ class GateTests(unittest.TestCase):
                 with self.assertRaises(Stop):
                     check.main()
                 self.assertEqual(len(calls), int(output == CLEAN))
-                self.assertTrue(any(f.startswith("quint-tlc") for f in failures))
+                self.assertTrue(any(f.startswith(("quint-verify", "quint-refute")) for f in failures))
 
 
 if __name__ == "__main__":

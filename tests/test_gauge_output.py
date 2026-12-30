@@ -50,9 +50,8 @@ class OutputTest(unittest.TestCase):
     def implicit(self):
         # No Raven config: the isolated default under the private HOME applies.
         (self.project.parent / "config/raven/config.toml").unlink()
-        target, explicit = build.policy_dir(self.project)
-        self.assertFalse(explicit)
-        return target
+        self.assertFalse(build.explicit_build_policy())
+        return build.configured_dir(self.project)
 
     def reject_local_directory(self, target):
         self.link.mkdir(mode=0o700)

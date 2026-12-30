@@ -5,26 +5,23 @@ from unittest.mock import patch
 import check
 
 
-CLEAN = """Model checking completed. No error has been found.
-6921 states generated, 173 distinct states found, 0 states left on queue.
-The depth of the complete state graph search is 5.
-[ok] No violation found (3358ms).
-"""
-BAD = """Error: Invariant q_inv is violated by the initial state:
-st = [ last |-> "Invalid", prior |-> "Invalid", op |-> "Init",
- sample |-> "Invalid", page |-> "Dashboard", accepted |-> FALSE,
- alpha |-> 0, fault |-> FALSE, open |-> TRUE, wasOpen |-> TRUE ]
-[violation] Found an issue (4817ms).
-error: found a counterexample
-"""
+CLEAN = "holds safe: veil, 177 states\n"
+BAD = (
+    '[State 0]\n'
+    'st = Rec("last", "Invalid", "prior", "Invalid", "op", "Init", '
+    '"sample", "Invalid", "page", "Dashboard", "accepted", false, '
+    '"alpha", 0, "fault", false, "open", true, "wasOpen", true)\n'
+    'violated safe: simulator, 1 state, seed 42\n'
+)
 
 
 class Evidence(unittest.TestCase):
     def test_truncated_or_contradictory(self):
-        self.assertEqual(check.tlc_summary(CLEAN), (6921, 173, 5))
-        for text in ("", CLEAN + BAD, CLEAN + CLEAN, CLEAN.replace("0 states left", "2 states left"),
-                     CLEAN.replace("is 5", "is 0"), CLEAN.replace("173 distinct", "9999 distinct")):
-            self.assertIsNone(check.tlc_summary(text))
+        self.assertEqual(check.verified_states(CLEAN), 177)
+        for text in ("", CLEAN + BAD, CLEAN + CLEAN, CLEAN.replace("177", "0"),
+                     "holds safe: veil, 1 state\n", CLEAN.replace("safe", "other"),
+                     CLEAN + "raven: no verdict: failed"):
+            self.assertIsNone(check.verified_states(text))
 
     def test_mutant_must_fail_for_expected_reason(self):
         for name, (_, _, test, _) in check.MUTANT_TESTS.items():
@@ -42,18 +39,18 @@ class Evidence(unittest.TestCase):
 
     def test_initial_witness_only(self):
         self.assertTrue(check.initial_violation(BAD))
-        for text in ("", BAD + CLEAN, BAD + BAD, "Failed to bind", BAD.replace("alpha |-> 0", "alpha |-> 44"),
-                     BAD.replace("Init", "Step"), BAD.replace("q_inv", "other")):
+        for text in ("", BAD + CLEAN, BAD + BAD, "Failed to bind", BAD.replace('"alpha", 0', '"alpha", 44'),
+                     BAD.replace("Init", "Step"), BAD.replace("safe", "other")):
             self.assertFalse(check.initial_violation(text))
 
     def test_baseline_failure_stops_control(self):
         for result in [(True, ""), (False, CLEAN), (True, CLEAN + BAD)]:
             with patch.object(check, "FAILURES", []) as failures, patch.object(check, "stage", return_value=result) as stage, \
                  patch.object(Path, "mkdir"), patch.object(Path, "write_text"):
-                check.verify_tlc(Path("unused"), Path("unused"))
+                check.verify_model(Path("unused"), Path("unused"))
                 self.assertEqual(stage.call_count, 1)
                 if result[0]:
-                    self.assertEqual(failures, ["quint-tlc-incomplete"])
+                    self.assertEqual(failures, ["quint-verify-incomplete"])
 
 
 if __name__ == "__main__":

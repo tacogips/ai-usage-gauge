@@ -7,14 +7,15 @@ from pathlib import Path
 import secrets
 import shutil
 import stat
+import subprocess
 import sys
+import tomllib
 
 from gauge_bundle_paths import open_directory_chain, require_private_directory
 from gauge_native_stage import APP, assemble, inspect_bundle, relative_to_fd, require
 
 PROJECT = Path(__file__).resolve().parents[1]
-sys.path.insert(0, str(PROJECT / "vendor/raven/cli"))
-from build_paths import configured_dir, placement_conflict, policy_dir
+RAVEN = PROJECT / "bin/raven"
 
 DIR_FLAGS = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
 NAMESPACE = "gauge-bundle"
@@ -41,16 +42,42 @@ def ensure_dir(parent, name):
     return os.open(name, DIR_FLAGS, dir_fd=parent)
 
 
+def configured_dir(project):
+    result = subprocess.run([RAVEN, "builds", "path", "--project", project], check=True,
+                            text=True, stdout=subprocess.PIPE)
+    target = Path(result.stdout.removesuffix("\n"))
+    require(target.is_absolute(), "invalid Raven build path")
+    return target
+
+
+def explicit_build_policy():
+    if os.environ.get("RAVEN_BUILD_ROOT"):
+        return True
+    root = os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config"
+    config = Path(root) / "raven/config.toml"
+    if not config.is_file():
+        return False
+    with config.open("rb") as stream:
+        policy = tomllib.load(stream).get("build", {})
+    require(isinstance(policy, dict), "expected a [build] table")
+    return "build-dir" in policy
+
+
 def output(stack, project_fd):
-    target, explicit = policy_dir(PROJECT)
+    explicit = explicit_build_policy()
+    target = configured_dir(PROJECT)
     raven = entry(project_fd, ".raven")
     blocked = [entry(project_fd, "_apalache-out"), raven]
     for name in (".raven", "_apalache-out"):
         require(not target.is_relative_to(PROJECT / name), "recursive output directory")
     if explicit and raven is not None and not (
             stat.S_ISLNK(raven.st_mode) and os.readlink(".raven", dir_fd=project_fd) == str(target)):
-        # Raven-compatible diagnostic; never migrate, replace or fall back.
-        placement_conflict(PROJECT / ".raven", target)
+        if stat.S_ISLNK(raven.st_mode):
+            actual = f"symlink to {os.readlink('.raven', dir_fd=project_fd)}"
+        else:
+            actual = "directory" if stat.S_ISDIR(raven.st_mode) else "file"
+        raise ValueError(f"{PROJECT / '.raven'} ({actual}) conflicts with expected output {target}. "
+                         "Inspect with raven home and raven builds path, then use raven builds migrate.")
     if raven is not None and stat.S_ISDIR(raven.st_mode):
         fd = held(stack, os.open(".raven", DIR_FLAGS, dir_fd=project_fd))
         require_private_directory(fd)
