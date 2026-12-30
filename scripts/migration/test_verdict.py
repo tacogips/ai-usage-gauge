@@ -58,11 +58,11 @@ class Verdict(unittest.TestCase):
                 self.assertTrue(log.read_text().endswith(f"exit {int(not passed)}\n"))
 
             # (setting, calls on success, calls when check.py fails): the release check adds one test build.
-            for setting, every, checked in (("", 8, 6), ("1", 9, 7)):
+            for setting, every, checked in (("", 4, 3), ("1", 5, 4)):
                 for strict in (True, False):
                     execute(strict, "", True, every, setting)
-                    execute(strict, "exec -- bin/raven lean prove odin/usage_sources/proofs/Verified.lean",
-                            False, 1, setting)
+                    execute(strict, "exec -- bin/raven quint test odin/usage_sources/model.qnt safe 1000 60 12345",
+                            False, checked - 1, setting)
                     execute(strict, "exec -- python -B odin/usage_sources/check.py", False, checked, setting)
 
             counter = root / "calls"

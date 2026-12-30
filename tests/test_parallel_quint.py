@@ -1,9 +1,9 @@
-"""Test parallel TLC processes, model source integrity and scene paths."""
+"""Test parallel Veil checks, model source integrity and scene paths."""
 from __future__ import annotations
 
 import importlib.util
 import os
-import re
+import signal
 import subprocess
 import sys
 import time
@@ -134,7 +134,8 @@ class ConcurrentRaven(unittest.TestCase):
                 env = {**os.environ, "RAVEN_BUILD_ROOT": str(work / "build"),
                        "TMPDIR": str(work / "tmp")}
                 log = work / "out.log"
-                command = [str(RAVEN_CLI), "quint", "verify", str(model), *tail("init", "step", name)]
+                command = [str(RAVEN_CLI), "quint", "verify", str(model),
+                           "--main", name, "--init", "init", "--step", "step", "--invariant", "safe"]
                 # Hold both peers until the parent has launched them.
                 barrier = """import os
 import sys
@@ -148,11 +149,11 @@ os.execv(sys.argv[2], sys.argv[2:])
                     proc = subprocess.Popen([sys.executable, "-B", "-c", barrier, str(reader), *command],
                                             cwd=work / "cwd", env=env, stdout=stream,
                                             stderr=subprocess.STDOUT, pass_fds=(reader,), process_group=0)
-                children.append((proc, log, work, top + 1))
+                children.append((proc, log, work, top + 1, env))
             os.close(writer)
             writer = None
             deadline = time.monotonic() + 280
-            for proc, log, _, _ in children:
+            for proc, log, _, _, _ in children:
                 status = proc.wait(timeout=max(1, deadline - time.monotonic()))
                 print(f"proof child exit {status} log {rel(log)}", flush=True)
                 self.assertEqual(status, 0, log.read_text(errors="replace"))
@@ -160,7 +161,7 @@ os.execv(sys.argv[2], sys.argv[2:])
             if writer is not None:
                 os.close(writer)
             os.close(reader)
-            for proc, _, _, _ in children:
+            for proc, _, _, _, _ in children:
                 if proc.poll() is None:
                     try:
                         os.killpg(proc.pid, signal.SIGKILL)
@@ -168,9 +169,12 @@ os.execv(sys.argv[2], sys.argv[2:])
                         pass
                     proc.wait()
         outputs = set()
-        for _, log, work, states in children:
+        for _, log, work, states, env in children:
             self.assertRegex(log.read_text(errors="replace"), rf"(?m)^holds safe: veil, {states} states$")
-            directory = (work / "cwd/.raven").resolve(strict=True)
+            output = subprocess.check_output(
+                [str(RAVEN_CLI), "home", "--project", str(work / "cwd")],
+                env=env, text=True, timeout=30)
+            directory = Path(output.strip()).resolve(strict=True)
             self.assertTrue(directory.is_relative_to(work / "build"))
             outputs.add(directory)
         self.assertEqual(len(outputs), 2)

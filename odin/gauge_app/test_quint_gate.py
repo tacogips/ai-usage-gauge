@@ -23,9 +23,11 @@ class Gate(unittest.TestCase):
                 self.assertEqual(bool(check.FAILURES), not expected)
                 if count == 2:
                     first, second = run.call_args_list
-                    self.assertEqual(first.args[2][2], "verify")
-                    self.assertEqual(second.args[2][2], "refute")
-                    self.assertEqual(first.args[2][3:-2], second.args[2][3:4] + second.args[2][5:])
+                    actions = ["--main", "bounded", "--init", "boundedInit", "--step", "boundedStep"]
+                    self.assertEqual(first.args[2], ["raven", "quint", "verify", "bounded.qnt",
+                                                     *actions, "--invariant", "boundedSafe"])
+                    self.assertEqual(second.args[2], ["raven", "quint", "refute", "bounded.qnt",
+                                                      "boundedSafe", *actions])
                     self.assertEqual(first.kwargs["expect_code"], 0)
                     self.assertEqual(second.kwargs["expect_code"], 0)
                     a, b = (call.kwargs["cwd"] for call in (first, second))

@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import check_modes  # noqa: E402
+import fault_controls
 
 MARKER = "SECRET-MARKER-7f3a"
 C = '{"codex":{"observedAt":"2024-01-01T00:00:00Z","windows":[{"kind":"fiveHour","usedPercent":27.5}]}}'
@@ -258,6 +259,9 @@ def interruption(logs: Path, barrier_bin: Path, plain_bin: Path, root: Path) -> 
     return ["query-interruption"] if problems else []
 
 
+QUERY_MUTATION = "\ts.status = .Partial\n\ts.has_totals = false\n"
+
+
 def mutation(logs: Path, run_dir: Path, odin: str, collection: str, attrs: str) -> list[str]:
     """Drop the valid quota from the partial branch in an isolated copy and
     require the B+C literal oracle to detect it. The real tree is not touched."""
@@ -269,7 +273,7 @@ def mutation(logs: Path, run_dir: Path, odin: str, collection: str, attrs: str) 
     (mut_root / "vendor").symlink_to(root_src / "vendor")
     path = mut_root / "odin/gauge_app/query.odin"
     text = path.read_text(encoding="utf-8")
-    anchor = "\ts.status = .Partial\n\ts.has_totals = false\n"
+    anchor = QUERY_MUTATION
     if text.count(anchor) != 1:
         print("FAIL query-mutant: anchor not unique", flush=True)
         return ["query-mutant-anchor"]
@@ -318,7 +322,11 @@ def gate(logs: Path, run_dir: Path, odin: str, collection: str, attrs: str, chec
             failures += run_cases(logs, "optimized", fast_bin, root)
     if barrier_bin.exists() and checked_bin.exists():
         failures += interruption(logs, barrier_bin, checked_bin, root)
-    failures += mutation(logs, run_dir, odin, collection, attrs)
+    if not failures:
+        anchors = [fault_controls.Anchor("query-partial", "odin/gauge_app/query.odin", QUERY_MUTATION)]
+        failures += fault_controls.gate(
+            "verify:gauge-app", 1, anchors,
+            lambda: mutation(logs, run_dir, odin, collection, attrs)) or []
     return failures
 
 

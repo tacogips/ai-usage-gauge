@@ -21,7 +21,9 @@ coverage, native pixels, resource accounting and smoke are kept separate in the
 manifest so none can silently stand in for another.
 """
 
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
+from threading import Lock
 import json
 import os
 import re
@@ -33,6 +35,7 @@ import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -118,6 +121,7 @@ def lean_failure_matches(source: Path, output: str, expected: dict[str, str]) ->
 
 class Run:
     def __init__(self) -> None:
+        self.stage_lock = Lock()
         self.started = time.time()
         self.id = f"{int(self.started * 1000)}-{secrets.token_hex(4)}"
         self.dir = raven_paths.run_dir("dashboard-paint")
@@ -165,11 +169,12 @@ class Run:
         """expect=None means 'any nonzero exit' (negative controls)."""
         path = self.dir / "logs" / f"{name}.log"
         # Index the log path before the command starts.
-        self.stages.append({"stage": name, "exit": None, "expected": "nonzero" if expect is None else expect,
-                            "ok": False, "log": str(path), "secs": 0})
-        rec = self.stages[-1]
-        path.write_text(f"$ {' '.join(map(str, cmd))}\n[running]\n", encoding="utf-8")
-        self.publish("running", [])
+        with self.stage_lock:
+            self.stages.append({"stage": name, "exit": None, "expected": "nonzero" if expect is None else expect,
+                                "ok": False, "log": str(path), "secs": 0})
+            rec = self.stages[-1]
+            path.write_text(f"$ {' '.join(map(str, cmd))}\n[running]\n", encoding="utf-8")
+            self.publish("running", [])
         t0 = time.time()
         e = dict(os.environ)
         e.update(env or {})
@@ -195,11 +200,12 @@ class Run:
         if ok and leak_scan and LEAK_RE.search(out):
             ok, out = False, out + "\n[memory or validation problem reported]"
         path.write_text(f"$ {' '.join(map(str, cmd))}\n{out}\nexit {rc}\n[{'ok' if ok else 'FAIL'}]\n", encoding="utf-8")
-        rec.update(exit=rc, ok=ok, secs=round(time.time() - t0, 1))
-        if section:
-            self.sections[section].append(f"{'ok' if ok else 'FAIL'} {name}")
-        self.say(f"[{'ok' if ok else 'FAIL'}] {name} (exit {rc}) {path}")
-        self.publish("running", [])
+        with self.stage_lock:
+            rec.update(exit=rc, ok=ok, secs=round(time.time() - t0, 1))
+            if section:
+                self.sections[section].append(f"{'ok' if ok else 'FAIL'} {name}")
+            self.say(f"[{'ok' if ok else 'FAIL'}] {name} (exit {rc}) {path}")
+            self.publish("running", [])
         return ok, out
 
     def finish(self, problems: list[str]) -> int:
@@ -470,26 +476,40 @@ def main() -> int:
         if "#+test" not in f.read_text(encoding="utf-8").split("package", 1)[0]:
             problems.append(f"{f}: missing #+test file tag")
 
-    # 3. Odin tests: fresh debug and optimized builds -------------------------------------
+    # Build each suite once, then run the two test programs with one thread each.
     expected_tests = count_tests(*sorted(PKG.glob("*_test.odin")))
+
+    def run_suite(name, directory, hooks):
+        marker = r"dashboard_paint hooks sites="
+        ok, output = run.stage(name, [directory / "tests"], cwd=directory,
+                               env={"TMPDIR": str(directory)}, leak_scan=True,
+                               must_match=HOOKS_MARKER if hooks else r"Finished \d+ tests?",
+                               must_not_match=None if hooks else marker,
+                               section="resources" if hooks else "pixels")
+        if not ok:
+            return None
+        count = finished_count(output)
+        if count != expected_tests:
+            return f"{name}: reported {count} tests, inventory has {expected_tests}"
+        if re.search(r"(?i)\bskipp", output):
+            return f"{name}: skipped tests reported"
+        return None
+
     for mode in MODES:
-        ok, out = odin_test(run, f"test-{mode}", PKG, mode, must_match=r"Finished \d+ tests?", section="pixels",
-                            must_not_match=r"dashboard_paint hooks sites=")
-        n = finished_count(out)
-        if ok and n != expected_tests:
-            problems.append(f"test-{mode}: reported {n} tests, inventory has {expected_tests}")
-        if ok and re.search(r"(?i)\bskipp", out):
-            problems.append(f"test-{mode}: skipped tests reported")
-    # hooks-on build: observation switches compiled in, single thread. The hooks test must
-    # actually run: all 9 Gekko sites armed and consumed (7 more on warm painters), same test count.
-    for mode in MODES:
-        ok, out = odin_test(run, f"test-hooks-{mode}", PKG, mode, extra=HOOKS, section="resources",
-                            must_match=r"Finished \d+ tests?")
-        if ok and not re.search(HOOKS_MARKER, out):
-            problems.append(f"test-hooks-{mode}: hooks test did not report '{HOOKS_MARKER}' (vacuous hooks stage)")
-        n = finished_count(out)
-        if ok and n != expected_tests:
-            problems.append(f"test-hooks-{mode}: reported {n} tests, inventory has {expected_tests}")
+        suites = []
+        for hooks, name in ((False, f"test-{mode}"), (True, f"test-hooks-{mode}")):
+            directory = run.dir / name
+            directory.mkdir()
+            compiled, _ = run.stage(name + "-build",
+                                    ["odin", "build", PKG, "-build-mode:test", *VET, *MODES[mode],
+                                     ATTRS, *TEST_DEFS, f"-out:{directory / 'tests'}",
+                                     *(HOOKS if hooks else [])])
+            if compiled:
+                suites.append((name, directory, hooks))
+        with ThreadPoolExecutor(max_workers=2) as workers:
+            for problem in workers.map(lambda suite: run_suite(*suite), suites):
+                if problem:
+                    problems.append(problem)
 
     # 4. consumer, example, probes -------------------------------------------------------------
     for mode in MODES:
@@ -608,64 +628,76 @@ def main() -> int:
     if not baseline_ok:
         problems.append("negative controls not run: a baseline stage failed (controls are baseline-first)")
     else:
-        for name, rel, old, new, test, rx in RUNTIME_MUTANTS:
-            base = make_tree(run, f"mut-{name}")
-            pkg = base / "odin" / "dashboard_paint"
-            if not mutate(pkg / rel, old, new, problems, name):
-                continue
-            ok, out = run.stage(f"control-{name}", ["odin", "test", pkg, *VET, *MODES["debug"], ATTRS, *TEST_DEFS,
-                                                    f"-define:ODIN_TEST_NAMES=dashboard_paint.{test}", f"-out:{run.dir / ('mut-' + name)}"],
-                                expect=None, must_match=rx, must_not_match=None)
-            if ok and COMPILE_ERR_RE.search(out):
-                problems.append(f"control {name}: failed to COMPILE instead of failing the named check")
-            if ok and not re.search(r"Finished \d+ tests?|failed|FAIL", out):
-                problems.append(f"control {name}: no evidence the mutant built and ran")
-        # Lean: break a proved bound.
-        base = make_tree(run, "mut-lean")
-        lf = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
-        if mutate(lf, "(s = 1 ∨ s = 2) ∧ 1 ≤ w ∧ 1 ≤ h ∧", "(s = 1 ∨ s = 2) ∧ 1 ≤ h ∧ 1 ≤ h ∧", problems, "lean-bound"):
-            run.stage("control-lean-bound", [raven_paths.RAVEN, "lean", "prove", lf], expect=None,
-                      lean_errors={"view_products": "omega could not prove the goal:"},
-                      env={**lenv, **lean_dirs(run, "mutant")})
-        # Lean: break the ordered-admission semantics every list theorem is about.
-        base = make_tree(run, "mut-lean-ff")
-        lf2 = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
-        if mutate(lf2, "| (b, e) :: rest, i => if b then (i, e) else ff rest (i + 1)",
-                  "| (b, e) :: rest, i => if b then (i + 1, e) else ff rest (i + 1)", problems, "lean-ff-index"):
-            run.stage("control-lean-ff-index", [raven_paths.RAVEN, "lean", "prove", lf2], expect=None,
-                      lean_errors={"ff_fail": "unsolved goals", "ff_bounds": "omega could not prove the goal:"},
-                      must_match=r"(?m)^⊢ False$", env={**lenv, **lean_dirs(run, "mutant-ff")})
-        # Oracle kills: production decision mutants that only the Lean-printed rows can see.
-        # They need the vector define, which the runtime controls above do not pass.
-        for name, rel, old, new in ORACLE_MUTANTS:
-            base = make_tree(run, f"omut-{name}")
-            pkg = base / "odin" / "dashboard_paint"
-            if not mutate(pkg / rel, old, new, problems, name):
-                continue
-            ok, out = run.stage(f"control-oracle-{name}", ["odin", "test", pkg, *VET, *MODES["debug"], ATTRS, *TEST_DEFS,
-                                                           f"-define:DASHBOARD_PAINT_VECTORS={vec}",
+        proof_bound = fault_controls.Anchor("lean-bound", "odin/dashboard_paint/proofs/Verified.lean",
+                                            "(s = 1 ∨ s = 2) ∧ 1 ≤ w ∧ 1 ≤ h ∧")
+        ff_index = fault_controls.Anchor("lean-ff-index", "odin/dashboard_paint/proofs/Verified.lean",
+                                         "| (b, e) :: rest, i => if b then (i, e) else ff rest (i + 1)")
+        vectors_init = fault_controls.Anchor("vectors-init-code", "odin/dashboard_paint/proofs/Main.lean.in",
+                                             "[(m.testBit 0, 1), (m.testBit 1, 3), (m.testBit 2, 1), (m.testBit 3, 5)]")
+        anchors = [fault_controls.Anchor(name, f"odin/dashboard_paint/{rel}", old)
+                   for name, rel, old, *_ in (*RUNTIME_MUTANTS, *ORACLE_MUTANTS)]
+        anchors.extend((proof_bound, ff_index, vectors_init))
+
+        def source_controls():
+            for name, rel, old, new, test, rx in RUNTIME_MUTANTS:
+                base = make_tree(run, f"mut-{name}")
+                pkg = base / "odin" / "dashboard_paint"
+                if not mutate(pkg / rel, old, new, problems, name):
+                    continue
+                ok, out = run.stage(f"control-{name}", ["odin", "test", pkg, *VET, *MODES["debug"], ATTRS, *TEST_DEFS,
+                                                        f"-define:ODIN_TEST_NAMES=dashboard_paint.{test}", f"-out:{run.dir / ('mut-' + name)}"],
+                                    expect=None, must_match=rx, must_not_match=None)
+                if ok and COMPILE_ERR_RE.search(out):
+                    problems.append(f"control {name}: failed to COMPILE instead of failing the named check")
+                if ok and not re.search(r"Finished \d+ tests?|failed|FAIL", out):
+                    problems.append(f"control {name}: no evidence the mutant built and ran")
+            # Lean: break a proved bound.
+            base = make_tree(run, "mut-lean")
+            lf = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
+            if mutate(lf, proof_bound.text, "(s = 1 ∨ s = 2) ∧ 1 ≤ h ∧ 1 ≤ h ∧", problems, "lean-bound"):
+                run.stage("control-lean-bound", [raven_paths.RAVEN, "lean", "prove", lf], expect=None,
+                          lean_errors={"view_products": "omega could not prove the goal:"},
+                          env={**lenv, **lean_dirs(run, "mutant")})
+            # Lean: break the ordered-admission semantics every list theorem is about.
+            base = make_tree(run, "mut-lean-ff")
+            lf2 = base / "odin" / "dashboard_paint" / "proofs" / "Verified.lean"
+            if mutate(lf2, ff_index.text,
+                      "| (b, e) :: rest, i => if b then (i + 1, e) else ff rest (i + 1)", problems, "lean-ff-index"):
+                run.stage("control-lean-ff-index", [raven_paths.RAVEN, "lean", "prove", lf2], expect=None,
+                          lean_errors={"ff_fail": "unsolved goals", "ff_bounds": "omega could not prove the goal:"},
+                          must_match=r"(?m)^⊢ False$", env={**lenv, **lean_dirs(run, "mutant-ff")})
+            # Oracle kills: production decision mutants that only the Lean-printed rows can see.
+            # They need the vector define, which the runtime controls above do not pass.
+            for name, rel, old, new in ORACLE_MUTANTS:
+                base = make_tree(run, f"omut-{name}")
+                pkg = base / "odin" / "dashboard_paint"
+                if not mutate(pkg / rel, old, new, problems, name):
+                    continue
+                ok, out = run.stage(f"control-oracle-{name}", ["odin", "test", pkg, *VET, *MODES["debug"], ATTRS, *TEST_DEFS,
+                                                               f"-define:DASHBOARD_PAINT_VECTORS={vec}",
+                                                               "-define:ODIN_TEST_NAMES=dashboard_paint.test_lean_oracle_rows",
+                                                               f"-out:{run.dir / ('omut-' + name)}"],
+                                    expect=None, must_match=r"oracle mismatch|mismatches=[1-9]|family \w+: compared")
+                if ok and COMPILE_ERR_RE.search(out):
+                    problems.append(f"oracle control {name}: failed to COMPILE instead of failing the oracle")
+            # Lean vector corruption: a wrong error code in the generator must be caught by the real decisions.
+            base = make_tree(run, "mut-vectors")
+            mf = base / "odin" / "dashboard_paint" / "proofs" / "Main.lean.in"
+            if mutate(mf, vectors_init.text,
+                      "[(m.testBit 0, 1), (m.testBit 1, 1), (m.testBit 2, 1), (m.testBit 3, 5)]", problems, "vectors-init-code"):
+                bad_src = run.dir / "OracleBad.lean"
+                bad_src.write_text(ptext + "\n" + mf.read_text(encoding="utf-8"), encoding="utf-8")
+                ok_b, bad_vec_out = run.stage("control-vectors-generate", [lean, "--run", bad_src],
+                                              env={**lenv, **lean_dirs(run, "oracle-bad")}, must_match=r"count\|")
+                if ok_b:
+                    bad_vec = run.dir / "vectors-bad.txt"
+                    bad_vec.write_text(bad_vec_out, encoding="utf-8")
+                    run.stage("control-vectors-detected", ["odin", "test", PKG, *VET, *MODES["debug"], ATTRS, *TEST_DEFS,
+                                                           f"-define:DASHBOARD_PAINT_VECTORS={bad_vec}",
                                                            "-define:ODIN_TEST_NAMES=dashboard_paint.test_lean_oracle_rows",
-                                                           f"-out:{run.dir / ('omut-' + name)}"],
-                                expect=None, must_match=r"oracle mismatch|mismatches=[1-9]|family \w+: compared")
-            if ok and COMPILE_ERR_RE.search(out):
-                problems.append(f"oracle control {name}: failed to COMPILE instead of failing the oracle")
-        # Lean vector corruption: a wrong error code in the generator must be caught by the real decisions.
-        base = make_tree(run, "mut-vectors")
-        mf = base / "odin" / "dashboard_paint" / "proofs" / "Main.lean.in"
-        if mutate(mf, "[(m.testBit 0, 1), (m.testBit 1, 3), (m.testBit 2, 1), (m.testBit 3, 5)]",
-                  "[(m.testBit 0, 1), (m.testBit 1, 1), (m.testBit 2, 1), (m.testBit 3, 5)]", problems, "vectors-init-code"):
-            bad_src = run.dir / "OracleBad.lean"
-            bad_src.write_text(ptext + "\n" + mf.read_text(encoding="utf-8"), encoding="utf-8")
-            ok_b, bad_vec_out = run.stage("control-vectors-generate", [lean, "--run", bad_src],
-                                          env={**lenv, **lean_dirs(run, "oracle-bad")}, must_match=r"count\|")
-            if ok_b:
-                bad_vec = run.dir / "vectors-bad.txt"
-                bad_vec.write_text(bad_vec_out, encoding="utf-8")
-                run.stage("control-vectors-detected", ["odin", "test", PKG, *VET, *MODES["debug"], ATTRS, *TEST_DEFS,
-                                                       f"-define:DASHBOARD_PAINT_VECTORS={bad_vec}",
-                                                       "-define:ODIN_TEST_NAMES=dashboard_paint.test_lean_oracle_rows",
-                                                       f"-out:{run.dir / 'vectors-bad-test'}"],
-                          expect=None, must_match=r"oracle mismatch|mismatches=[1-9]")
+                                                           f"-out:{run.dir / 'vectors-bad-test'}"],
+                              expect=None, must_match=r"oracle mismatch|mismatches=[1-9]")
+        fault_controls.gate("verify:dashboard-paint", len(run.stages), anchors, source_controls)
         # Replay: corrupt one expected ITF field.
         src = next((t for t in traces if "directed" in t.parts and "captureRetry" in t.name), None)
         if src and replay_ok["debug"][0]:

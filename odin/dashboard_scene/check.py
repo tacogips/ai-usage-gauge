@@ -26,6 +26,7 @@ import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -336,18 +337,26 @@ def main() -> int:
             "stale-pin": "test_repeat_day_activation_unpins",
             "label-omitted": "test_visible_labels_and_ink",
         }
-        for name, rel, old, new in controls:
-            tree = make_ctl_tree(run, name)
-            if mutate(tree / rel, old, new, problems, name):
-                ok, _ = odin_test(run, f"control-{name}", tree, "-debug", expect=None, env_names="dashboard_scene." + control_tests[name])
+        proof_anchor = fault_controls.Anchor("proof-bound", "odin/dashboard_scene/proofs/Verified.lean",
+                                             "barLen h v p ≤ h := by")
+        anchors = [fault_controls.Anchor(name, f"odin/dashboard_scene/{rel}", old)
+                   for name, rel, old, _ in controls]
+        anchors.append(proof_anchor)
+
+        def source_controls():
+            for name, rel, old, new in controls:
+                tree = make_ctl_tree(run, name)
+                if mutate(tree / rel, old, new, problems, name):
+                    ok, _ = odin_test(run, f"control-{name}", tree, "-debug", expect=None, env_names="dashboard_scene." + control_tests[name])
+                    if not ok:
+                        problems.append(f"negative control {name}: mutated copy did not fail (ineffective control)")
+            # Corrupted proved bound: Lean must reject it.
+            tree = make_ctl_tree(run, "proof-bound")
+            if mutate(tree / "proofs" / "Verified.lean", proof_anchor.text, "barLen h v p + 1 ≤ h := by", problems, "proof-bound"):
+                ok, _ = run.stage("control-proof-bound", [str(raven_paths.RAVEN), "lean", "prove", str(tree / "proofs" / "Verified.lean")], expect=None, env=lenv)
                 if not ok:
-                    problems.append(f"negative control {name}: mutated copy did not fail (ineffective control)")
-        # Corrupted proved bound: Lean must reject it.
-        tree = make_ctl_tree(run, "proof-bound")
-        if mutate(tree / "proofs" / "Verified.lean", "barLen h v p ≤ h := by", "barLen h v p + 1 ≤ h := by", problems, "proof-bound"):
-            ok, _ = run.stage("control-proof-bound", [str(raven_paths.RAVEN), "lean", "prove", str(tree / "proofs" / "Verified.lean")], expect=None, env=lenv)
-            if not ok:
-                problems.append("negative control proof-bound: corrupted theorem still proved")
+                    problems.append("negative control proof-bound: corrupted theorem still proved")
+        fault_controls.gate("verify:dashboard-panels", len(run.stages), anchors, source_controls)
         # Corrupted oracle vector: the Odin oracle must disagree.
         bad = run.dir / "vectors-bad.txt"
         lines = vectors.splitlines()

@@ -352,7 +352,7 @@ Replace `models` by this. `replays` and `skip` stay unchanged. The extra entries
 | `scripts/migration/{verify,ingest,test_queue,test_verdict}.py`, `scripts/gauge_bundle.py`, `scripts/build_homebrew_cask_release.sh` | paths; step 6 |
 | `tests/stage3_quint_connect.py`, `tests/negative.py` | step 9: Veil for both models; one comment |
 | `tests/{_port_base_common,finder_bundle,gauge_bundle,settings_gesture,test_resident_mirror,test_lean_inventory}.py`, `tests/tray_reference/capture.py` | paths; `GATES` of the inventory (step 9) |
-| `tests/test_parallel_quint.py`, `tests/test_resident_quint_home.py`, `odin/*/test_tlc.py`, `odin/usage_snapshot/test_tlc_gate.py`, `odin/tray_host/check_test.py`, `odin/tray_model/check_test.py`, `odin/resident_app/check_mirror_test.py` | follow the drivers (step 9) |
+| `tests/test_parallel_quint.py`, `tests/test_resident_quint_home.py`, `odin/dashboard_surface/test_quint_verify.py`, `odin/{gauge_app,usage_snapshot}/test_quint_gate.py`, `odin/tray_host/check_test.py`, `odin/tray_model/check_test.py`, `odin/resident_app/check_mirror_test.py` | follow the drivers (step 9) |
 | `tests/test_gauge_output.py`, `tests/test_gauge_publication.py` | step 6 |
 | `.riela/workflows/*/{routes,verify}.py`, READMEs and prompts | step 11 |
 | `.agents/skills/odin-package-design/` , `.agents`, `.claude`, `.codex` skills | step 10 |
@@ -452,7 +452,7 @@ After every edit run the workflow's `prebuild` type check, and use `odin check` 
 8. `odin/usage_windows/tools/verify.py`: `SCRATCH` is `run_dir("usage_windows")`, printed at the start, and `check.py` gets it as an argument instead of guessing it. Delete `STAGE_DIR`.
    In `stage_runner` the directory is `root / "stage" / "usage_windows_replay"`. Copy `raven.model.json` there and run `codegen` and `check-codegen` with `cwd=root`, so the generated import stays `../../quint-odin` (run: generation, freshness and `odin check` pass this way). A manifest outside such a root gets an import that leaves it.
    The mutant root copies the generated files of the clean root. `quint-odin` is copied with links resolved. Update the comment in `replay/driver.odin.in`.
-9. Tests that follow. `test_tlc.py` in surface and gauge and `test_tlc_gate.py` keep their names and cases, with the texts of section 7: truncated, contradictory, doubled, wrong invariant, later state, exit 3, failed baseline.
+9. Tests that follow. `test_quint_verify.py` in surface and `test_quint_gate.py` in gauge and usage snapshot keep their cases, with the texts of section 7: truncated, contradictory, doubled, wrong invariant, later state, exit 3, failed baseline.
    `test_parallel_quint.py`: drop the rows of the four deleted stages with their report texts. Keep the source guard, the scene input test and the ban on raw `quint verify`. Keep the test of two concurrent TLC runs with its two small models as it is; only the program and the scratch directory change. It is the one permitted match of A2, item 6.
    `_port_base_common.py`: import `raven_paths` and set `self.dir = str(raven_paths.run_dir(prefix))`. Drop the `mkdir`, the `relpath`, the unused parameter `dotless` and the comment that the CLI rejects absolute paths, which is no longer true (run). A relative path out of the checkout would be fragile.
    `stage3_quint_connect.py`: remove `"--backend", "tlc"` from both `verify` calls, so Veil checks them, and call the section "model checking". The comment on `SKIP_MODEL_CHECK` says "exhaustive model checks" without naming engines. `negative.py`: only its comment.
@@ -548,9 +548,9 @@ Neither is worked around in `vendor`.
 
 ## 14. Left open
 
-- The names `build:port-raven`, `test_tlc.py` and `test_tlc_gate.py` stay, because the gate refuses removed tasks and deleted files. The operator can rename them later.
-- The package drivers still prove and simulate what `verify:formal` covers. They also serve Riela as independent nodes, and their Lean oracles and mutants need one clean run as a baseline. Merging them is a separate step. Repeats inside one driver go now: `scripts/migration/verify.py` leaves the proof, the type check and the directed runs to the `check.py` it starts, and `odin/resident_app/check.py` has no separate axiom audit after `lean prove`, which ends with the same audit. The 1000-trace replay in `verify.py` stays, because `raven verify` has no replay part for those four packages.
-- `verify:gauge-bundle`, `test_parallel_quint.py`, `test_resident_quint_home.py`, `check_mirror_test.py` and `tray_host/check_test.py` are not part of `mise run test`, as before. The implementer runs them once by hand.
+- The name `build:port-raven` stays, because the gate refuses removed tasks.
+- Some package drivers still prove and simulate what `verify:formal` covers, because Riela also runs them as independent nodes. Section 16 removes the expensive repeats.
+- `verify:gauge-bundle` is not part of `mise run test`, as before.
 - The hosted workflow installs Veil on every run, which takes long and about 5 GB. A cache needs a decision on size and place.
 - Veil for `tray_model` waits for a faster engine or a smaller step relation. The model does not change for it.
 
@@ -563,8 +563,81 @@ Neither is worked around in `vendor`.
 | A4 | Stage 2 and Stage 3, negative replay, the usage-sources and dashboard-scene drivers, and the focused native and harness tests passed. The visible-window drivers remain open for the independent gate. |
 | C1 | All three simulator refutations found their expected initial counterexamples. The independent Veil cross-check rejected the surface and coordinator mutants. The snapshot mutant's auxiliary Veil cross-check reached the three-minute limit without a verdict. |
 | C2–C4 and C6 | Passed. Dropping a check, changing its step and reporting no verdict all failed their acceptance controls. The onboarding replay rejected the approval-bypass mutant while the Quint model and its exhaustive check passed. |
-| A9 | Open. The first gate run stopped `mise run test` at its limit of 5400 s, before the steps after `verify:resident-app` started. No stage had failed. |
+| A9 | Open. The first gate run reached its 5400 s limit. Verify-3 completed `mise run test` in 1057 s with one failure in `verify:dashboard-panels`. The corrected checkout awaits the next complete gate run. |
 
 The complete project run took about 55 minutes on the loaded host. Four
 exhaustive parts exceeded three minutes of wall time, including checker
 preparation. The isolated snapshot check in C1 kept its three-minute limit.
+
+## 16. Revision after the merge with the published line
+
+The published line got its own move to Veil while this step was under review.
+Where this section differs from an earlier one, this section is valid.
+
+**Coverage.** The line checks five models exhaustively that sections 5 and 6.3
+only simulate. They join `raven.json`, which then has 28 checks and one
+expected violation, 129 parts in all:
+
+| Model | Invariant | States |
+| --- | --- | ---: |
+| `odin/gauge_app/quota.qnt` | `safe` | 199 |
+| `odin/gauge_app/query.qnt` | `safe` | 147 |
+| `odin/dashboard_scene/panel_order/order.qnt` | `safe` | 921,601 |
+| `odin/resident_app/settings_gesture.qnt` | `safe` | 726 |
+| `specs/itf_showcase.qnt`, `showcase_bounded` | `bounded` | 2,313 |
+
+`refute` of `before_turn_limit` shows that the bounded paint model reaches its
+full depth of six turns. No test starts TLC directly any more, so A2 permits no
+such place. `test_parallel_quint.py` checks two concurrent Veil runs instead.
+The tests of the verdict parsers carry the line's names, `test_quint_gate.py`
+and `test_quint_verify.py`.
+
+**Fault controls.** A fault control changes a copy of the source, model or
+proof and expects a failure. Ordinary runs only check that the text it replaces
+still exists. `ODIN_CHECK_CONTROLS=1`, `test:controls` and `test:release` run
+them. Refusing a tampered trace or a malformed file is an ordinary test and
+always runs. The convention and its helper come from Gekko.
+
+**Test time.** The checks of `mise run test` are dependencies and run at the
+same time under the mise job limit. There are no serial steps in its `run` list. The resident
+and tray drivers no longer repeat proofs that `verify:formal` runs. The
+migration driver no longer repeats steps of the `check.py` it starts. The two
+paint test programs keep all their tests and run side by side.
+
+Running the checks together exposed a race in the live dashboard test
+`g2_live_close_reopen_quit`. The usage worker and the limits worker finish in
+any order, and the test read the subscription rings as soon as the usage was
+drawn. It must wait until the limits are read, accepted and applied. The limit
+of 3000 turns still fails a run in which they never arrive, with the step
+and cache validity in the diagnostic. A private test copy reproduced the race
+in all four modes with a two-second delay before the limits result was posted.
+All modes passed with the wait. With the fixture removed, the corrected test
+reached the turn limit at step 1 and reported invalid limits. The race is older
+than this step. The product shows the limits when they arrive, and the check
+stays in `depends`.
+
+The independent pixel oracle of the paint tests computed the same values for
+every pixel. It now works out the clear color once, the blend of a command once
+for each byte value, and skips rows that are equal byte for byte. The formulas,
+tolerances, images and tests are the same. Tasks that still exceed 300 seconds
+are listed in the notes with processor time beside wall time.
+
+**Reuse.** Four replays read nothing but their traces and say so with
+`"inputs": []`. The paint replay depends on the GPU and the installed fonts, so
+it runs every time. The TLC check does as well, because Raven does not identify
+the Java checker.
+
+**Verification.** Verify-3 completed the full test in 1057 seconds with
+the dashboard race as its sole failure. The focused dashboard panels and
+gauge app tasks passed after the correction. Each paint binary passed all
+21 tests in about 162 seconds, compared with about 660 seconds in Verify-3.
+The opt-in paint driver detected all 24 fault controls and rejected both
+doctored traces. `mise run --jobs 2 verify:formal` reported 129 passes, 20 skips
+and zero failures, blocked or unresolved parts in 30 seconds. Six parts ran
+and 123 were reused. The resident driver took 183 seconds in the earlier
+focused run. The next complete `mise run test` is assigned to the
+independent gate.
+
+**Duplicates between the repositories.** `scripts/check_modes.py` and
+`scripts/fault_controls.py` are now copies of Gekko's files. They belong in
+Raven, beside `deps.py`.

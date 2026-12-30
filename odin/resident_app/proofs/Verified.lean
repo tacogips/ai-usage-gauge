@@ -510,7 +510,6 @@ theorem exclusivity {s : State} (h : Inv s) :
     s.released ≤ s.ended ∧ s.ended ≤ s.serial ∧ s.serial ≤ s.released + 1 :=
   ⟨h.1, h.2.1, h.2.2.1⟩
 
-macro "split_all" : tactic => `(tactic| repeat' (first | split | dsimp only))
 
 /-- Done is absorbing. -/
 theorem step_done (s : State) (i : Input) (h : s.phase = .Done) : step s i = (s, {}) := by
@@ -604,7 +603,7 @@ theorem poll_without_grant (s : State) (i : Input) (hop : i.op = .Poll)
     (hostFatal p h).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
     (hostFatal p h).1.invalidateClaimed = p.1.invalidateClaimed ∧
     (hostFatal p h).1.initialized = p.1.initialized := by
-  unfold hostFatal; split_all <;> simp_all
+  unfold hostFatal; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem wantResync_fr (p : SE) :
     (wantResync p).1.phase = p.1.phase ∧ (wantResync p).1.serial = p.1.serial ∧
@@ -613,7 +612,7 @@ theorem poll_without_grant (s : State) (i : Input) (hop : i.op = .Poll)
     (wantResync p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
     (wantResync p).1.invalidateClaimed = p.1.invalidateClaimed ∧
     (wantResync p).1.initialized = p.1.initialized := by
-  unfold wantResync; split_all <;> simp_all
+  unfold wantResync; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem reconcileS_fr (p : SE) :
     (reconcileS p).1.phase = p.1.phase ∧ (reconcileS p).1.serial = p.1.serial ∧
@@ -622,13 +621,13 @@ theorem poll_without_grant (s : State) (i : Input) (hop : i.op = .Poll)
     (reconcileS p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
     (reconcileS p).1.invalidateClaimed = p.1.invalidateClaimed ∧
     (reconcileS p).1.initialized = p.1.initialized := by
-  unfold reconcileS; split_all <;> simp_all
+  unfold reconcileS; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem route_fr (n : State) (i : Intent) :
     (route n i).phase = n.phase ∧ (route n i).serial = n.serial ∧
     (route n i).outstanding = n.outstanding ∧ (route n i).ended = n.ended ∧
     (route n i).released = n.released ∧ (route n i).routeDue = n.routeDue := by
-  unfold route; split_all <;> simp_all
+  unfold route; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem closeout_fr (p : SE) :
     (closeout p).1.serial = p.1.serial ∧ (closeout p).1.outstanding = p.1.outstanding ∧
@@ -636,12 +635,12 @@ theorem poll_without_grant (s : State) (i : Input) (hop : i.op = .Poll)
     (closeout p).1.routeDue = p.1.routeDue ∧
     (closeout p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
     (closeout p).1.initialized = p.1.initialized := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- Closing out a returned scope stays in the terminal loan class. -/
 @[simp] theorem closeout_returned (p : SE) (h : p.1.phase = .Returned) :
     cls (closeout p).1.phase = 3 := by
-  unfold closeout; split_all <;> simp_all [cls]
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all [cls]
 
 @[simp] theorem decideS_fr (p : SE) :
     (decideS p).1.serial = p.1.serial ∧ (decideS p).1.outstanding = p.1.outstanding ∧
@@ -650,12 +649,12 @@ theorem poll_without_grant (s : State) (i : Input) (hop : i.op = .Poll)
     (decideS p).1.modelPrefsDirty = p.1.modelPrefsDirty ∧
     (decideS p).1.invalidateClaimed = p.1.invalidateClaimed ∧
     (decideS p).1.initialized = p.1.initialized := by
-  unfold decideS; split_all <;> simp_all
+  unfold decideS; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- Decide only moves Idle to Preparing or Issued/Live to Closing. -/
 theorem decideS_cls (p : SE) :
     cls (decideS p).1.phase = cls p.1.phase ∨ cls (decideS p).1.phase = 3 := by
-  unfold decideS; split_all <;> simp_all [cls]
+  unfold decideS; (repeat' (first | split | dsimp only)) <;> simp_all [cls]
 
 /-- `decideS_cls` at the empty-effects argument used by `step`, stated on the projected form. -/
 @[simp] theorem decideS_cls0 (s : State) :
@@ -677,26 +676,26 @@ theorem protoS_first (s : State) (h : s.first ≠ .None) : (protoS s).1.first = 
 
 theorem hostFatal_first (p : SE) (hh : HostResult) (h : p.1.first ≠ .None) :
     (hostFatal p hh).1.first = p.1.first := by
-  unfold hostFatal; split_all <;> simp_all [fatalS_first]
+  unfold hostFatal; (repeat' (first | split | dsimp only)) <;> simp_all [fatalS_first]
 
 theorem wantResync_first (p : SE) (h : p.1.first ≠ .None) :
     (wantResync p).1.first = p.1.first := by
-  unfold wantResync; split_all <;> simp_all [fatalS_first]
+  unfold wantResync; (repeat' (first | split | dsimp only)) <;> simp_all [fatalS_first]
 
 theorem reconcileS_first (p : SE) (h : p.1.first ≠ .None) :
     (reconcileS p).1.first = p.1.first := by
-  unfold reconcileS; split_all <;> simp_all [wantResync_first]
+  unfold reconcileS; (repeat' (first | split | dsimp only)) <;> simp_all [wantResync_first]
 
 theorem closeout_first (p : SE) : (closeout p).1.first = p.1.first := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 theorem decideS_first (p : SE) (h : p.1.first ≠ .None) :
     (decideS p).1.first = p.1.first := by
-  unfold decideS; split_all <;> simp_all [fatalS_first, reconcileS_first]
+  unfold decideS; (repeat' (first | split | dsimp only)) <;> simp_all [fatalS_first, reconcileS_first]
 
 theorem replyS_first (p : SE) (h : p.1.first ≠ .None) :
     (replyS p).1.first = p.1.first := by
-  unfold replyS; split_all <;> simp_all [fatalS_first]
+  unfold replyS; (repeat' (first | split | dsimp only)) <;> simp_all [fatalS_first]
 
 /-- A deferred-display preference intent leaves the dirty bookkeeping untouched. -/
 theorem deferred_display_preserves_dirty (n : State) (i : Intent)
@@ -709,7 +708,7 @@ theorem deferred_display_preserves_dirty (n : State) (i : Intent)
 
 theorem route_first (n : State) (i : Intent) (h : n.first ≠ .None) :
     (route n i).first = n.first := by
-  unfold route; split_all <;> simp_all
+  unfold route; (repeat' (first | split | dsimp only)) <;> simp_all
 
 attribute [simp] record_first fatalS_first protoS_first hostFatal_first wantResync_first
   reconcileS_first closeout_first decideS_first replyS_first route_first
@@ -718,7 +717,7 @@ attribute [simp] record_first fatalS_first protoS_first hostFatal_first wantResy
 theorem first_sticky (s : State) (i : Input) (h : s.first ≠ .None) :
     (step s i).1.first = s.first := by
   unfold step
-  split_all <;> simp_all (config := { maxDischargeDepth := 12 }) [beginTurn]
+  (repeat' (first | split | dsimp only)) <;> simp_all (config := { maxDischargeDepth := 12 }) [beginTurn]
 
 -- ---- effect frames ----------------------------------------------------------
 
@@ -736,46 +735,46 @@ theorem first_sticky (s : State) (i : Input) (h : s.first ≠ .None) :
 
 @[simp] theorem hostFatal_eff (p : SE) (h : HostResult) :
     (hostFatal p h).2.notify = p.2.notify ∧ (hostFatal p h).2.invalidate = p.2.invalidate := by
-  unfold hostFatal; split_all <;> simp_all
+  unfold hostFatal; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem wantResync_eff (p : SE) :
     (wantResync p).2.notify = p.2.notify ∧ (wantResync p).2.invalidate = p.2.invalidate ∧
     (wantResync p).2.apply = p.2.apply := by
-  unfold wantResync; split_all <;> simp_all
+  unfold wantResync; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem reconcileS_eff (p : SE) :
     (reconcileS p).2.notify = p.2.notify ∧ (reconcileS p).2.invalidate = p.2.invalidate ∧
     (reconcileS p).2.apply = p.2.apply := by
-  unfold reconcileS; split_all <;> simp_all
+  unfold reconcileS; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem decideS_eff (p : SE) :
     (decideS p).2.notify = p.2.notify ∧ (decideS p).2.invalidate = p.2.invalidate := by
-  unfold decideS; split_all <;> simp_all
+  unfold decideS; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem replyS_eff (p : SE) :
     (replyS p).2.notify = p.2.notify ∧ (replyS p).2.invalidate = p.2.invalidate := by
-  unfold replyS; split_all <;> simp_all
+  unfold replyS; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem closeout_notify (p : SE) : (closeout p).2.notify = p.2.notify := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 theorem closeout_invalidate_pre (p : SE) (hp : p.2.invalidate = false) :
     (closeout p).2.invalidate = true → p.1.invalidateClaimed = false := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 theorem closeout_invalidate_post (p : SE) (hp : p.2.invalidate = false) :
     (closeout p).2.invalidate = true → (closeout p).1.invalidateClaimed = true := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem closeout_inv_iff (p : SE) :
     (closeout p).2.invalidate = true ↔
       (p.2.invalidate = true ∨ (p.1.initialized = true ∧ p.1.invalidateClaimed = false)) := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 @[simp] theorem closeout_claimed_iff (p : SE) :
     (closeout p).1.invalidateClaimed = true ↔
       (p.1.invalidateClaimed = true ∨ p.1.initialized = true) := by
-  unfold closeout; split_all <;> simp_all
+  unfold closeout; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- A quitting scope ignores reconciliation entirely. -/
 theorem reconcileS_quit_pre (p : SE) (h : p.1.quitting = true) : reconcileS p = p := by
@@ -786,7 +785,7 @@ attribute [simp] reconcileS_quit_pre
 -- ---- loan invariant preserved by every transition ----------------------------
 
 theorem replyS_inv (p : SE) (hs : Inv p.1) : Inv (replyS p).1 := by
-  unfold replyS; split_all <;> simp_all [Inv, cls] <;> omega
+  unfold replyS; (repeat' (first | split | dsimp only)) <;> simp_all [Inv, cls] <;> omega
 
 /-- Operations that keep the loan counters and class (or enter the terminal class). -/
 theorem step_fr (s : State) (i : Input) (hd : s.phase ≠ .Done) (h1 : i.op ≠ .Ended)
@@ -795,12 +794,12 @@ theorem step_fr (s : State) (i : Input) (hd : s.phase ≠ .Done) (h1 : i.op ≠ 
     (step s i).1.ended = s.ended ∧ (step s i).1.released = s.released ∧
     (cls (step s i).1.phase = cls s.phase ∨ cls (step s i).1.phase = 3) := by
   unfold step
-  split_all <;> simp_all [beginTurn, decideS_cls0] <;> try simp_all [cls]
+  (repeat' (first | split | dsimp only)) <;> simp_all [beginTurn, decideS_cls0] <;> try simp_all [cls]
 
 theorem inv_step_ended (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Ended) : Inv (step s i).1 := by
   obtain ⟨c1, c2, c3, ha, hb, hc⟩ := hs
-  unfold step; split_all <;> simp_all [Inv, cls] <;> omega
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all [Inv, cls] <;> omega
 
 /-- Frame of a `Released` step: counters keep their values; a real release sets
 `released := serial` from a Retired scope and lands in loan class 0 or 3. -/
@@ -813,7 +812,7 @@ theorem step_released_fr (s : State) (i : Input) (hd : s.phase ≠ .Done)
      s.phase = .Retired ∧ (step s i).1.released = s.serial ∧
         (cls (step s i).1.phase = 0 ∨ cls (step s i).1.phase = 3)) := by
   unfold step
-  split_all <;> simp_all [beginTurn] <;> try simp_all [cls]
+  (repeat' (first | split | dsimp only)) <;> simp_all [beginTurn] <;> try simp_all [cls]
 
 theorem inv_step_released (s : State) (i : Input) (hs : Inv s) (hd : s.phase ≠ .Done)
     (hop : i.op = .Released) : Inv (step s i).1 := by
@@ -882,24 +881,24 @@ theorem notify_authority (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (i.host = .Ok ∨ i.host = .ReplaceFailed) ∧ i.intent.kind ≠ .None := by
   revert h
   unfold step
-  split_all <;> simp_all [beginTurn]
+  (repeat' (first | split | dsimp only)) <;> simp_all [beginTurn]
 
 /-- A Poll consumes its routing grant. -/
 theorem poll_consumes_route (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (hop : i.op = .Poll) : (step s i).1.routeDue = false := by
-  unfold step; split_all <;> simp_all
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- Accepted reprojection clears the optimistic preference dirt (Update). -/
 theorem update_commit_clears_dirty (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (hop : i.op = .Update) (hc : s.candidate ≠ 0) (hm : i.committed = true) :
     (step s i).1.modelPrefsDirty = false := by
-  unfold step; split_all <;> simp_all
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- Accepted reprojection clears the optimistic preference dirt (Correct). -/
 theorem correct_commit_clears_dirty (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (hop : i.op = .Correct) (hm : i.committed = true) :
     (step s i).1.modelPrefsDirty = false := by
-  unfold step; split_all <;> simp_all
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all
 
 -- ---- quit, reconciliation and failed hooks ----------------------------------
 
@@ -908,25 +907,25 @@ theorem quitting_excludes_reconcile (s : State) (i : Input) (hd : s.phase ≠ .D
     (hop : i.op = .Ended ∨ i.op = .Applied ∨ i.op = .Prepared ∨ i.op = .Decide)
     (hq : s.quitting = true) :
     (step s i).2.correct = false ∧ (step s i).2.resync = false := by
-  unfold step; split_all <;> simp_all [decideS]
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all [decideS]
 
 /-- A fatal Ended fault quits first, so Ended then neither corrects nor resyncs. -/
 theorem ended_fatal_no_correct (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (hop : i.op = .Ended) (hf : isFatal i.fault = true) :
     (step s i).2.correct = false ∧ (step s i).2.resync = false := by
-  unfold step; split_all <;> simp_all [isFatal]
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all [isFatal]
 
 /-- A failed Live hook closes the attempt in the same turn. -/
 theorem failed_hook_closes (s : State) (i : Input) (hd : s.phase ≠ .Done)
     (hop : i.op = .Hook) (hph : s.phase = .Live) (ha : i.attempt = s.serial)
     (ho : s.outstanding = s.serial) (hf : i.fault ≠ .None) :
     (step s i).1.phase = .Closing := by
-  unfold step; split_all <;> simp_all
+  unfold step; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- Decide in Closing never applies content. -/
 theorem decide_closing_no_apply (p : SE) (hph : p.1.phase = .Closing)
     (ha : p.2.apply = false) : (decideS p).2.apply = false := by
-  unfold decideS; split_all <;> simp_all
+  unfold decideS; (repeat' (first | split | dsimp only)) <;> simp_all
 
 /-- Hence a failed Live hook is followed by a Decide without a live apply. -/
 theorem failed_hook_then_decide_no_apply (s : State) (i : Input) (hd : s.phase ≠ .Done)
@@ -948,7 +947,7 @@ theorem invalidate_once (s : State) (i : Input) (hd : s.phase ≠ .Done)
     s.invalidateClaimed = false ∧ (step s i).1.invalidateClaimed = true := by
   revert h
   unfold step
-  split_all <;> simp_all [closeout_inv_iff, closeout_claimed_iff]
+  (repeat' (first | split | dsimp only)) <;> simp_all [closeout_inv_iff, closeout_claimed_iff]
 
 /-- Invalidated records cleanup only from Returned with a claim. -/
 theorem invalidated_requires_claim (s : State) (i : Input) (hop : i.op = .Invalidated)

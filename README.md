@@ -45,8 +45,7 @@ mise run port:reference
 riela workflow validate usage-windows --workflow-definition-dir .riela/workflows
 ```
 
-The dashboard composition check runs in the default suite after the resident
-tests. Use `mise run verify:dashboard-surface` to run it alone in a macOS
+The dashboard composition check runs in the default suite. Use `mise run verify:dashboard-surface` to run it alone in a macOS
 desktop session. It compares offscreen pixels at 1× and 2×, then checks live
 interaction, close and reopen under Metal validation. External desktop
 composition, physical display changes and sleep/wake still need separate
@@ -63,14 +62,19 @@ mise trust
 mise install
 mise run build:cli
 mise exec -- bin/raven veil install --check
+mise exec -- quint run specs/counter.qnt --backend rust --invariant safe --max-steps 1 --seed 42
+mise exec -- bin/raven builds run -- sh -e -c 'quint compile specs/counter.qnt --target tlaplus --invariant safe --out "$RAVEN_RUN_DIR/counter.tla"'
 mise run test
 ```
+
+Run `mise run test:controls` to include deliberate fault controls. The default
+suite checks the mutation anchors.
 
 Prepare Veil once per machine with `mise exec -- raven veil install`.
 The tray model is the only exhaustive check that requires Java. Run `mise run verify:formal`
 for the project's Lean proofs, Quint models, generated bindings and replays.
 Use `mise exec -- bin/raven verify --list` to see the plan. `mise run test`
-also runs native checks, mutation controls and the Lean ABI integration.
+also runs native checks, tampered-fixture tests and the Lean ABI integration.
 See the [Raven migration](docs/migration/ravendone-ai-usage-gauge.md) for coverage.
 The pinned Raven binary and its aliases are on the mise PATH after bootstrap.
 

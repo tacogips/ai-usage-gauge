@@ -23,21 +23,27 @@
     "odin/gauge_app/remote_status.qnt": {"invariant": "inv", "samples": 300, "steps": 40, "verify": ["inv"]},
     "odin/gauge_app/first_run.qnt": {"samples": 500, "steps": 40, "verify": ["safe"]},
     "odin/gauge_app/limits.qnt": {"samples": 100, "steps": 40, "verify": ["safe"]},
-    "odin/gauge_app/quota.qnt": {"samples": 100, "steps": 50},
+    "odin/gauge_app/quota.qnt": {"samples": 100, "steps": 50, "verify": ["safe"]},
     "odin/gauge_app/onboarding/onboarding.qnt": {"samples": 1000, "steps": 50, "verify": ["safe"]},
-    "odin/dashboard_scene/panel_order/order.qnt": {"samples": 100, "steps": 50},
+    "odin/dashboard_scene/panel_order/order.qnt": {"samples": 100, "steps": 50, "verify": ["safe"]},
     "odin/dashboard_scene/chart_pan/pan.qnt": {"samples": 100},
     "odin/usage_windows/model/usage_windows.qnt": {"samples": 400, "steps": 8, "seed": 20261215},
     "odin/resident_app/model/resident.qnt": [
       {"main": "resident_normal", "runs": "Test$"},
       {"main": "resident_near", "init": "nearInit", "step": "tlcStep", "verify": ["safe"], "engine": {"name": "veil", "reason": "Raven refuses the module constants"}, "runs": "^nearLimitTest$", "samples": 100, "steps": 20}
     ],
+    "odin/gauge_app/query.qnt": {"verify": ["safe"]},
+    "odin/resident_app/settings_gesture.qnt": {"verify": ["safe"]},
+    "specs/itf_showcase.qnt": [
+      {},
+      {"main": "showcase_bounded", "step": "bounded_step", "invariant": "bounded", "verify": ["bounded"], "samples": 100, "steps": 5}
+    ],
     "specs/kv_lease.qnt": {"verify": ["safe"]},
     "odin/gauge_app/bounded.qnt": {"main": "bounded", "init": "boundedInit", "step": "boundedStep", "verify": ["boundedSafe"], "samples": 100, "steps": 20},
     "odin/usage_sources/bounded.qnt": {"main": "bounded", "init": "boundedInit", "step": "boundedStep", "verify": ["boundedSafe"], "samples": 100, "steps": 20},
     "odin/dashboard_paint/model/dashboard_paint.qnt": [
       {},
-      {"main": "dashboard_paint_bounded", "init": "bounded_init", "step": "bounded_step", "verify": ["safe"], "samples": 100, "steps": 20}
+      {"main": "dashboard_paint_bounded", "init": "bounded_init", "step": "bounded_step", "verify": ["safe"], "refute": ["before_turn_limit"], "samples": 100, "steps": 20}
     ],
     "odin/dashboard_scene/model/dashboard_scene.qnt": [
       {},
@@ -59,6 +65,10 @@
     ]
   },
   "replays": {
+    "odin/dashboard_scene/replay/state": {"inputs": []},
+    "odin/gauge_app/limits_replay": {"inputs": []},
+    "odin/gauge_app/onboarding/replay": {"inputs": []},
+    "odin/gauge_app/quota_replay": {"inputs": []},
     "odin/dashboard_paint/replay": {
       "flags": ["-define:DASHBOARD_PAINT_TEST_HOOKS=true", "-define:SCENE_PAINT_TEST_HOOKS=true"]
     }

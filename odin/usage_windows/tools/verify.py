@@ -32,6 +32,7 @@ import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[3] / "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 
 PKG = "odin/usage_windows"
@@ -332,10 +333,10 @@ def main() -> int:
             if failing is not None:
                 verify_shrink(h, failing, runner)
 
-    if "mutants" not in skip:
+    def mutation_control():
         # Mutant: make the lower bound exclusive. Both the native tests and the
         # replay of the clean traces must notice.
-        mutate = (KERNEL, "t_nanos >= start_nanos", "t_nanos > start_nanos")
+        mutate = (KERNEL, boundary.text, "t_nanos > start_nanos")
         mroot = scratch / "mutant_root"
         generated = clean_root / "stage/usage_windows_replay" if "replay" not in skip else None
         mrunner = stage_runner(h, mroot, generated=generated, mutate=mutate)
@@ -368,6 +369,11 @@ def main() -> int:
             ["odin", "test", str(mroot / PKG), ATTR, *STRICT, f"-out:{mroot}/usage_windows_test"],
             expect_fail=True, must_contain="test_exact_event_cost_half_open_windows()] expected",
         )
+
+    if "mutants" not in skip and all(result["ok"] for result in h.results):
+        boundary = fault_controls.Anchor("inclusive-lower-bound", KERNEL, "t_nanos >= start_nanos")
+        if fault_controls.gate("verify:usage-scalar", len(h.results), [boundary], mutation_control):
+            return 2
 
     if "bench" not in skip and not check_modes.release():
         print("benchmark: release check only", flush=True)

@@ -38,6 +38,7 @@ import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import raven_verdict
 import check_modes  # noqa: E402
 
@@ -149,7 +150,7 @@ def parse_table(text: str) -> dict[str, str]:
     return out
 
 
-def mutations(scratch_root: Path) -> list[tuple[str, str, str, str]]:
+def mutations() -> list[tuple[str, str, str, str]]:
     """(name, relative file, old, new) applied to the isolated copy."""
     return [
         ("latch", "odin/dashboard_surface/surface.odin",
@@ -200,9 +201,36 @@ def targeted_result(name, text, killed):
             any("[ERROR]" in line and line.endswith(message) for line in text.splitlines()))
 
 
+def initial_violation(text):
+    expected = {"last": "Invalid", "prior": "Invalid", "op": "Init", "sample": "Invalid",
+                "page": "Dashboard", "accepted": False, "alpha": 0, "fault": False,
+                "open": True, "wasOpen": True}
+    fields = [f"{json.dumps(key)}, {json.dumps(value)}" for key, value in expected.items()]
+    if not raven_verdict.violates_initial(text, "safe", *fields):
+        return False
+    evidence = [line for line in text.strip().splitlines() if not line.startswith("raven: engine ")]
+    if len(evidence) != 3 or evidence[0] != "[State 0]":
+        return False
+    record = re.fullmatch(r"st = Rec\((.*)\)", evidence[1])
+    if not record:
+        return False
+    try:
+        values = json.loads("[" + record[1] + "]")
+    except json.JSONDecodeError:
+        return False
+    keys = values[::2]
+    return (len(values) == 2 * len(expected) and all(isinstance(key, str) for key in keys)
+            and len(set(keys)) == len(expected)
+            and all(key in expected and type(value) is type(expected[key]) and value == expected[key]
+                    for key, value in zip(keys, values[1::2])))
+
+
+MODEL_MUTATION = "val safe = inSamples"
+
+
 def verify_model(run_dir, logs):
     source = (PKG / "model.qnt").read_text()
-    needle = "val safe = inSamples"
+    needle = MODEL_MUTATION
     if source.count(needle) != 1:
         FAILURES.append("quint-verify-target")
         return
@@ -224,7 +252,7 @@ def verify_model(run_dir, logs):
     (mutant / "model.qnt").write_text(
         source.replace(needle, "val safe = st.alpha != 0 and inSamples", 1))
     ok, text = stage(logs, "quint-refute", [raven, "quint", "refute", "model.qnt", "safe"], cwd=mutant)
-    if ok and not raven_verdict.violates_initial(text, "safe", '"alpha", 0'):
+    if ok and not initial_violation(text):
         FAILURES.append("quint-refute-wrong-counterexample")
 
 
@@ -245,7 +273,6 @@ def main() -> int:
     # 3. Quint check + directed runs + exhaustive Veil check.
     stage(logs, "quint-check", [str(raven_paths.RAVEN), "quint", "check", str(PKG / "model.qnt")])
     stage(logs, "quint-run-tests", ["quint", "test", str(PKG / "model.qnt"), "--backend", "rust", "--match", "_run$"])
-    verify_model(run_dir, logs)
     # 4. Replay: directed + simulated traces + differential table.
     replay_bin = run_dir / "replay"
     ok, _ = stage(logs, "replay-build", ["odin", "build", str(PKG / "replay"), "-o:none", f"-out:{replay_bin}"])
@@ -363,48 +390,54 @@ def main() -> int:
                 if ok and vexpect and (len(failures) != 1 or not failures[0].endswith(": " + reasons[vname])):
                     FAILURES.append(vname + "-witness")
     # 5. Mutation controls on an isolated copy of odin/ (+ vendor symlink).
-    tree = run_dir / "tree"
-    tree.mkdir()
-    shutil.copytree(ROOT / "odin", tree / "odin",
-                    ignore=shutil.ignore_patterns("__pycache__"))
-    (tree / "vendor").symlink_to(ROOT / "vendor")
-    if (ROOT / "quint-odin").is_dir():
-        (tree / "quint-odin").symlink_to(ROOT / "quint-odin")
+    def source_controls():
+        verify_model(run_dir, logs)
+        tree = run_dir / "tree"
+        tree.mkdir()
+        shutil.copytree(ROOT / "odin", tree / "odin",
+                        ignore=shutil.ignore_patterns("__pycache__"))
+        (tree / "vendor").symlink_to(ROOT / "vendor")
+        if (ROOT / "quint-odin").is_dir():
+            (tree / "quint-odin").symlink_to(ROOT / "quint-odin")
 
-    def targeted(name: str, suffix: str, expect: int) -> bool:
-        pkg_dir, extra, test_name, vet_pkgs = MUTANT_TESTS[name]
-        argv = ["odin", "test", pkg_dir, "-vet", f"-vet-packages:{vet_pkgs}", ATTRS, "-o:none",
-                "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1",
-                "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-                f"-define:ODIN_TEST_NAMES={test_name}", f"-out:{ROOT / run_dir / ('mut-' + name)}"]
-        if extra:
-            argv.insert(3, extra)
-        label = f"mutant-{name}-{suffix}"
-        ok, text = stage(logs, label, argv, expect=expect, cwd=tree)
-        if ok and not targeted_result(name, text, suffix == "killed"):
-            FAILURES.append(label + "-evidence")
-            return False
-        return ok
+        def targeted(name: str, suffix: str, expect: int) -> bool:
+            pkg_dir, extra, test_name, vet_pkgs = MUTANT_TESTS[name]
+            argv = ["odin", "test", pkg_dir, "-vet", f"-vet-packages:{vet_pkgs}", ATTRS, "-o:none",
+                    "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1",
+                    "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
+                    f"-define:ODIN_TEST_NAMES={test_name}", f"-out:{ROOT / run_dir / ('mut-' + name)}"]
+            if extra:
+                argv.insert(3, extra)
+            label = f"mutant-{name}-{suffix}"
+            ok, text = stage(logs, label, argv, expect=expect, cwd=tree)
+            if ok and not targeted_result(name, text, suffix == "killed"):
+                FAILURES.append(label + "-evidence")
+                return False
+            return ok
 
-    cases = list(mutations(tree))
-    if sorted(case[0] for case in cases) != sorted(MUTANT_TESTS):
-        raise ValueError("missing or duplicate mutation")
-    for name, rel, old, new in cases:
-        if not targeted(name, "pristine", 0):
-            continue
-        target = tree / rel
-        text = target.read_text()
-        if old not in text:
-            FAILURES.append(f"mutant-{name}-apply")
-            print(f"FAIL mutant-{name}-apply: pattern not found in {rel}", flush=True)
-            continue
-        target.write_text(text.replace(old, new, 1))
-        try:
-            targeted(name, "killed", 1)
-        finally:
-            target.write_text(text)
-        # Every restored copy passes its targeted test again.
-        targeted(name, "restored", 0)
+        cases = mutations()
+        if sorted(case[0] for case in cases) != sorted(MUTANT_TESTS):
+            raise ValueError("missing or duplicate mutation")
+        for name, rel, old, new in cases:
+            if not targeted(name, "pristine", 0):
+                continue
+            target = tree / rel
+            text = target.read_text()
+            if old not in text:
+                FAILURES.append(f"mutant-{name}-apply")
+                print(f"FAIL mutant-{name}-apply: pattern not found in {rel}", flush=True)
+                continue
+            target.write_text(text.replace(old, new, 1))
+            try:
+                targeted(name, "killed", 1)
+            finally:
+                target.write_text(text)
+            # Every restored copy passes its targeted test again.
+            targeted(name, "restored", 0)
+    anchors = [fault_controls.Anchor(name, rel, old) for name, rel, old, _ in mutations()]
+    anchors.append(fault_controls.Anchor("initial", "odin/dashboard_surface/model.qnt", MODEL_MUTATION))
+    if not FAILURES:
+        fault_controls.gate("verify:dashboard-surface", 1, anchors, source_controls)
     after = {str(p): sha(p) for p in guarded}
     if after != before:
         FAILURES.append("tree-mutated")

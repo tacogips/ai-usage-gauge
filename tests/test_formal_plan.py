@@ -13,6 +13,11 @@ ROOT = Path(__file__).resolve().parents[1]
 
 # Coverage from the base Raven config, mise tasks and package drivers.
 EXPECTED = {
+    ("odin/gauge_app/quota.qnt", None, "init", "step", "safe", None),
+    ("odin/gauge_app/query.qnt", None, "init", "step", "safe", None),
+    ("odin/dashboard_scene/panel_order/order.qnt", None, "init", "step", "safe", None),
+    ("odin/resident_app/settings_gesture.qnt", None, "init", "step", "safe", None),
+    ("specs/itf_showcase.qnt", "showcase_bounded", "init", "bounded_step", "bounded", None),
     ("specs/counter.qnt", None, "init", "step", "safe", None),
     ("specs/kv_lease.qnt", None, "init", "step", "safe", None),
     ("odin/gauge_app/period_nav.qnt", "period_nav_bounded", "boundedInit", "boundedStep", "boundedSafe", None),
@@ -37,6 +42,9 @@ EXPECTED = {
     ("odin/tray_model/model/tray_model.qnt", None, "init", "stepSmall", "safe", "tlc"),
     ("tests/login/login.qnt", None, "init", "step", "safe", None),
 }
+PAINT = "odin/dashboard_paint/model/dashboard_paint.qnt"
+EXPECTED_REFUTATIONS = {(PAINT, "dashboard_paint_bounded", "bounded_init",
+                         "bounded_step", "before_turn_limit", None)}
 LEGACY = re.compile(r"(^|[^\w])\.raven([^\w-]|$)|_apalache-out|builds prepare")
 LEGACY_FIXTURES = {
     ".agents/odin-safety/check.py",
@@ -54,7 +62,7 @@ LEGACY_FIXTURES = {
 }
 
 
-def model_rows(config):
+def model_rows(config, operation="verify"):
     rows = set()
     for model, entries in config["models"].items():
         for entry in entries if isinstance(entries, list) else [entries]:
@@ -63,7 +71,7 @@ def model_rows(config):
                     not engine or not engine.get("reason", "").strip()
                     or not entry.get("verify")):
                 raise ValueError(f"{model}: engine override needs a check and a reason")
-            for invariant in entry.get("verify", []):
+            for invariant in entry.get(operation, []):
                 row = (model, entry.get("main"), entry.get("init", "init"),
                        entry.get("step", "step"), invariant, engine["name"] if engine else None)
                 if row in rows:
@@ -100,6 +108,7 @@ class FormalPlan(unittest.TestCase):
     def test_every_exhaustive_check(self):
         config = json.loads((ROOT / "raven.json").read_text())
         self.assertEqual(model_rows(config), EXPECTED)
+        self.assertEqual(model_rows(config, "refute"), EXPECTED_REFUTATIONS)
 
     def test_mise_runs_formal_plan(self):
         tasks = tomllib.loads((ROOT / "mise.toml").read_text())["tasks"]
@@ -124,14 +133,16 @@ class FormalPlan(unittest.TestCase):
     def test_only_fixtures_and_guards_mention_old_paths(self):
         self.assertEqual(legacy_files(self.sources()), LEGACY_FIXTURES)
 
-    def test_only_parallel_fixture_launches_tlc_directly(self):
+    def test_no_direct_tlc_or_quint_verify(self):
         matches = [(path, kind) for path, source in self.sources().items() if path.endswith(".py")
                    for _, kind in python_searches(source)]
-        self.assertEqual(matches, [("tests/test_parallel_quint.py", "TLC")])
+        self.assertEqual(matches, [])
         self.assertEqual(shell_searches((ROOT / "mise.toml").read_text()), [])
 
     def test_guards_reject_regressions(self):
         config = json.loads((ROOT / "raven.json").read_text())
+        del config["models"][PAINT][1]["refute"]
+        self.assertEqual(EXPECTED_REFUTATIONS - model_rows(config, "refute"), EXPECTED_REFUTATIONS)
         config["models"]["odin/dashboard_scene/model/dashboard_scene.qnt"].pop(2)
         row = ("odin/dashboard_scene/model/dashboard_scene.qnt", None, "t_init", "t_filter", "safe", None)
         self.assertEqual(EXPECTED - model_rows(config), {row})

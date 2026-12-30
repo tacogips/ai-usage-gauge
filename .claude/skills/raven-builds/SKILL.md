@@ -6,7 +6,7 @@ description: Locate Raven verification outputs and create isolated run directori
 # Raven verification directories
 
 Run from the target checkout root. Use its pinned Raven executable when
-available. Substitute `.raven/raven` or `bin/raven` for `raven` below if
+available. Substitute `bin/raven` for `raven` below if
 the project builds a local CLI. Follow the project's bootstrap task first.
 Use `raven home --create` before writing durable output from a script.
 

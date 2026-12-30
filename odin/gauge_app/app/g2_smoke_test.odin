@@ -188,13 +188,17 @@ g2_next :: proc(v: ra.View, user: rawptr) -> ra.Input {
 
 	g.turns += 1
 	if g.turns > 3000 && g.step < 99 {
+		fmt.eprintfln("G2 turn limit exceeded at step %d (cached_limits.valid=%v)", g.step, c.cached_limits.valid)
 		g.failed_checks += 1
 		g.step = 99
 		out.command = .Quit
 		return out
 	}
 
-	applied := v.applied_revision == v.accepted_revision && v.accepted_revision != 0
+	// The limits file is read by its own worker. Usage can be drawn first.
+	limits_applied := c.cached_limits.valid && !c.publish_pending && c.state.outstanding_offer == 0 &&
+		v.accepted_revision == c.state.accepted_revision
+	applied := v.applied_revision == v.accepted_revision && v.accepted_revision != 0 && limits_applied
 	switch g.step {
 	case 0: // first $1.50 ready + accepted, confirmed on the live tray
 		// (applied_revision only advances for a Live attempt, so it

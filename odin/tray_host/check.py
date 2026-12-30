@@ -17,6 +17,7 @@ import time
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 sys.path.append(os.path.join(ROOT, "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 HOST = os.path.join(ROOT, "odin", "tray_host")
 RUN = str(raven_paths.run_dir("tray-host"))
@@ -122,10 +123,10 @@ def preflight():
     for tool in ["odin", "python3"]:
         if shutil.which(tool) is None:
             failures.append("preflight: tool %s not found" % tool)
-    quint_home = os.path.expanduser("~/.quint")
+    quint_home = os.environ.get("QUINT_HOME") or os.path.expanduser("~/.quint")
     for rel in ["rust-evaluator-v0.8.0"]:
         if not os.path.isdir(os.path.join(quint_home, rel)):
-            failures.append("preflight: ~/.quint/%s missing" % rel)
+            failures.append("preflight: %s missing" % os.path.join(quint_home, rel))
     if shutil.which("quint") is None:
         failures.append("preflight: standalone quint not found")
     # The pending Gekko media contract must be real, never faked locally.
@@ -133,7 +134,8 @@ def preflight():
     for rel in ["state/state.odin", "status_item.odin"]:
         p = os.path.join(ROOT, "vendor/gekko/status_item", rel)
         if os.path.exists(p):
-            src += open(p, encoding="utf-8").read()
+            with open(p, encoding="utf-8") as stream:
+                src += stream.read()
     decls = [r"^Image_Pair\s*::\s*struct\s*\{[^}]*\bone\b[^}]*\btwo\b", r"^\s+images\s*:\s*Image_Pair",
              r"^MAX_TOOLTIP\s*::"]
     for token, pat in zip(["Image_Pair{one,two}", "Spec/Row.images", "MAX_TOOLTIP"], decls):
@@ -403,6 +405,19 @@ def oracle():
     return cases, lean
 
 
+# The numbering mutant rejects the last row. Accepting one past it would crash
+# before the oracle comparison.
+ORACLE_MUTATIONS = [
+    ("oracle-geometry-doubling-skipped", "portable/map.odin",
+     "if u64(im.w2) != 2 * u64(im.w1) || u64(im.h2) != 2 * u64(im.h1) {", "if false {", "strip"),
+    ("oracle-numbering-last-row-rejected", "portable/map.odin", "id > u64(count)", "id >= u64(count)", "lookup"),
+    ("oracle-stale-revision-accepted", "portable/host.odin",
+     "if ev.revision == 0 || ev.revision != b.revision {", "if false {", "route"),
+    ("oracle-revision-ceiling-removed", "portable/host.odin",
+     "replacing && c.installed.revision == max(u64)", "false", "replace"),
+]
+
+
 def oracle_controls(baseline):
     if baseline is None:
         failures.append("oracle-controls: no clean oracle baseline")
@@ -414,20 +429,11 @@ def oracle_controls(baseline):
             c[0] for c in cases if c[1] == tag)) else res) for i, t, inp, res in cases]
         if not oracle_diff(flipped, lean):
             failures.append("oracle-control-flip-%s: tampered result went undetected" % tag)
-    # Mutated production decisions must diverge from Lean.
-    # (name, file, old, new, decision family that must diverge). The numbering
-    # mutant rejects the last row instead of accepting one past it: the latter
-    # indexes out of bounds and crashes, which is not a detection.
-    mutations = [
-        ("oracle-geometry-doubling-skipped", "portable/map.odin",
-         "if u64(im.w2) != 2 * u64(im.w1) || u64(im.h2) != 2 * u64(im.h1) {", "if false {", "strip"),
-        ("oracle-numbering-last-row-rejected", "portable/map.odin", "id > u64(count)", "id >= u64(count)", "lookup"),
-        ("oracle-stale-revision-accepted", "portable/host.odin",
-         "if ev.revision == 0 || ev.revision != b.revision {", "if false {", "route"),
-        ("oracle-revision-ceiling-removed", "portable/host.odin",
-         "replacing && c.installed.revision == max(u64)", "false", "replace"),
-    ]
-    for name, rel, old, new, family in mutations:
+
+
+def oracle_mutations(baseline):
+    cases, lean = baseline
+    for name, rel, old, new, family in ORACLE_MUTATIONS:
         root = os.path.join(RUN, "mut", name)
         copy_sources(root, ["tray_host/portable", "tray_host/oracle"])
         target = os.path.join(root, "odin", "tray_host", rel)
@@ -550,8 +556,18 @@ def negative_controls(files, exe, baseline):
             failures.append("negative-controls: skipped without a replay runner")
         return
     tamper_controls(exe, files)
-    mutation_controls(files)
     oracle_controls(baseline)
+    if not failures:
+        anchors = [fault_controls.Anchor(name, f"odin/tray_host/{rel}", old, count)
+                   for name, rel, old, _, count, _ in MUTATIONS]
+        anchors += [fault_controls.Anchor(name, f"odin/tray_host/{rel}", old)
+                    for name, rel, old, _, _ in ORACLE_MUTATIONS]
+
+        def source_controls():
+            mutation_controls(files)
+            oracle_mutations(baseline)
+
+        fault_controls.gate("verify:tray-host", len(records), anchors, source_controls)
 
 
 def tool_versions():

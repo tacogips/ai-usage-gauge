@@ -17,9 +17,25 @@ import sys
 import tomllib
 
 VARIABLE = "ODIN_CHECK_RELEASE"
+CONTROLS_VARIABLE = "ODIN_CHECK_CONTROLS"
 HELPER = "scripts/check_modes.py"
-HELPER_SHA256 = "4a1e2e5cc803455572ad16d6dacd26b9dfee2e4db65d5b673a805679c8233ea2"
-EXEMPT = "tests/check_modes/"
+HELPER_SHA256 = "225b338feb9f0504506ce9dd15b6780d1663098b8f4190f3f00304f6ec86a7f5"
+EXEMPT = ("tests/check_modes/", "tests/fault_controls/")
+GATES = {
+    "odin/dashboard_paint/check.py": 1,
+    "odin/dashboard_scene/check.py": 1,
+    "odin/dashboard_surface/check.py": 1,
+    "odin/gauge_app/check.py": 1,
+    "odin/gauge_app/query_check.py": 1,
+    "odin/resident_app/check.py": 2,
+    "odin/tray_host/check.py": 1,
+    "odin/tray_model/check.py": 1,
+    "odin/usage_snapshot/check.py": 2,
+    "odin/usage_sources/check.py": 1,
+    "odin/usage_windows/tools/verify.py": 1,
+    "tests/onboarding/mutants.py": 1,
+}
+CONTROLS_HELPER = "scripts/fault_controls.py"
 # file: number of optimized literals that stay. The number must match exactly.
 ALLOWED = {
     "scripts/build_homebrew_cask_release.sh": 2,  # release packaging
@@ -42,6 +58,7 @@ RELEASE_TASK = {"env": {VARIABLE: "1"}, "run": "mise run test"}
 OPTIMIZED = re.compile(r"(?<![\w-])speed(?!\w)|-o:(?:speed|size|aggressive)")
 OPTIMIZED_TEXT = re.compile(r"-o:(?:speed|size|aggressive)")
 ASSIGNMENT = re.compile(r"modes=\$\(python3 -B scripts/check_modes\.py modes\) \|\| exit 2")
+CONTROL_ASSIGNMENT = re.compile(r"controls=\$\(python3 -B scripts/check_modes\.py controls\) \|\| exit 2")
 LOOP = re.compile(r"\bfor \w+ in \$\{?modes\b")
 FLOORS = {"tasks": 43, "files": 80}
 
@@ -108,8 +125,13 @@ def check(root):
         text = "\n".join(line for _, line in code_lines(script))
         for number, line in shell_hits(script):
             failures.append(f"C1 {name}:{number} optimized build outside the helper: {line[:90]}")
-        if "check_modes.py" in ASSIGNMENT.sub("", text):
+        if "check_modes.py" in ASSIGNMENT.sub("", CONTROL_ASSIGNMENT.sub("", text)):
             failures.append(f"C2 {name}: a check_modes.py call is not modes=$(... modes) || exit 2")
+        wanted = int(name == "verify:codex-quota")
+        if len(CONTROL_ASSIGNMENT.findall(text)) != wanted:
+            failures.append(f"C8 {name}: expected {wanted} controls helper assignments")
+        if CONTROLS_VARIABLE in str(task) and name != "test:controls":
+            failures.append(f"C8 {name}: only the helper reads {CONTROLS_VARIABLE}")
         first, loop = ASSIGNMENT.search(text), LOOP.search(text)
         if (loop and not (first and first.start() < loop.start())) or (name in SHELL_TASKS and not (first and loop)):
             failures.append(f"C2 {name}: needs the helper assignment before a loop over $modes")
@@ -120,10 +142,15 @@ def check(root):
             failures.append(f"C2 {name}: task not found")
     if VARIABLE in str({k: v for k, v in data.items() if k != "tasks"}):
         failures.append(f"C4 mise.toml: sets {VARIABLE} outside test:release")
+    missing = GATES.keys() - set(names)
+    failures.extend(f"C8 {name}: fault-control driver missing" for name in sorted(missing))
     for name in names:
         text = (root / name).read_text()
         if VARIABLE in text:
             failures.append(f"C4 {name}: only the helper reads {VARIABLE}")
+        # Verdict fixtures may ask for controls via the helper's constant.
+        if CONTROLS_VARIABLE in text:
+            failures.append(f"C8 {name}: only the helper reads {CONTROLS_VARIABLE}")
         if name.endswith(".sh"):
             literals(name, shell_hits(text))
             continue
@@ -132,11 +159,23 @@ def check(root):
         except SyntaxError as error:
             failures.append(f"C1 {name}:{error.lineno} cannot be parsed")
             continue
+        calls = [(n.value.id, n.attr) for n in ast.walk(tree)
+                 if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name)]
+        expected = GATES.get(name, 0)
+        if calls.count(("fault_controls", "gate")) != expected:
+            failures.append(f"C8 {name}: expected {expected} fault_controls.gate calls")
+        if calls.count(("check_modes", "controls")) != int(name == CONTROLS_HELPER):
+            failures.append(f"C8 {name}: fault_controls.gate owns the Python controls switch")
         literals(name, python_hits(tree))
         if name in USERS and not calls_helper(tree):
             failures.append(f"C3 {name}: does not take its modes from check_modes")
     failures += [f"C1 {name}: listed in ALLOWED and not found" for name in allowed]
     failures += [f"C3 {name}: listed in USERS and not found" for name in USERS if name not in names]
+    controls = tasks.get("test:controls", {})
+    if controls.get("env") != {CONTROLS_VARIABLE: "1"} or controls.get("run") != "mise run test":
+        failures.append(f"C8 test:controls: must set {CONTROLS_VARIABLE}=1 and run mise run test")
+    if CONTROLS_VARIABLE in str({k: v for k, v in data.items() if k != "tasks"}):
+        failures.append(f"C8 mise.toml: sets {CONTROLS_VARIABLE} outside test:controls")
     release = tasks.get("test:release", {})
     if {k: release.get(k) for k in RELEASE_TASK} != RELEASE_TASK or set(release) - {"env", "run", "description"}:
         failures.append(f"C5 test:release: must set only {VARIABLE}=1 and run `mise run test`")

@@ -122,11 +122,15 @@ round_byte :: proc(x: f64) -> u8 {
 expected_fills :: proc(vp: dst.Viewport, cmds: []ui.Command, clear: [4]f32) -> Image {
 	s := int(vp.scale)
 	img := image_alloc(int(vp.w) * s, int(vp.h) * s)
-	for i in 0 ..< img.w * img.h {
-		img.bgra[4 * i + 0] = round_byte(f64(clear[2] * clear[3]))
-		img.bgra[4 * i + 1] = round_byte(f64(clear[1] * clear[3]))
-		img.bgra[4 * i + 2] = round_byte(f64(clear[0] * clear[3]))
-		img.bgra[4 * i + 3] = round_byte(f64(clear[3]))
+	base := [4]u8{
+		round_byte(f64(clear[2] * clear[3])),
+		round_byte(f64(clear[1] * clear[3])),
+		round_byte(f64(clear[0] * clear[3])),
+		round_byte(f64(clear[3])),
+	}
+	filled := copy(img.bgra, base[:])
+	for filled < len(img.bgra) {
+		filled += copy(img.bgra[filled:], img.bgra[:filled])
 	}
 	for c in cmds {
 		if c.clip.empty || c.color[3] == 0 {
@@ -144,17 +148,33 @@ expected_fills :: proc(vp: dst.Viewport, cmds: []ui.Command, clear: [4]f32) -> I
 			continue
 		}
 		a := f64(c.color[3])
+		// Every row uses the same columns whose centers fall inside the clip.
+		first_col, end_col := img.w, 0
+		for px in 0 ..< img.w {
+			cx := (f64(px) + 0.5) / f64(s)
+			if cx >= f64(x0) && cx < f64(x1) {
+				first_col = min(first_col, px)
+				end_col = px + 1
+			}
+		}
+		if first_col >= end_col {continue}
+
+		src := [4]f64{f64(c.color[2]) * a, f64(c.color[1]) * a, f64(c.color[0]) * a, a}
+		// For this command, each channel's blend depends only on the byte below it.
+		over: [4][256]u8
+		for ch in 0 ..< 4 {
+			for below in 0 ..< 256 {
+				d := f64(below) / 255
+				over[ch][below] = round_byte(src[ch] + d * (1 - a))
+			}
+		}
 		for py in 0 ..< img.h {
 			cy := (f64(py) + 0.5) / f64(s)
 			if !(cy >= f64(y0) && cy < f64(y1)) {continue}
-			for px in 0 ..< img.w {
-				cx := (f64(px) + 0.5) / f64(s)
-				if !(cx >= f64(x0) && cx < f64(x1)) {continue}
+			for px in first_col ..< end_col {
 				o := 4 * (py * img.w + px)
-				src := [4]f64{f64(c.color[2]) * a, f64(c.color[1]) * a, f64(c.color[0]) * a, a}
 				for ch in 0 ..< 4 {
-					d := f64(img.bgra[o + ch]) / 255
-					img.bgra[o + ch] = round_byte(src[ch] + d * (1 - a))
+					img.bgra[o + ch] = over[ch][img.bgra[o + ch]]
 				}
 			}
 		}
@@ -245,6 +265,10 @@ Diff :: struct {
 compare :: proc(a: []byte, b: []byte, w, h: int, tol: int, blends: []u8 = nil, per_blend: int = 0, only: []bool = nil, invert_only := false) -> Diff {
 	d := Diff{first_x = -1, first_y = -1}
 	for y in 0 ..< h {
+		row := 4 * y * w
+		// Equal bytes contribute no differences with a nonnegative tolerance.
+		if tol >= 0 && (blends == nil || per_blend >= 0) &&
+		   string(a[row:][:4 * w]) == string(b[row:][:4 * w]) {continue}
 		for x in 0 ..< w {
 			i := y * w + x
 			if only != nil && (only[i] == invert_only) {continue}

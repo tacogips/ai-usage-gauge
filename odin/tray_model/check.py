@@ -46,6 +46,7 @@ from pathlib import Path
 from typing import NamedTuple
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 
 CHECKOUT = Path(__file__).resolve().parents[2]
@@ -1149,7 +1150,7 @@ def baseline_stages(modes) -> list:
     if not modes:
         raise ValueError("no planned mode: the baseline would check nothing")
     required = ["masks-check", "ratio-check", "bar-reference", "oracle-check", "detector-tests",
-                "lean-prove", "lean-oracle-inputs", "lean-oracle-expected", "lean-oracle-frac-bits",
+                "lean-oracle-inputs", "lean-oracle-expected", "lean-oracle-frac-bits",
                 "lean-oracle-counts", "lean-oracle-run", "lean-oracle-compare", "lean-oracle-merged-shape",
                 "quint-typecheck", "quint-directed", "quint-run-safe", "replay-build",
                 "replay-clean", "deps-py"]
@@ -1263,7 +1264,6 @@ def main() -> int:
     lean_env = {"RAVEN_LEAN_OLEAN": str(run.dir / "lean" / "olean"), "RAVEN_LEAN_OUT": str(run.dir / "lean" / "out")}
     (run.dir / "lean" / "olean").mkdir(parents=True)
     (run.dir / "lean" / "out").mkdir(parents=True)
-    run.stage("lean-prove", [str(raven_paths.RAVEN), "lean", "prove", str(PKG / "proofs" / "TrayModel.lean")], env=lean_env)
 
     # ---- executable Lean oracle: proved definitions vs independent Python ---
     # The Lean driver runs the proved definitions themselves (the driver is
@@ -1402,8 +1402,19 @@ def main() -> int:
         bad = [s["stage"] for s in run.stages if not s["ok"]]
         problems.append(f"negative controls skipped: the clean baseline did not pass ({', '.join(bad)})")
     else:
-        controls_ran = True
-        run_negative_controls(run, files, problems, merged, merged_text, merged_digest, oracle_min, lean_src, source_digest)
+        anchors = [fault_controls.Anchor(name, str(PKG / rel), old)
+                   for name, rel, old, *_ in CREDIT_CONTROLS]
+        anchors += [fault_controls.Anchor(name, str(PKG / rel), old, count)
+                    for name, rel, old, _, count, *_ in (*MUTATIONS, *ORACLE_MUTATIONS)]
+        anchors += [fault_controls.Anchor(name, str(PKG / "proofs/TrayModel.lean"), old)
+                    for name, old, _ in LEAN_CONTROLS]
+
+        def source_controls():
+            run_negative_controls(run, files, problems, merged, merged_text, merged_digest,
+                                  oracle_min, lean_src, source_digest)
+            return True
+
+        controls_ran = fault_controls.gate("verify:tray-model", len(run.stages), anchors, source_controls)
 
     # ---- every required stage must exist -----------------------------------
     required = list(baseline_required)
@@ -1421,9 +1432,8 @@ def main() -> int:
             n = entry.name
             required += [f"control-{n}-pristine", f"control-{n}", f"control-{n}-restore-check", f"control-{n}-restored"]
         required += ["recheck-clean-tests", "recheck-merged-tests"]
-        # Controls only touched copies: the checkout must be unchanged at completion.
-        if tree_digest(PKG) + tree_digest(UW) != source_digest:
-            problems.append("source tree changed before completion")
+    if tree_digest(PKG) + tree_digest(UW) != source_digest:
+        problems.append("source tree changed before completion")
     problems += inventory_problems(run.stages, required)
 
     run.counts["stages"] = len(run.stages)

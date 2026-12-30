@@ -27,8 +27,8 @@ write `specs/NAME_spec.qnt` by hand: it imports the extraction, chooses the inpu
 (boundary values), keeps `prev`, `last`, `faulted` and `steps` variables, and
 states the invariants from the intended behaviour, never by reading the code.
 Include `no_overflow`, an independent statement of each transition's effect, and
-reachability witnesses. Run `raven quint verify SPEC --main MODULE --invariant safe`.
-Veil explores every reachable state in a finite domain. Use
+reachability witnesses. Check the installation with `raven veil install --check`. Run `raven quint verify SPEC --main MODULE --invariant safe`.
+Veil explores every reachable state in a finite domain. Report the bound if the harness uses a `MAX_STEPS` guard. Use
 `raven quint refute SPEC INVARIANT` for witnesses. Then add `examples/NAME/replay` with a
 `raven.model.json`, run `raven-quint codegen`, write the driver (apply the
 decoded action to the compiled package, compare every field) and replay real

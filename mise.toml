@@ -1,7 +1,7 @@
 [tools]
 python = "3.13.18"
 odin = "dev-2026-12"
-# Used by the retained resident lifecycle TLC check.
+# Used by the retained tray model TLC check.
 java = "temurin-21.0.13.1+2.0.LTS"
 
 [tools."github:quint-co/quint"]
@@ -146,15 +146,30 @@ grep -q 'bad-unknown.json step 1 action bogus expected' "$d/bad-unknown.log"
 if "$d/limits-replay" "$age" "$boundary" "$future" "$tie" "$d/bad-arg.json" >"$d/bad-arg.log" 2>&1; then cat "$d/bad-arg.log"; exit 1; fi
 grep -q 'bad-arg.json step 1 action cache expected' "$d/bad-arg.log"
 rc=0; "$d/limits-replay" || rc=$?; test "$rc" -eq 2
-m="$d/mutant"
-mkdir -p "$m/vendor/raven"
-cp -R odin "$m/odin"
-cp -R vendor/raven/quint-odin "$m/vendor/raven/quint-odin"
-sed -i '' 's/log_at > cache_at) {return .Log}/log_at >= cache_at) {return .Log}/' "$m/$p/quota.odin"
-grep -q 'log_at >= cache_at' "$m/$p/quota.odin"
-odin build "$m/$p/limits_replay" -vet -out:"$d/limits-mutant"
-if "$d/limits-mutant" "$d/limitsTieTest.itf.json" >"$d/limits-mutant.log" 2>&1; then cat "$d/limits-mutant.log"; exit 1; fi
-grep -q 'limits replay: winner mismatch at equal second' "$d/limits-mutant.log"
+limits_anchor='log_at > cache_at) {return .Log}'
+python3 -B -c 'from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+if path.read_text().count(sys.argv[2]) != 1:
+    raise SystemExit(f"limits-tie: expected one mutation anchor in {path}")' "$p/quota.odin" "$limits_anchor"
+controls=$(python3 -B scripts/check_modes.py controls) || exit 2
+if [ "$controls" = 1 ]; then
+  m="$d/mutant"
+  mkdir -p "$m/vendor/raven"
+  cp -R odin "$m/odin"
+  cp -R vendor/raven/quint-odin "$m/vendor/raven/quint-odin"
+  python3 -B - "$m/$p/quota.odin" "$limits_anchor" <<'PYTHON'
+from pathlib import Path
+import sys
+path = Path(sys.argv[1])
+path.write_text(path.read_text().replace(sys.argv[2], "log_at >= cache_at) {return .Log}"))
+PYTHON
+  odin build "$m/$p/limits_replay" -vet -out:"$d/limits-mutant"
+  if "$d/limits-mutant" "$d/limitsTieTest.itf.json" >"$d/limits-mutant.log" 2>&1; then cat "$d/limits-mutant.log"; exit 1; fi
+  grep -q 'limits replay: winner mismatch at equal second' "$d/limits-mutant.log"
+else
+  echo 'verify:codex-quota: fault controls left out (1 source anchor checked)'
+fi
 modes=$(python3 -B scripts/check_modes.py modes) || exit 2
 for mode in $modes; do
   odin test "$p" -o:"$mode" -vet -define:ODIN_TEST_NAMES=gauge_app.limits_offsets_follow_injected_rules,gauge_app.limits_reset_nanos_and_fallback,gauge_app.limits_future_log_rows_cold_and_incremental,gauge_app.limits_read_refusals,gauge_app.limits_allocation_failures,gauge_app.limits_stale_boundaries_and_ties -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits-$mode" >"$d/limits-$mode.log" 2>&1 || { cat "$d/limits-$mode.log"; exit 1; }
@@ -247,7 +262,6 @@ PYTHON
 if "$d/replay" "$d/duplicate.json" >"$d/rejection.log" 2>&1; then exit 1; fi
 grep -q 'step 3 action up expected' "$d/rejection.log"
 odin test odin/dashboard_paint -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_NAMES=dashboard_paint.visual_interactions -define:SURFACE_ITF="$d/surfaceTest.itf.json" -define:VISUAL_PATH="$d" -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/pixels"
-odin test odin/dashboard_scene -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/scene"
 python -B odin/dashboard_scene/check.py
 odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.limits_snapshot -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -out:"$d/limits"
 GAUGE_G2=baseline odin test odin/gauge_app/app -o:none -vet -collection:gekko=vendor/gekko -custom-attribute:raven_checked,raven_wrap -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit -define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true -define:PANEL_RESTART_DIR="$d/state" -keep-executable -out:"$d/restart"
@@ -260,37 +274,101 @@ GAUGE_G2=paired "$d/restart"
 
 [tasks."verify:check-modes"]
 description = "Reject optimized builds in checks outside the release setting"
-run = ["python3 -B tests/check_modes/check.py", "python3 -B tests/check_modes/test_check.py"]
+run = [
+  "python -B tests/check_modes/check.py",
+  "python -B tests/check_modes/test_check.py",
+  "python -B tests/fault_controls/test_fault_controls.py",
+]
+
+[tasks."test:controls"]
+description = "Run the whole suite with deliberate fault controls"
+env = { ODIN_CHECK_CONTROLS = "1" }
+run = "mise run test"
 
 [tasks."test:release"]
-description = "Run the whole suite with optimized builds added"
+description = "Run the whole suite with optimized builds and deliberate fault controls"
 env = { ODIN_CHECK_RELEASE = "1" }
 run = "mise run test"
 
 [tasks.test]
-depends = ["verify:formal", "build:port-raven", "verify:gauge-app", "verify:usage-sources", "verify:usage-snapshot", "verify:resident-app", "verify:ui-boundary", "build:cli", "verify:usage-scalar", "test:usage-boundaries", "verify:check-modes"]
+depends = [
+  "verify:formal",
+  "build:port-raven",
+  "verify:gauge-app",
+  "verify:usage-sources",
+  "verify:usage-snapshot",
+  "verify:resident-app",
+  "verify:ui-boundary",
+  "build:cli",
+  "verify:usage-scalar",
+  "test:usage-boundaries",
+  "verify:check-modes",
+  "verify:sys-metrics",
+  "verify:codex-quota",
+  "verify:dashboard-panels",
+  "verify:menu-usage",
+  "verify:chart-pan",
+  "verify:dashboard-surface",
+  "verify:tray-model",
+  "verify:tray-host",
+  "verify:dashboard-paint",
+  "verify:login",
+  "verify:onboarding",
+  "verify:settings-clarity",
+  "verify:settings-persistence",
+  "test:ir-examples",
+  "test:formal-plan",
+  "test:lean-inventory",
+  "test:dashboard-proofs",
+  "test:usage-windows-verdict",
+  "test:lean-run",
+  "test:negative",
+  "test:verification-drivers",
+]
+
+[tasks."test:formal-plan"]
+depends = ["builds:prepare"]
+run = '''
+python -B tests/test_formal_plan.py
+'''
+
+[tasks."test:lean-inventory"]
+depends = ["builds:prepare"]
+run = '''
+python -B tests/test_lean_inventory.py
+'''
+
+[tasks."test:dashboard-proofs"]
+depends = ["builds:prepare"]
+run = '''
+python -B -m unittest discover -s tests -p test_dashboard_proofs.py
+'''
+
+[tasks."test:usage-windows-verdict"]
+depends = ["builds:prepare"]
+run = '''
+python -B odin/usage_windows/tools/test_verdict.py
+'''
+
+[tasks."test:lean-run"]
+depends = ["builds:prepare"]
+run = '''
+if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; bin/raven lean run
+'''
+
+[tasks."test:negative"]
+depends = ["builds:prepare"]
+run = '''
+python tests/negative.py
+'''
+
+[tasks."test:verification-drivers"]
+depends = ["builds:prepare"]
 run = [
-  "mise run verify:sys-metrics",
-  "mise run verify:codex-quota",
-  "mise run verify:dashboard-panels",
-  "mise run verify:menu-usage",
-  "mise run verify:chart-pan",
-  "mise run verify:dashboard-surface",
-  "mise run verify:tray-model",
-  "mise run verify:tray-host",
-  "mise run verify:dashboard-paint",
-  "mise run verify:login",
-  "mise run verify:onboarding",
-  "mise run verify:settings-clarity",
-  "mise run verify:settings-persistence",
-  "python -B tests/test_formal_plan.py",
-  "python -B tests/test_lean_inventory.py",
-  "python -B -m unittest discover -s tests -p test_dashboard_proofs.py",
-  "python -B odin/usage_windows/tools/test_verdict.py",
-  # Keep Lean's bundled clang and linker off PATH when building the native bridge.
-  'if [ "$(uname)" = Darwin ]; then export SDKROOT="${SDKROOT:-$(xcrun --show-sdk-path)}" RAVEN_TOOL_LEAN="$(mise which lean)"; fi; bin/raven lean run',
-  "python tests/negative.py",
-  "mise run test:ir-examples",
+  "python -B tests/test_parallel_quint.py",
+  "python -B tests/test_resident_quint_home.py",
+  "python -B odin/resident_app/check_mirror_test.py",
+  "python -B odin/tray_host/check_test.py",
 ]
 
 [tasks."test:itf"]

@@ -50,6 +50,19 @@ class RunEnvironmentTest(unittest.TestCase):
             self.addCleanup(patcher.stop)
         os.environ.pop("RAVEN_BUILD_ROOT", None)
 
+    def test_preflight_uses_configured_quint_home(self):
+        quint_home = self.base / "standalone-quint"
+        with mock.patch.dict(os.environ, {"QUINT_HOME": str(quint_home)}):
+            with mock.patch.object(check.shutil, "which", return_value="tool"):
+                check.preflight()
+                missing = [entry for entry in check.failures if "rust-evaluator" in entry]
+                self.assertEqual(len(missing), 1)
+                self.assertIn(str(quint_home), missing[0])
+                (quint_home / "rust-evaluator-v0.8.0").mkdir(parents=True)
+                check.failures.clear()
+                check.preflight()
+                self.assertFalse(any("rust-evaluator" in entry for entry in check.failures))
+
     def child(self, name, argv, **kwargs):
         rec, text = check.run(name, argv, **kwargs)
         self.assertEqual(rec["status"], "ok", text)

@@ -23,6 +23,7 @@ import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import raven_verdict
 import check_modes  # noqa: E402
 
@@ -439,16 +440,21 @@ def res_tags(trace_files):
     return seen, total
 
 
+MODEL_MUTATION = "st.next_serial >= 0"
+
+
 def verify_model(raven, model):
     def stage(label, text, action):
         work = SCRATCH / label
         work.mkdir()
         (work / "model.qnt").write_text(text, encoding="utf-8")
         args = ["--invariant", "safe"] if action == "verify" else ["safe"]
-        return run(label, [raven, "quint", action, "model.qnt", *args], cwd=work)
+        env = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work))
+        env["RAVEN_BUILD_ROOT"] = str(work / "build")
+        return run(label, [raven, "quint", action, "model.qnt", *args], cwd=work, env=env)
 
     source = Path(model).read_text(encoding="utf-8")
-    needle = "st.next_serial >= 0"
+    needle = MODEL_MUTATION
     clean, output = stage("quint-verify", source, "verify")
     if not clean or not raven_verdict.holds(output, "safe"):
         FAILURES.append("quint-verify-clean")
@@ -499,7 +505,9 @@ def main():
         print(f"CHECK FAILED: {len(directed_files)} directed traces (want {expected_runs})", file=sys.stderr)
         FAILURES.append("quint-directed-traces")
 
-    verify_model(raven, model)
+    if not FAILURES:
+        anchor = fault_controls.Anchor("next-serial", model, MODEL_MUTATION)
+        fault_controls.gate("verify:usage-snapshot", 1, [anchor], lambda: verify_model(raven, model))
 
     # 4. Replay driver build + randomized safe traces replayed through it.
     replay_bin = SCRATCH / "replay-bin"
@@ -735,15 +743,27 @@ def main():
             if ok_build:
                 run(f"mutant-{name}-replay", [str(mbin)], expect="nonzero")
 
-    run_mutant("ticket-guard", "build.odin",
+    mutants = [
+        ("ticket-guard", "build.odin",
                "if !ticket_may_publish(owner.has_pending, owner.pending_serial, ticket.serial)",
-               "if false", check_modes.modes())
-    run_mutant("inclusive-end", "view_helpers.odin",
+               "if false", check_modes.modes(), False),
+        ("inclusive-end", "view_helpers.odin",
                "return !W.instant_less(t, start) && W.instant_less(t, end)",
-               "return !W.instant_less(t, start) && !W.instant_less(end, t)", check_modes.modes())
-    run_mutant("mark-equal", "types.odin",
+               "return !W.instant_less(t, start) && !W.instant_less(end, t)", check_modes.modes(), False),
+        ("mark-equal", "types.odin",
                "if new_gen == mark_gen {\n\t\treturn equal_same_bounds\n\t}",
-               "if new_gen == mark_gen {\n\t\treturn true\n\t}", ("none",), also_replay=True)
+               "if new_gen == mark_gen {\n\t\treturn true\n\t}", ("none",), True),
+    ]
+    anchors = [fault_controls.Anchor(name, f"odin/usage_snapshot/{rel}", needle)
+               for name, rel, needle, *_ in mutants]
+
+    def source_controls():
+        for mutation in mutants:
+            run_mutant(*mutation)
+
+    if not FAILURES:
+        fault_controls.gate("verify:usage-snapshot", 1, anchors, source_controls)
+
     # Restored tree passes after mutant controls.
     run("odin-test-restored",
         [odin, "test", str(PKG), ATTR, *STRICT, "-o:none", f"-out:{SCRATCH}/test-restored"])

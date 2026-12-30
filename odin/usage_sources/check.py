@@ -29,6 +29,7 @@ import sys
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 
 ROOT = Path.cwd()
@@ -489,52 +490,59 @@ def main():
     # Production-code mutant control: pristine passed above; a mutant in the
     # production uncached_input must fail tests and the differential table,
     # and the restored (actual) tree must pass again afterwards.
-    mutant_pkg = SCRATCH / "mutant" / "usage_sources"
-    shutil.copytree(PKG, mutant_pkg, ignore=shutil.ignore_patterns("__pycache__"))
-    trans = mutant_pkg / "transitions.odin"
-    body = trans.read_text()
-    needle = "return input - cached"
-    if body.count(needle) != 1:
-        print(f"check: mutant needle count {body.count(needle)} != 1")
-        FAILURES.append("mutant-setup")
-    else:
-        trans.write_text(body.replace(needle, "return input - cached + 1"))
-        for mode in check_modes.modes():
-            run(f"mutant-tests-{mode}", ["odin", "test", str(mutant_pkg), "-vet", f"-o:{mode}",
-                                        "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-                                        "-define:ODIN_TEST_THREADS=1",
-                                        f"-out:{SCRATCH}/mutant-{mode}"], expect="nonzero")
-        run("mutant-replay-build", ["odin", "build", str(mutant_pkg / "replay"), "-vet",
-                                    "-o:none", f"-out:{SCRATCH}/mutant-replay"])
-        # Exercise trace replay (not only directed checks) on the mutant.
-        run("mutant-replay", [str(SCRATCH / "mutant-replay")] + [str(t) for t in multi],
-            expect="nonzero")
-        run("mutant-consumer-build", ["odin", "build", str(mutant_pkg / "consumer"), "-vet",
-                                      "-o:none", f"-out:{SCRATCH}/mutant-consumer"])
-        # The pristine consumer above appends a correction row to `fixture`
-        # in place, so the mutant must run against a fresh pristine copy;
-        # reuse of the dirty fixture fails on identity for any binary.
-        mutant_fixture = SCRATCH / "mutant-fixture"
-        mutant_fixture.mkdir()
-        for src in sorted((PKG / "consumer" / "fixtures").glob("*.jsonl")):
-            shutil.copy(src, mutant_fixture / src.name)
-        run("mutant-consumer", [str(SCRATCH / "mutant-consumer"), str(mutant_fixture)], expect=1)
-        mclog = (SCRATCH / "mutant-consumer.log").read_text(errors="replace")
-        if "FAIL codex counters" not in mclog:
-            print("check: mutant-consumer did not fail on the mutated counter check")
-            FAILURES.append("mutant-consumer")
-        mlog = SCRATCH / "mutant-table.log"
-        mproc = subprocess.run([str(SCRATCH / "mutant-replay"), "--table"], cwd=ROOT,
-                               stdout=mlog.open("w"), stderr=subprocess.STDOUT)
-        mtable = parse_table(mlog.read_text(errors="replace")) if mproc.returncode == 0 else {}
-        if mtable == oracle:
-            print("check: mutant differential table unexpectedly matches oracle")
-            FAILURES.append("mutant-table")
-        for mode in check_modes.modes():
-            run(f"test-restored-{mode}", ["odin", "test", str(PKG), "-vet", f"-o:{mode}",
-                                          "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-                                          "-define:ODIN_TEST_THREADS=1",
-                                          f"-out:{SCRATCH}/restored-{mode}"])
+    anchor = fault_controls.Anchor("uncached-input", "odin/usage_sources/transitions.odin",
+                                   "return input - cached")
+
+    def source_control():
+        mutant_pkg = SCRATCH / "mutant" / "usage_sources"
+        shutil.copytree(PKG, mutant_pkg, ignore=shutil.ignore_patterns("__pycache__"))
+        trans = mutant_pkg / "transitions.odin"
+        body = trans.read_text()
+        needle = anchor.text
+        if body.count(needle) != 1:
+            print(f"check: mutant needle count {body.count(needle)} != 1")
+            FAILURES.append("mutant-setup")
+        else:
+            trans.write_text(body.replace(needle, "return input - cached + 1"))
+            for mode in check_modes.modes():
+                run(f"mutant-tests-{mode}", ["odin", "test", str(mutant_pkg), "-vet", f"-o:{mode}",
+                                            "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
+                                            "-define:ODIN_TEST_THREADS=1",
+                                            f"-out:{SCRATCH}/mutant-{mode}"], expect="nonzero")
+            run("mutant-replay-build", ["odin", "build", str(mutant_pkg / "replay"), "-vet",
+                                        "-o:none", f"-out:{SCRATCH}/mutant-replay"])
+            # Exercise trace replay (not only directed checks) on the mutant.
+            run("mutant-replay", [str(SCRATCH / "mutant-replay")] + [str(t) for t in multi],
+                expect="nonzero")
+            run("mutant-consumer-build", ["odin", "build", str(mutant_pkg / "consumer"), "-vet",
+                                          "-o:none", f"-out:{SCRATCH}/mutant-consumer"])
+            # The pristine consumer above appends a correction row to `fixture`
+            # in place, so the mutant must run against a fresh pristine copy;
+            # reuse of the dirty fixture fails on identity for any binary.
+            mutant_fixture = SCRATCH / "mutant-fixture"
+            mutant_fixture.mkdir()
+            for src in sorted((PKG / "consumer" / "fixtures").glob("*.jsonl")):
+                shutil.copy(src, mutant_fixture / src.name)
+            run("mutant-consumer", [str(SCRATCH / "mutant-consumer"), str(mutant_fixture)], expect=1)
+            mclog = (SCRATCH / "mutant-consumer.log").read_text(errors="replace")
+            if "FAIL codex counters" not in mclog:
+                print("check: mutant-consumer did not fail on the mutated counter check")
+                FAILURES.append("mutant-consumer")
+            mlog = SCRATCH / "mutant-table.log"
+            mproc = subprocess.run([str(SCRATCH / "mutant-replay"), "--table"], cwd=ROOT,
+                                   stdout=mlog.open("w"), stderr=subprocess.STDOUT)
+            mtable = parse_table(mlog.read_text(errors="replace")) if mproc.returncode == 0 else {}
+            if mtable == oracle:
+                print("check: mutant differential table unexpectedly matches oracle")
+                FAILURES.append("mutant-table")
+            for mode in check_modes.modes():
+                run(f"test-restored-{mode}", ["odin", "test", str(PKG), "-vet", f"-o:{mode}",
+                                              "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
+                                              "-define:ODIN_TEST_THREADS=1",
+                                              f"-out:{SCRATCH}/restored-{mode}"])
+
+    if not FAILURES:
+        fault_controls.gate("verify:usage-sources", 1, [anchor], source_control)
 
     if FAILURES:
         print(f"check: FAIL stages={','.join(sorted(set(FAILURES)))} scratch={SCRATCH}")

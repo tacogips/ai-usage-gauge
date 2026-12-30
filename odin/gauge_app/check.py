@@ -50,6 +50,7 @@ import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import raven_verdict
 import check_modes  # noqa: E402
 
@@ -364,13 +365,18 @@ def traceLine (id : String) (evs : List GaugeApp.Event) : String :=
     return src + "\nend GaugeApp\n" + helpers + "def main : IO Unit := do\n" + "\n".join(lines) + "\n"
 
 
+MODEL_BOUND = "pure val MAXV = 18446744073709551615"
+MODEL_MUTATION = "st.accepted_data >= 0"
+EPOCH_MUTATION = "is_current_live := !was_canceled && r.epoch == s.settings_epoch"
+
+
 def verify_model(run_dir: Path, raven: str) -> bool:
     # Keep the original reduced limit beside its mutant. The project-wide
     # check and production replay still use the production limit.
     original = (PKG / "model.qnt").read_text(encoding="utf-8")
     wrapper = (PKG / "bounded.qnt").read_bytes()
-    bound = "pure val MAXV = 18446744073709551615"
-    needle = "st.accepted_data >= 0"
+    bound = MODEL_BOUND
+    needle = MODEL_MUTATION
     if original.count(bound) != 1 or original.count(needle) != 1:
         FAILURES.append("quint-verify-target")
         return False
@@ -387,7 +393,9 @@ def verify_model(run_dir: Path, raven: str) -> bool:
             cmd.extend(["--invariant", "boundedSafe"])
         else:
             cmd.insert(4, "boundedSafe")
-        return run_stage(run_dir / "logs", name, cmd, cwd=work, expect_code=0)
+        env = dict.fromkeys(("TMPDIR", "TMP", "TEMP"), str(work))
+        env["RAVEN_BUILD_ROOT"] = str(work / "build")
+        return run_stage(run_dir / "logs", name, cmd, cwd=work, env=env, expect_code=0)
 
     clean, baseline = stage("quint-verify", source, "verify")
     if not clean or not raven_verdict.holds(baseline, "boundedSafe"):
@@ -428,8 +436,6 @@ def main() -> int:
     # Separate checks for the offline-query release predicate and lifecycle.
     ok &= run_stage(logs, "lean-prove-query", [raven, "lean", "prove", str(PKG / "proofs" / "QueryRelease.lean")])[0]
     ok &= run_stage(logs, "quint-check-query", [raven, "quint", "check", str(PKG / "query.qnt")])[0]
-    ok &= run_stage(logs, "quint-verify-query",
-                    [raven, "quint", "verify", str(PKG / "query.qnt"), "--invariant", "safe"])[0]
     runs_ok, runs_text = run_stage(logs, "quint-directed-query",
                                    [quint, "test", str(PKG / "query.qnt"), "--backend", "rust",
                                     "--match", "Run$", "--seed=12345"])
@@ -464,7 +470,7 @@ def main() -> int:
                         [raven, "quint", "simulate", model_path, "inv", "300", "40", "12345"])[0]
     # 2. Odin tests, each planned mode. Floor guards accidental test removal.
     for mode, name in check_modes.select(("none", "test-debug"), ("speed", "test-speed")):
-        stage_ok, text = run_stage(logs, name, [odin, "test", str(PKG), *STRICT, f"-o:{mode}"])
+        stage_ok, text = run_stage(logs, name, [odin, "test", str(PKG), *STRICT, f"-o:{mode}", f"-out:{run_dir / name}"])
         m = re.search(r"Finished (\d+) tests", text)
         n = int(m.group(1)) if m else 0
         if stage_ok and n < MIN_TESTS:
@@ -504,7 +510,6 @@ def main() -> int:
         ok = False
 
     # 3b. Require an exhaustive baseline and an initial-state counterexample.
-    ok &= verify_model(run_dir, raven)
 
     # 4. Replay driver over production step.
     replay_bin = run_dir / "replay-bin"
@@ -624,19 +629,20 @@ def main() -> int:
             print("PASS duplicate-lock-reacquire lock free after exit", flush=True)
         finally:
             os.close(lock_fd2)
-    # The installed menu fixture calls AppKit and must run on the main thread.
-    ok &= run_stage(logs, "test-app",
-                    [odin, "test", str(PKG / "app"), "-o:" + check_modes.modes()[0], COLLECTION, ATTRS,
-                     "-define:ODIN_TEST_INLINE=true",
-                     "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-                     "-define:ODIN_TEST_THREADS=1"])[0]
-    g2_ok, g2_text = run_stage(
-        logs, "g2-live",
-        [odin, "test", str(PKG / "app"), "-o:" + check_modes.modes()[0], COLLECTION, ATTRS,
-         "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true",
-         "-define:ODIN_TEST_NAMES=main.g2_live_close_reopen_quit",
-         "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1"],
-        env={"GAUGE_G2": "baseline"})
+    # The installed menu fixture calls AppKit and runs on the main thread.
+    app_tests = run_dir / "test-app"
+    built, _ = run_stage(
+        logs, "build-app-tests",
+        [odin, "build", str(PKG / "app"), "-build-mode:test", "-o:" + check_modes.modes()[0],
+         COLLECTION, ATTRS, "-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_THREADS=1",
+         "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", f"-out:{app_tests}"])
+    ok &= built
+    g2_ok = False
+    if built:
+        ok &= run_stage(logs, "test-app", [str(app_tests)])[0]
+        g2_ok, g2_text = run_stage(
+            logs, "g2-live", [str(app_tests), "-tests:main.g2_live_close_reopen_quit"],
+            env={"GAUGE_G2": "baseline"})
     if g2_ok and "GAUGE_G2_OK" not in g2_text:
         print("FAIL g2-live: no GAUGE_G2_OK observation in log", flush=True)
         FAILURES.append("g2-live-observation")
@@ -668,43 +674,56 @@ def main() -> int:
     #    is hashed before and after and never written).
     state_path = ROOT / PKG / "state.odin"
     before_hash = hashlib.sha256(state_path.read_bytes()).hexdigest()
-    mut_root = run_dir / "mutroot"
-    shutil.copytree(ROOT / "odin", mut_root / "odin")
-    pristine, pristine_log = run_stage(logs, "ctl-pristine",
-                                       [odin, "test", "odin/gauge_app", "-o:" + check_modes.modes()[0], *STRICT], cwd=mut_root)
-    anchor = "is_current_live := !was_canceled && r.epoch == s.settings_epoch"
-    mut_path = mut_root / PKG / "state.odin"
-    mut_text = mut_path.read_text(encoding="utf-8")
-    if not pristine or "All tests were successful." not in pristine_log:
-        FAILURES.append("ctl-pristine-witness")
-        ok = False
-    elif mut_text.count(anchor) != 1:
-        print("FAIL ctl-mutant: anchor not unique in state.odin", flush=True)
-        FAILURES.append("ctl-mutant-anchor")
-        ok = False
-    else:
-        mut_path.write_text(mut_text.replace(anchor, "is_current_live := !was_canceled"), encoding="utf-8")
-        killed, reason = run_stage(logs, "ctl-mutant-killed",
-                                   [odin, "test", "odin/gauge_app", "-o:" + check_modes.modes()[0], *STRICT], cwd=mut_root,
-                                   expect_code=1)
-        if not killed or not re.search(r"g6_vector_edit_epoch_fencing\(\)\] expected e.publish to be None, got Ready", reason):
-            FAILURES.append("ctl-mutant-witness")
+    def epoch_control():
+        nonlocal ok
+        mut_root = run_dir / "mutroot"
+        shutil.copytree(ROOT / "odin", mut_root / "odin")
+        pristine, pristine_log = run_stage(logs, "ctl-pristine",
+                                           [odin, "test", "odin/gauge_app", "-o:" + check_modes.modes()[0], *STRICT], cwd=mut_root)
+        anchor = EPOCH_MUTATION
+        mut_path = mut_root / PKG / "state.odin"
+        mut_text = mut_path.read_text(encoding="utf-8")
+        if not pristine or "All tests were successful." not in pristine_log:
+            FAILURES.append("ctl-pristine-witness")
             ok = False
-        mut_replay = run_dir / "mutant-replay-bin"
-        build_ok, _ = run_stage(logs, "ctl-mutant-build-replay",
-                                [odin, "build", "odin/gauge_app/replay", f"-out:{mut_replay}"],
-                                cwd=mut_root)
-        ok &= build_ok
-        if build_ok:
-            ran, mtext = run_stage(logs, "ctl-mutant-table", [str(mut_replay), "--table"])
-            expected_mutant = dict(want)
-            expected_mutant["trace.t12"] = "1/false/true/false/Ready/2/2/1/0/false/true/Ready"
-            if not ran or expected_mutant == want or parse_table(mtext) != expected_mutant:
-                print("FAIL ctl-mutant: differential table did not detect the mutant", flush=True)
-                FAILURES.append("ctl-mutant-table")
+        elif mut_text.count(anchor) != 1:
+            print("FAIL ctl-mutant: anchor not unique in state.odin", flush=True)
+            FAILURES.append("ctl-mutant-anchor")
+            ok = False
+        else:
+            mut_path.write_text(mut_text.replace(anchor, "is_current_live := !was_canceled"), encoding="utf-8")
+            killed, reason = run_stage(logs, "ctl-mutant-killed",
+                                       [odin, "test", "odin/gauge_app", "-o:" + check_modes.modes()[0], *STRICT], cwd=mut_root,
+                                       expect_code=1)
+            if not killed or not re.search(r"g6_vector_edit_epoch_fencing\(\)\] expected e.publish to be None, got Ready", reason):
+                FAILURES.append("ctl-mutant-witness")
                 ok = False
-            else:
-                print("PASS ctl-mutant-table mutant detected by differential table", flush=True)
+            mut_replay = run_dir / "mutant-replay-bin"
+            build_ok, _ = run_stage(logs, "ctl-mutant-build-replay",
+                                    [odin, "build", "odin/gauge_app/replay", f"-out:{mut_replay}"],
+                                    cwd=mut_root)
+            ok &= build_ok
+            if build_ok:
+                ran, mtext = run_stage(logs, "ctl-mutant-table", [str(mut_replay), "--table"])
+                expected_mutant = dict(want)
+                expected_mutant["trace.t12"] = "1/false/true/false/Ready/2/2/1/0/false/true/Ready"
+                if not ran or expected_mutant == want or parse_table(mtext) != expected_mutant:
+                    print("FAIL ctl-mutant: differential table did not detect the mutant", flush=True)
+                    FAILURES.append("ctl-mutant-table")
+                    ok = False
+                else:
+                    print("PASS ctl-mutant-table mutant detected by differential table", flush=True)
+    anchors = [fault_controls.Anchor("epoch", "odin/gauge_app/state.odin", EPOCH_MUTATION),
+               fault_controls.Anchor("reduced bound", "odin/gauge_app/model.qnt", MODEL_BOUND),
+               fault_controls.Anchor("initial-state property", "odin/gauge_app/model.qnt", MODEL_MUTATION)]
+
+    def source_controls():
+        nonlocal ok
+        ok &= verify_model(run_dir, raven)
+        epoch_control()
+
+    if ok and not FAILURES:
+        fault_controls.gate("verify:gauge-app", 1, anchors, source_controls)
     after_hash = hashlib.sha256(state_path.read_bytes()).hexdigest()
     if before_hash != after_hash:
         print("FAIL ctl-restored: real state.odin changed during controls", flush=True)

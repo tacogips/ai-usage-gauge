@@ -24,7 +24,6 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "scripts"))
 import raven_paths
 
 ROOT = Path(__file__).resolve().parents[1]
-MIGRATION_VERIFY = "scripts/migration/verify.py"
 
 # lean file -> (gate, kind). gate is a script path that must be reachable from
 # `test` (named in a reachable task, or run by verify.py for the migration packages)
@@ -44,27 +43,29 @@ GATES = {
     "odin/gauge_app/Prefs.lean": (G + "<raven-verify>", "proof"),
     "tests/login/Login.lean": (G + "<raven-verify>", "proof"),
     "odin/resident_app/proofs/SettingsGesture.lean": ("tests/settings_gesture.py", "proof"),
-    "odin/resident_app/proofs/SettingsGeometry.lean": ("odin/resident_app/check.py", "proof"),
-    "odin/resident_app/proofs/Verified.lean": ("odin/resident_app/check.py", "proof"),
+    "odin/resident_app/proofs/SettingsGeometry.lean": (G + "<raven-verify>", "proof"),
+    "odin/resident_app/proofs/Verified.lean": (G + "<raven-verify>", "proof"),
     "odin/resident_app/proofs/Eval.lean": ("odin/resident_app/check.py", "driver"),
     "odin/dashboard_scene/proofs/Verified.lean": ("odin/dashboard_scene/check.py", "proof"),
     "odin/dashboard_scene/proofs/Compact.lean": ("odin/dashboard_scene/check.py", "proof"),
     "odin/dashboard_paint/proofs/Verified.lean": ("odin/dashboard_paint/check.py", "proof"),
-    "odin/tray_model/proofs/TrayModel.lean": ("odin/tray_model/check.py", "proof"),
+    "odin/tray_model/proofs/TrayModel.lean": (G + "<raven-verify>", "proof"),
     "odin/tray_model/proofs/OracleDriver.lean": ("odin/tray_model/check.py", "driver"),
     "odin/tray_host/proofs/TrayHost.lean": ("odin/tray_host/check.py", "proof"),
     "odin/tray_host/proofs/Eval.lean": ("odin/tray_host/check.py", "driver"),
-    "odin/usage_sources/proofs/Verified.lean": (MIGRATION_VERIFY + ":usage_sources", "proof"),
-    "odin/usage_snapshot/proofs/Verified.lean": (MIGRATION_VERIFY + ":usage_snapshot", "proof"),
-    "odin/gauge_app/proofs/Verified.lean": (MIGRATION_VERIFY + ":gauge_app", "proof"),
-    "odin/dashboard_surface/proofs/Verified.lean": (MIGRATION_VERIFY + ":dashboard_surface", "proof"),
+    "odin/usage_sources/proofs/Verified.lean": (G + "<raven-verify>", "proof"),
+    "odin/usage_snapshot/proofs/Verified.lean": (G + "<raven-verify>", "proof"),
+    "odin/gauge_app/proofs/Verified.lean": (G + "<raven-verify>", "proof"),
+    "odin/dashboard_surface/proofs/Verified.lean": (G + "<raven-verify>", "proof"),
     "odin/gauge_app/proofs/PackedIdentity.lean": ("odin/gauge_app/check.py", "proof"),
     "odin/gauge_app/proofs/QueryRelease.lean": ("odin/gauge_app/check.py", "proof"),
     "odin/gauge_app/proofs/FilterPrefs.lean": ("odin/gauge_app/check.py", "proof"),
     "odin/gauge_app/proofs/FoldPlan.lean": ("odin/gauge_app/check.py", "proof"),
 }
 # Scripts that the migration verify.py runs for a package (see its `commands`).
-MIGRATION_RUNS = {"usage_sources", "usage_snapshot", "gauge_app", "dashboard_surface"}
+
+
+MIGRATION_VERIFY = "scripts/migration/verify.py"
 
 
 def tracked_lean(root=ROOT):
@@ -123,13 +124,6 @@ def gate_text(gate, tasks, names, scripts):
     if gate.startswith(G):
         task = gate[len(G):]
         return "\n".join(run_commands(tasks[task])) if task in names else None
-    if gate.startswith(MIGRATION_VERIFY + ":"):
-        if gate not in scripts:
-            return None
-        # verify.py audits <package>/proofs/Verified.lean for every package it accepts.
-        src = (ROOT / MIGRATION_VERIFY).read_text(encoding="utf-8")
-        ok = 'path + "/proofs/Verified.lean"' in src and gate.split(":")[1] in MIGRATION_RUNS
-        return "Verified.lean" if ok else None
     if gate not in scripts:
         return None
     return (ROOT / gate).read_text(encoding="utf-8")

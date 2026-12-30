@@ -10,7 +10,11 @@ os.chdir(root)
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import raven_paths
 log = raven_paths.output_dir() / "resident-app-workflow.log"
-commands = [['exec', '--', 'python', '-B', 'tests/ui_boundary.py'], ['exec', '--', 'python', '-B', 'odin/resident_app/check.py']]
+commands = [
+    ["exec", "--", "bin/raven", "verify", "odin/resident_app/proofs"],
+    ["exec", "--", "python", "-B", "tests/ui_boundary.py"],
+    ["exec", "--", "python", "-B", "odin/resident_app/check.py"],
+]
 passed = False
 with log.open("w") as out:
     try:

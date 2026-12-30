@@ -32,7 +32,19 @@ them across steps. Run `mise run test:itf` and `mise run test:quint`. For a type
 failure, pass the compiled failing runner to `shrink INPUT NEW_FILE --runner BIN`
 and verify the reduced trace also passes under the corrected runner.
 
-Check finite models with `raven quint verify MODEL --invariant NAME`. Veil
-checks every reachable state. Use `raven quint refute MODEL NAME` for
-witnesses and mutants. A simulator miss continues to Veil. Exit 3 means no
-verdict.
+For Odin-first projects run `mise run build:cli` and `raven-ir check PACKAGE`.
+Generate the executable model with `raven-ir extract-quint PACKAGE -o MODEL.qnt`.
+Check it with `raven-quint check MODEL.qnt` and gate subsequent changes with
+`raven-ir check-quint PACKAGE MODEL.qnt`. Keep the action driver, input domain
+and independent safety properties in a separate Quint module. Run the model
+checker with `raven quint verify MODEL --invariant NAME` and report the
+backend, bounds and initial states. Check the shared installation with `raven veil install --check`.
+Use `raven quint refute MODEL NAME` for witnesses and mutants. A simulator
+miss continues to Veil. Exit 3 means no verdict. The automatic checker
+refuses unknown operators and forms, including module instances and built-ins
+passed by name. The selected `init` must assign every state variable without
+reading state, and the selected `step` must assign every state variable.
+When Raven cannot establish definedness across a named action, move its guard
+into the enclosing `all`. Name an explicit backend for options outside the
+automatic path. Re-extract a source
+mutant to confirm that the property detects the defect.

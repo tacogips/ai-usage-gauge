@@ -84,10 +84,17 @@ class Controls(unittest.TestCase):
                      'import check_modes\nimport os\nos.environ.get("ODIN_CHECK_RELEASE")')
 
     def test_c5_check_left_out_of_test(self):
-        self.rejects("C5", "mise.toml", ', "verify:check-modes"]', "]", "[tasks.test]")
+        self.rejects("C5", "mise.toml", '  "verify:check-modes",\n', "", "[tasks.test]")
 
     def test_c6_changed_helper(self):
         self.rejects("C6", check.HELPER, "release", "Release")
+
+    def test_c8_gate_left_out(self):
+        self.rejects("C8", "odin/tray_host/check.py", "fault_controls.gate(", "skipped_gate(")
+
+    def test_c8_direct_control_switch(self):
+        self.rejects("C8", "odin/tray_host/check.py", "if not failures:",
+                     "if check_modes.controls() and not failures:")
 
     def test_c7_empty_scan(self):
         with tempfile.TemporaryDirectory() as temporary:

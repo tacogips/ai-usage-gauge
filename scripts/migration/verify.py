@@ -23,24 +23,20 @@ evidence = raven_paths.run_dir(pkg)
 log = evidence / "check.log" if args.strict else raven_paths.output_dir() / f"gauge-{pkg}-check.log"
 if args.strict:
     print(f"Verification log {log}", file=sys.stderr, flush=True)
-audit = ["bin/raven", "lean", "prove", path + "/proofs/Verified.lean"]
-commands = [audit]
+commands = []
 for mode in check_modes.modes():
     commands.append(["odin", "test", path, "-vet", "-o:" + mode,
                      "-define:ODIN_TEST_FAIL_ON_BAD_MEMORY=true", "-define:ODIN_TEST_THREADS=1",
                      "-out:" + str(evidence / mode)])
 commands.extend([
-    ["bin/raven", "quint", "check", model],
-    ["quint", "test", model, "--backend", "rust", "--match", "_run$"],
     ["bin/raven", "quint", "test", model, "safe", "1000", "60", "12345"],
     ["python", "-B", path + "/check.py"],
     ["python", "-B", "tests/ui_boundary.py"],
-    audit,
 ])
 if pkg == "dashboard_surface":
-    commands.insert(-1, ["python", "-B", "odin/dashboard_surface/test_quint_verify.py"])
-    commands.insert(-1, ["python", "-B", "scripts/migration/test_surface_live.py"])
-    commands.insert(-1, ["python", "-B", "scripts/migration/surface_live.py", str(evidence)])
+    commands.append(["python", "-B", "odin/dashboard_surface/test_quint_verify.py"])
+    commands.append(["python", "-B", "scripts/migration/test_surface_live.py"])
+    commands.append(["python", "-B", "scripts/migration/surface_live.py", str(evidence)])
 ok = False
 with log.open("w") as out:
     for command in commands:

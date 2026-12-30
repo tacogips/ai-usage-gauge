@@ -57,8 +57,9 @@ work before running more of it in parallel. State the cause in the report.
   in a list of commands, and never again in a second task.
 - Compile a package once for each set of compile-time flags and select its tests
   at run time.
-- Injected faults prove that a check can fail. Run them when that check changed,
-  on request, and before a release, not in the complete test.
+- The default suite validates fault-control anchors. Set `ODIN_CHECK_CONTROLS=1`
+  when a check, its model or an anchor changes, or when controls are requested.
+  Run `mise run test:controls` before a release.
 - Count whole test runs, builds and agents of all checkouts together when choosing
   how many run at once. A large Odin build uses every core and several gigabytes.
 

@@ -6,14 +6,22 @@ import check
 
 
 CLEAN = "holds safe: veil, 177 states\n"
-BAD = '[State 0]\nst = Rec("alpha", 0, "last", "Invalid")\nviolated safe: simulator, 1 state, seed 42\n'
+BAD = (
+    '[State 0]\n'
+    'st = Rec("last", "Invalid", "prior", "Invalid", "op", "Init", '
+    '"sample", "Invalid", "page", "Dashboard", "accepted", false, '
+    '"alpha", 0, "fault", false, "open", true, "wasOpen", true)\n'
+    'violated safe: simulator, 1 state, seed 42\n'
+)
 
 
 class Evidence(unittest.TestCase):
     def test_truncated_or_contradictory(self):
         self.assertTrue(check.raven_verdict.holds(CLEAN, "safe"))
         for text in ("", CLEAN + BAD, CLEAN + CLEAN, CLEAN.replace("177", "0"),
-                     CLEAN.replace("states", "pending"), CLEAN.replace("veil", "tlc")):
+                     CLEAN.replace("states", "pending"), CLEAN.replace("veil", "tlc"),
+                     CLEAN + "raven: no verdict: failed", "[State 0]\n" + CLEAN,
+                     CLEAN + "unexpected trailing output\n"):
             self.assertFalse(check.raven_verdict.holds(text, "safe"))
 
     def test_mutant_must_fail_for_expected_reason(self):
@@ -31,12 +39,17 @@ class Evidence(unittest.TestCase):
                 self.assertFalse(check.targeted_result(name, invalid, True))
 
     def test_initial_witness_only(self):
-        for text in (BAD, "", BAD + CLEAN, BAD + BAD, "Failed to bind",
+        for text in (BAD, BAD.replace('"op", "Init"', '"op", "Step"'),
+                     BAD.replace('"sample", "Invalid", ', ''), "", BAD + CLEAN, BAD + BAD, "Failed to bind",
                      BAD.replace('"alpha", 0', '"alpha", 44'),
                      BAD.replace("State 0", "State 1"), BAD.replace("safe:", "other:"),
                      BAD.replace("1 state", "2 states")):
             with self.subTest(text=text):
-                self.assertEqual(check.raven_verdict.violates_initial(text, "safe", '"alpha", 0'), text == BAD)
+                with patch.object(check, "FAILURES", []) as failures, \
+                        patch.object(check, "stage", side_effect=[(True, CLEAN), (True, text)]), \
+                        patch.object(Path, "mkdir"), patch.object(Path, "write_text"):
+                    check.verify_model(Path("unused"), Path("unused"))
+                    self.assertEqual(failures, [] if text == BAD else ["quint-refute-wrong-counterexample"])
 
     def test_baseline_failure_stops_control(self):
         for result in [(True, ""), (False, CLEAN), (True, CLEAN + BAD)]:

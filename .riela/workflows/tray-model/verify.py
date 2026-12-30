@@ -11,6 +11,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "scripts"))
 import raven_paths
 log = raven_paths.output_dir() / "tray-model-check.log"
 commands = [
+    ["exec", "--", "bin/raven", "verify", "odin/tray_model/proofs"],
     ["exec", "--", "python", "-B", "odin/tray_model/check.py"],
 ]
 passed = False

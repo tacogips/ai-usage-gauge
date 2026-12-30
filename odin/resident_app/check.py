@@ -41,6 +41,7 @@ import time
 from pathlib import Path
 sys.path.append(str(Path(__file__).resolve().parents[2] / "scripts"))
 import raven_paths
+import fault_controls
 import check_modes  # noqa: E402
 
 ROOT = Path.cwd().resolve()
@@ -735,15 +736,7 @@ def quint_stages(run: "Run", model: Path, traces: Path, qenv: dict, qwork: dict)
 # ---- Settings resize publication ---------------------------------------------------------
 
 def geometry_lean(run: "Run", mir: Path, lean: Path, lenv: dict) -> Path:
-    """Prove, audit and emit the decision vectors. Returns the vector file path."""
-    raven = raven_paths.RAVEN
-    proofs = mir / PKG / "proofs"
-    env = dict(lenv)
-    env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "geometry-olean"),
-                "RAVEN_LEAN_OUT": str(run.R / "geometry-lean-out")})
-    run.stage("geometry-lean-prove", [str(raven), "lean", "prove", str(mir / GEOMETRY_PROOF)], cwd=mir, env=env)
-    run.stage("geometry-lean-audit", [str(raven), "lean", "audit-file", "axioms", str(GEOMETRY_PROOF)],
-              cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
+    """Emit the verified settings decision vectors."""
     vectors = run.R / "geometry-vectors.txt"
     ok, out = run.stage("geometry-lean-vectors", [str(lean), "-DwarningAsError=true", "--run", str(GEOMETRY_PROOF)],
                         cwd=mir, env=lenv, match=r"^end [1-9]\d*$")
@@ -926,10 +919,7 @@ def main() -> int:
         olean.mkdir()
         lenv2 = dict(lenv)
         lenv2.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(olean), "RAVEN_LEAN_OUT": str(run.R / "lean-out")})
-        run.stage("lean-prove", [str(raven), "lean", "prove", str(proofs / "Verified.lean")], cwd=mir, env=lenv2)
         ok_ol, _ = run.stage("lean-olean", [str(raven), "lean", "olean", str(proofs / "Verified.lean")], cwd=mir, env=lenv2)
-        run.stage("lean-audit", [str(raven), "lean", "audit-file", "axioms", str(PKG / "proofs" / "Verified.lean")],
-                  cwd=mir, env=lenv, match=r"^axiom audit ok: .* [1-9]\d* theorems")
         if ok_ol and (olean / "Verified.olean").is_file():
             ev = dict(lenv)
             ev["LEAN_PATH"] = str(olean)
@@ -1080,8 +1070,11 @@ def main() -> int:
     if any(not s["ok"] for s in run.stages if s["expected_exit"] == 0) or run.problems:
         run.problem("negative controls skipped: baseline not clean")
     else:
-        controls(run, mir, vec_manifest, itf_manifest, vectors_path, lenv, renv)
-        geometry_control(run, geometry_env)
+        controls(run, mir, vectors_path, lenv, renv)
+        anchors = [fault_controls.Anchor("geometry-revocation", str(PKG / "dashboard.odin"),
+                                         GEOMETRY_REVOCATION)]
+        fault_controls.gate("verify:resident-app", len(run.stages), anchors,
+                            lambda: geometry_control(run, geometry_env))
     return finish(run, before)
 
 
@@ -1106,7 +1099,24 @@ def mutate(run: Run, path: Path, old: str, new: str, what: str) -> bool:
     return True
 
 
-def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vectors: Path, lenv: dict, renv: dict) -> None:
+POLICY_MUTATIONS = [
+    ("stale-routing", "policy/transition.odin",
+     "\tcase .Ended:\n\t\tif i.attempt != s.serial || s.outstanding != s.serial {",
+     "\tcase .Ended:\n\t\tif s.outstanding != s.serial {",
+     "Ended"),
+    ("release-before-ended", "policy/transition.odin",
+     "\t\tif s.phase != .Retired || !s.release_claimed || i.attempt != s.serial {",
+     "\t\tif i.attempt != s.serial {",
+     "Released"),
+    ("quit-dominance", "policy/transition.odin",
+     "\tif n.quitting {\n\t\treturn\n\t}\n\tswitch n.phase {\n\tcase .Idle:",
+     "\tswitch n.phase {\n\tcase .Idle:",
+     "Decide"),
+]
+THEOREM_MUTATION = "(quitS n src).quitting = true := by"
+
+
+def controls(run: Run, mir: Path, vectors: Path, lenv: dict, renv: dict) -> None:
     names = "replay.replay_lean_vectors,replay.replay_quint_itf"
     # Exercise the production prohibition independently of the exact closure comparison.
     class ClosureProbe:
@@ -1123,55 +1133,47 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
             detected = any("production closure includes" in p for p in probe.problems)
             if not run.synthetic(f"ctl-closure-{label}-{directory.replace('/', '-')}", detected, str(probe.problems)):
                 run.problem(f"production closure control failed: {label} accepts {directory}")
-    # Equivalent pristine copy first: must build and pass.
-    pristine = make_ctl_tree(run, "pristine")
-    ok, _, _ = run.odin_test("ctl-pristine", pristine / PKG / "replay", "-debug", names, env=renv, match=r"replay-itf ok")
-    if not ok:
-        run.problem("control tree does not reproduce the passing baseline")
-        return
-    # Policy mutations: each must produce the predicted first replay mismatch.
-    # The Lean-vector replay and the Quint ITF replay must BOTH detect each mutation: the ITF
-    # replay through a dedicated directed witness, the vectors through the enumerated cases.
-    muts = [
-        ("stale-routing", "policy/transition.odin",
-         "\tcase .Ended:\n\t\tif i.attempt != s.serial || s.outstanding != s.serial {",
-         "\tcase .Ended:\n\t\tif s.outstanding != s.serial {",
-         "Ended"),
-        ("release-before-ended", "policy/transition.odin",
-         "\t\tif s.phase != .Retired || !s.release_claimed || i.attempt != s.serial {",
-         "\t\tif i.attempt != s.serial {",
-         "Released"),
-        ("quit-dominance", "policy/transition.odin",
-         "\tif n.quitting {\n\t\treturn\n\t}\n\tswitch n.phase {\n\tcase .Idle:",
-         "\tswitch n.phase {\n\tcase .Idle:",
-         "Decide"),
-    ]
-    for name, rel, old, new, op in muts:
-        tree = make_ctl_tree(run, name)
-        if mutate(run, tree / PKG / rel, old, new, name):
-            itf_pat = rf"first divergence: trace [^\n]+? step \d+ op {op}"
-            vec_pat = rf"vector \S+ \([^\n]+?\) op {op}"
-            # Both tests run in one process; both patterns must appear in the same log.
-            # proofs/Eval.lean carries Decide-after-Quit vectors (quitdecide, quitpending), so all
-            # three mutations require detection by BOTH replays.
-            both = rf"^(?=[\s\S]*{itf_pat})(?=[\s\S]*{vec_pat})"
-            ok, _, _ = run.odin_test(f"ctl-{name}", tree / PKG / "replay", "-debug", names, env=renv, expect=1, match=both)
-            if not ok:
-                run.problem(f"control {name}: mutated policy was not detected by BOTH the ITF and the vector replay")
+    anchors = [fault_controls.Anchor(name, str(PKG / rel), old)
+               for name, rel, old, _, _ in POLICY_MUTATIONS]
+    anchors.append(fault_controls.Anchor("theorem", str(PKG / "proofs/Verified.lean"), THEOREM_MUTATION))
+
+    def source_controls():
+        # Equivalent pristine copy first: must build and pass.
+        pristine = make_ctl_tree(run, "pristine")
+        ok, _, _ = run.odin_test("ctl-pristine", pristine / PKG / "replay", "-debug", names, env=renv, match=r"replay-itf ok")
+        if not ok:
+            run.problem("control tree does not reproduce the passing baseline")
+            return
+        # Policy mutations: each must produce the predicted first replay mismatch.
+        # The Lean-vector replay and the Quint ITF replay must BOTH detect each mutation: the ITF
+        # replay through a dedicated directed witness, the vectors through the enumerated cases.
+        for name, rel, old, new, op in POLICY_MUTATIONS:
+            tree = make_ctl_tree(run, name)
+            if mutate(run, tree / PKG / rel, old, new, name):
+                itf_pat = rf"first divergence: trace [^\n]+? step \d+ op {op}"
+                vec_pat = rf"vector \S+ \([^\n]+?\) op {op}"
+                # Both tests run in one process; both patterns must appear in the same log.
+                # proofs/Eval.lean carries Decide-after-Quit vectors (quitdecide, quitpending), so all
+                # three mutations require detection by BOTH replays.
+                both = rf"^(?=[\s\S]*{itf_pat})(?=[\s\S]*{vec_pat})"
+                ok, _, _ = run.odin_test(f"ctl-{name}", tree / PKG / "replay", "-debug", names, env=renv, expect=1, match=both)
+                if not ok:
+                    run.problem(f"control {name}: mutated policy was not detected by BOTH the ITF and the vector replay")
+        # Falsified theorem.
+        tree = make_ctl_tree(run, "theorem")
+        vl = tree / PKG / "proofs" / "Verified.lean"
+        if mutate(run, vl, THEOREM_MUTATION, "(quitS n src).quitting = false := by", "theorem"):
+            line = next(i + 1 for i, l in enumerate(vl.read_text().splitlines()) if "theorem quitS_quitting" in l)
+            proofs = tree / PKG / "proofs"
+            env = dict(lenv)
+            env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "ctl" / "theorem-olean")})
+            ok, out = run.stage("ctl-theorem", [str(raven_paths.RAVEN), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
+                                match=r"Verified\.lean:\d+:\d+: error")
+            m = re.search(r"Verified\.lean:(\d+):\d+: error", out)
+            if not ok or not m or not (line <= int(m.group(1)) <= line + 3):
+                run.problem("control theorem: Lean did not reject the falsified theorem at its declaration")
+    fault_controls.gate("verify:resident-app", len(run.stages), anchors, source_controls)
     privacy_controls(run)
-    # Falsified theorem.
-    tree = make_ctl_tree(run, "theorem")
-    vl = tree / PKG / "proofs" / "Verified.lean"
-    if mutate(run, vl, "(quitS n src).quitting = true := by", "(quitS n src).quitting = false := by", "theorem"):
-        line = next(i + 1 for i, l in enumerate(vl.read_text().splitlines()) if "theorem quitS_quitting" in l)
-        proofs = tree / PKG / "proofs"
-        env = dict(lenv)
-        env.update({"RAVEN_LEAN_SRC": str(proofs), "RAVEN_LEAN_OLEAN": str(run.R / "ctl" / "theorem-olean")})
-        ok, out = run.stage("ctl-theorem", [str(raven_paths.RAVEN), "lean", "prove", str(vl)], cwd=mir, env=env, expect=1,
-                            match=r"Verified\.lean:\d+:\d+: error")
-        m = re.search(r"Verified\.lean:(\d+):\d+: error", out)
-        if not ok or not m or not (line <= int(m.group(1)) <= line + 3):
-            run.problem("control theorem: Lean did not reject the falsified theorem at its declaration")
     # Corrupted vector field.
     text = vectors.read_text().splitlines()
     for i, l in enumerate(text):
@@ -1188,7 +1190,7 @@ def controls(run: Run, mir: Path, vec_manifest: Path, itf_manifest: Path, vector
     bad_m.write_text(f"{bad_v}\n")
     env = dict(renv)
     env["RESIDENT_VECTOR_MANIFEST"] = str(bad_m)
-    ok, _, _ = run.odin_test("ctl-vector", pristine / PKG / "replay", "-debug", "replay.replay_lean_vectors", env=env, expect=1,
+    ok, _, _ = run.odin_test("ctl-vector", PKG / "replay", "-debug", "replay.replay_lean_vectors", env=env, expect=1,
                              match=r"vector lifecycle\.\d+ \([^)]+\) op \w+: state field serial expected")
     if not ok:
         run.problem("control vector: corrupted expected vector was not rejected by the comparison")

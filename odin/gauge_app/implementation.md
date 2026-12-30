@@ -318,7 +318,7 @@ recorded full-gate log below predates the Pass-3 fixes.
 The reviewed worker run covered native G2 and bounded TLC. Integration
 requires an independent clean TLC result before accepting an initial-state
 counterexample with the inverted bound. A failed tool or bind cannot pass.
-Run `python -B odin/gauge_app/test_tlc.py` to check the verdict parser.
+Run `python -B odin/gauge_app/test_quint_gate.py` to check the verdict parser.
 Remaining gaps include bundled login registration, persistence, live
 provider gauges, remote registry,
 and advanced query/views.
