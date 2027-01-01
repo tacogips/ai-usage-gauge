@@ -160,7 +160,7 @@ def portable_tests():
 NATIVE = ["worker_rejection", "guards_on_main", "set_defer_display_guards", "dirty_storage", "detached_update_stores_desired_only",
           "attach_without_application_fails", "forced_attach_refusal_and_recovery", "commit_attach_failure_detaches_handle",
           "fixture_perform_id_initial_revision", "reentry_is_busy",
-          "valid_host_refusals_snapshot", "mapping_spec_fields", "mapping_maximal_fixture"]
+          "valid_host_refusals_snapshot", "mapping_spec_fields", "mapping_maximal_fixture", "mapping_popover_contract"]
 
 
 def native_tests():
@@ -173,13 +173,18 @@ def native_tests():
                         timeout=BUILD_TIMEOUT)
         if rec["status"] == "ok":
             expect_tests("host-test-worker-" + mode, text, 1)
-        for scen in NATIVE[1:]:
-            rec, text = run("host-test-%s-%s" % (scen, mode),
-                            ["odin", "test", "odin/tray_host", "-vet", ATTRS, "-out:" + out + "-" + scen]
-                            + GEKKO + flags + MEM
-                            + ["-define:ODIN_TEST_INLINE=true", "-define:ODIN_TEST_NAMES=tray_host." + scen])
+        inline = out + "-inline"
+        for index, scen in enumerate(NATIVE[1:]):
+            selected = "-tests:tray_host." + scen
+            argv = [inline, selected]
+            if index == 0:
+                argv = (["odin", "test", "odin/tray_host", "-vet", ATTRS, "-out:" + inline, "-keep-executable"]
+                        + GEKKO + flags + MEM + ["-define:ODIN_TEST_INLINE=true", "--", selected])
+            rec, text = run("host-test-%s-%s" % (scen, mode), argv)
             if rec["status"] == "ok":
-                expect_tests("host-test-%s-%s" % (scen, mode), text, 1)
+                expect_tests("host-test-%s-%s" % (scen, mode), text, 1, exact=True)
+            elif index == 0:
+                break
 
 
 def consumer():
@@ -548,6 +553,41 @@ def mutation_controls(files):
                     failures.append("control-%s-replay: no state mismatch report" % name)
 
 
+MAPPING_MUTATIONS = [
+    ("mapping-no-popover", "mapping.odin", "popover           = true,", "popover           = false,",
+     "the menu stays open only as a popover"),
+    ("mapping-no-primary", "mapping.odin", "primary_action_id = primary_id,", "primary_action_id = 0,",
+     "expected primary to be 1, got 0"),
+    ("mapping-no-keep-open", "mapping.odin", 'keep_open = (e.id == "refresh")', "keep_open = false",
+     "expected kept to be 1, got 0"),
+]
+
+
+def mapping_controls():
+    for name, rel, old, new, message in MAPPING_MUTATIONS:
+        root = os.path.join(RUN, "mut", name)
+        copy_sources(root, ["tray_host", "tray_host/portable"])
+        vendor = os.path.join(root, "vendor")
+        os.makedirs(vendor)
+        for dep in ("gekko", "raven"):
+            os.symlink(os.path.join(ROOT, "vendor", dep), os.path.join(vendor, dep))
+        target = os.path.join(root, "odin", "tray_host", rel)
+        with open(target, encoding="utf-8") as fh:
+            source = fh.read()
+        if source.count(old) != 1:
+            failures.append(f"{name}: expected exactly one mutation anchor")
+            continue
+        with open(target, "w", encoding="utf-8") as fh:
+            fh.write(source.replace(old, new))
+        rec, output = run(name,
+                          ["odin", "test", "odin/tray_host", "-vet", ATTRS, "-out:" + os.path.join(root, "test")]
+                          + GEKKO + MODES["debug"] + MEM
+                          + ["-define:ODIN_TEST_INLINE=true", "--", "-tests:tray_host.mapping_popover_contract"],
+                          cwd=root, expect_rc=1, timeout=1800)
+        if rec["status"] == "ok" and (not re.search(r"Finished 1 test\b", output) or message not in output):
+            failures.append(f"{name}: expected failing popover assertion {message!r} (log {rec['log']})")
+
+
 def negative_controls(files, exe, baseline):
     if failures or exe is None:
         records.append({"name": "negative-controls", "status": "SKIPPED",
@@ -561,11 +601,12 @@ def negative_controls(files, exe, baseline):
         anchors = [fault_controls.Anchor(name, f"odin/tray_host/{rel}", old, count)
                    for name, rel, old, _, count, _ in MUTATIONS]
         anchors += [fault_controls.Anchor(name, f"odin/tray_host/{rel}", old)
-                    for name, rel, old, _, _ in ORACLE_MUTATIONS]
+                    for name, rel, old, _, _ in ORACLE_MUTATIONS + MAPPING_MUTATIONS]
 
         def source_controls():
             mutation_controls(files)
             oracle_mutations(baseline)
+            mapping_controls()
 
         fault_controls.gate("verify:tray-host", len(records), anchors, source_controls)
 

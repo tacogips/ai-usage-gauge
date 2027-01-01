@@ -582,7 +582,7 @@ run_odin() {
   printf 'PASSED %s log=%s\n' "$label" "$log"
 }
 # Production projection, admission and ITF replay with negative controls.
-MENU_ITF_DIR="$d" run_odin tray-host odin/tray_host -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=tray_host.mapping_spec_fields,tray_host.mapping_maximal_fixture,tray_host.mapping_publishes_one_settings_and_no_preference_rows,tray_host.menu_itf_admission
+MENU_ITF_DIR="$d" run_odin tray-host odin/tray_host -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=tray_host.mapping_spec_fields,tray_host.mapping_maximal_fixture,tray_host.mapping_popover_contract,tray_host.mapping_publishes_one_settings_and_no_preference_rows,tray_host.menu_itf_admission
 run_odin tray-portable odin/tray_host/portable -define:ODIN_TEST_NAMES=portable.all_actions_route_once
 # Settings controls, focus, labels, hit geometry and rendered pixels at 1x and 2x.
 run_odin resident odin/resident_app -define:ODIN_TEST_INLINE=true -define:ODIN_TEST_THREADS=1 -define:ODIN_TEST_NAMES=resident_app.general_controls_geometry_and_hits,resident_app.general_controls_states_and_labels,resident_app.general_controls_focus_ring_and_drawn_buttons,resident_app.settings_background_admits_light,resident_app.settings_style,resident_app.settings_labels_are_bounded,resident_app.settings_controls_use_visible_half_open_bounds,resident_app.deferred_tray_proposal_survives_resident_routing,resident_app.portable_core_routes_every_action_into_policy

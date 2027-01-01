@@ -9,7 +9,7 @@ import uw "../usage_windows"
 import p "portable"
 
 // Scenarios run in separate
-// fresh processes with ODIN_TEST_INLINE=true and ODIN_TEST_NAMES=tray_host.<name>
+// fresh processes with ODIN_TEST_INLINE=true and -tests:tray_host.<name>
 // so that they execute on the process main thread. `worker_rejection` runs on a
 // worker thread without inlining.
 
@@ -465,6 +465,45 @@ mapping_maximal_fixture :: proc(t: ^testing.T) {
   if e.id == "system_mem" {found_mem = !e.enabled}
  }
  testing.expect(t, found_sep && found_cpu && found_mem)
+}
+
+@(test)
+mapping_popover_contract :: proc(t: ^testing.T) {
+	for refreshing in ([?]bool{false, true}) {
+		// lifetime: this iteration owns the core and all mapped model buffers.
+		c, err := new(p.Core)
+		if !testing.expect(t, err == nil) {
+			return
+		}
+		defer {
+			tm.invalidate(&c.model)
+			free(c)
+		}
+		inp := fixture(false)
+		inp.refreshing = refreshing
+		v, ok := mapped(t, c, &inp)
+		if !ok {
+			return
+		}
+		rows: [p.MAX_ROWS]si.Row
+		secs: [1]si.Section
+		spec := map_spec(v, &rows, &secs)
+		testing.expect(t, spec.popover, "the menu stays open only as a popover")
+		primary, kept := 0, 0
+		for row in spec.sections[0].rows {
+			if row.id != 0 && row.id == spec.primary_action_id {
+				primary += 1
+				testing.expect_value(t, row.title, "Dashboard")
+				testing.expect(t, row.enabled)
+			}
+			if row.keep_open {
+				kept += 1
+				testing.expect_value(t, row.title, "Refreshing…" if refreshing else "Refresh")
+			}
+		}
+		testing.expect_value(t, primary, 1)
+		testing.expect_value(t, kept, 1)
+	}
 }
 
 // Product-level view of the installed rows, independent of check_mapping's

@@ -97,6 +97,8 @@ class ResidentMirror(unittest.TestCase):
         gate = runpy.run_path("odin/resident_app/check.py")
         required = gate["APP_DIRS"] | gate["TRANSITIVE_DIRS"]
         panel = "odin/dashboard_scene/panel_order"
+        nodes = "vendor/gekko/accessibility/nodes"
+        press = "vendor/gekko/accessibility/press"
         with tempfile.TemporaryDirectory(dir=raven_paths.output_dir()) as tmp:
             report = Path(tmp) / "resident.json"
             subprocess.run([
@@ -106,7 +108,10 @@ class ResidentMirror(unittest.TestCase):
             ], check=True)
             actual = gate["deps_set"](report)
             self.assertIn(panel, actual)
+            self.assertIn(nodes, actual)
+            self.assertIn(press, actual)
             for got, expected in ((actual, None), (actual - {panel}, "missing directories"),
+                                  (actual - {press}, "missing directories"),
                                   (actual | {panel + "/replay"}, "unexpected directories")):
                 result = Mock()
                 gate["check_closure"](result, "resident_app", got, required, exact=False)

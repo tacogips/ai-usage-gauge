@@ -67,7 +67,7 @@ map_spec :: proc(v: tm.View, rows: ^[p.MAX_ROWS]si.Row, secs: ^[1]si.Section) ->
 		tooltip           = v.tooltip,
 		sections          = secs[:],
 		images            = pair_of(v.strip),
-		popover           = !ODIN_TEST,
-		primary_action_id = primary_id if !ODIN_TEST else 0,
+		popover           = true,
+		primary_action_id = primary_id,
 	}
 }
